@@ -293,6 +293,14 @@ class Delivery(BaseModel):
     text: str
     random_id: int
     created_at: str
+    telegram_text: str | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_missing_telegram_text(self, handler):
+        result = handler(self)
+        if self.telegram_text is None:
+            result.pop("telegram_text", None)
+        return result
 
 
 class Batch(BaseModel):
@@ -769,11 +777,12 @@ def target_path(target):
     return template.format(quote(ident, safe="!~*'()"))  # encodeURIComponent
 
 
-def delivery_text(view):
-    """The bell's text and a link to the same page (owner, 2026-11-04: the kind, the object's
-    title and the link). Over TEXT_LIMIT the text is cut with «…», the link never."""
+def delivery_text(view, details=()):
+    """The notification text and a link to its page. The text is shortened before the link."""
     link = settings.public_site_url() + target_path(view["target"])
     body, room = view["text"], TEXT_LIMIT - len(link) - 1
+    if details:
+        body += "\n\n" + "\n".join(details)
     if len(body) > room:
         body = body[:max(room - 1, 0)] + "…"
     return (body + "\n" + link)[:TEXT_LIMIT]
@@ -823,13 +832,16 @@ def due_deliveries(limit, now):
         views = {}
         for uid, items in by_user.items():
             views.update(zip((r.delivery_id for r in items),
-                             notification_views(s, uid, [notes[r.user_id, r.event_key] for r in items])))
+                             notification_views(s, uid, [notes[r.user_id, r.event_key] for r in items],
+                                                for_delivery=True)))
         for r in rows:
             view = views.get(r.delivery_id)
             if view is None or view["kind"] == "access_revoked":
                 refused.append(r.delivery_id)
                 continue
+            details = view.get("telegram_details")
             result.append(Delivery(delivery_id=r.delivery_id, peer_id=r.vk_user_id, text=delivery_text(view),
+                                   telegram_text=delivery_text(view, details) if details else None,
                                    random_id=random_id(r.delivery_id), created_at=stamp(datetime.fromisoformat(r.created_at))))
     HELD.add(refused)
     return result

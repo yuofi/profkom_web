@@ -403,6 +403,33 @@ def test_work_hands_out_the_due_rows_oldest_first_up_to_the_limit(client, enable
     assert all(r["state"] == "pending" for r in rows(channel="vk"))
 
 
+def test_work_explains_task_roster_and_status_changes(client, enabled, work):
+    member, author, task = work["member"], work["master"], work["task"]
+    linked(member.user_id, 500)
+    prefer(member.user_id, tracker=("vk",))
+
+    response = client.post(f"/api/tasks/{task['task_id']}/take", headers=author.headers,
+                           json={"expected_revision": task["revision"]})
+    assert response.status_code == 200, response.text
+    deliveries = [d for d in poll(client) if d["peer_id"] == 500]
+    roster_delivery = next(d for d in deliveries if d["text"].startswith("Изменён состав задачи"))
+    status_delivery = next(d for d in deliveries if d["text"].startswith("Изменён статус задачи"))
+    link = f"{SITE}/tasks/{task['task_id']}"
+    assert roster_delivery["text"] == f"Изменён состав задачи: Работа\n{link}"
+    assert status_delivery["text"] == f"Изменён статус задачи: Работа\n{link}"
+    roster = roster_delivery["telegram_text"]
+    status = status_delivery["telegram_text"]
+
+    from database import _user_ref_with_avatar
+    with db._session() as session:
+        name = _user_ref_with_avatar(session.get(UserORM, author.user_id), None).display_name
+    assert f"Участник: {name}" in roster
+    assert "Роль: Не участвует → Исполнитель" in roster
+    assert "Статус: В работе" in roster
+    assert "Дедлайн:" in roster and roster.endswith(link)
+    assert "Статус: Открыта → В работе" in status
+
+
 def test_rows_that_cannot_be_sent_now_wait_and_go_once_fixed(client, enabled, work):
     member, task = work["member"], work["task"]["task_id"]
     linked(member.user_id, 501)
