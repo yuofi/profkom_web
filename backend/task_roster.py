@@ -62,6 +62,7 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
         if command=='watch' and member and member.role in {'watcher','assignee'}:return db.get_task(task_id,actor)
         if command in {'join','assign'} and member and member.role=='assignee':return db.get_task(task_id,actor)
         if command=='take' and member and member.role=='assignee' and meta.status=='in_progress' and not meta.legacy_mixed_statuses:return db.get_task(task_id,actor)
+        previous_role=member.role if member else 'left'
         if not member:
             member=TaskRosterORM(task_id=task_id,user_id=uid,role='left',created_at=now())
             session.add(member)
@@ -105,9 +106,14 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
             recipients={m.user_id for m in roster(session,task_id) if m.role in {"assignee","watcher"}}|{task.created_by_user_id}
             readers=[u for u in recipients if db.can_read_task(u,task,session)]
             if changes:emit(session,readers,"task_roster_changed",
-                dict(task_id=task_id,title=task.title),"task-roster:"+task_id+":"+str(task.revision),actor)
+                dict(task_id=task_id,title=task.title,task_details=dict(
+                    participant_id=uid, previous_role=previous_role, role=member.role,
+                    status=meta.status, deadline_at=task.deadline_at)),
+                "task-roster:"+task_id+":"+str(task.revision),actor)
             if command=="take" and old_status!="in_progress":emit(session,readers,"task_status_changed",
-                dict(task_id=task_id,title=task.title,status="in_progress"),"task-status:"+task_id+":"+str(task.revision),actor)
+                dict(task_id=task_id,title=task.title,status="in_progress",task_details=dict(
+                    previous_status=old_status,status="in_progress",deadline_at=task.deadline_at)),
+                "task-status:"+task_id+":"+str(task.revision),actor)
             session.commit()
         finally:session.info.pop('tracker_batch',None)
         return db.get_task(task_id,actor)

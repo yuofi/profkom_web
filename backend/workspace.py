@@ -4,6 +4,7 @@ from errors import InvalidInput
 import json
 from datetime import datetime, timezone, timedelta
 from dataclasses import asdict
+from zoneinfo import ZoneInfo
 from participation import dt
 import access
 from service_account import NOTICE_KINDS, notice_details, notice_text
@@ -181,7 +182,39 @@ def notification_text(n, p, uid, extra):
     return p.get("title") or PLAIN.get(n.kind, "Изменение рабочего объекта")
 
 
-def notification_views(s, uid, notifications):
+def task_delivery_details(details, participant):
+    from database import _user_ref_with_avatar
+    from tracker_status import LABELS, public_status
+
+    lines = []
+    roles = {"left": "Не участвует", "watcher": "Наблюдатель", "assignee": "Исполнитель"}
+    old_role, role = roles.get(details.get("previous_role")), roles.get(details.get("role"))
+    if old_role and role:
+        ref = _user_ref_with_avatar(participant, None)
+        if ref:
+            lines.append("Участник: " + " ".join(ref.display_name.split()))
+        lines.append(f"Роль: {old_role} → {role}")
+
+    def status_name(value):
+        return LABELS.get(public_status(value)) if isinstance(value, str) and value else None
+
+    previous = status_name(details.get("previous_status"))
+    status = status_name(details.get("status"))
+    if status:
+        transition = f"{previous} → {status}" if previous and previous != status else status
+        lines.append(f"Статус: {transition}")
+    deadline = details.get("deadline_at")
+    if isinstance(deadline, str) and deadline:
+        try:
+            date = dt(deadline).astimezone(ZoneInfo("Europe/Moscow"))
+        except (ValueError, InvalidInput):
+            pass
+        else:
+            lines.append(f"Дедлайн: {date:%d.%m.%Y в %H:%M} МСК")
+    return lines
+
+
+def notification_views(s, uid, notifications, *, for_delivery=False):
     """The visible form of `notifications`: text, target and a revoked access, with the
     payload dispatch order kept (architecture.md: a report or meeting ID never falls through
     to a more permissive task target). Rights are read once per kind of check."""
@@ -211,6 +244,18 @@ def notification_views(s, uid, notifications):
     applicant_ids = {p["registration_user_id"] for n, p in records if n.kind == "registration_submitted" and isinstance(p.get("registration_user_id"), int)}
     reviewer = applicant_ids and access.allowed(uid, "registration.review")
     applicants = {u.user_id: u for u in s.query(UserORM).options(joinedload(UserORM.contact)).filter(UserORM.user_id.in_(applicant_ids))} if reviewer else {}
+    detail_kinds = {"task_roster_changed", "task_status_changed", "task_help_required"}
+    participant_ids = set()
+    if for_delivery:
+        for n, payload in records:
+            details = payload.get("task_details")
+            task_id = payload.get("task_id")
+            if (n.kind in detail_kinds and not payload.get("report_id") and not payload.get("meeting_id")
+                    and isinstance(task_id, str) and task_id in readable_task_ids and isinstance(details, dict)
+                    and type(details.get("participant_id")) is int):
+                participant_ids.add(details["participant_id"])
+    participants = {u.user_id: u for u in s.query(UserORM).options(joinedload(UserORM.contact)).filter(
+        UserORM.user_id.in_(participant_ids))} if participant_ids else {}
     viewable, reports = {}, {}
     result = []
     for n, p in records:
@@ -306,6 +351,14 @@ def notification_views(s, uid, notifications):
                 details=notice_details(n.kind, p) if allowed and n.kind in NOTICE_KINDS else None,
             )
         )
+        details = p.get("task_details")
+        if (for_delivery and allowed and target and target["kind"] == "task"
+                and n.kind in detail_kinds and isinstance(details, dict)):
+            participant_id = details.get("participant_id")
+            participant = participants.get(participant_id) if type(participant_id) is int else None
+            lines = task_delivery_details(details, participant)
+            if lines:
+                result[-1]["telegram_details"] = lines
     return result
 
 

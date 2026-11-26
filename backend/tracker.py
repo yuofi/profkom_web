@@ -595,7 +595,9 @@ def change_status(task_id,uid,expected_revision,status,*,text="",links=None,file
             recipients |= set(db.get_scope_leads(task.scope_kind,task.scope_id))|({queue.owner_user_id} if queue and queue.owner_user_id else set())
             kind="task_help_required"
         emit(session,[u for u in recipients if db.can_read_task(u,task,session)],kind,
-            dict(task_id=task_id,title=task.title,status=status),"task-status:"+task_id+":"+str(task.revision),uid)
+            dict(task_id=task_id,title=task.title,status=status,task_details=dict(
+                previous_status=old,status=status,deadline_at=task.deadline_at)),
+            "task-status:"+task_id+":"+str(task.revision),uid)
         if task.season_id and status=="closed":
             from kkr_control import link_closed, sync_for_season
             # Reconciled controls only gain this task's link; otherwise the full sync.
