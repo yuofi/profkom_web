@@ -840,7 +840,8 @@ def due_deliveries(limit, now):
                 refused.append(r.delivery_id)
                 continue
             details = view.get("telegram_details")
-            result.append(Delivery(delivery_id=r.delivery_id, peer_id=r.vk_user_id, text=delivery_text(view),
+            result.append(Delivery(delivery_id=r.delivery_id, peer_id=r.vk_user_id,
+                                   text=delivery_text(view, view.get("vk_details", ())),
                                    telegram_text=delivery_text(view, details) if details else None,
                                    random_id=random_id(r.delivery_id), created_at=stamp(datetime.fromisoformat(r.created_at))))
     HELD.add(refused)
