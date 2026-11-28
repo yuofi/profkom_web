@@ -195,16 +195,17 @@ def task_delivery_details(details, participant):
             lines.append("Участник: " + " ".join(ref.display_name.split()))
         lines.append(f"Роль: {old_role} → {role}")
 
-    def status_name(value):
-        return LABELS.get(public_status(value)) if isinstance(value, str) and value else None
+    def status_code(value):
+        return public_status(value) if isinstance(value, str) and value else None
 
-    previous = status_name(details.get("previous_status"))
-    status = status_name(details.get("status"))
+    previous = LABELS.get(status_code(details.get("previous_status")))
+    current = status_code(details.get("status"))
+    status = LABELS.get(current)
     if status:
         transition = f"{previous} → {status}" if previous and previous != status else status
         lines.append(f"Статус: {transition}")
     deadline = details.get("deadline_at")
-    if isinstance(deadline, str) and deadline:
+    if current in {"open", "in_progress"} and isinstance(deadline, str) and deadline:
         try:
             date = dt(deadline).astimezone(ZoneInfo("Europe/Moscow"))
         except (ValueError, InvalidInput):
@@ -359,6 +360,8 @@ def notification_views(s, uid, notifications, *, for_delivery=False):
             lines = task_delivery_details(details, participant)
             if lines:
                 result[-1]["telegram_details"] = lines
+                if lines[-1].startswith("Дедлайн: "):
+                    result[-1]["vk_details"] = [lines[-1]]
     return result
 
 

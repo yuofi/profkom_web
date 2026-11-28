@@ -415,8 +415,10 @@ def test_work_explains_task_roster_and_status_changes(client, enabled, work):
     roster_delivery = next(d for d in deliveries if d["text"].startswith("Изменён состав задачи"))
     status_delivery = next(d for d in deliveries if d["text"].startswith("Изменён статус задачи"))
     link = f"{SITE}/tasks/{task['task_id']}"
-    assert roster_delivery["text"] == f"Изменён состав задачи: Работа\n{link}"
-    assert status_delivery["text"] == f"Изменён статус задачи: Работа\n{link}"
+    assert roster_delivery["text"].startswith("Изменён состав задачи: Работа\n")
+    assert status_delivery["text"].startswith("Изменён статус задачи: Работа\n")
+    assert "Дедлайн:" in roster_delivery["text"] and roster_delivery["text"].endswith(link)
+    assert "Дедлайн:" in status_delivery["text"] and status_delivery["text"].endswith(link)
     roster = roster_delivery["telegram_text"]
     status = status_delivery["telegram_text"]
 
@@ -428,6 +430,19 @@ def test_work_explains_task_roster_and_status_changes(client, enabled, work):
     assert "Статус: В работе" in roster
     assert "Дедлайн:" in roster and roster.endswith(link)
     assert "Статус: Открыта → В работе" in status
+
+
+@pytest.mark.parametrize("state,show", [
+    ("open", True), ("in_progress", True), ("assigned", True),
+    ("completed", False), ("closed", False), ("submitted", False), ("accepted", False),
+])
+def test_task_notification_deadline_is_shown_only_while_action_is_needed(state, show):
+    from workspace import task_delivery_details
+
+    lines = task_delivery_details(
+        {"status": state, "deadline_at": "2026-11-30T15:00:00Z"}, None,
+    )
+    assert ("Дедлайн: 30.11.2026 в 18:00 МСК" in lines) is show
 
 
 def test_rows_that_cannot_be_sent_now_wait_and_go_once_fixed(client, enabled, work):
