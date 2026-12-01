@@ -3,7 +3,7 @@ import pathlib
 import re
 from datetime import datetime
 from typing import Literal
-from pydantic import AwareDatetime, field_validator, model_validator
+from pydantic import AwareDatetime, PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -99,6 +99,9 @@ class Settings(BaseSettings):
     # either is empty; a change takes effect after a restart.
     ROOT_LOGIN: str = ""
     ROOT_PASSWORD_HASH: str = ""
+
+    # Optional initial assignee for new WEBSUPPORT tickets; must be current support staff.
+    SUPPORT_DEFAULT_ASSIGNEE_USER_ID: PositiveInt | None = None
 
     @field_validator("ROOT_LOGIN")
     @classmethod

@@ -5673,21 +5673,10 @@ class Database:
                     new_values_json=json.dumps({"assigned_at": assigned_at, "deadline_at": deadline_at}),
                     created_at=now_str))
 
+            from task_roster import add_initial_assignee
             for a in assignees:
                 uid = a.get("user_id")
-                hrs = a.get("hours", 0.0)
-                assignment_id = f"assignment-{uuid.uuid4()}"
-                asgn = AssignmentORM(
-                    assignment_id=assignment_id,
-                    task_id=task_id,
-                    assignee_user_id=uid,
-                    status="assigned",
-                    hours=hrs,
-                    revision=1,
-                    created_at=now_str,
-                )
-                session.add(asgn)
-                session.add(TaskRosterORM(task_id=task_id,user_id=uid,role="assignee",assignment_id=assignment_id,created_at=now_str))
+                assignment_id = add_initial_assignee(session, task_id, uid, now_str, hours=a.get("hours", 0.0))
                 session.add(
                     NotificationORM(
                         notification_id=str(uuid.uuid4()),
