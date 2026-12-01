@@ -39,7 +39,7 @@ it("an untouched new editor exits freely; typed Markdown is guarded and never pu
   expect(page.container.querySelector("dialog")?.textContent).toContain("Есть несохранённые изменения");expect([...page.container.querySelectorAll("dialog button")].map(item => item.textContent)).toEqual(["Остаться", "Уйти без сохранения"]);
   await act(async () => button(page.container, "Остаться").click());expect(field(page.container, "description").value).toBe("Несохранённый текст $x^2$");
   await act(async () => [...page.container.querySelectorAll<HTMLAnchorElement>("a")].find(link => link.textContent === "Отмена")!.click());await act(async () => button(page.container, "Уйти без сохранения").click());
-  expect(page.router.state.location.pathname).toBe("/tasks/queues/queue-blank");expect(create).not.toHaveBeenCalled();
+  expect(page.router.state.location.pathname).toBe("/tasks/BLANK");expect(create).not.toHaveBeenCalled();
 });
 it("a successful explicit create redirects without a stale unsaved-draft dialog", async () => {
   const page = await mount();vi.spyOn(tasksApi, "create").mockResolvedValue({ ...transport!.state.tasks[0], task_id: "created-task", task_key: "BLANK-1", scope: { kind: "queue", id: "queue-blank" }, assignees: [], assignments: [], watchers: [] });

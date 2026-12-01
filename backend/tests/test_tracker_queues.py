@@ -144,6 +144,46 @@ def test_locked_catalog_and_all_task_surfaces_hide_private_queue(client,work,sup
         assert client.get('/api/tasks',headers=actor.headers,params={'queue_id':q['queue_id']}).status_code==403
 
 
+def test_queue_read_addresses_preserve_old_task_links_and_scope(client, work):
+    from database import TaskQueueKeyAliasORM, TaskQueueORM, db
+    w = work
+    queue = make_queue(client, w, 'OLD', private=True)
+    request_grant(client, queue, w['member'], w['master'])
+    first = create_in(client, w, queue, title='First')
+    second = create_in(client, w, queue, title='Second')
+    queue_id = queue['queue_id']
+    with db._session() as session:
+        session.get(TaskQueueORM, queue_id).key = 'NEW'
+        session.add(TaskQueueKeyAliasORM(key='OLD', queue_id=queue_id))
+        session.commit()
+
+    def read(path, address, actor, **params):
+        return client.get(path, headers=w[actor].headers, params={'queue_id':address, **params})
+
+    page = read('/api/tasks', queue_id, 'member', limit=1)
+    assert page.status_code == 200 and page.json()['next_cursor']
+    cursor = page.json()['next_cursor']
+    for address in (queue_id, 'NEW', 'OLD'):
+        detail = client.get('/api/task-queues/' + address, headers=w['member'].headers)
+        assert detail.status_code == 200
+        assert (detail.json()['queue_id'], detail.json()['key']) == (queue_id, 'NEW')
+        tail = read('/api/tasks', address, 'member', limit=1, cursor=cursor)
+        assert tail.status_code == 200
+        assert {page.json()['items'][0]['task_id'], tail.json()['items'][0]['task_id']} == {first['task_id'], second['task_id']}
+        assert client.get('/api/task-queues/' + address, headers=w['outside'].headers).status_code == 403
+        assert read('/api/tasks', address, 'outside').status_code == 403
+        assert read('/api/tasks/facets', address, 'outside').status_code == 403
+
+    for task in (first, second):
+        for key in (task['task_key'], task['task_key'].replace('OLD-', 'NEW-', 1)):
+            found = client.get('/api/tasks/' + key, headers=w['member'].headers)
+            assert found.status_code == 200 and found.json()['task_id'] == task['task_id']
+            assert client.get('/api/tasks/' + key, headers=w['outside'].headers).status_code == 404
+    assert client.post('/api/task-queues', headers=w['master'].headers, json=dict(
+        name='Duplicate', key='OLD', scope=w['payload']['scope'], is_private=False)).status_code == 409
+    assert client.get('/api/task-queues/MISSING', headers=w['member'].headers).status_code == 404
+
+
 def test_grant_revocation_private_cache_and_underlying_membership(client,work):
     w=work;q=make_queue(client,w,private=True)
     before=client.get('/api/session',headers=w['member'].headers).json()['access_revision']

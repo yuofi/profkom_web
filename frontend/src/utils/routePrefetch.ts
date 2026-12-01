@@ -1,9 +1,10 @@
 import { useRef } from "react";
 import { hashKey, useQueryClient, type Query, type QueryClient, type QueryFunction } from "@tanstack/react-query";
 import { tasksApi } from "./api/tasks.api";
+import { taskQueuesApi } from "./api/taskQueues.api";
 import type { Task } from "./api/contract";
 import { referenceStaleTime } from "./api/invalidation";
-import { isTaskKey } from "./routes";
+import { isTaskKey, isTaskQueueKey, trackerAddress } from "./routes";
 
 /** The modules App.tsx loads lazily for each route. Importing one here again starts its
  *  download early; the browser keeps one copy, so the page then renders without waiting. */
@@ -13,6 +14,7 @@ const routeCode: [RegExp, () => Promise<unknown>][] = [
   [/^\/tasks\/unresolved$/, () => import("../pages/Workspace/UnresolvedPage")],
   [/^\/tasks\/queues(\/|$)/, () => import("../pages/Workspace/TaskQueuePages")],
   [/^\/tasks\/new$/, () => import("../pages/Workspace/TaskCreateForm")],
+  [/^\/tasks\/[A-Z][A-Z0-9]{0,31}\/?$/, () => import("../pages/Workspace/TaskQueuePages")],
   [/^\/tasks\/[^/]+$/, () => import("../pages/Workspace/TrackerTaskDetail")],
   [/^\/(events|subevents)(\/|$)/, () => import("../pages/Workspace/EventPages")],
   [/^\/contacts(\/former)?$/, () => import("../pages/Workspace/DirectoryPages")],
@@ -75,10 +77,11 @@ export async function readTaskAddress(client: QueryClient, address: string) {
 /** The first data of a route, started with its code instead of after it. Call it only
  *  inside the workspace layout, i.e. for a confirmed active session (READ_PATHS.md). */
 export function prefetchRouteData(client: QueryClient, pathname: string) {
-  const task = /^\/tasks\/([^/]+)$/.exec(pathname);
-  if (!task || ["new", "queues", "unresolved"].includes(task[1])) return;
-  const address = decodeURIComponent(task[1]);
-  if (!isTaskKey(address)) {
+  const address = trackerAddress(pathname);
+  if (address === null) return;
+  if (isTaskQueueKey(address)) {
+    prefetchRead(client, ["tasks", "queues", address], () => taskQueuesApi.get(address));
+  } else if (!isTaskKey(address)) {
     prefetchTask(client, address);
   } else {
     const key = ["task-address", address];

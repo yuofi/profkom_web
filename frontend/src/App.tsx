@@ -1,4 +1,4 @@
-import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, RouterProvider, Route } from "react-router-dom";
+import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, RouterProvider, Route, useParams } from "react-router-dom";
 import { lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "./App.css";
@@ -9,6 +9,7 @@ import { DeniedPage, Loading } from "./components/Workspace/WorkspaceUI";
 import { AppErrorPage } from "./components/Workspace/PageErrorBoundary";
 import { createsMerits, readsMerits } from "./pages/Workspace/meritAccess";
 import { useSession } from "./utils/session";
+import { isTaskQueueKey } from "./utils/routes";
 const EventsListPage = lazy(() =>
   import("./pages/Workspace/EventPages").then((m) => ({
     default: m.EventsListPage,
@@ -34,6 +35,10 @@ const TaskQueuePage = lazy(() => import("./pages/Workspace/TaskQueuePages").then
 const TrackerTaskCreatePage = lazy(() => import("./pages/Workspace/TaskCreateForm").then(m => ({ default: m.TrackerTaskCreatePage })));
 const TaskPage = lazy(() =>
   import("./pages/Workspace/TrackerTaskDetail").then((m) => ({ default: m.TrackerTaskPage })));
+function TrackerAddressPage() {
+  const { id = "" } = useParams();
+  return isTaskQueueKey(id) ? <TaskQueuePage /> : <TaskPage />;
+}
 const UnresolvedPage = lazy(() =>
   import("./pages/Workspace/UnresolvedPage").then((m) => ({
     default: m.UnresolvedPage,
@@ -207,13 +212,13 @@ const router = createBrowserRouter(createRoutesFromElements(
                     <Route path="leadership" element={<LegacyAdminRedirect tab="leadership" fallback="/blocks" />} />
                     <Route path="tasks" element={<TasksListPage />} />
                     <Route
-                      path="tasks/unresolved"
+                      path="tasks/unresolved" caseSensitive
                       element={<UnresolvedPage />}
                     />
-                    <Route path="tasks/queues" element={<TaskQueuesPage />} />
+                    <Route path="tasks/queues" caseSensitive element={<TaskQueuesPage />} />
                     <Route path="tasks/queues/:id" element={<TaskQueuePage />} />
-                    <Route path="tasks/new" element={<TrackerTaskCreatePage />} />
-                    <Route path="tasks/:id" element={<TaskPage />} />
+                    <Route path="tasks/new" caseSensitive element={<TrackerTaskCreatePage />} />
+                    <Route path="tasks/:id" element={<TrackerAddressPage />} />
                     <Route path="reports" element={<ReportsPage />} />
                     <Route
                       path="reports/history"

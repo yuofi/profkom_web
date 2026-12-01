@@ -417,6 +417,13 @@ class TaskQueueAddressORM(Base):
     task_id = Column(String, ForeignKey("tasks.task_id", ondelete="CASCADE"), nullable=False, index=True)
 
 
+class TaskQueueKeyAliasORM(Base):
+    """A retired queue key. Existing task numbers keep resolving in that queue."""
+    __tablename__ = "task_queue_key_aliases"
+    key = Column(String, primary_key=True)
+    queue_id = Column(String, ForeignKey("task_queues.queue_id"), nullable=False)
+
+
 class TaskQueueRequestORM(Base):
     __tablename__ = "task_queue_requests"
     request_id = Column(String, primary_key=True)

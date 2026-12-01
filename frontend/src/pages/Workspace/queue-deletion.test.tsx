@@ -16,7 +16,7 @@ async function mount(capability: boolean, deleted = false) {
   transport=installMockTransport("leader",{delay:0});
   const original=taskQueuesApi.get;
   vi.spyOn(taskQueuesApi,"get").mockImplementation(async id => { const queue=await original(id);return {...queue,...(deleted ? {deleted_at:"2026-11-10T10:00:00Z",task_creation:null} : {}),capabilities: deleted ? ["view_queue_requests"] : capability ? ["delete_queue"] : []}; });
-  page=await mountWorkspace(<Routes><Route path="/tasks/queues/:id" element={<TaskQueuePage />} /><Route path="/tasks/queues" element={<TaskQueuesPage />} /></Routes>,{path:"/tasks/queues/queue-tasks",role:"leader"});
+  page=await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TaskQueuePage />} /><Route path="/tasks/queues" element={<TaskQueuesPage />} /></Routes>,{path:"/tasks/TASK",role:"leader"});
   await waitForPage(page);
 }
 it("shows deletion independently of owner-only settings, confirms consequences and returns to the catalogue",async () => {

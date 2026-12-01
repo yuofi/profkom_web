@@ -2,7 +2,7 @@ import { TrackerHomeLink } from "../../components/Workspace/TrackerHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { useEffect, useState, type MouseEvent, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import type { EntityOption } from "../../components/Workspace/EntityPicker";
 import { UserChip } from "../../components/Workspace/UserChip";
 import { TeamChip } from "../../components/Workspace/TeamChip";
@@ -18,7 +18,7 @@ import type { ScopeRef, TaskQueue, TaskQueueAccessRequest, TaskQueueCatalog, Tas
 import { normalizeApiError } from "../../utils/api/request";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { can } from "../../utils/session";
-import { getSeasonRoute, getTaskQueueRoute, getTaskQueuesRoute } from "../../utils/routes";
+import { getSeasonRoute, getTaskQueueRoute, getTaskQueuesRoute, isTaskQueueKey } from "../../utils/routes";
 import { displayDate } from "../../utils/dates";
 import { TrackerListPage } from "./TrackerList";
 import { trackerTaskRead } from "./trackerTaskRead";
@@ -36,19 +36,19 @@ export function TaskQueuesPage() {
   const open = (event: MouseEvent<HTMLTableRowElement>, queue: TaskQueue) => {
     if (event.target instanceof Element && event.target.closest("a,button,input,select,[data-row-action]")) return;
     if (window.getSelection()?.toString()) return;
-    const path = getTaskQueueRoute(queue.queue_id);
+    const path = getTaskQueueRoute(queue);
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1) window.open(path, "_blank", "noopener,noreferrer");else if (event.button === 0) navigate(path);
   };
   // A locked queue that cannot be requested (KKR control, support) has no page to open.
   const closed = (queue: TaskQueue) => queue.access === "locked" && !queue.can_request_access;
-  const keyboard = (event: KeyboardEvent<HTMLTableRowElement>, queue: TaskQueue) => { if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) { event.preventDefault();navigate(getTaskQueueRoute(queue.queue_id)); } };
+  const keyboard = (event: KeyboardEvent<HTMLTableRowElement>, queue: TaskQueue) => { if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) { event.preventDefault();navigate(getTaskQueueRoute(queue)); } };
   const items = (catalog.data?.items ?? []).filter(queue => (access === "all" || queue.access === access) && `${queue.name} ${queue.key}`.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()));
   return <section className={s.page}>
     <BrandedHeader className={s.header}><div><TrackerHomeLink /><h1 className={w.title}>Очереди</h1><p className={w.description}>Общие и закрытые очереди задач.</p></div><div className={s.headerActions}><RouteLink to="/tasks">Все задачи</RouteLink>{catalog.data?.can_create_queue && <button className={`${w.button} ${w.primary}`} onClick={() => setCreating(true)}>Создать очередь</button>}</div></BrandedHeader>
     <div className={s.filters}><label className={w.field}>Поиск очередей<input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Название или ключ" /></label><label className={w.field}>Доступ<select value={access} onChange={e => setAccess(e.target.value)}><option value="granted">Доступные мне</option><option value="all">Все очереди</option><option value="locked">Закрытые для меня</option></select></label></div>
     <QueryState loading={catalog.isLoading} error={catalog.error} keepDataOnError={!!catalog.data} retry={() => void catalog.refetch()}>
       <div className={s.tableWrap}><table className={s.table} aria-label="Список очередей"><thead><tr><th scope="col">Имя очереди</th><th scope="col">Ключ очереди</th><th scope="col">Команда и сезон</th><th scope="col">Владелец очереди</th></tr></thead><tbody>{items.map(queue => <tr key={queue.queue_id} {...(closed(queue) ? {} : { tabIndex: 0, onClick: (event: MouseEvent<HTMLTableRowElement>) => open(event, queue), onAuxClick: (event: MouseEvent<HTMLTableRowElement>) => open(event, queue), onKeyDown: (event: KeyboardEvent<HTMLTableRowElement>) => keyboard(event, queue), "aria-label": `Открыть очередь ${queue.name}` })}>
-        <td>{closed(queue) ? <span className={s.queueName}>{queue.name}</span> : <Link to={getTaskQueueRoute(queue.queue_id)} className={s.queueName}>{queue.name}</Link>}{queue.access === "locked" && <span className={s.tableBadge}><LockIcon />Нет доступа</span>}{queue.access === "granted" && queue.is_private && <span className={s.tableBadge}>Закрытая очередь</span>}</td>
+        <td>{closed(queue) ? <span className={s.queueName}>{queue.name}</span> : <Link to={getTaskQueueRoute(queue)} className={s.queueName}>{queue.name}</Link>}{queue.access === "locked" && <span className={s.tableBadge}><LockIcon />Нет доступа</span>}{queue.access === "granted" && queue.is_private && <span className={s.tableBadge}>Закрытая очередь</span>}</td>
         <td className={s.key}>{queue.key}</td><td data-label="Команда и сезон">{queue.access === "granted" ? <QueuePlace queue={queue} /> : <span className={w.muted}>Скрыта</span>}</td><td data-label="Владелец очереди">{queue.access === "granted" && queue.owner ? <span><UserChip user={queue.owner} />{queue.owner_unavailable && <small className={w.muted}> · Ожидает передачи</small>}</span> : <span className={w.muted}>{queue.access === "locked" ? "Скрыт" : "Не назначен"}</span>}</td>
       </tr>)}</tbody></table></div>
       {!items.length && <Empty>{access === "granted" && !search.trim() ? "Доступных вам очередей пока нет. Выберите «Все очереди», чтобы запросить доступ." : "Очереди не найдены."}</Empty>}
@@ -58,6 +58,7 @@ export function TaskQueuesPage() {
 }
 export function TaskQueuePage() {
   const { id = "" } = useParams(), [params] = useSearchParams(), client = useQueryClient();
+  const location = useLocation(), navigate = useNavigate();
   const query = useQuery({ queryKey: ["tasks", "queues", id], queryFn: () => taskQueuesApi.get(id), enabled: !!id });
   // The queue's tasks need only the address: while the queue has not answered, their read
   // starts beside it under the list's key, and the list joins it (PF-14). The server refuses
@@ -69,10 +70,18 @@ export function TaskQueuePage() {
     const read = trackerTaskRead(new URLSearchParams(address), id), part = read.view === "list" ? read.list : read.planning;
     prefetchRead(client, part.queryKey, part.queryFn);
   }, [client, id, address, waiting]);
+  const key = query.data?.key;
+  useEffect(() => {
+    if (query.error || !key || !isTaskQueueKey(key)) return;
+    const pathname = getTaskQueueRoute(key);
+    if (pathname !== location.pathname) {
+      navigate({ pathname, search: location.search, hash: location.hash }, { replace: true, state: location.state });
+    }
+  }, [key, location, navigate, query.error]);
   const error = query.error ? normalizeApiError(query.error) : null;
-  if (error?.status === 403 && error.code === "queue_access_required") return <QueueAccessScreen id={id} error={error} refresh={() => query.refetch()} />;
+  if (error?.status === 403 && error.code === "queue_access_required") return <QueueAccessScreen error={error} refresh={() => query.refetch()} />;
   if (error?.status === 404) return <section className={s.page}><TrackerHomeLink /><Empty>Очередь не найдена.</Empty><div><RouteLink to={getTaskQueuesRoute()}>К очередям</RouteLink></div></section>;
-  return <QueryState loading={query.isLoading} error={query.error} keepDataOnError={!!query.data} retry={() => void query.refetch()}>{query.data?.access === "granted" && <>{query.data.key === "WEBSUPPORT" && <RouteLink to="/support">Обращения и настройки поддержки</RouteLink>}<TrackerListPage key={id} queue={query.data} header={<QueueHeader queue={query.data} />} /></>}</QueryState>;
+  return <QueryState loading={query.isLoading} error={query.error} keepDataOnError={!!query.data} retry={() => void query.refetch()}>{query.data?.access === "granted" && <>{query.data.key === "WEBSUPPORT" && <RouteLink to="/support">Обращения и настройки поддержки</RouteLink>}<TrackerListPage key={query.data.queue_id} queue={query.data} queueAddress={id} header={<QueueHeader queue={query.data} />} /></>}</QueryState>;
 }
 /** The queue's team and, for an event or subevent queue, its season (owner 2026-11-08, В8). */
 function QueuePlace({ queue }: { queue: TaskQueue }) {
@@ -125,7 +134,7 @@ function QueueCreateForm({ catalog }: { catalog: TaskQueueCatalog }) {
     if (RESERVED_QUEUE_KEYS.includes(key)) throw Error(`Ключ ${key} зарезервирован для служебной очереди. Выберите другой ключ`);
     const chosen = text(values, "scope");const scope = scopes.find(item => JSON.stringify([item.kind, item.id]) === chosen);
     if (!scope) throw Error("Выберите команду, которой вы руководите");
-    const result = await perform(() => taskQueuesApi.create({ name: text(values, "name").trim(), key, scope, is_private: text(values, "visibility") === "private" }));navigate(getTaskQueueRoute(result.queue_id));
+    const result = await perform(() => taskQueuesApi.create({ name: text(values, "name").trim(), key, scope, is_private: text(values, "visibility") === "private" }));navigate(getTaskQueueRoute(result));
   }} /></>;
 }
 function QueueEditor({ queue }: { queue: TaskQueue }) {
@@ -165,11 +174,12 @@ function QueueRequest({ queue, item }: { queue: TaskQueue; item: TaskQueueAccess
     {item.user.user_id !== null && can(item, "revoke_queue_access") && <ActionForm fields={[]} revision={item.revision} onConflict={refresh} submitLabel="Отозвать доступ" variant="danger" allowExitSave={false} onSubmit={async (_, revision) => { const saved = await perform(() => taskQueuesApi.revoke(queue.queue_id, item.user.user_id!, revision!));return saved; }} />}
   </div></article>;
 }
-function QueueAccessScreen({ id, error, refresh }: { id: string; error: ReturnType<typeof normalizeApiError>; refresh: () => unknown }) {
+function QueueAccessScreen({ error, refresh }: { error: ReturnType<typeof normalizeApiError>; refresh: () => unknown }) {
   const { perform } = useWorkspaceActions();
   const details = error.fields.queue;
   const queue = details && typeof details === "object" ? details as Record<string, unknown> : {};
+  const id = typeof queue.queue_id === "string" ? queue.queue_id : null;
   const pending = error.fields.access_request_status === "pending";
   const name = typeof queue.name === "string" ? queue.name : "Очередь недоступна", service = queue.key === "KKR" || queue.key === "WEBSUPPORT";
-  return <section className={s.page}><TrackerHomeLink /><nav className={s.breadcrumbs} aria-label="Навигация очереди"><Link to={getTaskQueuesRoute()}>Очереди</Link><span aria-hidden="true">›</span><span>{name}</span></nav><div className={s.warning}><LockIcon /><h1>Нет доступа к очереди</h1><p>{name}{typeof queue.key === "string" ? ` · ${queue.key}` : ""}</p>{service ? <p>{queue.key === "KKR" ? "Это служебная очередь контроля ККР: доступ к ней выдаётся по должности и не запрашивается." : <>Это очередь поддержки сайта. Свои обращения смотрите в разделе <Link to="/support">Мои обращения</Link>.</>}</p> : <p>Задачи этой очереди скрыты. Доступ подтверждает её владелец.</p>}{service ? null : pending ? <><p role="status">Ваш запрос ожидает решения владельца.</p>{typeof error.fields.access_request_id === "string" && typeof error.fields.access_request_revision === "number" && <ActionForm fields={[]} submitLabel="Отменить запрос" allowExitSave={false} onSubmit={async () => { await perform(() => taskQueuesApi.cancelAccess(id,String(error.fields.access_request_id),Number(error.fields.access_request_revision)));await refresh(); }} />}</> : error.fields.can_request_access === true ? <ActionForm fields={[{ name: "message", label: "Сообщение владельцу", type: "textarea" }]} submitLabel="Запросить доступ" allowExitSave={false} successMessage="Запрос отправлен владельцу очереди" onSubmit={async values => { await perform(() => taskQueuesApi.requestAccess(id, text(values, "message")));await refresh(); }} /> : <p>Запрос доступа сейчас недоступен.</p>}<button type="button" className={w.button} onClick={() => void refresh()}>Проверить доступ</button></div></section>;
+  return <section className={s.page}><TrackerHomeLink /><nav className={s.breadcrumbs} aria-label="Навигация очереди"><Link to={getTaskQueuesRoute()}>Очереди</Link><span aria-hidden="true">›</span><span>{name}</span></nav><div className={s.warning}><LockIcon /><h1>Нет доступа к очереди</h1><p>{name}{typeof queue.key === "string" ? ` · ${queue.key}` : ""}</p>{service ? <p>{queue.key === "KKR" ? "Это служебная очередь контроля ККР: доступ к ней выдаётся по должности и не запрашивается." : <>Это очередь поддержки сайта. Свои обращения смотрите в разделе <Link to="/support">Мои обращения</Link>.</>}</p> : <p>Задачи этой очереди скрыты. Доступ подтверждает её владелец.</p>}{service ? null : pending ? <><p role="status">Ваш запрос ожидает решения владельца.</p>{id && typeof error.fields.access_request_id === "string" && typeof error.fields.access_request_revision === "number" && <ActionForm fields={[]} submitLabel="Отменить запрос" allowExitSave={false} onSubmit={async () => { await perform(() => taskQueuesApi.cancelAccess(id,String(error.fields.access_request_id),Number(error.fields.access_request_revision)));await refresh(); }} />}</> : id && error.fields.can_request_access === true ? <ActionForm fields={[{ name: "message", label: "Сообщение владельцу", type: "textarea" }]} submitLabel="Запросить доступ" allowExitSave={false} successMessage="Запрос отправлен владельцу очереди" onSubmit={async values => { await perform(() => taskQueuesApi.requestAccess(id, text(values, "message")));await refresh(); }} /> : <p>Запрос доступа сейчас недоступен.</p>}<button type="button" className={w.button} onClick={() => void refresh()}>Проверить доступ</button></div></section>;
 }

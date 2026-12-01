@@ -120,7 +120,7 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
   const [openedAt] = useState(() => Date.now()), seasonEnded = !!seasonEnd && Date.parse(seasonEnd) < openedAt;
   const selfAssigned = !!session && assignees.includes(String(session.user_id));
   const chooseAssignees = (value: string[]) => { setAssignees(value);if (session && value.includes(String(session.user_id))) setWatch(false); };
-  const returnRoute = queue ? getTaskQueueRoute(queue.queue_id) : fallback ? scopeRoute(fallback.scope) : getTaskQueuesRoute();
+  const returnRoute = queue ? getTaskQueueRoute(queue) : fallback ? scopeRoute(fallback.scope) : getTaskQueuesRoute();
   const assigneesLabel = useId(), watchersLabel = useId();
   const external = { queueId, title, body, deadline, deadlineAllDay, pastDeadline, season, assignees, watch, parentId, files, planning, checklist: checklistPayload(checklist), chatChoice };
   const [initial] = useState(external);

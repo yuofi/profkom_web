@@ -32,7 +32,7 @@ it("creates a queue from catalog metadata with its creator as owner and assigns 
 
   // Spy on the actual API wrapper, preserving its real HTTP request and strict server validation.
   const create = vi.spyOn(taskQueuesApi, "create");
-  page = await mountWorkspace(<Routes><Route path="/tasks/queues" element={<TaskQueuesPage />} /><Route path="/tasks/queues/:id" element={<TaskQueuePage />} /></Routes>, { path: "/tasks/queues", session });
+  page = await mountWorkspace(<Routes><Route path="/tasks/queues" element={<TaskQueuesPage />} /><Route path="/tasks/:id" element={<TaskQueuePage />} /></Routes>, { path: "/tasks/queues", session });
   await waitForPage(page, () => !![...page!.container.querySelectorAll("button")].find(button => button.textContent === "Создать очередь"));
   await act(async () => [...page!.container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Создать очередь")!.click());await waitForPage(page, () => !!page!.container.querySelector("dialog form"));
   const creation = page.container.querySelector("dialog")!;
