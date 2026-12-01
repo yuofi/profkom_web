@@ -1,11 +1,7 @@
 import {z} from 'zod'
+import { telegramField, vkField, patronymicField, patronymicDecision, isValidGroupNumber } from './contactFields';
 
-export const isValidGroupNumber = (value: string | number) => {
-    const str = String(value).trim();
-    if (!/^\d+$/.test(str)) return false;
-    const num = parseInt(str, 10);
-    return num >= 100 && num <= 700;
-};
+export { isValidGroupNumber };
 
 export const SignUpValidationSchema = z.object({
     email: z.email('Неправильный формат email'),
@@ -16,44 +12,45 @@ export const SignUpValidationSchema = z.object({
     }, {
         message: "Номер группы должен быть числом от 100 до 700",
     }),
-    telegram: z.string().min(1, "Telegram не может быть пустым"),
+    telegram: telegramField.refine(Boolean, "Telegram не может быть пустым"),
     name: z.string().min(1, "Имя не может быть пустым"),
     surname: z.string().min(1, "Фамилия не может быть пустым"),
-    patronymic: z.string().min(1, "Отчество не может быть пустым"),
+    patronymic: patronymicField,
+    no_patronymic: z.boolean().default(false),
 
-})
+}).superRefine(patronymicDecision)
 .refine((data) => data.password === data.passwordAgain, {
     message: "Пароли не совпадают",
     path: ["passwordAgain"]  
 });
 
+// An address, or a login without @ and spaces: the service account's (backend/docs/SERVICE_ACCOUNT.md).
+const signInLogin = z.string().refine(
+    (value) => (value.includes('@') ? z.email().safeParse(value).success : /^\S+$/.test(value)),
+    'Неправильный формат email',
+);
+
 export const SignInValidationSchema = z.object({
-    email: z.email('Неправильный формат email'),
+    email: signInLogin,
     password: z.string().min(8, "длина пароля должна быть хотя бы 8 символов"),
 });
 
 export const ProfileValidationSchema = z.object({
-  surname: z.string().min(1, "Фамилия не может быть пустым"),
-  name: z.string().min(1, "Имя не может быть пустым"),
-  patronymic: z.string().min(1, "Отчество не может быть пустым"),
-  group_number: z.string().refine((value) => {
-      if (!value) return true;
-      return isValidGroupNumber(value);
-  }, {
+  // The server refuses a blank surname or name too (PE-03).
+  surname: z.string().trim().min(1, "Укажите фамилию"),
+  name: z.string().trim().min(1, "Укажите имя"),
+  patronymic: patronymicField,
+  // A group cannot be cleared on the server: an empty field is an explicit error, not a no-op.
+  group_number: z.string().trim().min(1, "Укажите номер группы").refine((value) => !value || isValidGroupNumber(value), {
       message: "Номер группы должен быть числом от 100 до 700",
-  }).optional().or(z.literal("")),
+  }),
   budget: z.enum(["Бюджет", "Контракт"], "Выберите Бюджет или Контракт").optional(),
   location: z.string().optional().or(z.literal("")),
-  phone: z.string().optional().or(z.literal("")),
-  tg: z.string().regex(
-    /t\.me\/[a-zA-Z0-9_]{5,32}\/?$/,
-    { message: "Ссылка должна вести на Telegram (t.me/имя_пользователя)" }
-  ).optional().or(z.literal("")),
-  email: z.string().email("Неправильный формат email").optional().or(z.literal("")),
-  vk: z.string().regex(
-    /^(https?:\/\/)?(www\.)?vk\.com\/[a-zA-Z0-9_]{5,32}\/?$/,
-    { message: "Ссылка должна вести на ВКонтакте (vk.com/имя_пользователя)" }
-  ).optional().or(z.literal("")),
+  phone: z.string().trim().refine((value) => !value || /^\+?[0-9][0-9 ()-]{4,19}$/.test(value),
+      "Укажите телефон цифрами, например +7 999 123-45-67").optional(),
+  tg: telegramField.optional(),
+  email: z.email("Неправильный формат email"),
+  vk: vkField.optional(),
   photo_url: z.string().optional().or(z.literal(""))
 });
 

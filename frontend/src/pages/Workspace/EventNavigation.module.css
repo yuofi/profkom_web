@@ -1,0 +1,16 @@
+.crumbs, .tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+.crumbs { margin: 14px 0 7px; font-size: .875rem; }
+.crumbs a { max-width: min(32ch, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumbs a, .tabs a { color: inherit; }
+.crumbs a { text-underline-offset: 3px; }
+.tabs { margin-top: 14px; font-size: .875rem; }
+.tabs a { padding: 7px 0; text-decoration: none; border-bottom: 2px solid transparent; }
+.tabs a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.tabs a[aria-current] { border-bottom-color: currentColor; font-weight: 600; }
+@media (pointer: coarse) { .tabs a { min-height: 44px; display: inline-flex; align-items: center; } }

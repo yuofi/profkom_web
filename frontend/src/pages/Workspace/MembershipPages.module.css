@@ -1,0 +1,84 @@
+.statusTabs { display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px; }
+.requestTitle { display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0; }
+.requestTitle>span { min-width:0;overflow-wrap:anywhere; }
+.statusTabs button[aria-pressed="true"] { background:var(--primary-container);color:var(--on-primary-container);border-color:var(--primary); }
+.registrationCard { padding:0;overflow:hidden; }
+.registrationDetails>summary { display:flex;align-items:center;justify-content:space-between;gap:16px;cursor:pointer;padding:18px 22px;list-style:none; }
+.registrationDetails>summary::-webkit-details-marker { display:none; }
+.registrationDetails>summary::after { content:"⌄";color:var(--primary);font-size:22px;flex:0 0 auto; }
+.registrationDetails[open]>summary::after { transform:rotate(180deg); }
+.registrationDetails>summary>div { display:grid;gap:6px;flex:1;min-width:0; }
+.registrationDetails strong { font-size:17px;overflow-wrap:anywhere; }
+.registrationDetails small { color:var(--on-surface-variant);font-size:13px;overflow-wrap:anywhere; }
+.registrationDetails>summary:focus-visible { outline:2px solid var(--primary);outline-offset:-4px;border-radius:var(--radius-large); }
+.registrationBody { padding:0 22px 20px;border-top:1px solid var(--outline-variant); }
+.registrationFields { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:15px;margin:20px 0; }
+.registrationFields>div { min-width:0; }
+.registrationFields dt { color:var(--on-surface-variant);font-size:12px;margin-bottom:5px; }
+.registrationFields dd { margin:0;overflow-wrap:anywhere; }
+.decisions { display:flex;gap:10px;padding:0 22px 18px; }
+.decisions button:first-child { background:var(--primary);color:var(--on-primary); }
+.reject { color:var(--accent-rose); }
+@media(max-width:600px) { .registrationDetails>summary { gap:10px;flex-wrap:wrap;padding:16px; }.registrationBody { padding:0 16px 16px; }.decisions { padding:0 16px 16px; }.decisions button { flex:1; } }
+/* A block request's decisions in one row: the approval's form and the reject button (PE-27). */
+.requestDecisions { display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;min-width:0; }
+.requestDecisions>form { min-width:0; }
+/* The history of block requests: one compact row per request, its card on demand. */
+.history { list-style:none;margin:0;padding:0;display:grid; }
+.history>li { border-bottom:1px solid var(--outline-variant);min-width:0; }
+.historyRow>summary { display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:10px 0;cursor:pointer;list-style:none; }
+.historyRow>summary::-webkit-details-marker { display:none; }
+.historyRow>summary::after { content:"⌄";color:var(--primary);font-size:20px;line-height:1;margin-left:auto; }
+.historyRow[open]>summary::after { transform:rotate(180deg); }
+.historyRow>summary>span:first-child { flex:1 1 220px;min-width:0;overflow-wrap:anywhere; }
+.historyRow>summary>small { color:var(--on-surface-variant);font-size:13px; }
+.historyRow>summary:focus-visible { outline:2px solid var(--primary);outline-offset:2px;border-radius:8px; }
+.historyRow>section { margin-bottom:12px; }
+/* The label above the value: the shared side-by-side .card dl rows leave a long address
+   too little room and break it mid-word (PE-33). */
+.registrationCard .registrationFields>div { display:block; }
+@media(max-width:768px) {
+  /* «Все блоки» keeps its own width beside the block avatar, not the phone row's stretch (PE-31). */
+  .blockHeaderActions.blockHeaderActions>a { flex-grow:0; }
+  /* The status filters are one line that scrolls sideways (PE-32). */
+  .statusTabs { flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin; }
+  .statusTabs button { flex:none; }
+}
+@media(max-width:600px) {
+  /* The registration's badge goes under the name, which keeps the line with the chevron (PE-32). */
+  .registrationDetails>summary { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start; }
+  .registrationDetails>summary>div { grid-column:1;grid-row:1; }
+  .registrationDetails>summary>:not(div) { grid-column:1;grid-row:2;justify-self:start; }
+  .registrationDetails>summary::after { grid-column:2;grid-row:1; }
+}
+/* The block page (D-05). Its own actions are one row under the name in the header, as on a
+   subevent page; the notes there keep the header's dark ink. */
+.blockNav { margin-top:18px; }
+.blockNav>p { margin:0;font-size:14px; }
+.blockNav .navNote { color:inherit;opacity:.8; }
+/* The application's form is only its button in that row; its answer takes a line of its own. */
+.blockNav>form,.blockNav>form>fieldset,.blockNav>form>fieldset>div { display:contents; }
+.blockNav>form>fieldset>:is([role="alert"],[role="status"],details) { flex:1 1 100%; }
+.blockNav>form>fieldset>details { color:inherit; }
+/* «О блоке»: the form of the description opens in place under the text. */
+.about>h2+details { margin-top:0;padding-top:0;border-top:0; }
+.about>details[open]>form { margin-top:14px; }
+/* «Руководство»: the master with the deputies and, in a column at the right, the block's HR. */
+.leadership { display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px 28px;align-items:start; }
+.leadershipPart { display:grid;gap:10px;align-content:start;min-width:0; }
+.hrPart { border-left:1px solid color-mix(in srgb,var(--outline-variant) 28%,transparent);padding-left:28px; }
+.note.note { font-size:13px; }
+@media(max-width:768px) {
+  .leadership { grid-template-columns:minmax(0,1fr); }
+  .hrPart { border-left:0;padding-left:0;border-top:1px solid color-mix(in srgb,var(--outline-variant) 28%,transparent);padding-top:14px; }
+  /* A member's row: the name over the badge, «Убрать» kept at the right. */
+  .members .member.member { flex-wrap:nowrap;gap:8px; }
+  .memberName.memberName { flex:1 1 auto;min-width:0;gap:4px 8px; }
+  .member>form { flex:0 0 auto; }
+  /* The removal's question takes the whole row. */
+  .members .member.member:has(>form [role="alert"]) { flex-wrap:wrap; }
+  .member:has(>form [role="alert"])>form { flex:1 1 100%; }
+}
+/* Why «Одобрить» waits: above the decisions, in the card's own padding. */
+.decisionNote { margin:0;padding:0 22px 10px; }
+@media(max-width:600px) { .decisionNote { padding:0 16px 10px; } }

@@ -18,14 +18,14 @@ export interface UserIn {
   name: string;
   surname: string;
   patronymic: string;
+  no_patronymic?: boolean;
   password: string;
-  kkr_score?: number;
   group_number: number;
   tg: string;
-  blocks?: string;
-  banned?: boolean; 
-  super_user?: boolean;
-  admin?: boolean;
+  phone: string;
+  vk: string;
+  funding: "budget" | "contract";
+  residence: string;
   email: string;
 }
 
@@ -37,22 +37,23 @@ export interface LoginIn {
 // То, что приходит с бэкенда при запросе профиля
 export interface UserOut {
   user_id: number;
-  email: string;
-  name: string;
-  surname: string;
-  patronymic: string;
-  kkr_score: number;
-  group_number: number;
+  kkr_name: string;
+  /** Legacy only; never display or use as a contribution source. */
+  kkr_score?: number;
+  /** null when the stored group is not a number yet (an unfinished VK application). */
+  group_number: number | null;
   blocks: string;
   banned: boolean;
   super_user: boolean;
   admin: boolean;
+  pgas_admin: boolean;
   photo_url?: string;
   events_roles?: string;
 }
 
 // Данные контакта (используется при регистрации)
 export interface ContactInfoIn {
+  participation_periods?: { from_year: number; to_year: number }[];
   surname: string;
   name: string;
   patronymic: string;
@@ -71,7 +72,8 @@ export interface ContactInfoIn {
 
 
 export interface ContactInfoOut extends ContactInfoIn {
-  kkr_score: number;
+  /** Legacy only; absent in safe API responses. */
+  kkr_score?: number;
   user_id: number;
   events_roles?: string;
 }
@@ -86,6 +88,7 @@ export interface MeOut extends ContactInfoOut  {
 
 
 export interface ProfileUpdate {
+  participation_periods?: { from_year: number; to_year: number }[];
   surname?: string;
   name?: string;
   patronymic?: string;
@@ -108,31 +111,6 @@ export interface ContactFilter {
   blocks?: string;
   in_profcom?: boolean;
   budget?: boolean;
-}
-
-export interface GuideIn {
-  title: string;
-  owner_block?: string;
-  text?: string;
-  description?: string;
-  original_link?: string | null; 
-}
-
-export interface GuideUpdate {
-  title?: string;
-  owner_block?: string;
-  text?: string;
-  description?: string;
-  original_link?: string | null;
-}
-
-export interface GuideOut {
-  guide_id: number;
-  title: string;
-  owner_block: string;
-  text: string;
-  description?: string;
-  original_link?: string | null;
 }
 
 export interface BlockOut {
@@ -164,6 +142,7 @@ export interface PgasEntryIn {
   file_url: string;
   file_name?: string;
   file_type?: string;
+  half_year?: 1 | 2;
 }
 
 export interface PgasEntryOut {
@@ -175,4 +154,6 @@ export interface PgasEntryOut {
   file_type: string;
   created_at: string;
   uploaded_by: number | null;
+  half_year?: 1 | 2 | null;
+  revision?: number;
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isValidGroupNumber, SignUpValidationSchema, ProfileValidationSchema } from "../../zod";
+import { isValidGroupNumber, SignUpValidationSchema, ProfileValidationSchema, SignInValidationSchema } from "../../zod";
 
 describe("isValidGroupNumber", () => {
   it("should accept valid group numbers from 100 to 700", () => {
@@ -66,6 +66,8 @@ describe("ProfileValidationSchema group_number", () => {
     surname: "Иванов",
     name: "Иван",
     patronymic: "Иванович",
+    // The address is required in the profile (PE-03).
+    email: "ivan@example.com",
   };
 
   it("validates group numbers within 100-700", () => {
@@ -76,12 +78,13 @@ describe("ProfileValidationSchema group_number", () => {
     expect(validResult.success).toBe(true);
   });
 
-  it("allows empty group number in profile (optional)", () => {
-    const validResult = ProfileValidationSchema.safeParse({
+  it("requires a group number: the server cannot clear it, so an empty field is no silent no-op (PE-03)", () => {
+    const result = ProfileValidationSchema.safeParse({
       ...baseProfile,
       group_number: "",
     });
-    expect(validResult.success).toBe(true);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.issues.map((issue) => issue.message)).toEqual(["Укажите номер группы"]);
   });
 
   it("fails for group numbers outside 100-700", () => {
@@ -93,5 +96,18 @@ describe("ProfileValidationSchema group_number", () => {
     if (!invalidResult.success) {
       expect(invalidResult.error.issues[0].message).toBe("Номер группы должен быть числом от 100 до 700");
     }
+  });
+});
+
+describe("SignInValidationSchema email", () => {
+  const login = (email: string) => SignInValidationSchema.safeParse({ email, password: "Password-123" }).success;
+
+  it("takes an address or a login without @ and spaces (the service account)", () => {
+    expect(login("user@test.ru")).toBe(true);
+    expect(login("root")).toBe(true);
+  });
+
+  it("refuses a broken address, spaces and an empty field", () => {
+    for (const value of ["user@", "@test.ru", "user name@test.ru", "ro ot", " root", ""]) expect(login(value)).toBe(false);
   });
 });

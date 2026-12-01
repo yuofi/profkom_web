@@ -1,14 +1,19 @@
 import { imageApi } from "./api/imges.api";
 import axios from "axios";
+import { filesApi } from "./api/files.api";
 import { logger } from "./logger";
 
 export const uploadFile = async (folder: string, file: File): Promise<string> => {
   try {
+    if (folder === "pgas") {
+      const uploaded = await filesApi.upload(file, { owner_kind: "pgas", purpose: "pgas" });
+      return `file:${uploaded.file_id}`;
+    }
     const { upload_url, public_url } = (
       await imageApi.GetPresignedUrl(folder, file)
     ).data;
 
-    logger.log(`upload file :: ${upload_url} ${public_url}`);
+
 
     await axios.put(upload_url, file, {
       headers: {

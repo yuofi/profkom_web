@@ -25,6 +25,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 _TMP_DB = Path(tempfile.gettempdir()) / f"profkom_test_{uuid.uuid4().hex}.db"
 
 os.environ["DATABASE_PATH"] = str(_TMP_DB)
+os.environ["APP_ENV"] = "test"
 # Детерминированный секрет: подписи токенов не должны зависеть от .env разработчика
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-do-not-use-in-production"
 os.environ["ACCESS_TOKEN_EXPIRE_MINUTES"] = "30"
@@ -36,6 +37,11 @@ os.environ.setdefault("S3_SECRET_KEY", "test-secret")
 os.environ.setdefault("S3_BUCKET_NAME", "test-bucket")
 os.environ.setdefault("S3_TENANT_ID", "test-tenant")
 os.environ.setdefault("S3_REGION_NAME", "ru-central-1")
+# VK ID application of the test site; urlopen is always mocked (mock_vk)
+os.environ.setdefault("VK_CLIENT_ID", "test-vk-app")
+# PB-31: набор идёт в WAL — в журнале, который включают на сервере отдельным шагом.
+# Журнал по умолчанию (DELETE) проверяет test_sqlite_wal.
+os.environ["SQLITE_JOURNAL_MODE"] = "WAL"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -53,17 +59,41 @@ assert str(_TMP_DB) in database_module.DATABASE_URL, (
 )
 
 TABLES = (
+    "block_deletion_requests",
+    "task_chat_parts", "task_chat_announcements", "scope_chat_attempts", "scope_chat_codes", "scope_chat_bindings",
+    "service_login_state", "service_login_throttle",
+    "broadcast_recipients", "broadcast_batches", "broadcasts",
+    "bot_commands", "bot_link_codes", "bot_links", "bot_errors", "bot_status",
+    "task_mention_requests", "task_access_grants", "kkr_control_epics", "season_coefficients", "season_kkr_formulas",
+    "history_redactions",
+    "support_notes", "feedback_reports", "feedback_rate_limits", "support_staff", "support_config",
+    "kkr_template_uses", "kkr_templates",
+    "notification_delivery_events", "notification_preferences", "profile_editor_versions",
+    "achievement_events", "achievement_grants", "achievement_definitions",
+    "event_workspace_metadata",
+    "object_deletions",
+    "account_archives",
+    "profile_metadata", "former_contacts",
+    "material_render_artifacts", "materials",
+    "summary_versions",
+    "scope_tenures",
+    "block_request_intake", "block_applications", "memberships", "category_revisions", "block_metadata",
+    "participation_intervals", "registration_applications",
+    "external_identities",
     "audit_logs",
     "file_records",
-    "task_comments",
+    "task_activity", "task_submissions", "task_favorites", "task_links", "task_checklist", "task_tracker", "task_queue_addresses",
+    "task_comments", "task_roster",
     "submissions",
     "assignments",
     "tasks",
+    "task_queue_members", "task_queue_requests", "task_queues",
     "contributions",
     "master_bonuses",
     "season_summaries",
     "season_decisions",
     "merits",
+    "report_editors", "report_versions",
     "reports",
     "season_corrections",
     "notifications",
@@ -73,13 +103,8 @@ TABLES = (
     "report_series",
     "seasons",
     "role_assignments",
-    "alumni_contacts",
-    "material_editors",
-    "materials",
     "leadership",
-    "block_requests",
-    "registration_applications",
-    "block_memberships",
+    "browser_sessions",
     "refresh_tokens",
     "contact_info",
     "guides",
@@ -88,6 +113,8 @@ TABLES = (
     "users",
 )
 
+
+assert set(database_module.Base.metadata.tables) <= set(TABLES) | {"domain_migrations"}, "Add every persisted table to the test cleanup list"
 
 def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001
     """Удаляем временную базу после прогона."""
@@ -176,6 +203,34 @@ def mock_s3(monkeypatch) -> dict[str, Any]:
     monkeypatch.setattr(main_module, "generate_presigned_url", fake_presigned)
     monkeypatch.setattr(s3_service, "generate_presigned_url", fake_presigned)
     monkeypatch.setattr(s3_service, "upload_image_from_url", fake_upload)
+    import io
+    from botocore.exceptions import ClientError
+    objects={}
+    calls["objects"]=objects
+    def presign(operation,Params,ExpiresIn):
+        return "https://s3.test.local/"+Params["Key"]+"?operation="+operation+"&expires="+str(ExpiresIn)
+    def head_object(Bucket,Key):
+        if Key not in objects:raise ClientError({"Error":{"Code":"404"}},"HeadObject")
+        data,mime=objects[Key]
+        return {"ContentLength":len(data),"ContentType":mime}
+    def get_object(Bucket,Key,**kwargs):
+        metadata=head_object(Bucket,Key)
+        return {**metadata,"Body":io.BytesIO(objects[Key][0])}
+    def put_object(Bucket,Key,Body,ContentType,IfNoneMatch=None,Metadata=None):
+        if IfNoneMatch == "*" and Key in objects:
+            raise ClientError({"Error":{"Code":"PreconditionFailed"}},"PutObject")
+        objects[Key]=(bytes(Body),ContentType)
+        return {}
+    monkeypatch.setattr(s3_service.s3_client,"generate_presigned_url",presign)
+    monkeypatch.setattr(s3_service.s3_client,"head_object",head_object)
+    monkeypatch.setattr(s3_service.s3_client,"get_object",get_object)
+    monkeypatch.setattr(s3_service.s3_client,"put_object",put_object)
+    import vk_avatar
+    monkeypatch.setattr(vk_avatar, "storage_client", lambda: s3_service.s3_client)
+    def avatar_download(url):
+        calls["upload"].append({"url": url, "folder": "avatars"})
+        return b"\xff\xd8\xffsynthetic\xff\xd9", "image/jpeg"
+    monkeypatch.setattr(vk_avatar, "download", avatar_download)
     return calls
 
 
@@ -191,7 +246,7 @@ def mock_vk(monkeypatch) -> Callable[..., dict]:
     import json as _json
     import urllib.request
 
-    state: dict[str, Any] = {"requests": []}
+    state: dict[str, Any] = {"requests": [], "bodies": []}
 
     class _FakeResponse:
         def __init__(self, payload: dict):
@@ -217,17 +272,27 @@ def mock_vk(monkeypatch) -> Callable[..., dict]:
         avatar: Optional[str] = None,
         fail_primary: bool = False,
         fail_all: bool = False,
+        token_app: str = "test-vk-app",
     ) -> dict:
-        """Настраивает ответ VK. Возвращает словарь состояния для проверок."""
+        """Настраивает ответ VK. Возвращает словарь состояния для проверок.
+
+        token_app — приложение VK ID, которому выдан токен: user_info отказывает,
+        если client_id запроса другой (так VK ID проверяет привязку токена)."""
 
         def fake_urlopen(req, *args, **kwargs):
+            from urllib.parse import parse_qs
+
             url = req.full_url if hasattr(req, "full_url") else str(req)
             state["requests"].append(url)
+            body = parse_qs((getattr(req, "data", None) or b"").decode())
+            state["bodies"].append(body)
             if fail_all:
                 raise OSError("VK unreachable")
             if "id.vk.ru/oauth2/user_info" in url:
                 if fail_primary:
                     raise OSError("primary endpoint down")
+                if body.get("client_id") != [token_app]:
+                    return _FakeResponse({"error": "invalid_token", "error_description": "token of another app"})
                 user: dict[str, Any] = {"user_id": user_id, "first_name": first_name, "last_name": last_name}
                 if email:
                     user["email"] = email
@@ -285,6 +350,11 @@ def make_user() -> Callable[..., Actor]:
     поставить любые флаги (admin, super_user, banned) и не зависит
     от валидации регистрации.
     """
+    return user_factory()
+
+
+def user_factory() -> Callable[..., Actor]:
+    """Фабрика make_user вне фикстуры — для данных, общих на весь модуль."""
     counter = {"n": 0}
 
     def _make(
@@ -360,6 +430,15 @@ def make_user() -> Callable[..., Actor]:
         if updates:
             db.update_user(created.user_id, **updates)
 
+        if super_user:
+            # Explicit test bootstrap; legacy super_user alone is not a domain role.
+            with db._session() as session:
+                from database import LeadershipORM, RoleAssignmentORM
+                row=session.get(LeadershipORM,1)
+                if not row:
+                    session.add(LeadershipORM(id=1,chair_user_id=created.user_id,deputies_json="[]",revision=1))
+                    session.add(RoleAssignmentORM(role_assignment_id=str(uuid.uuid4()),user_id=created.user_id,role="chair",scope_kind="global",scope_id=None,revision=1))
+                session.commit()
         tokens = auth_module.create_token_pair(created.user_id)
         return Actor(created.user_id, email, password or "", kkr_name, tokens)
 
@@ -406,6 +485,10 @@ def anon() -> dict:
 # ─────────────────────────────────────────────────────────────
 @pytest.fixture
 def make_block() -> Callable[..., Block]:
+    return block_factory()
+
+
+def block_factory() -> Callable[..., Block]:
     def _make(
         name: str = "Медиа",
         master: str = "",
@@ -438,7 +521,8 @@ def make_master(make_user, make_block):
     def _make(block_name: str = "Медиа", **user_kwargs) -> tuple[Actor, Block]:
         actor = make_user(**user_kwargs)
         block = make_block(name=block_name, master=actor.kkr_name)
-        return actor, block
+        db.set_block_leader(block.name,actor.user_id)
+        return actor, db.get_block(block.name)
 
     return _make
 
@@ -450,7 +534,11 @@ def make_hr(make_user, make_block):
     def _make(block_name: str = "Медиа", master_name: str = "Мастер Мастеров", **user_kwargs):
         actor = make_user(**user_kwargs)
         block = make_block(name=block_name, master=master_name, hr=actor.kkr_name)
-        return actor, block
+        from database import BlockORM
+        with db._session() as session:
+            session.get(BlockORM,block.name).is_hr=True;session.commit()
+        db.set_block_leader(block.name,actor.user_id)
+        return actor, db.get_block(block.name)
 
     return _make
 
@@ -466,7 +554,7 @@ def make_guide() -> Callable[..., Any]:
         description: str = "",
         original_link: Optional[str] = None,
     ):
-        return db.create_guide(
+        guide = db.create_guide(
             Guide(
                 guide_id=0,
                 title=title,
@@ -476,6 +564,14 @@ def make_guide() -> Callable[..., Any]:
                 original_link=original_link,
             )
         )
+        # An imported old guide is mapped to its material at startup (preset_db), never by
+        # a GET (GL-05); the fixture performs the same mapping right away.
+        from materials import legacy_mapping
+        with db.atomic():
+            with db._session() as session:
+                legacy_mapping(session, guide.guide_id)
+                session.commit()
+        return guide
 
     return _make
 

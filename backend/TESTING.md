@@ -1,134 +1,195 @@
-# Тестирование бэкенда Профком ВМК
+# Backend verification
 
-Два независимых инструмента:
+## Local setup and test selection
 
-| | что делает | когда нужен |
-|---|---|---|
-| **`./run_tests.sh`** | Полный набор pytest-тестов на временной базе, без сети | перед коммитом, в CI, после правок кода |
-| **`python3 check_live.py`** | Проверяет **запущенный** сервер по HTTP | после деплоя, при отладке прода, чтобы убедиться «сайт живой» |
+Run from `backend/` with Python 3.12 and dependencies from `requirements.txt`.
+In the configured primary checkout, `.local/bin/profkom` also provides the
+`backend`, `frontend`, `build`, `integration` and `check` commands.
+See the [root README](../README.md) for a fresh clone.
 
-Ни один из них не трогает `data/profcom.db`.
-
----
-
-## 1. Набор тестов (`run_tests.sh`)
-
-```bash
-./run_tests.sh
+```sh
+python -m pytest tests -q
+python -m pytest tests/test_api_contract.py tests/test_browser_sessions.py -q
 ```
 
-Скрипт сам создаст `.venv`, если его нет, доставит `pytest` и `httpx` и прогонит всё.
+Pytest collects only `tests/`. Conftest sets a temporary SQLite path before
+importing the app and isolates cases. Migration tests use separate synthetic
+old databases. VK and S3 are mocked.
 
-Тесты поднимают приложение **внутри процесса** через `TestClient` — сервер запускать не нужно. Каждый тест стартует с пустой временной базы SQLite (`$TMPDIR/profkom_test_*.db`), которая удаляется после прогона. S3 и VK API замоканы и никогда не вызываются по-настоящему.
+| Change | Addressed by |
+| --- | --- |
+| Routes, error envelopes and role permissions | [API inventory](tests/test_api_contract.py), [error contract](tests/test_error_contract.py), [access matrix](tests/test_access_matrix.py) |
+| Browser login, origin, session context, revocation and VK identity | [Browser sessions](tests/test_browser_sessions.py), [VK authentication](tests/test_auth_vk.py), [service account](tests/test_service_account.py) |
+| Queue and task access, public workflow, revisions and relations | [Queues and moves](tests/test_tracker_queues.py), [subtasks and links](tests/test_tracker_stage2.py), [reader policy](tests/test_tracker_reader_policy.py), [scope and status transitions](tests/test_tracker_iteration.py) |
+| Calendar-day KKR, date corrections and formula changes | [Dates and formula](tests/test_task_dates_and_formula.py), [criteria](tests/test_kkr_criteria.py), [accounting and migration](tests/test_kkr_iteration.py) |
+| HereBot transport and registration linking | [Service API](tests/test_bot_api.py), [bot link](tests/test_bot_link.py) |
+| HereBot notifications, broadcasts and console | [Notifications](tests/test_bot_notify.py), [broadcasts](tests/test_bot_broadcasts.py), [console](tests/test_bot_console.py). These cover batching, SQL query budgets, retries, expiry and idempotency. See the [service contract](docs/BOT_API.md). |
 
-### Частые команды
+Update the literal route inventory and its public, user/session or service
+security classification when a route changes. Keep the OpenAPI and role
+expectations aligned with the actual responses. Add regression coverage for
+affected stale revisions, simultaneous writes and access revocation.
 
-```bash
-./run_tests.sh -k guides
+Legacy tests have been updated for API 1.3: approved content, explicit roles, owner-only current contacts, versioned legacy guide writes, disabled direct block mutation, private uploads and archive instead of physical profile deletion. Former skip-on-fixed-security probes now assert access refusal. Workflow helpers send current revisions explicitly; dedicated stale/concurrency tests check revision conflicts and rollback.
+
+`tests/test_access_matrix.py` builds one synthetic organisation through the API and calls every operation as each of 16 roles. Expectations are the release 1 access table; a capability must be present exactly when the server accepts the command. Writes on shared fixtures send a wrong revision, so 409 means the permission check passed. `ACCESS_MATRIX_DUMP=<file>` writes the observed matrix as JSON for comparison with another commit.
+
+`tests/test_repo_hygiene.py` fails when the repository tracks a CSV, an SQLite database or an SQL file outside the allowed list (`scripts/repo_hygiene.py`). The same rule runs before each commit once the hook is enabled in a clone: `git config core.hooksPath .githooks`.
+
+The v13 files cover registration limits/history, exact 72-hour substitution, membership/participation boundaries, tracker privacy and dates, immutable summaries and atomic corrections, historical reports/files, workspace/notifications/XLSX, materials/draft-file ACL, directory/avatars, archive/cleanup/retry queues, old-schema migration and competing commands. Migrations are rehearsed on synthetic old tables and applied twice; original guide text, IDs, PGAS and user counts are checked.
+
+`test_guide_embeds_materials.py` covers the opt-in rich guide format: additive old-schema
+startup twice, draft/publication separation, compile outside the writer lock, post-compile
+session/revision/ACL rechecks, read-only preview and GET, private image bytes and revocation.
+`test_guide_embeds_compiler.py` checks the HTML5/Markdown corpus, finite tree/URL policy,
+resource limits and the isolated compiler. [Journal compiler](tests/test_journal_compiler.py)
+and [Journal materials](tests/test_journal_materials.py) cover structured documents,
+worker reuse and restarts, validation and publication. See [Guide embeds](docs/GUIDE_EMBEDS.md).
+
+## Frontend unit tests and build
+
+Run from `frontend/` with Node 24 and dependencies installed through `npm ci`.
+
+```sh
+npm run lint
+npm run build
+npm test -- --run
 ```
 
-```bash
-./run_tests.sh tests/test_auth_tokens.py -v
+## HTTP integration
+
+The integration suite changes fixture data, including closing seasons. Start a disposable API on a free port from `backend/`; it creates a new temporary database and prints a nonce:
+
+```sh
+python tests/live_api.py --integration-suite --port 18080
 ```
 
-```bash
-./run_tests.sh --cov
+With `--integration-suite` cursor lists answer in pages of 3 (`api_contract.PAGE_SIZE`), so the suite walks them page by page.
+
+Then run from `frontend/` with both values; without them, or if the API does not return the same nonce, the suite stops before the first test:
+
+```sh
+PROFKOM_TEST_API_ORIGIN=http://127.0.0.1:18080 PROFKOM_TEST_API_NONCE="paste-nonce-printed-by-live-api" npm run test:integration
 ```
 
-Последняя команда положит HTML-отчёт о покрытии в `htmlcov/index.html`.
+## Browser verification
 
-### Как устроено
+Playwright serves the production build through `vite preview`. Start a separate
+disposable API with the same frontend origin that Playwright will use.
 
-```
-tests/
-  conftest.py              фикстуры: клиент, пользователи, роли, моки S3 и VK
-  test_auth_register.py    POST /api/auth/register
-  test_auth_login.py       POST /api/auth/login, /api/auth/change-password
-  test_auth_tokens.py      refresh, logout, logout-all, семантика access-токена
-  test_auth_vk.py          POST /api/auth/vk
-  test_profile.py          /api/profile/me и /api/profile/{id} (GET/PATCH/DELETE)
-  test_guides.py           гайды: список, чтение, создание, правка, удаление
-  test_blocks.py           блоки: CRUD + вход/выход
-  test_contacts.py         /api/contacts и /api/contacts/filter
-  test_upload.py           /api/upload/presigned-url
-  test_api_contract.py     карта маршрутов, матрица прав, CORS, OpenAPI
+```sh
+# backend/
+python tests/live_api.py --port 18080 --frontend-origin http://127.0.0.1:49180
 ```
 
-`conftest.py` подменяет `DATABASE_PATH` **до** импорта приложения и падает с понятной ошибкой, если подключение всё-таки ушло не на временную базу. Это защита от того, чтобы прогон тестов не стёр боевые данные.
-
-### Основные фикстуры
-
-```python
-def test_пример(client, make_user, superuser, make_block, make_guide):
-    u = make_user(name="Иван", surname="Петров", admin=True)
-    r = client.get("/api/profile/me", headers=u.headers)
-    assert r.status_code == 200
+```sh
+# frontend/
+VITE_ENVIRONMENT=production VITE_APP_ID=0 VITE_REDIRECT_URL=http://127.0.0.1:49180 VITE_DEMO_MODE=false npm run build
+VITE_BACKEND_URL=http://127.0.0.1:18080 PROFKOM_BROWSER="/path/to/chromium" PROFKOM_E2E_PORT=49180 npm run test:e2e
 ```
 
-- `client` — `TestClient` поверх настоящего приложения
-- `make_user(**kw)` — пользователь с любыми флагами (`admin`, `super_user`, `banned`, `password=None` для VK-аккаунта); возвращает `Actor` с готовым `.headers`
-- `user`, `admin`, `superuser`, `banned_user` — готовые роли
-- `make_block`, `make_master`, `make_hr`, `make_guide` — доменные объекты
-- `mock_s3` — включён всегда, пишет вызовы в `mock_s3["presigned"]` и `mock_s3["upload"]`
-- `mock_vk(...)` — настраиваемый ответ VK
-- `expired_access_token`, `refresh_typed_token`, `foreign_signed_token`, `expired_refresh_token` — заведомо негодные токены
+Use an installed Chromium-based browser. Stop the disposable API after the checks.
 
-### Про `xfail`
+Every page may reach only localhost: other requests are aborted and listed by `e2e/fixtures.ts`, and a check fails on an unknown external origin. Projects cover desktop 1280×900 and mobile 390×844.
 
-Часть тестов помечена так:
+The default suite excludes integration tests. The integration configuration only accepts localhost and calls the actual HTTP API through frontend clients. Use a disposable backend with synthetic chair@example.com / Synthetic-Local-2026; never provision these credentials on a shared installation. Integration exercises pending registration, approval of the same user, safe directory DTOs and material save/publication. Browser verification uses VITE_DEMO_MODE=false against the same local API.
 
-```python
-@pytest.mark.xfail(strict=True, reason="БАГ: ...")
-```
+## Smoke checks
 
-Это тесты, которые проверяют **правильное** поведение там, где бэкенд сейчас ведёт себя неправильно. Набор остаётся зелёным, но как только баг починят, тест начнёт «неожиданно проходить» и pytest об этом сообщит (`strict=True`) — маркер надо будет снять. Так известные дефекты не забываются.
+`check_live.py` targets a running site. The unauthenticated `--read-only`
+mode sends GET and OPTIONS. With `--email` it also signs in and out using
+browser sessions on HTTPS or the local legacy flow on loopback HTTP.
+Without `--read-only` it can register a user or edit and restore a profile.
+[test_check_live.py](tests/test_check_live.py) verifies the request log.
+Use [DEPLOY.md](../DEPLOY.md#4-переключить-и-проверить) for smoke checks on a
+deployed site and the conditions for live VK/S3 checks.
 
----
+## Domain regressions
 
-## 2. Проверка живого сервера (`check_live.py`)
+`tests/test_tracker_queues.py` covers queue key uniqueness/immutability and per-queue
+numbering, default compatibility, migration twice, current scope plus private grant
+ACL, minimal locked catalogue, owner-only durable request approval/revocation and
+stale/replayed decisions, cache revisions, collaborative description/comment edits
+with actual actors, cross-queue parents/cycles/revoked-parent masking, rename
+preservation, private credit/XLSX/version redaction with unchanged ledger snapshots,
+and atomic season-correction hierarchy guards. All data/providers are synthetic.
 
-Отдельный процесс без зависимостей — только стандартная библиотека Python 3.9+. Ни pytest, ни venv не нужны.
+`tests/test_tracker_reader_policy.py`, `test_tracker_iteration.py` and
+`test_tracker_control_guards.py` verify the current owner policy: readers may move
+ordinary working statuses, toggle checklists and edit shared comments. Closing,
+cancelling and reopening are author commands with the queue-owner fallback. Metadata and private accounting require separate
+rights. Task-specific grants do not grant queue/team/private access. Managed control
+epics revalidate current roles and cannot be manually altered or shared. The actual
+HR deputy has global KKR authority, without unrelated report or directory privileges.
+Roster removal/rejoin preserves credit, contextual files remain protected and safe
+history UserRefs anonymize on read. Old public status aliases do not rewrite private
+outcomes or invent completion dates.
 
-```bash
-python3 check_live.py
-```
+`tests/test_season_analytics.py` covers global summary/accounting ACL, HR deputy access,
+public/private status separation, distinct joint tasks versus summed assignment hours,
+Moscow week boundaries, negative/merit/bonus credits, source-block/participant filters,
+unknown hours/dates, current and legacy approved snapshots, new snapshot facts without
+old-version backfill, repeated GET without SQL writes, and public season-move revisions,
+safe history and atomic parent-link rollback. See `docs/SEASON_ANALYTICS.md` for the
+durable metric definitions and closed-season completeness rules.
 
-По умолчанию идёт на `http://127.0.0.1:8000`.
+`test_kkr_criteria.py` pins the five criteria of the owner's table (order, wording,
+multipliers) against every criteria shape and the frontend labels, compares the score
+with an independently written formula, shows that the automatic deadline premium is the
+only urgency, and that a record or template stored with a key the table does not name
+reads, scores and re-saves (same revision) as if the key were absent, while input with
+such a key is refused.
+`test_kkr_iteration.py` covers atomic multi-assignee accounting, season coefficients,
+managed accounting controls and immutable approved snapshots, and the KKR summon circle
+(HR master and HR deputy, open/summarizing seasons only) for every role.
+`test_closed_season_editors.py` checks, role by role, who changes a closed season (the
+chair, deputies and HR master, owner decision 2026-10-31) across marks, corrections,
+coefficients, task fields, assessment inputs/dates, review, merit edits and new merits of
+every kind (a closed event's too), with matching
+capabilities, and that new assignment rows there (join, take, assign, reassignment) follow
+the same circle: one new row for the HR master, refusals for the HR deputy, block master
+and members (TR-05).
+`test_archive_restore_release.py` also checks, role by role, that only the chair archives
+or restores a chair deputy (the deputy themselves included), that the refusal precedes
+restore conflict prompts and that archive items carry `restore_account` (PE-01). `test_portal_core_iteration.py`
+checks the deadline-free formula and new event/chair work sources. Synthetic legacy
+schema imports are repeated through each supported import order in
+`test_portal_migration_iteration.py`; queue rebinding uses explicit source IDs and
+rejects changes to closed historical work.
 
-```bash
-python3 check_live.py --url https://profkom.example.ru --read-only
-```
+### Чаты задач (`chat_announcements_v1`)
 
-### Режимы
+`tests/test_task_chat.py` проверяет одноразовую привязку с долговечными лимитами,
+scoped ACL/сервисный аккаунт, общую транзакцию task+outbox и GL-07,
+конкурентные create/claim, fencing, неизменяемые части, повтор после потерянного ACK,
+отвязку/CAS, закрытую очередь, offline, изменение исполнителей и retention.
+Startup репетируется дважды на SQLite backup синтетической старой схемы:
+сравнение прежних строк и `integrity_check`. Старые bot API SQL-бюджеты и JSON
+проверяет существующий `test_bot_api.py`; новые маршруты входят в общий API-инвентарь.
+Контракт: [TASK_CHAT_ANNOUNCEMENTS.md](docs/TASK_CHAT_ANNOUNCEMENTS.md).
 
-| ключ | смысл |
-|---|---|
-| `--url` | адрес сервера (или переменная окружения `PROFKOM_API`) |
-| `--read-only` | ничего не создавать и не менять — только чтение |
-| `--email` / `--password` | войти существующей учёткой вместо регистрации временной |
-| `--insecure` | не проверять TLS-сертификат (самоподписанный на стенде) |
-| `--timeout` | таймаут запроса, по умолчанию 15 с |
+`tests/test_task_chat_end_to_end.py` дополнительно проходит публичные HTTP-команды
+от привязки до доставки/повтора/отвязки. Необязательная совместная проверка с
+настоящим HereBot включается переменными `PROFKOM_TASK_CHAT_BOT_SOURCE`
+(локальный checkout с `core/site_chat.py`) и `PROFKOM_TASK_CHAT_BOT_PYTHON`
+(путь к Python его venv, без разрешения symlink). Она запускает только временный
+uvicorn на случайном localhost-порту, два последовательных процесса бота с одной
+временной SQLite и подменённым VK. Проверяется восстановление трёх частей для
+101 участника без повторной отправки первой. Сервер и процессы завершаются тестом.
 
-**Важно.** Без `--read-only` и без `--email` скрипт **регистрирует временного пользователя** `healthcheck_*@example.com`, чтобы проверить защищённые маршруты. На боевом сервере запускайте либо с `--read-only`, либо с учёткой существующего пользователя.
+Для отдельного ограниченного замера можно передать
+`PROFKOM_TASK_CHAT_PERF_REPORT=/absolute/local/path/performance.json`: 30 пар
+HTTP-созданий без/с намерением рассылки и 100 одновременных созданий при offline
+синтетическом боте. Проверяются 100 различных задач и 100 сохранённых outbox-записей.
+В обычном pytest этот замер не выполняется; локальные числа не являются оценкой
+production. HereBot PostgreSQL следует проверять отдельно на одноразовой БД:
+этот межсервисный тест использует SQLite и не подключается к существующей БД бота.
 
-Код возврата `0` — всё прошло, `1` — есть провалы, поэтому скрипт годится для мониторинга и CI:
-
-```bash
-python3 check_live.py --url https://profkom.example.ru --read-only || echo "бэкенд сломан"
-```
-
-### Что проверяет
-
-Публичная часть: схема OpenAPI отдаётся, список блоков и гайдов приходит в правильной форме, аноним **не** видит гайды закрытых блоков, несуществующий путь даёт 404, защищённый маршрут без токена даёт 401, CORS не отражает произвольный `Origin`, справочник контактов не открыт всему миру.
-
-Авторизация: регистрация, повторная регистрация даёт 409, валидация группы и телеграма даёт 422, вход с неверным паролем и с неизвестным email даёт 401.
-
-Защищённая часть: профиль, ротация refresh-токена и отзыв старого, чтение гайдов, правка своего профиля, и главное — что обычному пользователю **отказано** в создании гайдов, создании блоков, фильтре контактов, удалении и правке чужого профиля, загрузке в папку `guides`.
-
----
-
-## Запуск обоих разом
-
-```bash
-./run_tests.sh && ./run_tests.sh --live --read-only
-```
+`tests/test_block_lifecycle.py` covers strict block creation/rename permissions, two
+distinct human approvals (service refusal), block CAS/request identity, the durable
+72-hour clock with 24/48-hour notices to every current leader, cancellation and
+role loss, concurrent approvals/workers, bounded catch-up, failure isolation,
+read-only GET/idle polls, archival guards, historical ACL/current-role separation,
+startup twice and integrity. `test_block_lifecycle_acceptance.py` combines public
+HTTP, actual avatar bytes, queue/chat lock, seasonless historical-task closure and
+unchanged pre-existing KKR/guide identities. See `docs/BLOCK_LIFECYCLE.md`.
