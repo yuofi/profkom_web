@@ -18,6 +18,7 @@ from fastapi.routing import APIRoute
 from starlette.routing import Route
 
 import auth as auth_module
+from api_contract import legacy
 import main as main_module
 from database import db
 
@@ -37,153 +38,292 @@ from database import db
 #  не будучи ни разу проверенным на «а спросит ли он токен».
 #
 API_ROUTES: tuple[tuple[str, str], ...] = (
-    ("DELETE", "/api/blocks/{block_id}/members/{user_id}"),
-    ("DELETE", "/api/blocks/{block_name}"),
-    ("DELETE", "/api/contacts/archive/{alumni_id}"),
-    ("DELETE", "/api/events/{event_id}/meeting"),
-    ("DELETE", "/api/guides/{guide_id}"),
-    ("DELETE", "/api/materials/{material_id}"),
-    ("DELETE", "/api/pgas/{entry_id}"),
-    ("DELETE", "/api/profile/{user_id}"),
-    ("DELETE", "/api/subevents/{subevent_id}/meeting"),
-    ("GET", "/api/accounts/archive"),
-    ("GET", "/api/assessments"),
-    ("GET", "/api/assignments/unresolved"),
-    ("GET", "/api/assignments/{assignment_id}/assessment-inputs"),
-    ("GET", "/api/avatars"),
-    ("GET", "/api/block-requests"),
-    ("GET", "/api/block-requests/{request_id}"),
-    ("GET", "/api/blocks"),
-    ("GET", "/api/blocks/{block_id}"),
-    ("GET", "/api/calendar"),
-    ("GET", "/api/contacts"),
-    ("GET", "/api/contacts/archive"),
-    ("GET", "/api/contacts/emails"),
-    ("GET", "/api/dashboard"),
-    ("GET", "/api/events"),
-    ("GET", "/api/events/{event_id}"),
-    ("GET", "/api/events/{event_id}/meeting"),
-    ("GET", "/api/events/{event_id}/subevents"),
-    ("GET", "/api/files/{file_id}/download"),
-    ("GET", "/api/guides"),
-    ("GET", "/api/guides/{guide_id}"),
-    ("GET", "/api/leadership"),
-    ("GET", "/api/materials"),
-    ("GET", "/api/materials/{material_id}"),
-    ("GET", "/api/merits"),
-    ("GET", "/api/merits/{merit_id}"),
-    ("GET", "/api/notifications"),
-    ("GET", "/api/participants/{user_id}/category"),
-    ("GET", "/api/pgas"),
-    ("GET", "/api/profile/me"),
-    ("GET", "/api/profile/{user_id}"),
-    ("GET", "/api/registrations"),
-    ("GET", "/api/registrations/me"),
-    ("GET", "/api/report-history"),
-    ("GET", "/api/report-series"),
-    ("GET", "/api/reports"),
-    ("GET", "/api/reports/{report_id}"),
-    ("GET", "/api/reports/{report_id}/versions"),
-    ("GET", "/api/seasons"),
-    ("GET", "/api/seasons/current"),
-    ("GET", "/api/seasons/{season_id}"),
-    ("GET", "/api/seasons/{season_id}/master-bonuses"),
-    ("GET", "/api/seasons/{season_id}/summary"),
-    ("GET", "/api/seasons/{season_id}/summary.xlsx"),
-    ("GET", "/api/session"),
-    ("GET", "/api/subevents/{subevent_id}"),
-    ("GET", "/api/subevents/{subevent_id}/meeting"),
-    ("GET", "/api/tasks"),
-    ("GET", "/api/tasks/{task_id}"),
-    ("GET", "/api/tasks/{task_id}/assessment-inputs"),
-    ("GET", "/api/tasks/{task_id}/comments"),
-    ("PATCH", "/api/assignments/{assignment_id}/assessment-inputs"),
-    ("PATCH", "/api/blocks/{block_name}"),
-    ("PATCH", "/api/comments/{comment_id}"),
-    ("PATCH", "/api/contacts/archive/{alumni_id}"),
-    ("PATCH", "/api/events/{event_id}"),
-    ("PATCH", "/api/guides/{guide_id}"),
-    ("PATCH", "/api/materials/{material_id}"),
-    ("PATCH", "/api/merits/{merit_id}"),
-    ("PATCH", "/api/participants/{user_id}/category"),
-    ("PATCH", "/api/profile/{user_id}"),
-    ("PATCH", "/api/registrations/me"),
-    ("PATCH", "/api/reports/{report_id}"),
-    ("PATCH", "/api/seasons/{season_id}"),
-    ("PATCH", "/api/subevents/{subevent_id}"),
-    ("PATCH", "/api/tasks/{task_id}"),
-    ("PATCH", "/api/tasks/{task_id}/assessment-inputs"),
-    ("POST", "/api/accounts/{user_id}/archive"),
-    ("POST", "/api/accounts/{user_id}/restore"),
-    ("POST", "/api/assessment-inputs/bulk-hours"),
-    ("POST", "/api/assignments/{assignment_id}/accept"),
-    ("POST", "/api/assignments/{assignment_id}/cancel"),
-    ("POST", "/api/assignments/{assignment_id}/not-complete"),
-    ("POST", "/api/assignments/{assignment_id}/reassign"),
-    ("POST", "/api/assignments/{assignment_id}/request-help"),
-    ("POST", "/api/assignments/{assignment_id}/request-revision"),
-    ("POST", "/api/assignments/{assignment_id}/resume"),
-    ("POST", "/api/assignments/{assignment_id}/start"),
-    ("POST", "/api/assignments/{assignment_id}/submit"),
-    ("POST", "/api/auth/change-password"),
-    ("POST", "/api/auth/login"),
-    ("POST", "/api/auth/logout"),
-    ("POST", "/api/auth/logout-all"),
-    ("POST", "/api/auth/refresh"),
-    ("POST", "/api/auth/register"),
-    ("POST", "/api/auth/vk"),
-    ("POST", "/api/block-requests"),
-    ("POST", "/api/block-requests/{request_id}/block-approve"),
-    ("POST", "/api/block-requests/{request_id}/hr-approve"),
-    ("POST", "/api/block-requests/{request_id}/reject"),
-    ("POST", "/api/block-requests/{request_id}/withdraw"),
-    ("POST", "/api/blocks"),
-    ("POST", "/api/blocks/{block_id}/leave"),
-    ("POST", "/api/blocks/{block_name}/enter"),
-    ("POST", "/api/blocks/{block_name}/exit"),
-    ("POST", "/api/contacts/archive"),
-    ("POST", "/api/contacts/filter"),
-    ("POST", "/api/events"),
-    ("POST", "/api/events/{event_id}/copy"),
-    ("POST", "/api/events/{event_id}/subevents"),
-    ("POST", "/api/files/upload-intents"),
-    ("POST", "/api/files/{file_id}/complete"),
-    ("POST", "/api/guides"),
-    ("POST", "/api/guides/{guide_id}"),
-    ("POST", "/api/leadership/transfer"),
-    ("POST", "/api/materials"),
-    ("POST", "/api/materials/{material_id}/publish"),
-    ("POST", "/api/merits"),
-    ("POST", "/api/notifications/read-all"),
-    ("POST", "/api/notifications/{notification_id}/read"),
-    ("POST", "/api/pgas"),
-    ("POST", "/api/registrations/me/resubmit"),
-    ("POST", "/api/registrations/{user_id}/approve"),
-    ("POST", "/api/registrations/{user_id}/reject"),
-    ("POST", "/api/registrations/{user_id}/reset-attempts"),
-    ("POST", "/api/reports"),
-    ("POST", "/api/reports/{report_id}/publish"),
-    ("POST", "/api/season-corrections"),
-    ("POST", "/api/seasons"),
-    ("POST", "/api/seasons/{season_id}/begin-summary"),
-    ("POST", "/api/seasons/{season_id}/close"),
-    ("POST", "/api/seasons/{season_id}/open"),
-    ("POST", "/api/seasons/{season_id}/summary/correct"),
-    ("POST", "/api/tasks"),
-    ("POST", "/api/tasks/{task_id}/comments"),
-    ("POST", "/api/upload/presigned-url"),
-    ("PUT", "/api/blocks/{block_id}/leader"),
-    ("PUT", "/api/events/{event_id}/leaders"),
-    ("PUT", "/api/events/{event_id}/meeting"),
-    ("PUT", "/api/guides/{guide_id}"),
-    ("PUT", "/api/leadership/deputies"),
-    ("PUT", "/api/materials/{material_id}/editors"),
-    ("PUT", "/api/profile/me/avatar"),
-    ("PUT", "/api/role-assignments/{role_assignment_id}/deputies"),
-    ("PUT", "/api/seasons/{season_id}/summary/decisions/{user_id}"),
-    ("PUT", "/api/subevents/{subevent_id}/leaders"),
-    ("PUT", "/api/subevents/{subevent_id}/meeting"),
-    ("PUT", "/api/subevents/{subevent_id}/organizers"),
+    ('POST', '/api/blocks/{block_id}/deletion-request'),
+    ('POST', '/api/blocks/{block_id}/deletion-request/approve'),
+    ('POST', '/api/blocks/{block_id}/deletion-request/cancel'),
+
+    ('GET', '/api/scopes/{kind}/{scope_id}/chat'),
+    ('POST', '/api/scopes/{kind}/{scope_id}/chat/link-code'),
+    ('DELETE', '/api/scopes/{kind}/{scope_id}/chat'),
+    ('GET', '/api/tasks/chat-context'),
+    ('POST', '/api/tasks/{task_id}/chat-announcement/retry'),
+    ('POST', '/api/bot/v1/chats/confirm'),
+    ('GET', '/api/bot/v1/chats'),
+    ('POST', '/api/bot/v1/chat-announcements/{job_id}/claim'),
+    ('POST', '/api/bot/v1/chat-announcements/{job_id}/authorize'),
+
+    ('GET', '/api/participants/{user_id}/participation'),
+    ('POST', '/api/events/{event_id}/close'),
+    ('POST', '/api/events/{event_id}/reopen'),
+    ('GET', '/api/tasks/{task_id}/accounting-batch'),
+    ('PUT', '/api/tasks/{task_id}/accounting-batch'),
+    ('GET', '/api/seasons/{season_id}/coefficients'),
+    ('PUT', '/api/seasons/{season_id}/coefficients'),
+    ('GET', '/api/seasons/{season_id}/kkr-formula'),
+    ('POST', '/api/seasons/{season_id}/kkr-formula/preview'),
+    ('PUT', '/api/seasons/{season_id}/kkr-formula'),
+    ('GET', '/api/seasons/{season_id}/statistics'),
+    ('GET', '/api/seasons/{season_id}/kkr-control'),
+    ('POST', '/api/seasons/{season_id}/kkr-control/remind'),
+    ('GET', '/api/kkr/history'),
+    ('POST', '/api/tasks/{task_id}/description-checklist'),
+    ('POST', '/api/tasks/{task_id}/assignees/{user_id}/add'),
+    ('POST', '/api/tasks/{task_id}/watchers/{user_id}/add'),
+    ('POST', '/api/tasks/{task_id}/watchers/{user_id}/remove'),
+    ('GET', '/api/tasks/{task_id}/mention-candidates'),
+    ('GET', '/api/tasks/{task_id}/mentions'),
+    ('POST', '/api/tasks/{task_id}/mentions/{request_id}/approve'),
+    ('POST', '/api/tasks/{task_id}/mentions/{request_id}/reject'),
+    ('POST', '/api/tasks/{task_id}/access/{user_id}/revoke'),
+    ('POST', '/api/task-queues/{queue_id}/access-requests/{request_id}/cancel'),
+    ('GET', '/api/workspace/home'),
+    ('PUT', '/api/subevents/{subevent_id}/hr'),
+    ('GET', '/api/profile/me/features-context'),
+    ('GET', '/api/profile/me/features-flags'),
+    ('GET', '/api/profiles/{user_id}/activity'),
+    ('GET', '/api/achievements'),
+    ('POST', '/api/achievements'),
+    ('PATCH', '/api/achievements/{achievement_id}'),
+    ('GET', '/api/profiles/{user_id}/achievements'),
+    ('POST', '/api/achievements/{achievement_id}/grant'),
+    ('POST', '/api/achievement-grants/{grant_id}/revoke'),
+    ('GET', '/api/profile/me/notification-preferences'),
+    ('PUT', '/api/profile/me/notification-preferences'),
+    ('GET', '/api/profile/me/editor'),
+    ('PATCH', '/api/profile/me/editor'),
+    ('DELETE', '/api/profile/me/avatar-drafts/{file_id}'),
+    ('GET', '/api/kkr-templates'),
+    ('POST', '/api/kkr-templates'),
+    ('PATCH', '/api/kkr-templates/{template_id}'),
+    ('POST', '/api/kkr-templates/{template_id}/prepare'),
+    ('GET', '/api/history'),
+    ('POST', '/api/history/{source_kind}/{source_id}/hide'),
+    ('GET', '/api/seasons/{season_id}/readiness'),
+    ('GET', '/api/season-corrections/event/{event_id}/preview'),
+    ('PATCH', '/api/pgas/{entry_id}'),
+    ('GET', '/api/support/context'),
+    ('PUT', '/api/support/settings'),
+    ('PUT', '/api/support/staff'),
+    ('POST', '/api/feedback'),
+    ('GET', '/api/feedback/mine'),
+    ('PATCH', '/api/feedback/{report_id}'),
+    ('GET', '/api/support/reports'),
+    ('GET', '/api/support/tasks/{task_id}'),
+    ('POST', '/api/support/tasks/{task_id}/notes'),
+    ('PUT', '/api/support/tasks/{task_id}/deadline'),
+    ('GET', '/api/support/tasks/{task_id}/screenshot'),
+    ('POST', '/api/tasks/{task_id}/take'),
+    ('POST', '/api/tasks/{task_id}/favorite'),
+    ('POST', '/api/tasks/{task_id}/checklist/{item_id}/toggle'),
+    ('POST', '/api/tasks/{task_id}/links'),
+    ('DELETE', '/api/tasks/{task_id}/links/{link_id}'),
+    ('POST', '/api/tasks/{task_id}/join'),
+    ('POST', '/api/tasks/{task_id}/watch'),
+    ('POST', '/api/tasks/{task_id}/unwatch'),
+    ('POST', '/api/tasks/{task_id}/assignees/{user_id}/remove'),
+    ('POST', '/api/tasks/{task_id}/submit-result'),
+    ('GET', '/api/task-queues'),
+    ('GET', '/api/task-queues/create-access'),
+    ('GET', '/api/task-queues/first-task'),
+    ('POST', '/api/task-queues'),
+    ('GET', '/api/task-queues/{queue_id}'),
+    ('PATCH', '/api/task-queues/{queue_id}'),
+    ('DELETE', '/api/task-queues/{queue_id}'),
+    ('POST', '/api/task-queues/{queue_id}/access-requests'),
+    ('GET', '/api/task-queues/{queue_id}/access-requests'),
+    ('POST', '/api/task-queues/{queue_id}/access-requests/{request_id}/approve'),
+    ('POST', '/api/task-queues/{queue_id}/access-requests/{request_id}/reject'),
+    ('POST', '/api/task-queues/{queue_id}/members/{user_id}/revoke'),
+
+    ('DELETE', '/api/blocks/{block_id}/members/{user_id}'),
+    ('PUT', '/api/blocks/{block_id}/members/{user_id}'),
+    ('PATCH', '/api/blocks/{block_id}/members/{user_id}/category'),
+    ('DELETE', '/api/blocks/{block_name}'),
+    ('DELETE', '/api/events/{event_id}/meeting'),
+    ('DELETE', '/api/materials/{material_id}'),
+    ('DELETE', '/api/pgas/{entry_id}'),
+    ('DELETE', '/api/profile/{user_id}'),
+    ('DELETE', '/api/subevents/{subevent_id}/meeting'),
+    ('GET', '/api/accounts/archive'),
+    ('GET', '/api/assessments'),
+    ('GET', '/api/assignments/unresolved'),
+    ('GET', '/api/assignments/{assignment_id}/assessment-inputs'),
+    ('GET', '/api/avatars'),
+    ('GET', '/api/block-request-intake'),
+    ('GET', '/api/block-requests'),
+    ('GET', '/api/blocks'),
+    ('GET', '/api/blocks/catalog'),
+    ('GET', '/api/blocks/{block_id}'),
+    ('GET', '/api/calendar'),
+    ('GET', '/api/contacts'),
+    ('GET', '/api/contacts/archive'),
+    ('GET', '/api/contacts/emails'),
+    ('GET', '/api/dashboard'),
+    ('GET', '/api/events'),
+    ('GET', '/api/events/{event_id}'),
+    ('GET', '/api/events/{event_id}/meeting'),
+    ('GET', '/api/events/{event_id}/meetings'),
+    ('GET', '/api/events/{event_id}/subevents'),
+    ('GET', '/api/files/{file_id}/content'),
+    ('GET', '/api/files/{file_id}/download'),
+    ('GET', '/api/leadership'),
+    ('GET', '/api/materials'),
+    ('GET', '/api/materials/legacy-guides/{guide_id}'),
+    ('GET', '/api/materials/deleted'),
+    ('GET', '/api/materials/{material_id}'),
+    ('GET', '/api/merits'),
+    ('GET', '/api/merits/contexts'),
+    ('GET', '/api/merits/history'),
+    ('GET', '/api/merits/{merit_id}'),
+    ('GET', '/api/notifications'),
+    ('GET', '/api/notifications/unread-count'),
+    ('GET', '/api/participants/categories'),
+    ('GET', '/api/participants/{user_id}/category'),
+    ('GET', '/api/participation'),
+    ('GET', '/api/pgas'),
+    ('GET', '/api/pgas-admins'),
+    ('GET', '/api/profile/me'),
+    ('GET', '/api/profile/{user_id}'),
+    ('GET', '/api/registrations'),
+    ('GET', '/api/registrations/me'),
+    ('GET', '/api/report-history'),
+    ('GET', '/api/report-series'),
+    ('GET', '/api/report-series/continuable'),
+    ('GET', '/api/reports'),
+    ('GET', '/api/reports/{report_id}'),
+    ('GET', '/api/reports/{report_id}/versions'),
+    ('GET', '/api/seasons'),
+    ('GET', '/api/seasons/current'),
+    ('GET', '/api/seasons/{season_id}'),
+    ('GET', '/api/seasons/{season_id}/analytics'),
+    ('GET', '/api/seasons/{season_id}/master-bonuses'),
+    ('GET', '/api/seasons/{season_id}/summary'),
+    ('GET', '/api/seasons/{season_id}/summary.xlsx'),
+    ('GET', '/api/seasons/{season_id}/summary/versions'),
+    ('GET', '/api/seasons/{season_id}/summary/versions/{version}'),
+    ('GET', '/api/session'),
+    ('GET', '/api/subevents/{subevent_id}'),
+    ('GET', '/api/subevents/{subevent_id}/meeting'),
+    ('GET', '/api/tasks'),
+    ('GET', '/api/tasks/facets'),
+    ('GET', '/api/tasks/{task_id}'),
+    ('GET', '/api/tasks/{task_id}/assessment-inputs'),
+    ('GET', '/api/tasks/{task_id}/comments'),
+    ('GET', '/api/tasks/{task_id}/history'),
+    ('GET', '/api/tasks/{task_id}/move-targets'),
+    ('POST', '/api/tasks/{task_id}/move'),
+    ('PATCH', '/api/assignments/{assignment_id}/assessment-inputs'),
+    ('PATCH', '/api/blocks/{block_name}'),
+    ('PATCH', '/api/comments/{comment_id}'),
+    ('POST', '/api/comments/{comment_id}/checklist'),
+    ('DELETE', '/api/comments/{comment_id}'),
+    ('PATCH', '/api/contacts/archive/{contact_id}'),
+    ('PATCH', '/api/events/{event_id}'),
+    ('PATCH', '/api/materials/{material_id}'),
+    ('PATCH', '/api/merits/{merit_id}'),
+    ('PATCH', '/api/participants/{user_id}/category'),
+    ('PATCH', '/api/profile/{user_id}'),
+    ('PATCH', '/api/registrations/me'),
+    ('PATCH', '/api/reports/{report_id}'),
+    ('PATCH', '/api/seasons/{season_id}'),
+    ('PATCH', '/api/subevents/{subevent_id}'),
+    ('PATCH', '/api/tasks/{task_id}'),
+    ('PATCH', '/api/tasks/{task_id}/assessment-inputs'),
+    ('POST', '/api/accounts/{user_id}/archive'),
+    ('POST', '/api/accounts/{user_id}/temporary-password'),
+    ('POST', '/api/accounts/{user_id}/restore'),
+    ('POST', '/api/assessment-inputs/bulk-hours'),
+    ('POST', '/api/assignments/{assignment_id}/accept'),
+    ('POST', '/api/assignments/{assignment_id}/cancel'),
+    ('POST', '/api/assignments/{assignment_id}/not-complete'),
+    ('POST', '/api/assignments/{assignment_id}/reassign'),
+    ('POST', '/api/assignments/{assignment_id}/request-help'),
+    ('POST', '/api/assignments/{assignment_id}/request-revision'),
+    ('POST', '/api/assignments/{assignment_id}/resume'),
+    ('POST', '/api/assignments/{assignment_id}/start'),
+    ('POST', '/api/assignments/{assignment_id}/submit'),
+    ('POST', '/api/auth/browser/login'),
+    ('POST', '/api/auth/browser/logout'),
+    ('POST', '/api/auth/browser/register'),
+    ('POST', '/api/auth/browser/vk'),
+    ('POST', '/api/auth/change-password'),
+    ('POST', '/api/auth/login'),
+    ('POST', '/api/auth/logout'),
+    ('POST', '/api/auth/logout-all'),
+    ('POST', '/api/auth/refresh'),
+    ('POST', '/api/auth/register'),
+    ('POST', '/api/auth/vk'),
+    ('POST', '/api/auth/vk/link'),
+    ('POST', '/api/block-requests'),
+    ('POST', '/api/block-requests/{request_id}/{command}'),
+    ('POST', '/api/blocks'),
+    ('POST', '/api/blocks/{block_id}/leave'),
+    ('POST', '/api/blocks/{block_name}/enter'),
+    ('POST', '/api/blocks/{block_name}/exit'),
+    ('POST', '/api/contacts/archive'),
+    ('POST', '/api/contacts/filter'),
+    ('POST', '/api/events'),
+    ('POST', '/api/events/{event_id}/copy'),
+    ('POST', '/api/events/{event_id}/subevents'),
+    ('POST', '/api/files/upload-intents'),
+    ('POST', '/api/files/{file_id}/complete'),
+    ('POST', '/api/leadership/transfer'),
+    ('POST', '/api/materials'),
+    ('POST', '/api/materials/{material_id}/publish'),
+    ('POST', '/api/materials/{material_id}/preview'),
+    ('POST', '/api/materials/{material_id}/restore'),
+    ('POST', '/api/merits'),
+    ('POST', '/api/notifications/read-all'),
+    ('POST', '/api/notifications/{notification_id}/read'),
+    ('POST', '/api/pgas'),
+    ('POST', '/api/registrations/me/resubmit'),
+    ('POST', '/api/registrations/{user_id}/{command}'),
+    ('POST', '/api/reports'),
+    ('POST', '/api/reports/{report_id}/publish'),
+    ('POST', '/api/season-corrections'),
+    ('POST', '/api/seasons'),
+    ('POST', '/api/seasons/{season_id}/begin-summary'),
+    ('POST', '/api/seasons/{season_id}/close'),
+    ('POST', '/api/seasons/{season_id}/open'),
+    ('POST', '/api/seasons/{season_id}/summary/correct'),
+    ('POST', '/api/tasks'),
+    ('POST', '/api/tasks/{task_id}/comments'),
+    ('POST', '/api/tasks/{task_id}/status'),
+    ('POST', '/api/upload/presigned-url'),
+    ('PUT', '/api/block-request-intake'),
+    ('PUT', '/api/blocks/{block_id}/leader'),
+    ('PUT', '/api/blocks/{block_id}/hr'),
+    ('PUT', '/api/events/{event_id}/leaders'),
+    ('PUT', '/api/events/{event_id}/meeting'),
+    ('PUT', '/api/leadership/deputies'),
+    ('PUT', '/api/materials/{material_id}/audience'),
+    ('PUT', '/api/materials/{material_id}/editors'),
+    ('PUT', '/api/profile/me/avatar'),
+    ('PUT', '/api/role-assignments/{role_assignment_id}/deputies'),
+    ('PUT', '/api/seasons/{season_id}/summary/decisions/{user_id}'),
+    ('PUT', '/api/subevents/{subevent_id}/leaders'),
+    ('PUT', '/api/users/{user_id}/pgas-admin'),
+    ('PUT', '/api/subevents/{subevent_id}/meeting'),
+    ('PUT', '/api/subevents/{subevent_id}/organizers'),
+    ('GET', '/api/bot/console/status'),
+    ('GET', '/api/bot/maintainers'),
+    ('PUT', '/api/bot/maintainers/{user_id}'),
+    ('GET', '/api/broadcasts/senders'),
+    ('PUT', '/api/broadcasts/senders/{user_id}'),
+    ('GET', '/api/broadcasts/audience'),
+    ('POST', '/api/broadcasts'),
+    ('GET', '/api/broadcasts'),
+    ('GET', '/api/broadcasts/{broadcast_id}'),
+    ('POST', '/api/broadcasts/{broadcast_id}/cancel'),
+    ('PUT', '/api/bot/console/pause'),
+    ('POST', '/api/bot/console/commands'),
+    ('GET', '/api/bot/console/commands'),
+    ('GET', '/api/bot/console/commands/{command_id}'),
+    ('GET', '/api/bot/v1/work'),
+    ('POST', '/api/bot/v1/report'),
+    ('GET', '/api/bot-link/me'),
+    ('POST', '/api/bot-link/code'),
+    ('POST', '/api/bot/v1/links/confirm'),
 )
 
 # Служебные маршруты, которые FastAPI монтирует сам (единственное законное
@@ -194,20 +334,33 @@ FASTAPI_BUILTIN_PATHS = frozenset(
 
 # ── Матрица доступа ────────────────────────────────────────────────
 # Маршруты, которые обязаны работать БЕЗ заголовка Authorization.
-PUBLIC_ROUTES: tuple[tuple[str, str], ...] = (
-    ("GET", "/api/avatars"),
-    ("GET", "/api/blocks"),
-    ("GET", "/api/guides"),
-    ("GET", "/api/guides/{guide_id}"),
-    ("POST", "/api/auth/register"),
-    ("POST", "/api/auth/login"),
-    ("POST", "/api/auth/vk"),
-    ("POST", "/api/auth/refresh"),
+PUBLIC_ROUTES: tuple[tuple[str,str], ...] = (
+    ('POST','/api/feedback'),
+    ('POST','/api/auth/browser/login'),('POST','/api/auth/browser/register'),('POST','/api/auth/browser/vk'),
+    ('POST','/api/auth/register'),('POST','/api/auth/login'),
+    ('POST','/api/auth/vk'),('POST','/api/auth/refresh'),
 )
 
-# Всё остальное обязано требовать Bearer-токен.
+
+# Служебные маршруты бота HereBot (backend/docs/BOT_API.md): ни публичные, ни под
+# пользовательским JWT. Bearer — служебный токен, его SHA-256 задан BOT_API_TOKEN_SHA256;
+# проверка без обращения к БД. Без настройки — 404 bot_api_disabled, с чужим токеном — 401.
+SERVICE_ROUTES: tuple[tuple[str, str], ...] = (
+    ('POST', '/api/bot/v1/chats/confirm'),
+    ('GET', '/api/bot/v1/chats'),
+    ('POST', '/api/bot/v1/chat-announcements/{job_id}/claim'),
+    ('POST', '/api/bot/v1/chat-announcements/{job_id}/authorize'),
+
+    ('GET', '/api/bot/v1/work'),
+    ('POST', '/api/bot/v1/report'),
+    ('POST', '/api/bot/v1/links/confirm'),
+)
+
+
+# Bearer-capable routes have their own legacy matrix. Browser-only logout has a separate test.
 PROTECTED_ROUTES: tuple[tuple[str, str], ...] = tuple(
-    r for r in API_ROUTES if r not in PUBLIC_ROUTES
+    r for r in API_ROUTES if r not in PUBLIC_ROUTES and r not in SERVICE_ROUTES
+    and r != ("POST", "/api/auth/browser/logout")
 )
 
 # /api/auth/refresh формально публичный (Bearer не нужен), но без cookie
@@ -245,9 +398,6 @@ def url_for(
     file_id: str = "00000000-0000-0000-0000-000000000000",
     report_id: str = "00000000-0000-0000-0000-000000000000",
     notification_id: str = "00000000-0000-0000-0000-000000000000",
-    request_id: str = "00000000-0000-0000-0000-000000000000",
-    material_id: str = "00000000-0000-0000-0000-000000000000",
-    alumni_id: str = "00000000-0000-0000-0000-000000000000",
 ) -> str:
     """Подставляет конкретные значения в шаблон пути."""
     return (
@@ -267,10 +417,25 @@ def url_for(
         .replace("{file_id}", str(file_id))
         .replace("{report_id}", str(report_id))
         .replace("{notification_id}", str(notification_id))
-        .replace("{request_id}", str(request_id))
-        .replace("{material_id}", str(material_id))
-        .replace("{alumni_id}", str(alumni_id))
+        .replace("{achievement_id}", "missing-achievement")
+        .replace("{grant_id}", "missing-grant")
+        .replace("{template_id}", "missing-template")
+        .replace("{source_kind}", "audit")
+        .replace("{source_id}", "missing-history-entry")
     )
+
+
+def error_body(response):
+    body=response.json()
+    assert set(body)=={'detail'}
+    detail=body['detail']
+    if legacy(response.request.url.path):
+        assert isinstance(detail,str)
+        return body
+    assert isinstance(detail,dict) and {'code','message'}<=set(detail)<= {'code','message','fields'}
+    assert isinstance(detail['code'],str) and isinstance(detail['message'],str)
+    if 'fields' in detail:assert isinstance(detail['fields'],dict)
+    return {'detail':detail['message']}
 
 
 def call(client, method: str, path: str, headers: dict | None = None, **kw):
@@ -301,7 +466,7 @@ def dependency_calls(dependant) -> list:
 
 def route_requires_current_user(route: APIRoute) -> bool:
     """True, если в дереве зависимостей есть обязательный get_current_user."""
-    return auth_module.get_current_user in dependency_calls(route.dependant)
+    return auth_module.get_current_user in dependency_calls(route.dependant) or (auth_module.guard_working_access in dependency_calls(route.dependant) and any((m,route.path) in PROTECTED_ROUTES for m in route.methods))
 
 
 def route_object(method: str, path: str) -> APIRoute:
@@ -354,14 +519,49 @@ def test_эталонный_литерал_не_содержит_дублей():
 
 
 def test_матрица_доступа_покрывает_все_маршруты():
-    """Каждый маршрут отнесён ровно к одной категории: публичный или защищённый."""
+    """Каждый маршрут отнесён ровно к одной категории: публичный, защищённый или служебный."""
     public = set(PUBLIC_ROUTES)
     protected = set(PROTECTED_ROUTES)
-    assert public & protected == set(), "Маршрут одновременно публичный и защищённый"
-    assert public | protected == set(API_ROUTES), (
+    service = set(SERVICE_ROUTES)
+    assert public & protected == public & service == protected & service == set(), "Маршрут в двух категориях"
+    browser_only = {("POST", "/api/auth/browser/logout")}
+    assert not browser_only & (public | protected | service)
+    assert public | protected | service | browser_only == set(API_ROUTES), (
         "Матрица доступа не покрывает весь API: "
-        f"не классифицированы {sorted(set(API_ROUTES) - public - protected)}"
+        f"не классифицированы {sorted(set(API_ROUTES) - public - protected - service - browser_only)}"
     )
+
+
+@pytest.mark.parametrize("method,path", SERVICE_ROUTES, ids=rid)
+def test_служебный_маршрут_не_зависит_от_пользовательской_сессии(spec, method, path):
+    """Своя проверка токена и единица работы, без JWT, аккаунта и guard_working_access;
+    в схеме — отдельная схема безопасности BotServiceToken."""
+    import bot_api
+
+    calls = dependency_calls(route_object(method, path).dependant)
+    assert calls[:2] == [bot_api.bot_token, auth_module.unit_of_work], calls
+    assert not {auth_module.get_current_user, auth_module.precheck_access_token, auth_module.guard_working_access} & set(calls)
+    operation = spec["paths"][path][method.lower()]
+    assert operation.get("security") == [{"BotServiceToken": []}]
+    assert {"401", "404", "413", "422"} <= set(operation["responses"])
+
+
+@pytest.mark.parametrize("method,path", SERVICE_ROUTES, ids=rid)
+def test_служебный_маршрут_без_настройки_выключен_а_с_настройкой_требует_токен(client, make_user, monkeypatch, method, path):
+    """Без BOT_API_TOKEN_SHA256 — 404 bot_api_disabled; с ним без токена, с чужим токеном или
+    с токеном пользователя — 401 bot_token_invalid; конверт ошибок обычный."""
+    from settings import settings
+
+    user = make_user(password=None)
+    for headers in ({}, user.headers):
+        resp = call(client, method, path, headers=headers)
+        assert resp.status_code == 404 and resp.json()["detail"]["code"] == "bot_api_disabled", resp.text
+        error_body(resp)
+    monkeypatch.setattr(settings, "BOT_API_TOKEN_SHA256", "0" * 64)
+    for headers in ({}, user.headers, {"Authorization": "Bearer wrong"}):
+        resp = call(client, method, path, headers=headers)
+        assert resp.status_code == 401 and resp.json()["detail"]["code"] == "bot_token_invalid", resp.text
+        error_body(resp)
 
 
 def test_все_прикладные_маршруты_имеют_префикс_api():
@@ -417,7 +617,7 @@ def test_защищённый_маршрут_без_токена_отдаёт_40
         f"{method} {path} без токена вернул {resp.status_code}, а должен 401. "
         f"Тело: {resp.text[:200]}"
     )
-    assert resp.json() == {"detail": "Not authenticated"}, (
+    assert error_body(resp) == {"detail": "Not authenticated"}, (
         f"{method} {path}: неожиданное тело 401 — {resp.text[:200]}"
     )
 
@@ -443,10 +643,10 @@ def test_публичный_маршрут_без_токена_не_отдаёт
 @pytest.mark.parametrize(
     "method,path,expected_status",
     [
-        pytest.param("GET", "/api/blocks", 200, id="GET-/api/blocks"),
-        pytest.param("GET", "/api/guides", 200, id="GET-/api/guides"),
+        pytest.param("GET", "/api/blocks", 401, id="GET-/api/blocks"),
+        pytest.param("GET", "/api/materials", 401, id="GET-/api/materials"),
         # пустая база: гайда нет
-        pytest.param("GET", "/api/guides/{guide_id}", 404, id="GET-/api/guides/{guide_id}"),
+        pytest.param("GET", "/api/materials/legacy-guides/{guide_id}", 401, id="GET-/api/materials/legacy-guides/{guide_id}"),
         # пустое тело: валидация pydantic
         pytest.param("POST", "/api/auth/register", 422, id="POST-/api/auth/register"),
         pytest.param("POST", "/api/auth/login", 422, id="POST-/api/auth/login"),
@@ -466,7 +666,7 @@ def test_refresh_без_cookie_отдаёт_свой_401(client):
     """/api/auth/refresh не требует Bearer, но без cookie отдаёт собственный 401."""
     resp = client.post("/api/auth/refresh", json={})
     assert resp.status_code == 401, f"Ожидался 401, получен {resp.status_code}"
-    assert resp.json() == {"detail": "Refresh token missing in cookies"}, (
+    assert error_body(resp) == {"detail": "Refresh token missing in cookies"}, (
         f"Неожиданное тело: {resp.text[:200]}"
     )
     assert "www-authenticate" not in {k.lower() for k in resp.headers}, (
@@ -490,7 +690,7 @@ def test_забаненный_пользователь_получает_403_на
         f"{method} {path} с токеном забаненного вернул {resp.status_code}, ждали 403. "
         f"Тело: {resp.text[:200]}"
     )
-    assert resp.json() == {"detail": "User is banned"}, (
+    assert error_body(resp) == {"detail": "User is banned"}, (
         f"{method} {path}: неожиданное тело 403 — {resp.text[:200]}"
     )
 
@@ -511,17 +711,11 @@ def test_забаненный_пользователь_на_публичных_�
 
 
 def test_забаненный_видит_публичные_гайды_как_аноним(client, make_user, make_guide):
-    """
-    Побочный эффект get_current_user_optional: забаненный не блокируется
-    на /api/guides, а просто теряет доступ к гайдам своих блоков.
-    """
     make_guide(title="Общий", owner_block="none")
-    banned = make_user(banned=True, password=None, name="Бан", surname="Гайдов")
-    resp = client.get("/api/guides", headers=banned.headers)
-    assert resp.status_code == 200, f"Ожидался 200, получен {resp.status_code}"
-    assert [g["title"] for g in resp.json()] == ["Общий"], (
-        f"Забаненный должен видеть ровно публичные гайды, получено {resp.json()}"
-    )
+    banned=make_user(banned=True,password=None)
+    resp=client.get('/api/materials',headers=banned.headers)
+    assert resp.status_code==403
+    assert error_body(resp)=={'detail':'User is banned'}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -570,7 +764,7 @@ def test_защищённый_маршрут_отвергает_невалидн
         f"{method} {path} с токеном '{kind}' вернул {resp.status_code}, ждали 401. "
         f"Тело: {resp.text[:200]}"
     )
-    assert resp.json() == {"detail": detail}, (
+    assert error_body(resp) == {"detail": detail}, (
         f"{method} {path} с токеном '{kind}': тело {resp.text[:200]}"
     )
 
@@ -583,7 +777,7 @@ def test_токен_удалённого_пользователя_переста
     db.delete_user(victim.user_id)
     resp = client.get("/api/profile/me", headers=victim.headers)
     assert resp.status_code == 401, f"Ожидался 401, получен {resp.status_code}"
-    assert resp.json() == {"detail": "User not found"}
+    assert error_body(resp) == {"detail": "User not found"}
     assert db.get_user(victim.user_id) is None, "Пользователь должен быть удалён из базы"
 
 
@@ -600,7 +794,7 @@ def test_заголовок_не_разбираемый_как_bearer_даёт_n
     """Заголовок, который схема OAuth2 не признаёт своим, — это 'Not authenticated'."""
     resp = client.get("/api/profile/me", headers={"Authorization": header_value})
     assert resp.status_code == 401, f"Получен {resp.status_code}: {resp.text[:200]}"
-    assert resp.json() == {"detail": "Not authenticated"}
+    assert error_body(resp) == {"detail": "Not authenticated"}
 
 
 @pytest.mark.parametrize(
@@ -619,7 +813,7 @@ def test_bearer_с_пустым_токеном_даёт_ошибку_разбо�
     """
     resp = client.get("/api/profile/me", headers={"Authorization": header_value})
     assert resp.status_code == 401, f"Получен {resp.status_code}: {resp.text[:200]}"
-    assert resp.json() == {"detail": "Access token invalid or expired"}
+    assert error_body(resp) == {"detail": "Access token invalid or expired"}
 
 
 def test_схема_bearer_регистронезависима(client, make_user):
@@ -644,7 +838,7 @@ def test_схема_bearer_регистронезависима(client, make_use
     [
         pytest.param("DELETE", "/api/blocks", "GET", id="DELETE-/api/blocks"),
         pytest.param("PUT", "/api/contacts", "GET", id="PUT-/api/contacts"),
-        pytest.param("PATCH", "/api/guides", "GET", id="PATCH-/api/guides"),
+        pytest.param("PATCH", "/api/materials", "GET", id="PATCH-/api/materials"),
         pytest.param("GET", "/api/auth/login", "POST", id="GET-/api/auth/login"),
         pytest.param("GET", "/api/contacts/filter", "POST", id="GET-/api/contacts/filter"),
         pytest.param("DELETE", "/api/auth/logout", "POST", id="DELETE-/api/auth/logout"),
@@ -656,7 +850,7 @@ def test_неверный_метод_на_существующем_пути_да
     assert resp.status_code == 405, (
         f"{method} {path}: ожидался 405, получен {resp.status_code} ({resp.text[:200]})"
     )
-    assert resp.json() == {"detail": "Method Not Allowed"}
+    assert error_body(resp) == {"detail": "Method Not Allowed"}
     assert resp.headers.get("allow") == allow, (
         f"{method} {path}: Allow = {resp.headers.get('allow')!r}, ожидался {allow!r}"
     )
@@ -674,7 +868,7 @@ def test_405_возвращается_до_проверки_авторизаци
 @pytest.mark.parametrize(
     "method,path",
     [
-        pytest.param("HEAD", "/api/guides", id="HEAD-/api/guides"),
+        pytest.param("HEAD", "/api/materials", id="HEAD-/api/materials"),
         pytest.param("HEAD", "/api/blocks", id="HEAD-/api/blocks"),
         pytest.param("HEAD", "/api/contacts", id="HEAD-/api/contacts"),
     ],
@@ -697,8 +891,8 @@ def test_head_на_get_маршрутах_не_поддерживается(clie
         pytest.param("POST", "/api/nonexistent", id="POST-/api/nonexistent"),
         pytest.param("GET", "/api", id="GET-/api"),
         pytest.param("GET", "/", id="GET-корень"),
-        pytest.param("GET", "/api/guides/1/extra", id="GET-лишний-сегмент"),
-        pytest.param("GET", "/api/Guides", id="GET-другой-регистр"),
+        pytest.param("GET", "/api/materials/1/extra", id="GET-лишний-сегмент"),
+        pytest.param("GET", "/api/Materials", id="GET-другой-регистр"),
     ],
 )
 def test_неизвестный_путь_даёт_404(client, method, path):
@@ -707,12 +901,12 @@ def test_неизвестный_путь_даёт_404(client, method, path):
     assert resp.status_code == 404, (
         f"{method} {path}: ожидался 404, получен {resp.status_code} ({resp.text[:200]})"
     )
-    assert resp.json() == {"detail": "Not Found"}
+    assert error_body(resp) == {"detail": "Not Found"}
 
 
 def test_пути_чувствительны_к_регистру(client):
     """/api/Blocks не равен /api/blocks — маршрутизация регистрозависима."""
-    assert client.get("/api/blocks").status_code == 200
+    assert client.get("/api/blocks").status_code == 401
     assert client.get("/api/Blocks").status_code == 404
 
 
@@ -724,8 +918,8 @@ def test_пути_чувствительны_к_регистру(client):
 @pytest.mark.parametrize(
     "path,needs_auth",
     [
-        pytest.param("/api/guides", False, id="/api/guides"),
-        pytest.param("/api/blocks", False, id="/api/blocks"),
+        pytest.param("/api/materials", True, id="/api/materials"),
+        pytest.param("/api/blocks", True, id="/api/blocks"),
         pytest.param("/api/contacts", True, id="/api/contacts"),
     ],
 )
@@ -742,7 +936,7 @@ def test_путь_без_слэша_обрабатывается_напряму�
 @pytest.mark.parametrize(
     "path",
     [
-        pytest.param("/api/guides/", id="/api/guides/"),
+        pytest.param("/api/materials/", id="/api/materials/"),
         pytest.param("/api/blocks/", id="/api/blocks/"),
         pytest.param("/api/contacts/", id="/api/contacts/"),
         pytest.param("/api/profile/me/", id="/api/profile/me/"),
@@ -770,23 +964,19 @@ def test_location_редиректа_абсолютный_и_несёт_схем
     из запроса. За TLS-терминирующим прокси без X-Forwarded-Proto это даёт
     редирект на http:// — деградация до незашифрованного канала.
     """
-    resp = client.get("/api/guides/", follow_redirects=False)
+    resp = client.get("/api/materials/", follow_redirects=False)
     location = resp.headers["location"]
     assert location.startswith("http://"), (
         f"Ожидался абсолютный URL со схемой запроса, получен {location!r}"
     )
-    assert location.endswith("/api/guides")
+    assert location.endswith("/api/materials")
 
 
 def test_редирект_со_слэша_доводит_до_реального_ответа(client, make_guide):
-    """После следования за 307 клиент получает нормальный ответ эндпоинта."""
-    make_guide(title="Слэш", owner_block="none")
-    resp = client.get("/api/guides/", follow_redirects=True)
-    assert resp.status_code == 200, f"Получен {resp.status_code}"
-    assert [h.status_code for h in resp.history] == [307], (
-        f"Ожидался ровно один 307 в истории, получено {[h.status_code for h in resp.history]}"
-    )
-    assert [g["title"] for g in resp.json()] == ["Слэш"]
+    make_guide(title="Слэш",owner_block="none")
+    resp=client.get('/api/materials/',follow_redirects=True)
+    assert [h.status_code for h in resp.history]==[307]
+    assert resp.status_code==401
 
 
 def test_post_со_слэшем_тоже_редиректится_307(client):
@@ -804,7 +994,7 @@ def test_редирект_со_слэша_не_обходит_авторизац
     """
     resp = client.get("/api/profile/me/", follow_redirects=True)
     assert resp.status_code == 401, f"Получен {resp.status_code}: {resp.text[:200]}"
-    assert resp.json() == {"detail": "Not authenticated"}
+    assert error_body(resp) == {"detail": "Not authenticated"}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -825,7 +1015,7 @@ def test_список_origins_ровно_такой_как_объявлен():
 def test_preflight_разрешённого_origin_отражается_обратно(client, origin):
     """OPTIONS-preflight с разрешённого origin: 200 и эхо этого origin."""
     resp = client.options(
-        "/api/guides",
+        "/api/materials",
         headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
     )
     assert resp.status_code == 200, (
@@ -841,7 +1031,7 @@ def test_preflight_разрешённого_origin_отражается_обра
 def test_preflight_разрешает_передачу_учётных_данных(client, origin):
     """allow_credentials=True ⇒ access-control-allow-credentials: true."""
     resp = client.options(
-        "/api/guides",
+        "/api/materials",
         headers={"Origin": origin, "Access-Control-Request-Method": "POST"},
     )
     assert resp.headers.get("access-control-allow-credentials") == "true", (
@@ -854,7 +1044,7 @@ def test_preflight_разрешает_передачу_учётных_данны
 def test_preflight_помечает_ответ_vary_origin(client, origin):
     """Vary: Origin обязателен, иначе кэш отдаст чужому origin чужие заголовки."""
     resp = client.options(
-        "/api/guides",
+        "/api/materials",
         headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
     )
     assert "origin" in resp.headers.get("vary", "").lower(), (
@@ -865,7 +1055,7 @@ def test_preflight_помечает_ответ_vary_origin(client, origin):
 def test_чужой_origin_в_preflight_не_отражается(client):
     """Ключевая проверка CORS: чужой origin не получает allow-origin."""
     resp = client.options(
-        "/api/guides",
+        "/api/materials",
         headers={"Origin": FOREIGN_ORIGIN, "Access-Control-Request-Method": "GET"},
     )
     assert resp.status_code == 400, (
@@ -879,7 +1069,7 @@ def test_чужой_origin_в_preflight_не_отражается(client):
 def test_чужой_origin_в_простом_запросе_не_отражается(client):
     """Простой GET с чужого origin выполняется, но без allow-origin в ответе."""
     resp = client.get("/api/blocks", headers={"Origin": FOREIGN_ORIGIN})
-    assert resp.status_code == 200, f"Получен {resp.status_code}"
+    assert resp.status_code == 401, f"Получен {resp.status_code}"
     assert "access-control-allow-origin" not in {k.lower() for k in resp.headers}, (
         f"Чужой origin отражён: {resp.headers.get('access-control-allow-origin')!r}"
     )
@@ -889,7 +1079,7 @@ def test_простой_запрос_со_своего_origin_получает_�
     """Обычный GET с разрешённого origin получает allow-origin и allow-credentials."""
     origin = main_module.origins[0]
     resp = client.get("/api/blocks", headers={"Origin": origin})
-    assert resp.status_code == 200
+    assert resp.status_code == 401
     assert resp.headers.get("access-control-allow-origin") == origin
     assert resp.headers.get("access-control-allow-credentials") == "true"
 
@@ -900,11 +1090,11 @@ def test_preflight_разрешает_все_http_методы(client):
     включая те, которых у эндпоинта нет. См. отчёт по дефектам.
     """
     resp = client.options(
-        "/api/guides",
+        "/api/materials",
         headers={"Origin": main_module.origins[0], "Access-Control-Request-Method": "DELETE"},
     )
     assert resp.status_code == 200, (
-        "DELETE не объявлен на /api/guides, но preflight его разрешает — "
+        "DELETE не объявлен на /api/materials, но preflight его разрешает — "
         f"получен {resp.status_code}"
     )
     allowed = {m.strip() for m in resp.headers["access-control-allow-methods"].split(",")}
@@ -916,7 +1106,7 @@ def test_preflight_разрешает_все_http_методы(client):
 def test_preflight_с_нестандартным_методом_отклоняется(client):
     """Метод вне списка ALL_METHODS Starlette (например TRACE) не разрешается."""
     resp = client.options(
-        "/api/guides",
+        "/api/materials",
         headers={"Origin": main_module.origins[0], "Access-Control-Request-Method": "TRACE"},
     )
     assert resp.status_code == 400, f"Получен {resp.status_code}"
@@ -924,7 +1114,7 @@ def test_preflight_с_нестандартным_методом_отклоняе
 
 def test_options_без_origin_не_обрабатывается_как_preflight(client):
     """Без заголовка Origin OPTIONS уходит в роутер и получает 405."""
-    resp = client.options("/api/guides")
+    resp = client.options("/api/materials")
     assert resp.status_code == 405, f"Получен {resp.status_code}: {resp.text[:200]}"
 
 
@@ -982,9 +1172,11 @@ def test_openapi_не_содержит_лишних_путей(spec):
 
 
 def test_схема_безопасности_объявлена(spec):
-    """В components должна быть ровно одна схема — OAuth2PasswordBearer."""
+    """В локальном режиме публикуются схемы браузера, тестового клиента и бота."""
     schemes = spec["components"]["securitySchemes"]
-    assert list(schemes) == ["OAuth2PasswordBearer"], f"Схемы: {list(schemes)}"
+    assert set(schemes) == {"BotServiceToken", "BrowserSession", "OAuth2PasswordBearer"}
+    assert schemes["BrowserSession"] == {"type": "apiKey", "in": "cookie", "name": "__Host-profkom_session"}
+    assert (schemes["BotServiceToken"]["type"], schemes["BotServiceToken"]["scheme"]) == ("http", "bearer")
     assert schemes["OAuth2PasswordBearer"]["type"] == "oauth2"
     flows = schemes["OAuth2PasswordBearer"]["flows"]
     assert flows["password"]["tokenUrl"] == "/api/auth/login", (
@@ -1001,7 +1193,9 @@ def test_защищённый_маршрут_помечен_требование
         "не найден в дереве зависимостей"
     )
     operation = spec["paths"][path][method.lower()]
-    assert operation.get("security") == [{"OAuth2PasswordBearer": []}], (
+    security = ([{"OAuth2PasswordBearer": []}] if path == "/api/auth/logout"
+                else [{"BrowserSession": []}, {"OAuth2PasswordBearer": []}])
+    assert operation.get("security") == security, (
         f"{method} {path}: security = {operation.get('security')!r}"
     )
 
@@ -1009,7 +1203,6 @@ def test_защищённый_маршрут_помечен_требование
 @pytest.mark.parametrize(
     "method,path",
     [
-        pytest.param("GET", "/api/blocks", id="GET-/api/blocks"),
         pytest.param("POST", "/api/auth/register", id="POST-/api/auth/register"),
         pytest.param("POST", "/api/auth/login", id="POST-/api/auth/login"),
         pytest.param("POST", "/api/auth/vk", id="POST-/api/auth/vk"),
@@ -1032,23 +1225,21 @@ def test_полностью_публичный_маршрут_не_помече�
 @pytest.mark.parametrize(
     "method,path,anon_status",
     [
-        pytest.param("GET", "/api/guides", 200, id="GET-/api/guides"),
-        pytest.param("GET", "/api/guides/{guide_id}", 404, id="GET-/api/guides/{guide_id}"),
+        pytest.param("GET", "/api/materials", 401, id="GET-/api/materials"),
+        pytest.param("GET", "/api/materials/legacy-guides/{guide_id}", 401, id="GET-/api/materials/legacy-guides/{guide_id}"),
     ],
 )
-def test_расхождение_схемы_и_поведения_на_гайдах(client, spec, method, path, anon_status):
+def test_схема_и_поведение_гайдов_требуют_вход(client, spec, method, path, anon_status):
     """
-    ЗАФИКСИРОВАННОЕ РАСХОЖДЕНИЕ. Маршруты гайдов используют
-    get_current_user_optional (auto_error=False), поэтому реально работают
-    анонимно, но OpenAPI помечает их как требующие OAuth2PasswordBearer:
-    сгенерированный из схемы клиент будет считать их закрытыми.
+    Материалы и resolver старых ссылок требуют входа; OpenAPI и HTTP согласованы.
     """
     route = route_object(method, path)
-    assert auth_module.get_current_user_optional in dependency_calls(route.dependant)
-    assert not route_requires_current_user(route)
+    assert route_requires_current_user(route)
 
     operation = spec["paths"][path][method.lower()]
-    assert operation.get("security") == [{"OAuth2PasswordBearer": []}], (
+    security = ([{"OAuth2PasswordBearer": []}] if path == "/api/auth/logout"
+                else [{"BrowserSession": []}, {"OAuth2PasswordBearer": []}])
+    assert operation.get("security") == security, (
         "Схема перестала помечать маршрут как защищённый — расхождение исправлено, "
         "обнови этот тест"
     )
@@ -1078,7 +1269,7 @@ def test_каждая_операция_описывает_ответ_422_для_
     "method,path,status,detail,needs_auth",
     [
         pytest.param("GET", "/api/profile/999999", 404, "User not found", True, id="404-профиль"),
-        pytest.param("GET", "/api/guides/999999", 404, "Guide not found", False, id="404-гайд"),
+        pytest.param("GET", "/api/materials/legacy-guides/999999", 404, "Guide not found", True, id="404-legacy-material"),
         pytest.param("GET", "/api/profile/me", 401, "Not authenticated", False, id="401-без-токена"),
         pytest.param("POST", "/api/auth/refresh", 401,
                      "Refresh token missing in cookies", False, id="401-refresh"),
@@ -1086,7 +1277,7 @@ def test_каждая_операция_описывает_ответ_422_для_
         pytest.param("DELETE", "/api/blocks", 405, "Method Not Allowed", False, id="405"),
     ],
 )
-def test_ошибка_http_имеет_форму_detail_строка(client, make_user, method, path, status, detail, needs_auth):
+def test_http_ошибки_сохраняют_legacy_или_новый_конверт(client, make_user, method, path, status, detail, needs_auth):
     """Все HTTPException отдают ровно {"detail": "<строка>"} — и ничего больше."""
     headers = None
     if needs_auth:
@@ -1096,7 +1287,7 @@ def test_ошибка_http_имеет_форму_detail_строка(client, mak
     assert resp.status_code == status, (
         f"{method} {path}: получен {resp.status_code} ({resp.text[:200]})"
     )
-    body = resp.json()
+    body = error_body(resp)
     assert isinstance(body, dict), f"Тело не объект: {body!r}"
     assert list(body) == ["detail"], f"Лишние ключи в теле ошибки: {sorted(body)}"
     assert body["detail"] == detail, f"detail = {body['detail']!r}"
@@ -1104,7 +1295,7 @@ def test_ошибка_http_имеет_форму_detail_строка(client, mak
 
 
 def test_ошибка_валидации_имеет_стандартную_форму_pydantic(client):
-    """422: detail — список объектов с ключами type/loc/msg/input."""
+    """422 на входе сохраняет список ошибок, отбрасывая исходные значения."""
     resp = client.post("/api/auth/login", json={"email": "не-почта", "password": 123})
     assert resp.status_code == 422, f"Получен {resp.status_code}"
     body = resp.json()
@@ -1112,9 +1303,7 @@ def test_ошибка_валидации_имеет_стандартную_фо�
     assert isinstance(body["detail"], list) and body["detail"], "detail должен быть непустым списком"
     for item in body["detail"]:
         assert isinstance(item, dict), f"Элемент detail не объект: {item!r}"
-        assert {"type", "loc", "msg", "input"} <= set(item), (
-            f"В элементе detail не хватает ключей: {sorted(item)}"
-        )
+        assert set(item) == {"type", "loc", "msg"}
         assert isinstance(item["loc"], list), f"loc не список: {item['loc']!r}"
         assert isinstance(item["msg"], str)
     locations = {tuple(i["loc"]) for i in body["detail"]}
@@ -1164,7 +1353,7 @@ def test_проверка_токена_идёт_раньше_валидации_
     assert valid_body.status_code == invalid_body.status_code == 401, (
         f"Коды разошлись: {valid_body.status_code} и {invalid_body.status_code}"
     )
-    assert valid_body.json() == invalid_body.json() == {"detail": "Not authenticated"}
+    assert valid_body.json() == error_body(invalid_body) == {"detail": "Not authenticated"}
 
 
 def test_запрос_отклонённый_авторизацией_не_меняет_базу(client, make_user):

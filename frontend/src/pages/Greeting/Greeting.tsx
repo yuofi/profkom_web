@@ -2,128 +2,87 @@ import { CurvedRectangle } from "../../components/CurvedRectangle/CurvedRectangl
 import { useForm } from "../../components/Form/Form";
 import ProfkomLogo from "../../components/profkomLogo";
 import styles from "./Greeting.module.css";
-import {
-  SignInValidationSchema,
-  SignUpValidationSchema,
-} from "../../utils/zod";
+import { SignInValidationSchema } from "../../utils/zod";
 import { FormikProvider } from "formik";
 import { FormTextField } from "../../components/Form/FormTextFiled";
 import { Button } from "../../components/Button/Button";
 import { useState } from "react";
 import { authApi } from "../../utils/api/auth.api";
-import Cookies from "js-cookie";
-import type z from "zod";
 import { VKAuthButton } from "../../components/VKAuth/authButton";
-import { type AuthError, type TokenResult } from "@vkid/sdk";
-import { logger } from "../../utils/logger";
-import { useNavigate } from "react-router-dom";
-import { Helmet } from "react-helmet-async";
+import { type TokenResult } from "@vkid/sdk";
+import { completeAuthentication, peekAuthNotice } from "../../utils/authSession";
+import { ERROR_TEXTS, userMessage } from "../../utils/api/messages";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { isWorkingSession, useSession } from "../../utils/session";
+import { returnPath } from "../../utils/returnPath";
+
+// The login routes answer with plain strings (old site): the texts go by status.
+const LOGIN_TEXTS = {
+  401: "Неверная почта или пароль. Если вы входили только через VK, войдите через VK.",
+  403: "Вход недоступен: аккаунт заблокирован или в архиве.",
+  // A login without @ that is not the service account's: the server checks the address.
+  422: "Неправильный формат email",
+};
+const VK_TEXTS = {
+  401: "Не удалось войти через VK. Повторите попытку.",
+  403: LOGIN_TEXTS[403],
+  // A VK of an existing account that is not linked yet (MIGRATION_V13.md): no second account.
+  409: ERROR_TEXTS.vk_link_required,
+  503: "VK временно недоступен. Повторите позже.",
+};
 
 export const GreetingPage = () => {
-  const [signUp, setSignUp] = useState(true);
+  // After a password change the page opens on the password form with the address (PE-21).
+  // The note stays until the next login: the redirect may mount this page more than once.
+  const [arrival] = useState(peekAuthNotice);
+  const [signUp, setSignUp] = useState(!arrival);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  // The page a missing or ended session was sent here from (ProtectedRoute), checked (GL-13).
+  const target = returnPath((useLocation().state as { from?: unknown } | null)?.from);
+  const { session, loading } = useSession();
 
   const gradientClipPath =
     "M0.5 344.087V0.5H294.828C345.087 35.9281 365.664 60.4296 398.609 106.688L400.5 438.5H158.273C119.065 370.449 83.4742 347.686 0.5 344.087Z";
 
-  const { formik, isSuccess, globalError } = useForm({
-    initialValues: (signUp
-      ? {
-          email: "",
-          password: "",
-          passwordAgain: "",
-          groupNumber: "",
-          telegram: "",
-          name: "",
-          surname: "",
-          patronymic: "",
-        }
-      : { email: "", password: "" }) as z.infer<typeof SignUpValidationSchema> &
-      z.infer<typeof SignInValidationSchema>,
-    validationSchema: signUp ? SignUpValidationSchema : SignInValidationSchema,
+  // A new account signs up with VK and fills its application after; the form only logs in.
+  const { formik, isSuccess, globalError, setGlobalError } = useForm({
+    initialValues: { email: arrival?.email ?? "", password: "" },
+    validationSchema: SignInValidationSchema,
+    errorTexts: LOGIN_TEXTS,
     onSubmit: async (data) => {
-      try {
-        if (signUp) {
-          const formData = data as z.infer<typeof SignUpValidationSchema>;
-          logger.log("Данные формы:", formData);
-          const response = await authApi.register({
-            email: formData.email,
-            password: formData.password,
-            name: formData.name,
-            surname: formData.surname,
-            patronymic: formData.patronymic,
-            group_number: Number(formData.groupNumber),
-            tg: formData.telegram,
-          });
-          logger.log("Успешная регистрация:", response);
-          Cookies.set("access_token", response.data.access_token, {
-            expires: 1 / 8,
-          });
-          logger.log("Успешный вход:", response);
-          const meResponse = await authApi.getMe();
-          queryClient.setQueryData(["currentUser"], meResponse);
-          queryClient.removeQueries({
-            predicate: (query) => query.queryKey[0] !== "currentUser",
-          });
-          navigate("/", { replace: true });
-        } else {
-          const response = await authApi.login({
-            email: data.email,
-            password: data.password,
-          });
-          Cookies.set("access_token", response.data.access_token, {
-            expires: 1 / 8,
-          });
-          logger.log("Успешный вход:", response);
-          const meResponse = await authApi.getMe();
-          queryClient.setQueryData(["currentUser"], meResponse);
-          queryClient.removeQueries({
-            predicate: (query) => query.queryKey[0] !== "currentUser",
-          });
-          navigate("/", { replace: true });
-        }
-      } catch (error) {
-        console.error("Ошибка при отправке:", error);
-        throw error;
-      }
+      await completeAuthentication(queryClient, () => authApi.login({ email: data.email, password: data.password }));
+      // A temporary password is changed next: its page hands the address back to this form (PE-21).
+      navigate(target, { replace: true, state: { email: data.email } });
     },
   });
 
   const handleLoginSuccess = async (data: TokenResult) => {
+    setGlobalError(null);
     try {
-      logger.log("Успешная авторизация VK:", data);
-      const response = await authApi.vkLogin({
-        access_token: data.access_token,
-        id_token: data.id_token,
-      });
-      Cookies.set("access_token", response.data.access_token, {
-        expires: 1 / 8,
-      });
-      logger.log("Успешный вход через VK:", response);
-      const meResponse = await authApi.getMe();
-      queryClient.setQueryData(["currentUser"], meResponse);
-      queryClient.removeQueries({
-        predicate: (query) => query.queryKey[0] !== "currentUser",
-      });
-      navigate("/", { replace: true });
+      await completeAuthentication(queryClient, () => authApi.vkLogin({
+        access_token: data.access_token, id_token: data.id_token,
+      }));
+      navigate(target, { replace: true });
     } catch (error) {
-      console.error("Ошибка при VK авторизации на бэкенде:", error);
+      setGlobalError(userMessage(error, VK_TEXTS));
     }
   };
-
-  const handleLoginError = (error: AuthError) => {
-    console.error("Ошибка авторизации:", error);
+  const handleLoginError = () => {
+    setGlobalError("Не удалось войти через VK. Повторите попытку.");
   };
+
+  // Signed in already (a bookmark, «Назад» after the login): the workspace, not the form.
+  // Pending, rejected and temporary-password sessions keep this page (GL-26).
+  if (!loading && isWorkingSession(session))
+    return <Navigate to={target} replace />;
 
   return (
     <div className={styles.container}>
-      <Helmet>
-        <title>
+      <title>
           {signUp ? "Регистрация | Профком ВМК" : "Вход | Профком ВМК"}
         </title>
-      </Helmet>
       <CurvedRectangle
         theme="dark"
         cutoutPosition="bottom-right"
@@ -165,7 +124,16 @@ export const GreetingPage = () => {
               />
             ) : (
               <>
-                <FormTextField name="email" label="email" type="email" />
+                {/* Text, not email: the service account signs in with its login here. */}
+                <FormTextField
+                  name="email"
+                  label="почта"
+                  type="text"
+                  inputMode="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
 
                 <FormTextField
                   name="password"
@@ -179,25 +147,26 @@ export const GreetingPage = () => {
                   type="submit"
                   disabled={formik.isSubmitting}
                 >
-                  {formik.isSubmitting
-                    ? "Отправка..."
-                    : signUp
-                      ? "Создать аккаунт"
-                      : "Войти"}
+                  {formik.isSubmitting ? "Отправка..." : "Войти"}
                 </Button>
               </>
             )}
-            <h5
+            <button
+              type="button"
               className={styles.formSubheading}
+              aria-expanded={!signUp}
               onClick={() => {
                 setSignUp(!signUp);
                 formik.resetForm();
+                // An error of one way to log in says nothing about the other.
+                setGlobalError(null);
               }}
             >
-              {signUp ? "или войти c паролем" : "войти с вк"}
-            </h5>
+              {signUp ? "или войти с паролем" : "войти с вк"}
+            </button>
+            {arrival?.notice && <div role="status">{arrival.notice}</div>}
             {isSuccess && <div>Успешно!</div>}
-            {globalError && <div style={{ color: "red" }}>{globalError}</div>}
+            {globalError && <div role="alert" style={{ color: "var(--error)" }}>{globalError}</div>}
           </form>
         </FormikProvider>
       </CurvedRectangle>

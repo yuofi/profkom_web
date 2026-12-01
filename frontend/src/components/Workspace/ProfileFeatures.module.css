@@ -1,0 +1,68 @@
+.facts { display: grid; gap: 12px; }
+.fact { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--outline-variant); }
+.fact:last-child { border: 0; }
+.fact small { color: var(--on-surface-variant); }
+.roles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.roles h3 { margin-top: 0; }
+.badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 14px; }
+.badge { border: 1px solid var(--outline-variant); border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.badge > [data-icon] { font-size: 32px; color: var(--primary); }
+.badge h3, .badge p { margin: 0; }
+.awardShelf { display: flex; flex-wrap: wrap; gap: 12px; padding: 0; margin: 0; list-style: none; }
+.awardButton { display: inline-flex; align-items: center; justify-content: center; width: 56px; height: 56px; padding: 8px; border: 1px solid var(--outline-variant); border-radius: 16px; color: var(--primary); background: var(--surface-container); cursor: pointer; }
+.awardButton > [data-icon] { font-size: 32px; }
+.awardButton:hover, .awardButton[aria-expanded=true] { background: var(--surface-container-highest); border-color: var(--primary); }
+.awardButton:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.awardPopover:focus { outline: none; }
+.awardDetail { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.awardDetail p { margin: 0; }
+.awardDetail > [data-icon] { font-size: 32px; color: var(--primary); }
+.revoked { opacity: .76; }
+/* The channel notes above the table: one group, closer than the card's own gap. */
+.channelNotes { display: grid; gap: 6px; }
+.channelNotes p { margin: 0; }
+.preferences { overflow-x: auto; }
+.preferences table { width: 100%; min-width: 420px; border-collapse: collapse; }
+.preferences thead th { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+.preferences th, .preferences td { text-align: center; padding: 14px 10px; border-bottom: 1px solid var(--outline-variant); }
+.preferences th:first-child { text-align: left; }
+.preferences input { width: 20px; height: 20px; accent-color: var(--primary); cursor: pointer; }
+.presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 10px; }
+.preset { border: 1px solid var(--outline-variant); border-radius: 16px; background: var(--surface-container); color: var(--on-surface); padding: 12px 8px; display: grid; justify-items: center; gap: 7px; cursor: pointer; }
+.preset[aria-pressed=true] { outline: 2px solid var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--surface-container)); }
+.preview { width: 80px; height: 80px; object-fit: cover; border-radius: 50%; }
+.templateTools { display: flex; flex-wrap: wrap; gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--outline-variant); }
+.library { display: grid; gap: 14px; }
+/* The library's filters (B4; owner 2026-11-08, item 9): the search, one pair of equal lists and the checkbox, every
+   field 44 px on one bottom line and the checkbox centred on it. The pair stands side by side while each list has
+   150 px, else one under the other; on the page, in the 480 px window and on a phone alike. */
+.libraryFilters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.libraryFilters > .librarySearch { flex: 1 1 240px; min-width: 0; }
+.listFilters { flex: 1 1 312px; max-width: 560px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; align-items: end; }
+.libraryFilters > .archivedFilter { flex: none; min-width: 0; }
+.libraryFilters label { white-space: nowrap; }
+/* A chosen value stays on one line and ends in «…» before the arrow when it is longer. The 480 px window is outside
+   the page: it brings the site's lists with it (`controls`, WorkspaceLayout.module.css), and where the browser has no
+   such list, the page's arrow. */
+.libraryFilters select { white-space: nowrap; text-overflow: ellipsis; }
+@supports (appearance: base-select) {
+  /* The list's button with the chosen value (selectedContent.ts) takes the room left of the arrow. */
+  .libraryFilters .listFilter select:not([multiple]) > button:first-child { display: block; flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: inherit; }
+  .libraryFilters .listFilter select:not([multiple]) selectedcontent { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  /* Both lists open equally wide: as their equal fields, at least 20rem, within the screen; a longer name wraps. */
+  .libraryFilters .listFilter select:not([multiple])::picker(select) { width: max(anchor-size(width), 20rem); max-width: calc(100vw - 16px); }
+}
+@supports not (appearance: base-select) {
+  .libraryFilters select:not([multiple]) { appearance: none; padding-right: 42px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23f2f69e' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 16px center; cursor: pointer; }
+}
+/* A template card's author and last editor: small words before each person's chip. */
+.authorship { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; font-size: 13px; color: var(--on-surface-variant); }
+@media (max-width: 768px) { .roles { grid-template-columns: minmax(0, 1fr); } }
+.activityHistory { margin-top:18px; }
+/* The only content of its card: no separating line and gap above it. */
+.activityHistory.activityOnly { margin-top:0;padding-top:0;border-top:0; }
+.historyMore { border:0;background:transparent;color:var(--primary);font:inherit;font-size:13px;padding:12px 0;cursor:pointer; }
+.historyMore:focus-visible { outline:2px solid var(--primary);outline-offset:3px; }
+/* The template editor above the list: its title and a normal «Закрыть» beside it. */
+.templateEditor { display:grid;gap:14px;padding:16px;border:1px solid color-mix(in srgb,var(--outline-variant) 45%,transparent);border-radius:12px;background:var(--surface-container-low); }
+.templateEditorHeader { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }.templateEditorHeader h3 { margin:0;font-size:16px;font-weight:500; }

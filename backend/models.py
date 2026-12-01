@@ -37,7 +37,11 @@ class User:
     pgas_admin: bool = False   # Права на раздел ПГАС
     events_roles: str = "[]"   # JSON string representing List[{event: str, role: str}]
     account_state: str = "active"  # "pending" | "active" | "archived"
+    session_version: int = 0
     category: str = "junior"       # "junior" | "activist"
+    must_change_password: bool = False  # a temporary password is in use (АВ-52)
+    bot_link_state: Optional[str] = None  # HereBot VK link state, None for none (BOT_API.md)
+    is_service: bool = False  # the service (root) account, made only by service_account.sync
 
 
 @dataclass
@@ -60,12 +64,8 @@ class PgasEntry:
     file_type: str = ""        # MIME-тип файла
     created_at: str = ""       # Дата загрузки, ISO-8601 UTC
     uploaded_by: Optional[int] = None  # Кто загрузил
-
-
-@dataclass
-class BlockMember:
-    user: UserRef
-    block_category: str = "junior"  # "junior" | "member"
+    half_year: Optional[int] = None  # Explicit period: 1 Jan–May, 2 Jun–Dec; legacy unknown.
+    revision: int = 1
 
 
 @dataclass
@@ -77,13 +77,6 @@ class Block:
     arr_of_human: list[int] = field(default_factory=list)
     is_hr: bool = False
     master_user_id: Optional[int] = None
-    block_id: Optional[str] = None
-    description: Optional[str] = ""
-    guide_material_id: Optional[str] = None
-    community_url: Optional[str] = None
-    revision: int = 1
-    members: list[BlockMember] = field(default_factory=list)
-    capabilities: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -224,10 +217,11 @@ class FileRef:
 
 @dataclass
 class Criteria:
+    """The KKR criteria in the order of database.KKR_CRITERIA_TABLE (owner's table, 2026-11-08)."""
     unique: bool = False
+    in_person: bool = False
     creative: bool = False
     external_communication: bool = False
-    in_person: bool = False
     fixed_time: bool = False
 
 
@@ -255,12 +249,39 @@ class AssignmentPublic:
 @dataclass
 class TaskPublic:
     task_id: str
-    season_id: str
+    season_id: Optional[str]
     scope: ScopeRef
     title: str
     description: RichText
-    deadline_at: str
+    deadline_at: Optional[str]
     assignments: list[AssignmentPublic] = field(default_factory=list)
+    assignees: list[UserRef] = field(default_factory=list)
+    watchers: list[UserRef] = field(default_factory=list)
+    queue: Optional[dict] = None
+    parent_task: Optional[dict] = None
+    parent_task_id: Optional[str] = None
+    parent_task_unavailable: bool = False
+    legacy_task_key: Optional[str] = None
+    task_key: str = ""
+    status: str = "open"
+    created_by: Optional[UserRef] = None
+    created_at: str = ""
+    updated_at: Optional[str] = None
+    closed_at: Optional[str] = None
+    scope_title: str = ""
+    scope_avatar_url: Optional[str] = None
+    task_type: str = "task"
+    priority: str = "normal"
+    starts_at: Optional[str] = None
+    starts_all_day: bool = False
+    deadline_all_day: bool = False
+    is_favorite: bool = False
+    checklist: list[dict] = field(default_factory=list)
+    links: list[dict] = field(default_factory=list)
+    children: list[dict] = field(default_factory=list)
+    attachments: list[FileRef] = field(default_factory=list)
+    submissions: list = field(default_factory=list)
+    legacy_status_conflict: bool = False
     revision: int = 1
     capabilities: list[str] = field(default_factory=list)
 
@@ -270,16 +291,16 @@ class UnresolvedAssignment:
     assignment: AssignmentPublic
     task_id: str
     task_title: str
-    season_id: str
+    season_id: Optional[str]
     scope: ScopeRef
-    deadline_at: str
+    deadline_at: Optional[str]
 
 
 @dataclass
 class TaskInputs:
     task_id: str
     assigned_at: str
-    deadline_at: str
+    deadline_at: Optional[str]
     criteria: Criteria
     revision: int = 1
     capabilities: list[str] = field(default_factory=list)
@@ -292,6 +313,8 @@ class AssessmentInputs:
     evaluation: Optional[float] = None
     effective_completed_at: Optional[str] = None
     revision: int = 1
+    workflow_revision: Optional[int] = None
+    workflow_status: Optional[str] = None
     capabilities: list[str] = field(default_factory=list)
 
 
@@ -310,6 +333,8 @@ class CalculatedContribution:
     merit_id: Optional[str] = None
     bonus_id: Optional[str] = None
     capabilities: list[str] = field(default_factory=list)
+    source_hidden: bool = False  # private queue projection; never persisted to accounting
+    created_at: str = ""  # page order of /assessments; not part of the API
 
 
 @dataclass
@@ -407,6 +432,7 @@ class Comment:
     updated_at: Optional[str] = None
     history: list[dict] = field(default_factory=list)
     capabilities: list[str] = field(default_factory=list)
+    attachments: list[FileRef] = field(default_factory=list)
 
 
 @dataclass
@@ -467,116 +493,6 @@ class Notification:
     created_at: str = ""
 
 
-@dataclass
-class RegistrationFields:
-    surname: str = ""
-    name: str = ""
-    patronymic: Optional[str] = None
-    group_number: str = ""
-    phone: str = ""
-    email: str = ""
-    tg: str = ""
-    vk: str = ""
-    funding: str = "budget"  # "budget" | "contract"
-    residence: str = ""
 
-
-@dataclass
-class RegistrationApplication:
-    user_id: int
-    status: str  # "pending" | "approved" | "rejected"
-    attempts_used: int
-    attempt_limit: int = 5
-    total_submissions: int = 1
-    rejection_reason: Optional[str] = None
-    fields: RegistrationFields = field(default_factory=RegistrationFields)
-    revision: int = 1
-    capabilities: list[str] = field(default_factory=list)
-
-
-@dataclass
-class ParticipantCategory:
-    user_id: int
-    category: str  # "junior" | "activist"
-    revision: int = 1
-    capabilities: list[str] = field(default_factory=list)
-
-
-@dataclass
-class BlockRequest:
-    request_id: str
-    user: UserRef
-    block_id: str
-    state: str  # "pending_hr" | "pending_block" | "approved" | "rejected" | "withdrawn"
-    created_at: str
-    stage_entered_at: str
-    substitute_available_at: Optional[str] = None
-    revision: int = 1
-    capabilities: list[str] = field(default_factory=list)
-
-
-# ═══════════════════════════════════════════════════════════
-#  BE-06: MATERIALS, CONTACTS & ARCHIVE
-# ═══════════════════════════════════════════════════════════
-
-@dataclass
-class Material:
-    material_id: str
-    kind: str  # "general" | "guide" | "kmb"
-    title: str
-    description: str = ""
-    owner_block_id: Optional[str] = None
-    original_link: Optional[str] = None
-    published_content: Optional[RichText] = None
-    draft_content: Optional[RichText] = None
-    editor_user_ids: list[int] = field(default_factory=list)
-    published_at: Optional[str] = None
-    published_by: Optional[UserRef] = None
-    revision: int = 1
-    capabilities: list[str] = field(default_factory=list)
-
-
-@dataclass
-class ParticipationPeriod:
-    from_year: int
-    to_year: int
-
-
-@dataclass
-class AlumniContact:
-    alumni_id: str
-    surname: str
-    name: str
-    patronymic: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    tg: Optional[str] = None
-    vk: Optional[str] = None
-    participation_periods: list[ParticipationPeriod] = field(default_factory=list)
-    notes: Optional[str] = None
-    revision: int = 1
-    capabilities: list[str] = field(default_factory=list)
-
-
-@dataclass
-class AvatarPreset:
-    preset_id: str
-    title: str
-    image_url: str
-
-
-@dataclass
-class ArchivedAccount:
-    user_id: int
-    email: str
-    display_name: str
-    account_state: str
-    archived_at: Optional[str] = None
-    archive_reason: Optional[str] = None
-    roles: list[str] = field(default_factory=list)
-    blocks: list[str] = field(default_factory=list)
-
-
-
-
+    read_at: Optional[str] = None
 

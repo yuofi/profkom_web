@@ -1,31 +1,23 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Helmet } from "react-helmet-async";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { FormikProvider } from "formik";
-import clsx from "clsx";
+import { useGuardedAction } from "../../components/Workspace/unsavedChangesHooks";
 import { pgasApi } from "../../utils/api/pgas.api";
+import { apiUrl } from "../../utils/api";
 import { uploadFile } from "../../utils/s3-utils";
-import { useMe } from "../../utils/me";
-import { Icon } from "../../components/Icon";
-import { Button } from "../../components/Button/Button";
-import { FormTextField } from "../../components/Form/FormTextFiled";
+import { fileAccept, fileMetadata } from "../../utils/filePolicy";
+import { can, useSession } from "../../utils/session";
 import { useForm } from "../../components/Form/Form";
+import { Badge, Empty, Glyph, Loading, Page } from "../../components/Workspace/WorkspaceUI";
 import type { PgasEntryOut } from "../../utils/api/types";
+import s from "../../components/Workspace/Workspace.module.css";
 import styles from "./PgasPage.module.css";
-
-const ALLOWED_FILE_TYPES = [
-  "application/pdf",
-  "image/png",
-  "image/jpeg",
-  "image/jpg",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/zip",
-  "application/x-zip-compressed",
-  "application/msword",
-];
-
-const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 МБ
+import type { IconName } from "../../components/icons";
+import { userMessage } from "../../utils/api/messages";
+import { AnchoredPopover } from "../../components/Workspace/AnchoredPopover";
+import { FileButton } from "../../components/Workspace/FileButton";
+import { isBackdropClick, useModalDialog } from "../../components/Workspace/useModalDialog";
 
 const CURRENT_YEAR = new Date().getFullYear();
 // Годы для выпадающего списка: следующий год и семь предыдущих
@@ -46,56 +38,89 @@ const PgasValidationSchema = z.object({
     .int()
     .min(1900, "Некорректный год")
     .max(2200, "Некорректный год"),
+  half_year: z.string().refine((value): boolean => value === "1" || value === "2", "Выберите период документа"),
 });
 
-const getFileIcon = (fileType = "") => {
+const getFileIcon = (fileType = ""): IconName => {
   if (fileType.includes("pdf")) return "picture_as_pdf";
   if (fileType.startsWith("image/")) return "image";
   return "description";
 };
 
-export const PgasPage = () => {
-  const me = useMe();
+const periodLabel = (period?: number | null) => period === 1 ? "Январь–май" : period === 2 ? "Июнь–декабрь" : "Не указан";
+
+function PeriodEditor({ entry }: { entry: PgasEntryOut }) {
+  const anchor = useRef<HTMLButtonElement>(null);
   const queryClient = useQueryClient();
+  const [snapshot, setSnapshot] = useState<PgasEntryOut | null>(null);
+  const [error, setError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const mutation = useMutation({
+    mutationFn: (value: 1 | 2) => pgasApi.period(snapshot!.entry_id, value, snapshot!.revision ?? 1),
+    onSuccess: () => { setSnapshot(null);setError("");void queryClient.invalidateQueries({ queryKey: ["pgas"] }); },
+    onError: (failure) => { setError(userMessage(failure));void queryClient.invalidateQueries({ queryKey: ["pgas"] }); },
+  });
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      const entries = await queryClient.fetchQuery({ queryKey: ["pgas"], queryFn: pgasApi.getAll });
+      const current = entries.find(item => item.entry_id === entry.entry_id);
+      if (current) { setSnapshot(current);setError(""); } else setError("Документ уже удалён. Закройте окно.");
+    } catch (failure) { setError(userMessage(failure)); }
+    finally { setRefreshing(false); }
+  };
+  const busy = mutation.isPending || refreshing;
+  return <>
+    <button ref={anchor} type="button" className={styles.periodEdit} aria-label={`Изменить период документа «${entry.title}»`} aria-expanded={!!snapshot} onClick={() => { setSnapshot(entry);setError(""); }}><Glyph name="edit" /></button>
+    <AnchoredPopover open={!!snapshot} anchorRef={anchor} label="Период документа" width={300} busy={busy} onRequestClose={() => setSnapshot(null)}>
+      <p className={s.muted}>{entry.title}</p>
+      <div className={styles.periodChoices}>
+        {([1, 2] as const).map(value => <button key={value} type="button" className={s.button} aria-pressed={snapshot?.half_year === value} disabled={busy || !!error || snapshot?.half_year === value} onClick={() => mutation.mutate(value)}>{periodLabel(value)}</button>)}
+      </div>
+      {error && <><p role="alert" className={s.error}>{error}</p><button type="button" className={s.button} disabled={busy} onClick={() => void refresh()}>Перечитать данные</button></>}
+    </AnchoredPopover>
+  </>;
+}
+
+export const PgasPage = () => {
+  const queryClient = useQueryClient();
+  const scope = useId();
+  const requestClose = useGuardedAction(scope);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const filterRef = useRef<HTMLDivElement>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const modal = useModalDialog(isModalOpen);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [sortType, setSortType] = useState<SortType>("default");
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [yearFilter, setYearFilter] = useState("all");
+  const [periodFilter, setPeriodFilter] = useState("all");
+  // On a phone the filters fold under one summary, as on the contacts page (PE-28).
+  const [filtersOpen, setFiltersOpen] = useState(() =>
+    typeof window.matchMedia !== "function" || window.matchMedia("(min-width: 769px)").matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(min-width: 769px)");
+    const sync = (event: MediaQueryListEvent) => { if (event.matches) setFiltersOpen(true); };
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+  const activeFilters = [yearFilter !== "all", periodFilter !== "all", sortType !== "default"].filter(Boolean).length;
 
-  const canManage = Boolean(me?.pgas_admin || me?.super_user);
+  const { session } = useSession();
+  // The chair, deputies and pgas_admin edit (decision 14); the server decides it.
+  const canManage = can(session, "manage_pgas");
 
   const { data: entries, isLoading, isError } = useQuery({
     queryKey: ["pgas"],
     queryFn: pgasApi.getAll,
   });
 
-  // Закрываем выпадающий список фильтрации по клику вне него
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
-      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
-        setIsFilterOpen(false);
-      }
-    };
-
-    if (isFilterOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-      document.addEventListener("touchstart", handleClickOutside);
-    }
-
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("touchstart", handleClickOutside);
-    };
-  }, [isFilterOpen]);
-
   const sortedEntries = useMemo(() => {
     if (!entries) return [];
 
-    const result = [...entries];
+    const result = entries.filter(entry => (yearFilter === "all" || entry.year === Number(yearFilter)) && (periodFilter === "all" || (periodFilter === "unknown" ? entry.half_year == null : entry.half_year === Number(periodFilter))));
 
     if (sortType === "alphabet") {
       result.sort((a, b) => a.title.localeCompare(b.title, "ru"));
@@ -105,10 +130,11 @@ export const PgasPage = () => {
 
     // "По умолчанию" — порядок, в котором записи лежат в базе (новые первыми)
     return result;
-  }, [entries, sortType]);
+  }, [entries, sortType, yearFilter, periodFilter]);
+  const filterYears = useMemo(() => [...new Set(entries?.map(entry => entry.year) ?? [])].sort((a, b) => b - a), [entries]);
 
   const createMutation = useMutation({
-    mutationFn: async (values: { title: string; year: number }) => {
+    mutationFn: async (values: { title: string; year: number; half_year: string }) => {
       if (!selectedFile) {
         throw new Error("Прикрепите файл");
       }
@@ -119,6 +145,7 @@ export const PgasPage = () => {
         file_url,
         file_name: selectedFile.name,
         file_type: selectedFile.type,
+        half_year: Number(values.half_year) as 1 | 2,
       });
     },
     onSuccess: () => {
@@ -138,12 +165,16 @@ export const PgasPage = () => {
     initialValues: {
       title: "",
       year: CURRENT_YEAR,
+      half_year: "",
     },
     validationSchema: PgasValidationSchema,
+    protectChanges: { enabled: isModalOpen, scope, label: "Документ ПГАС", externalDirty: !!selectedFile, externalBusy: createMutation.isPending, discard: () => resetFile() },
     onSubmit: async (values) => {
+      if (!selectedFile) return; // reported beside the file button
       await createMutation.mutateAsync(values);
     },
   });
+  const isSaving = formik.isSubmitting || createMutation.isPending;
 
   const resetFile = () => {
     setSelectedFile(null);
@@ -154,6 +185,7 @@ export const PgasPage = () => {
   };
 
   const openModal = () => {
+    if (isSaving) return;
     resetFile();
     setIsModalOpen(true);
   };
@@ -164,22 +196,20 @@ export const PgasPage = () => {
     formik.resetForm();
   };
 
+  const requestModalClose = () => {
+    if (!isSaving) requestClose(closeModal);
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isSaving) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const fileExt = file.name.includes('.') ? file.name.substring(file.name.lastIndexOf('.')).toLowerCase() : '';
-    const isTypeAllowed = ALLOWED_FILE_TYPES.includes(file.type);
-    const isExtAllowed = [".pdf", ".doc", ".docx", ".png", ".jpg", ".jpeg"].includes(fileExt);
-
-    if (!isTypeAllowed && !isExtAllowed) {
+    try {
+      fileMetadata("pgas", file);
+    } catch (error) {
       setSelectedFile(null);
-      setFileError("Допустимы только файлы формата PDF, DOC, DOCX, PNG или JPG");
-      return;
-    }
-    if (file.size > MAX_FILE_SIZE) {
-      setSelectedFile(null);
-      setFileError("Файл слишком большой, максимальный размер — 20 МБ");
+      setFileError(error instanceof Error ? error.message : "Неподдерживаемый файл");
       return;
     }
 
@@ -193,223 +223,180 @@ export const PgasPage = () => {
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className={styles.pgasPage}>
-        <Helmet>
-          <title>ПГАС | Профком ВМК</title>
-        </Helmet>
-        <div className={styles.emptyState}>
-          <Icon name="sync" size={32} />
-          <span>Загрузка списка...</span>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className={styles.pgasPage}>
-      <Helmet>
-        <title>ПГАС | Профком ВМК</title>
-      </Helmet>
-
-      <div className={styles.pageHeader}>
-        <div className={styles.pageHeaderText}>
-          <h1 className={styles.pageTitle}>ПГАС</h1>
-          <p className={styles.pageSubtitle}>
-            Документы на повышенную государственную академическую стипендию
-          </p>
-        </div>
-
-        <div className={styles.headerActions}>
-          <div className={styles.filterWrapper} ref={filterRef}>
-            <button
-              className={clsx(styles.filterBtn, isFilterOpen && styles.filterBtnActive)}
-              onClick={() => setIsFilterOpen(!isFilterOpen)}
-            >
-              <Icon name="filter_list" size={20} />
-              Фильтрация
-              <Icon name={isFilterOpen ? "expand_less" : "expand_more"} size={20} />
-            </button>
-
-            {isFilterOpen && (
-              <div className={styles.filterDropdown}>
-                {SORT_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    className={clsx(
-                      styles.filterOption,
-                      sortType === option.value && styles.filterOptionActive,
-                    )}
-                    onClick={() => {
-                      setSortType(option.value);
-                      setIsFilterOpen(false);
-                    }}
-                  >
-                    {option.label}
-                    {sortType === option.value && <Icon name="check" size={18} />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {canManage && (
-            <button className={styles.uploadBtn} onClick={openModal}>
-              <Icon name="upload" size={20} />
-              Загрузить файл
-            </button>
-          )}
-        </div>
+    <Page
+      title="ПГАС"
+      description="Документы для ПГАС"
+      actions={
+        canManage && (
+          <button className={s.button} disabled={isSaving} onClick={openModal}>
+            <Glyph name="upload" />
+            Загрузить файл
+          </button>
+        )
+      }
+    >
+      <title>ПГАС | Профком ВМК</title>
+      <details className={`${s.details} ${s.filterDetails}`} open={filtersOpen} onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
+      <summary>Фильтры{activeFilters > 0 && ` · ${activeFilters}`}</summary>
+      <div className={styles.filters}>
+        <label className={s.field}>Год
+          <select aria-label="Год документов" value={yearFilter} onChange={event => setYearFilter(event.target.value)}><option value="all">Все годы</option>{filterYears.map(year => <option value={year} key={year}>{year}</option>)}</select>
+        </label>
+        <label className={s.field}>Период
+          <select aria-label="Период документов" value={periodFilter} onChange={event => setPeriodFilter(event.target.value)}><option value="all">Все периоды</option><option value="1">Январь–май</option><option value="2">Июнь–декабрь</option><option value="unknown">Не указан</option></select>
+        </label>
+        <label className={s.field}>
+          Порядок
+          <select value={sortType} onChange={(e) => setSortType(e.target.value as SortType)}>
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
+      </details>
 
-      {isError ? (
-        <div className={styles.emptyState}>
-          <Icon name="error" size={48} />
-          <span>Не удалось загрузить список</span>
+      {isLoading ? (
+        <Loading />
+      ) : isError ? (
+        <div role="alert" className={s.error}>
+          <p>Не удалось загрузить список</p>
         </div>
       ) : sortedEntries.length === 0 ? (
-        <div className={styles.emptyState}>
-          <Icon name="folder_open" size={48} />
-          <span>Записи пока не добавлены</span>
-        </div>
+        <Empty>{entries?.length ? "По выбранным фильтрам документов нет" : "Записи пока не добавлены"}</Empty>
       ) : (
-        <section className={styles.tableContainer}>
-          <div className={styles.tableWrapper}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Название мероприятия</th>
-                  <th>Год</th>
-                  <th>Файл</th>
-                  {canManage && <th></th>}
-                </tr>
-              </thead>
-              <tbody>
-                {sortedEntries.map((entry) => (
-                  <tr key={entry.entry_id}>
-                    <td className={styles.tdPrimary}>{entry.title}</td>
-                    <td>
-                      <span className={styles.chip}>{entry.year}</span>
-                    </td>
-                    <td>
-                      <a
-                        className={styles.fileLink}
-                        href={entry.file_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        download
+        <div className={`${s.tableWrap} ${styles.tableWrap}`} tabIndex={0} role="region" aria-label="Документы ПГАС">
+          <table className={`${s.table} ${styles.table}`}>
+            <thead>
+              <tr>
+                <th>Название мероприятия</th>
+                <th>Год</th>
+                <th>Период</th>
+                <th>Файл</th>
+                {canManage && <th aria-label="Действия"></th>}
+              </tr>
+            </thead>
+            <tbody>
+              {sortedEntries.map((entry) => (
+                <tr key={entry.entry_id}>
+                  <td className={styles.titleCell} title={entry.title}>{entry.title}</td>
+                  <td className={styles.yearCell}>
+                    <Badge tone="yellow">{entry.year}</Badge>
+                  </td>
+                  <td className={styles.periodTd}><span className={styles.periodCell}>{periodLabel(entry.half_year)}{canManage && <PeriodEditor entry={entry} />}</span></td>
+                  <td className={styles.fileCell}>
+                    <a
+                      className={styles.fileLink}
+                      href={apiUrl(entry.file_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download
+                    >
+                      <Glyph name={getFileIcon(entry.file_type)} />
+                      <span className={styles.fileName}>
+                        {entry.file_name || "Скачать"}
+                      </span>
+                    </a>
+                  </td>
+                  {canManage && (
+                    <td className={styles.actionCell}>
+                      <button
+                        className={`${s.button} ${s.danger} ${styles.deleteButton}`}
+                        onClick={() => handleDelete(entry)}
+                        title="Удалить"
+                        aria-label={`Удалить запись «${entry.title}»`}
                       >
-                        <Icon name={getFileIcon(entry.file_type)} size={20} />
-                        <span className={styles.fileName}>
-                          {entry.file_name || "Скачать"}
-                        </span>
-                      </a>
+                        <Glyph name="delete" />
+                      </button>
                     </td>
-                    {canManage && (
-                      <td>
-                        <div className={styles.actionsContainer}>
-                          <button
-                            className={styles.actionBtn}
-                            onClick={() => handleDelete(entry)}
-                            title="Удалить"
-                          >
-                            <Icon name="delete" size={20} />
-                          </button>
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {isModalOpen && (
-        <div className={styles.modalOverlay} onClick={closeModal}>
-          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+        <dialog ref={modal} className={styles.modal} aria-labelledby="pgas-upload-title"
+          onCancel={(event) => { event.preventDefault(); requestModalClose(); }}
+          onClick={(event) => { if (isBackdropClick(event)) requestModalClose(); }}>
             <div className={styles.modalHeader}>
-              <h3>Загрузить файл</h3>
-              <Icon
-                name="close"
-                size={24}
-                style={{ cursor: "pointer" }}
-                onClick={closeModal}
-              />
+              <h3 id="pgas-upload-title">Загрузить файл</h3>
+              <button type="button" className={s.button} disabled={isSaving} onClick={requestModalClose} aria-label="Закрыть">
+                <Glyph name="close" />
+              </button>
             </div>
 
             <FormikProvider value={formik}>
-              <form className={styles.modalForm} onSubmit={formik.handleSubmit}>
-                <FormTextField
-                  name="title"
-                  label="Название мероприятия"
-                  color="secondary"
-                />
+              {/* All mistakes at once: no native required, Formik touches every field and the file is checked too. */}
+              <form className={s.form} noValidate onSubmit={(event) => { if (!selectedFile && !fileError) setFileError("Прикрепите файл"); formik.handleSubmit(event); }}>
+                <fieldset className={s.formFields} disabled={isSaving}>
+                  <label className={s.field}>
+                    Название мероприятия
+                    <input
+                      name="title"
+                      value={formik.values.title}
+                      onChange={formik.handleChange}
+                      onBlur={formik.handleBlur}
+                    />
+                    {formik.touched.title && formik.errors.title && (
+                      <span className={s.fieldError}>{String(formik.errors.title)}</span>
+                    )}
+                  </label>
 
-                <div className={styles.selectField}>
-                  <span className={styles.fieldLabel}>Год</span>
-                  <select
-                    name="year"
-                    className={styles.select}
-                    value={formik.values.year}
-                    onChange={(e) => formik.setFieldValue("year", Number(e.target.value))}
-                    onBlur={formik.handleBlur}
-                  >
-                    {YEAR_OPTIONS.map((year) => (
-                      <option key={year} value={year}>
-                        {year}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {formik.touched.year && formik.errors.year && (
-                  <div className={styles.errorText}>{String(formik.errors.year)}</div>
-                )}
+                  <label className={s.field}>
+                    Год
+                    <select
+                      name="year"
+                      value={formik.values.year}
+                      onChange={(e) => formik.setFieldValue("year", Number(e.target.value))}
+                      onBlur={formik.handleBlur}
+                    >
+                      {YEAR_OPTIONS.map((year) => (
+                        <option key={year} value={year}>
+                          {year}
+                        </option>
+                      ))}
+                    </select>
+                    {formik.touched.year && formik.errors.year && (
+                      <span className={s.fieldError}>{String(formik.errors.year)}</span>
+                    )}
+                  </label>
 
-                <div className={styles.fileField}>
-                  <button
-                    type="button"
-                    className={styles.chooseFileBtn}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <Icon name="attach_file" size={20} />
-                    Выбрать файл
-                  </button>
-                  <span className={styles.chosenFileName}>
-                    {selectedFile ? selectedFile.name : "Файл не выбран"}
-                  </span>
-                  <input
-                    type="file"
-                    ref={fileInputRef}
-                    style={{ display: "none" }}
-                    accept="application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg,.pdf,.doc,.docx,.png,.jpg,.jpeg"
-                    onChange={handleFileChange}
-                  />
-                </div>
+                  <label className={s.field}>Период документа
+                    <select name="half_year" value={formik.values.half_year} onChange={formik.handleChange} onBlur={formik.handleBlur}>
+                      <option value="">Выберите период…</option><option value="1">Январь–май</option><option value="2">Июнь–декабрь</option>
+                    </select>
+                    {formik.touched.half_year && formik.errors.half_year && <span className={s.fieldError}>{String(formik.errors.half_year)}</span>}
+                  </label>
 
-                {fileError && <div className={styles.errorText}>{fileError}</div>}
+                  <div className={s.field}><span id="pgas-file-label">Файл документа</span><FileButton labelledBy="pgas-file-label" fileName={selectedFile?.name} accept={fileAccept("pgas")} inputRef={fileInputRef} onChange={handleFileChange} invalid={!!fileError} describedBy={fileError ? "pgas-file-error" : undefined} /></div>
 
-                {globalError && <div className={styles.errorText}>{globalError}</div>}
+                  {fileError && <p id="pgas-file-error" role="alert" className={s.fieldError}>{fileError}</p>}
 
-                <div className={styles.modalActions}>
-                  <Button variant="tertiary" type="reset" onClick={closeModal}>
-                    Отмена
-                  </Button>
-                  <Button
-                    variant="tertiary"
-                    type="submit"
-                    disabled={formik.isSubmitting}
-                  >
-                    {formik.isSubmitting ? "Загрузка..." : "Загрузить"}
-                  </Button>
-                </div>
+                  {globalError && <p role="alert" className={s.fieldError}>{globalError}</p>}
+
+                  <div className={styles.modalActions}>
+                    <button className={s.button} type="button" onClick={requestModalClose}>
+                      Отмена
+                    </button>
+                    <button
+                      className={`${s.button} ${s.primary}`}
+                      type="submit"
+                      disabled={formik.isSubmitting}
+                    >
+                      {formik.isSubmitting ? "Загрузка..." : "Загрузить"}
+                    </button>
+                  </div>
+                </fieldset>
               </form>
             </FormikProvider>
-          </div>
-        </div>
+        </dialog>
       )}
-    </div>
+    </Page>
   );
 };

@@ -1,0 +1,100 @@
+.page { display:grid;gap:24px;min-width:0; }
+.header { margin-bottom:0; }
+.header .breadcrumbs { margin-bottom:10px; }
+.header .breadcrumbs,.header .breadcrumbs a,.header .key { color:inherit; }
+.breadcrumbs { display:flex;gap:9px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--on-surface-variant);overflow-wrap:anywhere; }
+.breadcrumbs a { color:var(--accent-lilac);text-decoration:none; }
+.filters { display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,.5fr);gap:16px; }
+.grid { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px; }
+.card { padding:22px;display:flex;flex-direction:column;gap:16px;border:1px solid var(--outline-variant);border-radius:16px;background:var(--surface-container-low);color:var(--on-surface);text-decoration:none;min-width:0; }
+.card:hover { border-color:var(--accent-lilac);background:var(--surface-container); }
+.card:focus-visible { outline:2px solid var(--primary);outline-offset:3px; }
+.card h2 { margin:0;font-size:20px;line-height:1.35;overflow-wrap:anywhere; }
+.card p { margin:0;color:var(--on-surface-variant);font-size:13px; }
+.cardTop { display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap; }
+.key { color:var(--accent-lilac);font-size:12px;letter-spacing:.03em;overflow-wrap:anywhere; }
+.badge { display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--on-surface-variant);padding:5px 8px;border-radius:20px;background:var(--surface-container-high); }
+.badge>span { font-size:14px; }
+.owner { display:inline-flex;align-items:center;gap:10px;max-width:100%;width:fit-content;text-decoration:none;color:var(--on-surface);margin-top:auto; }
+.owner>span { display:grid;gap:3px;overflow-wrap:anywhere;min-width:0; }
+.owner small { color:var(--on-surface-variant);font-size:10px; }
+.owner strong { font-size:13px;font-weight:500; }
+.manage { border:1px solid var(--outline-variant);border-radius:12px;padding:16px; }
+.manage>summary { cursor:pointer;color:var(--accent-lilac);font-weight:500; }
+.manageBody { padding-top:20px;display:grid;gap:24px; }
+.requests { display:grid;gap:16px; }
+.requests h2 { margin:0;font-size:18px; }
+.request { border-top:1px solid var(--outline-variant);padding-top:16px;display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap; }
+.request>div:first-child { display:grid;gap:6px;max-width:100%; }
+.request span,.request time { font-size:12px;color:var(--on-surface-variant); }
+.request p { margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere; }
+.requestActions { display:flex;gap:12px;flex-wrap:wrap;align-items:start; }
+.warning { border:1px solid var(--outline-variant);border-radius:16px;padding:clamp(20px,4vw,40px);max-width:720px;display:grid;gap:16px; }
+.warning>span { color:var(--accent-lilac);font-size:32px; }
+.warning h1,.warning p { margin:0;overflow-wrap:anywhere; }
+.warning button { justify-self:start; }
+@media(max-width:768px) { .page { gap:18px; }.filters { grid-template-columns:1fr; }.grid { grid-template-columns:1fr; }.card { padding:18px; }.requestActions { width:100%; } }
+.headerActions { display:flex;align-items:center;gap:12px;flex-wrap:wrap; }
+.tableWrap { width:100%;min-width:0; }
+.table { width:100%;border-collapse:collapse;table-layout:fixed; }
+.table th { text-align:left;padding:14px 12px;font-weight:500;font-size:12px;color:var(--on-surface-variant);border-bottom:1px solid var(--outline-variant); }
+.table th:first-child { width:34%; }.table th:nth-child(2) { width:14%; }.table th:nth-child(3) { width:26%; }.table th:nth-child(4) { width:26%; }
+.table td { padding:18px 12px;border-bottom:1px solid color-mix(in srgb,var(--outline-variant) 35%,transparent);vertical-align:middle;overflow-wrap:anywhere; }
+.table tr[tabindex] { cursor:pointer; }
+.table tbody tr:hover,.table tbody tr:focus-within { background:color-mix(in srgb,var(--accent-lilac) 7%,transparent); }
+.table tbody tr:focus-visible { outline:2px solid var(--primary);outline-offset:-2px; }
+.queueName { color:var(--on-surface);text-decoration:none;font-weight:600;font-size:15px;line-height:1.4; }
+.queueName:hover { color:var(--primary);text-decoration:underline; }
+.tableBadge { display:flex;align-items:center;gap:5px;margin-top:7px;color:var(--on-surface-variant);font-size:10px; }
+.owner { display:flex;flex-direction:column;align-items:flex-start;gap:7px; }
+.owner>small { color:var(--on-surface-variant);font-size:11px; }
+.header .owner,.header .owner>small { color:inherit; }
+/* The queue's team, season and owner side by side in its header (owner 2026-11-08, В8). */
+.facts { display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 28px;margin-top:12px; }
+.facts>.owner { margin-top:0; }
+.place { display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%;min-width:0; }
+/* Variant В of В8 (owner 2026-11-08): the team and the season beside the queue's title. The season is a pill
+   coloured by its state as on the seasons page: open mint, planned lilac, summarizing peach, closed grey. */
+.titleRow { display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px; }
+.titleRow>h1 { margin:0; }
+.titleChips { display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0; }
+.teamMissing { font-size:13px;opacity:.75; }
+.seasonPill { display:inline-flex;align-items:center;gap:6px;max-width:100%;box-sizing:border-box;font-size:12px;line-height:1.35;padding:5px 11px;border-radius:20px;text-decoration:none;color:var(--on-surface);background:var(--surface-container-high);vertical-align:middle; }
+.seasonPill::before { content:"";flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:var(--on-surface-variant);opacity:.7; }
+.seasonPill:hover { background:var(--surface-container-highest); }
+.seasonPill:focus-visible { outline:2px solid var(--primary);outline-offset:3px; }
+.seasonText { min-width:0;overflow-wrap:break-word; }
+/* The state keeps its separator: on a narrow line both move under the title together. */
+.seasonState { opacity:.85;white-space:nowrap; }
+.seasonPill[data-state="open"] { color:var(--accent-mint);background:color-mix(in srgb,var(--accent-mint) 13%,var(--surface-container-low)); }
+.seasonPill[data-state="planned"] { color:var(--accent-lilac);background:color-mix(in srgb,var(--accent-lilac) 13%,var(--surface-container-low)); }
+.seasonPill[data-state="summarizing"] { color:var(--accent-peach);background:color-mix(in srgb,var(--accent-peach) 13%,var(--surface-container-low)); }
+.seasonPill:is([data-state="open"],[data-state="planned"],[data-state="summarizing"])::before { background:currentColor;opacity:1; }
+/* On the light header the pills are dark, as the team's chip is; the state keeps its colour. */
+.header .seasonPill { background:var(--surface-container-high); }
+.header .seasonPill:hover { background:var(--surface-container-highest); }
+@media(max-width:768px) { .headerActions { gap:8px; } }
+/* On a phone a queue is a block of its own (FIX6, owner 2026-11-08): the name with the key at the right,
+   then the team and the owner under their small labels, side by side when each gets 160px, else one
+   under the other. A cell is never narrower than the longest word of its chips (the chip's own
+   letter-by-letter wrap is turned off here), so a name wraps between words only. */
+@media(max-width:768px) {
+  .table,.table tbody { display:block; }
+  .table thead { position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap; }
+  .table tbody tr { display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;padding:16px 4px;border-bottom:1px solid color-mix(in srgb,var(--outline-variant) 35%,transparent); }
+  .table td { display:block;padding:0;border:0;min-width:0; }
+  .table td:first-child { flex:1 1 60%; }
+  .table td.key { flex:none;max-width:40%;padding-top:2px; }
+  .table td[data-label] { flex:1 1 max(calc(50% - 6px),160px);min-width:auto;max-width:100%;overflow-wrap:break-word; }
+  .table td[data-label] span { overflow-wrap:break-word; }
+  .table td[data-label]::before { display:block;content:attr(data-label);margin-bottom:6px;color:var(--on-surface-variant);font-size:11px;line-height:1.4; }
+}
+.deletion { margin-top:24px;padding-top:20px;border-top:1px solid var(--outline-variant);max-width:720px; }
+.deletion h2 { font-size:18px; }
+.deletion p { line-height:1.6;color:var(--on-surface-variant); }
+/* The season pill is smaller on a phone; in a catalogue cell its state takes its own line, without the separator. */
+@media(max-width:768px) {
+  .seasonPill { font-size:11px;padding:4px 9px; }
+  .table .seasonState { display:block;white-space:normal; }
+  .table .seasonSeparator { display:none; }
+}

@@ -1,81 +1,57 @@
-# Verification and known-risk workflow
+# Verification workflow
 
-Read this reference before testing, changing observable behavior, fixing a bug, or reporting completion.
+## Consolidated local workspace
 
-## Backend checks
+The primary checkout is the project root. When `.local/bin/profkom` is present,
+use it for the owner's relocated environment: `frontend` runs TypeScript, ESLint
+and unit tests; `build` creates a synthetic production build; `backend` runs the
+isolated pytest suite; `integration` runs the complete HTTP suite against its own
+disposable loopback API; `check` runs all of these. Commands derive paths from the
+checkout, install no dependencies and do not contact real providers or deployment
+environments. Runtime packages live in `.local/env`, unique logs in `.local/logs`,
+and verification builds in `.local/build/frontend`. See `.local/README.md`.
 
-Run from `backend/`.
+`.local` is ignored local state, not part of a fresh clone. Historical scripts,
+logs and transfer artifacts there preserve their original evidence and paths;
+use the current launcher for ordinary checks rather than replaying an old command.
+The standard commands below remain the contract for other configured checkouts.
 
-```bash
-./run_tests.sh tests -q
-./run_tests.sh tests/test_guides.py -q
-./run_tests.sh tests/test_api_contract.py -q
-./run_tests.sh tests -q --cov
+
+Run backend commands from backend/ with an isolated Python environment. Read backend/TESTING.md for the current suite and safety boundaries.
+
+```sh
+python -m pytest tests -q
+python -m pytest tests/test_v13_*.py -q
+python -m pytest tests/test_api_contract.py -q
 ```
 
-- Prefer the explicit `tests` path. Bare `./run_tests.sh` asks pytest to collect every `test_*.py` in `backend/`, including any developer scratch file such as `test_api.py`.
-- Tests set `DATABASE_PATH` before importing application modules, use a fresh temporary SQLite database, clean it for every test, and remove it at session end.
-- S3 and VK calls are mocked by autouse fixtures. If a new call site bypasses those patches, update the fixture before running it.
-- Focused selection also works, for example `./run_tests.sh tests -k guides -q`.
-- `--cov` writes `htmlcov/`; do not commit it.
-- The CI workflow uses Python 3.12 and runs `python -m pytest` from `backend/`.
+backend/pytest.ini limits collection to tests/ (the old scratch script is scripts/manual_db_probe.py). Conftest sets DATABASE_PATH before imports, asserts the synthetic DB URL, clears every domain table and deletes the temporary DB. Migration subprocesses use independent temporary legacy databases. S3/VK calls are mocked. Never run isolated tests against a real/shared database.
 
-`backend/check_live.py` is not a unit test. It targets a running server. Without `--read-only` or supplied credentials it registers a temporary user, so default to:
+The API inventory is a literal snapshot, paired with anonymous/banned/malformed-token and OpenAPI checks for every route. Keep error-envelope checks on real responses. Workflow helpers may obtain a fresh revision, but dedicated missing/stale/concurrent-command tests must verify refusal and rollback.
 
-```bash
-python3 check_live.py --url https://host.example --read-only
-```
+Legacy tests describe API 1.3 behavior: approved content, explicit roles, owner-only current contacts, archive instead of physical deletion, versioned guide save and contextual private uploads. Do not restore older insecure expectations to make tests pass. Former skip-on-fixed-security probes now assert denial. If any new strict xfail appears, inspect its exact rule and remove/rewrite the marker when fixed rather than weakening the test.
 
-Do not run a live or mutating check unless the user placed that environment in scope.
+Before ORM/synchronization changes, test a fresh import and old-schema migration twice. Preserve IDs, source text/PGAS references, role safety and accounting snapshots. Check the migration observation boundary separately from unknown historical tenure. For bulk changes, verify complete rollback on a bad later element. For files, test actual bytes plus permission loss and unpublished attachments. test_local_file_integrity checks create-only sealed snapshots, old completed IDs, races and retries. test_file_seal_cutover verifies read-only dry-run and repeatable/resumable batch sealing on synthetic storage. The S3 test doubles must implement conditional server PutObject as well as signed staging PUT/GET. test_local_scope_access and frontend scope-access.test cover membership/organizer revocation, including open query observers, polling/focus and independent roles.
 
-## Strict xfails are the bug ledger
+Frontend, HTTP integration and Playwright commands are documented in
+[backend/TESTING.md](../../../../backend/TESTING.md). Run browser checks against
+a disposable API configured for the exact Playwright origin. Keep real
+providers outside the test flow.
 
-Many backend tests use `@pytest.mark.xfail(strict=True)` to specify desired behavior for known defects. This means:
+tests/live_api.py starts only a new temporary localhost database; its test-only live_storage boundary provides signed local PUT/GET and stored bytes for the real file verifier. It is never installed by the production app. The local storage honors signed Content-Disposition for browser downloads; a separately vacant block keeps nullable master-bonus recipients covered. legacy-guide.integration.test.tsx verifies the old URL redirect through real HTTP, private draft, separate publication and reopen. Include test_integration_http_transactions.py when changing request transaction handling.
 
-- an expected failure keeps the suite green;
-- an unexpected pass fails the suite until the marker is removed;
-- never delete or weaken such a test merely to make the suite green;
-- before touching a domain, inspect its known failures:
+Default Vitest excludes live integration. The separate integration configuration permits localhost only and requires a disposable synthetic API. Unit mocks/build alone do not prove integration. Browser verification should use VITE_DEMO_MODE=false, current API DTOs and desktop/mobile layouts when affected. Keep all external services mocked or out of the tested flow.
 
-```bash
-rg -n -C 3 'xfail|reason=' tests/test_<domain>.py
-```
+Use the [smoke-check instructions](../../../../backend/TESTING.md#smoke-checks)
+for `check_live.py`. Report deployed smoke checks, live VK/S3 checks and image
+builds separately from local test results. Standing access to the current
+hosting covers non-mutating diagnostics. Run live VK/S3 checks when you can
+verify in advance that they cannot affect production, the bot or user data.
+Get explicit approval for other environments, production deployments,
+production service restarts, changes to production data or uncertain provider
+side effects as described in [AGENTS.md](../../../../AGENTS.md#где-можно-работать).
 
-The current ledger covers security and integrity risks in VK login, password length/change behavior, refresh/logout handling, public profiles and contacts, email uniqueness, block/admin synchronization, guide ownership/link clearing, CORS, and malformed JWT claims. Read the exact nearby test before editing that area; test line references in reason strings may drift.
+Run focused checks first, then the full proportional regression. Report commands, evidence, warnings and environment limits accurately; do not bake transient pass counts or branch names into these instructions. Update this reference when durable architecture or verification changes.
 
-## Frontend checks
 
-Run from `frontend/`.
-
-```bash
-npm run lint
-npm run build
-npm test -- --run src/utils/api/tests/zod.test.ts
-```
-
-- `npm run build` runs TypeScript project compilation before Vite. The Rollup visualizer is enabled and may generate ignored `stats.html`; large chunks currently produce a warning rather than failure.
-- The Zod file is a self-contained unit suite.
-- `src/utils/api/tests/auth.test.ts` is actually a live integration test: it calls `http://127.0.0.1:8000/api`, registers users, and needs a running backend. Do not include it in an isolated unit claim or point it at shared/production data.
-- The test environment mocks `js-cookie`, but not HTTP.
-- CI uses Node 20, `npm ci`, lint, and build. The Docker builder currently uses Node 24.
-
-## Cross-stack verification matrix
-
-| Change | Minimum focused verification |
-| --- | --- |
-| Pydantic schema or route | affected backend test file + API contract tests |
-| Auth/token/cookie logic | auth login/token tests + API contract tests |
-| ORM, migration, or synchronization | affected domain tests + a fresh import against a temporary database |
-| Frontend DTO/API module | TypeScript build + relevant Vitest file |
-| React page/component | lint + build; verify loading, empty, error, permission, desktop, and mobile states as relevant |
-| Upload behavior | backend upload tests + frontend build; keep S3 mocked |
-| Deployment config | build images/config validation if available; do not deploy implicitly |
-
-## Baseline interpretation
-
-Do not bake a transient pass/fail count into the skill. Before each task:
-
-1. Capture `git status` and the focused baseline before editing.
-2. Distinguish failures caused by local untracked work, required external services, known strict xfails, and actual regressions.
-3. Re-run the same focused check after editing.
-4. Report exact commands and outcomes, including warnings or tests intentionally not run.
+For the unified extensions, include website-support, unified-history, profile-features, material-retention, archive/retention qualification and event-workspace acceptance. Rebuild nullable task planning fields on synthetic old schemas twice, preserving rows, indexes, triggers and foreign keys. Test pending feedback amendment/withdrawal, retry fairness, complete PNG validation, private staff revocation and the single-ticket reporter boundary. Frontend wireContract rejects undeclared nested fields as well as missing/wrong values; add exact DTO fields rather than a permissive index signature.

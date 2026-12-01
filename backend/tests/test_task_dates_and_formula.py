@@ -1,0 +1,150 @@
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from database import ContributionORM, SeasonORM, calculate_kkr_score, db
+from settings import settings
+from test_event_head_descendant_access import hierarchy, payload, require
+from test_kkr_iteration import batch, payload as batch_payload
+from test_v13_tracker import close_by_author
+
+
+def test_kkr_uses_inclusive_moscow_calendar_days():
+    assert calculate_kkr_score("2026-11-27T21:10:00Z", "2026-11-28T19:00:00Z", {}, 2, 1,
+                               "2026-11-28T23:59:00+03:00") == pytest.approx(4)
+    two_days = calculate_kkr_score("2026-11-27T20:59:00Z", "2026-11-28T00:01:00+03:00", {}, 2, 1,
+                                   "2026-11-28T00:02:00+03:00")
+    assert two_days == pytest.approx(2 * (1 + 1 / 2 ** 0.5))
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_closure_uses_later_of_deadline_and_last_completed(client, hierarchy, monkeypatch, late):
+    h = hierarchy
+    actor, organizer = h["responsible_a"], h["organizer_a"]
+    task = require(client.post("/api/tasks", headers=actor.headers,
+                               json=payload(h, h["subs"][0], organizer)))
+    deadline = datetime.fromisoformat(task["deadline_at"])
+    completed = deadline + timedelta(days=1 if late else -1)
+    path = f"/api/tasks/{task['task_id']}/status"
+    for status, user, stamp in (
+        ("completed", organizer, completed - timedelta(hours=2)),
+        ("in_progress", organizer, completed - timedelta(hours=1)),
+        ("completed", organizer, completed),
+        ("closed", actor, completed + timedelta(days=2)),
+    ):
+        monkeypatch.setattr("tracker.now", lambda stamp=stamp: stamp.isoformat())
+        task = require(client.post(path, headers=user.headers, json={
+            "status": status, "expected_revision": task["revision"],
+        }))
+    inputs = batch(client, task, actor)
+    assert datetime.fromisoformat(inputs["completion_at"]) == max(deadline, completed)
+    saved = require(client.put(path.replace("/status", "/accounting-batch"), headers=actor.headers,
+                               json=batch_payload(inputs)))
+    assert saved["assignments"][0]["effective_completed_at"] == inputs["completion_at"]
+
+
+def test_all_day_dates_round_trip_and_switch_back(client, hierarchy, superuser):
+    w = hierarchy
+    actor = w["responsible_a"]
+    base = payload(w, w["subs"][0], w["organizer_a"])
+    day = (datetime.now(ZoneInfo("Europe/Moscow")) + timedelta(days=1)).date()
+    date = f"{day}T12:00:00+03:00"
+    task = require(client.post("/api/tasks", headers=actor.headers, json={
+        **base, "starts_at": date, "deadline_at": date, "starts_all_day": True, "deadline_all_day": True,
+    }))
+    assert task["starts_all_day"] and task["deadline_all_day"]
+    assert datetime.fromisoformat(task["starts_at"]) == datetime.fromisoformat(f"{day}T00:00:00+03:00")
+    assert datetime.fromisoformat(task["deadline_at"]) == datetime.fromisoformat(f"{day}T23:59:59+03:00")
+    calendar = require(client.get("/api/calendar", headers=actor.headers, params={
+        "kind": "task_deadline", "mine": False, "from": str(day), "to": str(day + timedelta(days=1)),
+    }))
+    event = next(item for item in calendar["items"] if item["target"]["id"] == task["task_id"])
+    assert event["all_day"] and datetime.fromisoformat(event["starts_at"]) == datetime.fromisoformat(task["starts_at"])
+    path = f"/api/tasks/{task['task_id']}"
+    updated = require(client.patch(path, headers=actor.headers, json={"expected_revision": task["revision"], "starts_at": date}))
+    assert not updated["starts_all_day"] and updated["deadline_all_day"]
+    inputs = require(client.get(path + "/assessment-inputs", headers=superuser.headers))
+    require(client.patch(path + "/assessment-inputs", headers=superuser.headers, json={
+        "expected_revision": inputs["revision"], "deadline_at": f"{day}T17:00:00+03:00", "deadline_all_day": False,
+        "reason": "Указали точное время",
+    }))
+    task = require(client.get(path, headers=actor.headers))
+    assert not task["deadline_all_day"]
+    assert datetime.fromisoformat(task["deadline_at"]) == datetime.fromisoformat(f"{day}T17:00:00+03:00")
+
+
+def test_past_task_uses_explicit_issue_and_completion_dates(client, hierarchy, monkeypatch):
+    w = hierarchy
+    actor = w["responsible_a"]
+    now = datetime.now(timezone.utc)
+    assigned = (now - timedelta(days=4)).isoformat()
+    deadline = (now - timedelta(days=2)).isoformat()
+    completed = (now - timedelta(days=3)).isoformat()
+    command = {**payload(w, w["subs"][0], w["organizer_a"]), "starts_at": assigned, "deadline_at": deadline}
+    assert client.post("/api/tasks", headers=actor.headers, json=command).json()["detail"]["code"] == "deadline_out_of_range"
+    command["historical_entry"] = True
+    monkeypatch.setattr(settings, "TASK_BACKDATING_UNTIL", now - timedelta(seconds=1))
+    assert client.post("/api/tasks", headers=actor.headers, json=command).status_code == 403
+    monkeypatch.setattr(settings, "TASK_BACKDATING_UNTIL", now + timedelta(days=2))
+    organizer = w["organizer_a"]
+    assert client.post("/api/tasks", headers=organizer.headers, json={**command, "assignees": []}).status_code == 403
+    task = require(client.post("/api/tasks", headers=actor.headers, json=command))
+    assert datetime.fromisoformat(task["created_at"]) > datetime.fromisoformat(deadline)
+    close_by_author(client, task["task_id"], actor)
+    stored = batch(client, task, actor)
+    assert stored["historical_entry"] and stored["assigned_at"] == assigned
+    data = batch_payload(stored)
+    path = f"/api/tasks/{task['task_id']}/accounting-batch"
+    assert client.put(path, headers=actor.headers, json=data).status_code == 422
+    data["assignments"][0]["effective_completed_at"] = completed
+    result = require(client.put(path, headers=actor.headers, json=data))
+    assert result["assignments"][0]["effective_completed_at"] == completed
+    with db._session() as session:
+        score = session.query(ContributionORM).filter_by(assignment_id=data["assignments"][0]["assignment_id"]).one().score
+        assert score == pytest.approx(4)  # Historical deadlines before creation use the one-day floor.
+
+
+def test_season_formula_preview_publish_and_freeze(client, hierarchy, make_hr):
+    w = hierarchy
+    hr, _ = make_hr(block_name="HR")
+    sid = w["season"]["season_id"]
+    task = require(client.post("/api/tasks", headers=w["responsible_a"].headers,
+                         json=payload(w, w["subs"][0], w["organizer_a"])))
+    close_by_author(client, task["task_id"], w["responsible_a"])
+    inputs = batch_payload(batch(client, task, hr))
+    inputs["criteria"]["creative"] = True
+    assignment_id = inputs["assignments"][0]["assignment_id"]
+    accounting_path = f"/api/tasks/{task['task_id']}/accounting-batch"
+    require(client.put(accounting_path, headers=hr.headers, json=inputs))
+
+    def entry():
+        with db._session() as session:
+            row = session.query(ContributionORM).filter_by(assignment_id=assignment_id).one()
+            return row.score, row.calculation_version
+
+    before = entry()
+    path = f"/api/seasons/{sid}/kkr-formula"
+    formula = require(client.get(path, headers=hr.headers))
+    assert formula["can_edit"] and formula["revision"] == 1
+    rules = formula["rules"]
+    rules["criteria_factors"]["creative"] *= 2
+    draft = {"rules": rules, "expected_revision": 1}
+    assert client.post(path + "/preview", headers=w["responsible_a"].headers, json=draft).status_code == 403
+    impact = require(client.post(path + "/preview", headers=hr.headers, json=draft))
+    assert impact["changed"] == 1
+    assert impact["before"] == pytest.approx(before[0])
+    assert impact["after"] == pytest.approx(before[0] * 2)
+    assert entry() == before
+    change = {**draft, "expected_summary_version": impact["summary_version"], "reason": "Обновили вес критерия"}
+    saved = require(client.put(path, headers=hr.headers, json=change))
+    assert saved["revision"] == 2 and saved["rules"] == rules
+    assert entry() == (pytest.approx(impact["after"]), "kkr_v1_season_2")
+    assert client.put(path, headers=hr.headers, json=change).status_code == 409
+    require(client.put(accounting_path, headers=hr.headers, json=batch_payload(batch(client, task, hr))))
+    assert entry() == (pytest.approx(impact["after"]), "kkr_v1_season_2")
+    with db._session() as session:
+        session.get(SeasonORM, sid).state = "closed"
+        session.commit()
+    assert not require(client.get(path, headers=hr.headers))["can_edit"]
+    assert client.put(path, headers=hr.headers, json={**change, "expected_revision": 2}).status_code == 409

@@ -1,0 +1,361 @@
+"""Approved directory, independent former-contact cards and owned avatars."""
+
+import json
+import uuid
+from urllib.parse import urlsplit
+from pydantic import Field, field_validator, model_validator
+from pydantic.networks import validate_email
+from fastapi import Depends
+from database import db, UserORM, FileRecordORM, _note_user
+from read_context import orm_get
+from domain_models import ProfileMetadataORM, FormerContactORM, MigrationORM
+from auth import get_current_user
+from models import User
+from api_contract import Page
+from validation import Command
+from registration import audit, now, fail, version
+import access
+
+PRESETS = {
+    "default": "По умолчанию",
+    "leaf": "Лист",
+    "moon": "Луна",
+    "mountain": "Горы",
+    "star": "Звезда",
+    "sun": "Солнце",
+    "wave": "Волна",
+}
+
+
+class Period(Command):
+    from_year: int = Field(ge=1900, le=2200)
+    to_year: int = Field(ge=1900, le=2200)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.from_year > self.to_year:
+            raise ValueError("Participation period is reversed")
+        return self
+
+
+class FormerFields(Command):
+    surname: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    patronymic: str | None = None
+    phone: str = ""
+    email: str = ""
+    tg: str = ""
+    vk: str = ""
+    participation_periods: list[Period] = []
+
+
+class Former(FormerFields):
+    @field_validator("email")
+    @classmethod
+    def email_or_empty(cls, value):
+        """A saved card has no address or a valid one; earlier cards are still read as stored."""
+        value = value.strip()
+        # The bare address only: "Имя <a@b>" also passes validate_email, then links as mailto:Имя <...>.
+        if value and validate_email(value)[1].lower() != value.lower():
+            raise ValueError("Enter a bare email address without a display name")
+        return value
+
+
+class FormerPatch(Former):
+    expected_revision: int
+
+
+class FormerOut(FormerFields):
+    contact_id: str
+    revision: int
+    capabilities: list[str]
+
+
+class Avatar(Command):
+    preset_id: str | None = None
+    file_id: str | None = None
+
+    @model_validator(mode="after")
+    def exactly_one(self):
+        if len(self.model_fields_set) != 1 or bool(self.preset_id) == bool(
+            self.file_id
+        ):
+            raise ValueError("Choose exactly one preset_id or file_id")
+        return self
+
+
+def metadata(s, uid):
+    m = s.get(ProfileMetadataORM, uid)
+    if not m:
+        m = ProfileMetadataORM(
+            user_id=uid, participation_periods_json="[]", preset_id="default"
+        )
+        s.add(m)
+        s.flush()
+    return m
+
+
+def is_vk_photo(url):
+    host = (urlsplit(url or "").hostname or "").lower()
+    return any(
+        host == h or host.endswith("." + h)
+        for h in (
+            "vk.com",
+            "vk.ru",
+            "vkuserphoto.ru",
+            "userapi.com",
+            "vk-cdn.net",
+            "vkuser.net",
+        )
+    )
+
+
+def avatar_url(uid):
+    """No storage call: a list of people costs no request to the bucket (A-MAT-9)."""
+    with db._session() as s:
+        _note_user(uid)
+        u = s.get(UserORM, uid)
+        if not u:
+            return "/avatars/default.svg"
+        # A clean read UOW also remembers absent metadata/files (orm_get).
+        m = orm_get(s, ProfileMetadataORM, uid)
+        fr = orm_get(s, FileRecordORM, m.avatar_file_id) if m and m.avatar_file_id else None
+        return _avatar_from_rows(u, m, fr)
+
+
+def _avatar_from_rows(user, metadata, file):
+    """One policy for single reads and an explicitly materialized projection."""
+    if not user:
+        return "/avatars/default.svg"
+    if metadata and metadata.avatar_file_id and file and file.state == "completed":
+        from file_access import content_url
+        return content_url(file.file_id)
+    if metadata and metadata.preset_id:
+        return "/avatars/" + metadata.preset_id + ".svg"
+    if user.photo_url and not is_vk_photo(user.photo_url):
+        from legacy_files import read_url
+        return read_url(user.photo_url)
+    return "/avatars/default.svg"
+
+
+def avatar_urls(session, users):
+    """Current avatar policy for these users, without retaining a permission cache.
+
+    The caller owns the session and the users. Missing metadata/files are explicit
+    negatives in this invocation only; no lazy metadata is created or persisted.
+    """
+    users=list(users)
+    identifiers=list(dict.fromkeys(user.user_id for user in users))
+    metadata={}
+    for index in range(0,len(identifiers),500):
+        metadata.update((row.user_id,row) for row in session.query(ProfileMetadataORM).filter(ProfileMetadataORM.user_id.in_(identifiers[index:index+500])))
+    file_ids=list({row.avatar_file_id for row in metadata.values() if row.avatar_file_id})
+    files={}
+    for index in range(0,len(file_ids),500):
+        files.update((row.file_id,row) for row in session.query(FileRecordORM).filter(FileRecordORM.file_id.in_(file_ids[index:index+500])))
+    result={}
+    for user in users:
+        saved=metadata.get(user.user_id)
+        result[user.user_id]=_avatar_from_rows(user,saved,files.get(saved.avatar_file_id) if saved else None)
+    return result
+
+
+def current_avatars(data):
+    """A saved snapshot shows today's avatars: the stored one may be gone or, from
+    before decision 23, a signed link that has expired (A-MAT-16)."""
+    if isinstance(data, list):
+        return [current_avatars(x) for x in data]
+    if not isinstance(data, dict):
+        return data
+    data = {k: current_avatars(v) for k, v in data.items()}
+    if "avatar_url" in data and "user_id" in data:
+        with db._session() as s:
+            u = s.get(UserORM, data["user_id"]) if data["user_id"] else None
+            data["avatar_url"] = (
+                avatar_url(u.user_id) if u and u.account_state != "purged" else None
+            )
+    return data
+
+
+def contact_data(c):
+    with db._session() as s:
+        _note_user(c.user_id)
+        m = orm_get(s, ProfileMetadataORM, c.user_id)
+        return {
+            **c.__dict__,
+            "blocks": ",".join(name for name in c.blocks.split(",") if name and name not in __import__("block_lifecycle").archived_identities(s)),
+            "photo_url": avatar_url(c.user_id),
+            "participation_periods": (
+                json.loads(m.participation_periods_json or "[]") if m else []
+            ),
+        }
+
+
+def contacts(q=None, group_number=None, blocks=None, in_profcom=None, budget=None, user_id=None):
+    result = []
+    search = (q or "").strip().removeprefix("@").casefold()
+    from database import BlockORM
+
+    wanted = [x.strip() for x in (blocks or "").split(",") if x.strip()]
+    with db._session() as s:
+        from block_lifecycle import archived_identities
+        archived = archived_identities(s)
+        names = {b.name for b in s.query(BlockORM) if b.name not in archived}
+        from domain_models import BlockMetaORM
+
+        aliases = {m.block_id: m.legacy_name for m in s.query(BlockMetaORM)}
+    wanted = [aliases.get(x, x) for x in wanted]
+    if any(x not in names for x in wanted):
+        return []
+    # user_id narrows the same filtered list to one person without reading the rest.
+    rows = db.list_contacts() if user_id is None else [c for c in [db.get_contact(user_id)] if c]
+    for c in rows:
+        u = db.get_user(c.user_id)
+        # list_contacts already filters the service account (service_account.visible); one target too.
+        if not u or u.account_state != "active" or u.banned or u.is_service:
+            continue
+        if group_number is not None and c.group_number != str(group_number):
+            continue
+        if in_profcom is not None and c.in_profcom != in_profcom:
+            continue
+        if budget is not None and c.budget != budget:
+            continue
+        if any(not db.is_block_member(c.user_id, x) for x in wanted):
+            continue
+        if (
+            search
+            and search
+            not in " ".join(
+                str(getattr(c, k, ""))
+                for k in ("surname", "name", "patronymic", "phone", "email", "tg", "vk")
+            ).casefold()
+        ):
+            continue
+        result.append(contact_data(c))
+    return result
+
+
+def register_routes(router):
+    from category_projection import register_routes as register_categories
+    register_categories(router)
+
+    @router.get("/contacts/emails")
+    def emails(
+        q: str | None = None,
+        group_number: str | None = None,
+        blocks: str | None = None,
+        in_profcom: bool | None = None,
+        budget: bool | None = None,
+        cur: User = Depends(get_current_user),
+    ):
+        return dict(
+            emails=sorted(
+                {
+                    c["email"].strip()
+                    for c in contacts(q, group_number, blocks, in_profcom, budget)
+                    if c["email"].strip()
+                }
+            )
+        )
+
+    @router.get("/contacts/archive", response_model=Page[FormerOut])
+    def former(q: str | None = None, cur: User = Depends(get_current_user)):
+        with db._session() as s:
+            rows = s.query(FormerContactORM).order_by(FormerContactORM.created_at).all()
+            # A restored account is current again: its kept snapshot card stays for editors and
+            # a later archive, but the list of former participants does not show it (PE-11).
+            sources = {c.source_user_id for c in rows if c.source_user_id is not None}
+            returned = {uid for (uid,) in s.query(UserORM.user_id).filter(
+                UserORM.user_id.in_(sources), UserORM.account_state == "active")} if sources else set()
+            editor = access.allowed(cur.user_id, "former_contact.edit")
+            cards = [
+                dict(contact_id=c.contact_id, revision=c.revision, capabilities=["edit_former_contact"] if editor else [], **json.loads(c.fields_json))
+                for c in rows if c.source_user_id not in returned
+            ]
+            return Page(
+                items=[
+                    c
+                    for c in cards
+                    if not q
+                    or q.casefold() in " ".join(str(v) for v in c.values()).casefold()
+                ]
+            )
+
+    def save(payload, uid, cid=None):
+        if not access.allowed(uid, "former_contact.edit"):
+            fail(403, "Former-contact editor required")
+        with db._session() as s:
+            c = s.get(FormerContactORM, cid) if cid else None
+            if cid and not c:
+                fail(404, "Former contact not found")
+            if c:
+                version(c, payload.expected_revision)
+            old = json.loads(c.fields_json) if c else {}
+            if not c:
+                c = FormerContactORM(contact_id=str(uuid.uuid4()), created_at=now(), revision=1)
+                s.add(c)
+            else:
+                c.revision += 1
+            fields = payload.model_dump(exclude={"expected_revision"})
+            c.fields_json = json.dumps(fields, ensure_ascii=False)
+            c.updated_at = now()
+            audit(
+                s,
+                "former_contact",
+                c.contact_id,
+                uid,
+                "Former contact saved",
+                old,
+                fields,
+            )
+            s.commit()
+            return dict(contact_id=c.contact_id, revision=c.revision, capabilities=["edit_former_contact"], **fields)
+
+    @router.post("/contacts/archive", response_model=FormerOut)
+    def create(payload: Former, cur: User = Depends(get_current_user)):
+        return save(payload, cur.user_id)
+
+    @router.patch("/contacts/archive/{contact_id}", response_model=FormerOut)
+    def patch(contact_id: str, payload: FormerPatch, cur: User = Depends(get_current_user)):
+        return save(payload, cur.user_id, contact_id)
+
+    @router.get("/avatars")
+    def presets(cur: User = Depends(get_current_user)):
+        return dict(
+            items=[
+                dict(preset_id=id, title=title, image_url="/avatars/" + id + ".svg")
+                for id, title in PRESETS.items()
+            ],
+            default_preset_id="default",
+        )
+
+    @router.put("/profile/me/avatar")
+    def avatar(payload: Avatar, cur: User = Depends(get_current_user)):
+        with db._session() as s:
+            if payload.preset_id and payload.preset_id not in PRESETS:
+                fail(422, "Unknown avatar preset")
+            if payload.file_id:
+                fr = s.get(FileRecordORM, payload.file_id)
+                if (
+                    not fr
+                    or fr.owner_kind != "avatar"
+                    or fr.owner_id != str(cur.user_id)
+                    or fr.uploaded_by_user_id != cur.user_id
+                    or fr.state != "completed"
+                ):
+                    fail(422, "Completed own avatar file required")
+            m = metadata(s, cur.user_id)
+            m.preset_id = payload.preset_id
+            m.avatar_file_id = payload.file_id
+            s.get(UserORM, cur.user_id).photo_url = None
+            audit(
+                s,
+                "avatar",
+                str(cur.user_id),
+                cur.user_id,
+                "Avatar changed",
+                {},
+                dict(preset_id=m.preset_id, file_id=m.avatar_file_id),
+            )
+            s.commit()
+        return contact_data(db.get_contact(cur.user_id))

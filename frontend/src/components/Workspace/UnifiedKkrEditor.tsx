@@ -1,0 +1,96 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Task } from '../../utils/api/contract';
+import { kkrApi, type AccountingBatch } from '../../utils/api/kkr.api';
+import { userMessage } from '../../utils/api/messages';
+import { can } from '../../utils/session';
+import { displayTaskDate } from '../../utils/dates';
+import { profileFeaturesApi, type KkrTemplate, type TemplateSelection } from '../../utils/api/profileFeatures.api';
+import { ApiError, normalizeApiError } from '../../utils/api/request';
+import { tasksApi } from '../../utils/api/tasks.api';
+import { moscowInput, toUtc } from '../../utils/dates';
+import { CriteriaGroup } from './CriteriaGroup';
+import { ActionForm } from './ActionForm';
+import { templateRefused, useFittingTemplates, type TemplateTarget } from '../../utils/kkrTemplates';
+import { text } from './formValues';
+import { useGuardedAction, useUnsavedChanges } from './unsavedChangesHooks';
+import { KkrExecutors } from './KkrExecutors';
+import { QueryState, Empty } from './WorkspaceUI';
+import s from './AssessmentPanel.module.css';
+import w from './Workspace.module.css';
+import u from './UnifiedKkrEditor.module.css';
+
+/** The KKR window's form. Its bar at the window's bottom holds «Закрыть» and «Сохранить ККР» (owner A2);
+ *  «Закрыть», ✕, Escape and the backdrop close the window through the unsaved-changes guard (A3). */
+export function UnifiedKkrEditor({task,onClose}: {task:Task;onClose?:()=>void}) {
+  const query=useQuery({queryKey:['accounting-batch',task.task_id],queryFn:()=>kkrApi.batch(task.task_id),enabled:can(task,'view_assessment_inputs')});
+  if (!can(task,'view_assessment_inputs')) return <Empty>Учёт ККР доступен уполномоченным руководителям.</Empty>;
+  return <QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>{query.data&&<BatchEditor taskId={task.task_id} seasonId={task.season_id} saved={query.data} onClose={onClose} target={task.scope.kind==='queue'?{kind:'chair',id:null}:{kind:task.scope.kind,id:task.scope.id}}/>}</QueryState>;
+}
+function BatchEditor({taskId,seasonId,saved,target,onClose}:{taskId:string;seasonId:string | null;saved:AccountingBatch;target:TemplateTarget;onClose?:()=>void}) {
+  const formId=useId(),leave=useGuardedAction(),message=useRef<HTMLDivElement>(null);
+  const client=useQueryClient();const [template,setTemplate]=useState<TemplateSelection|null>(null);const templates=useQuery({queryKey:['kkrTemplates'],queryFn:profileFeaturesApi.templates,enabled:can(saved,'edit_assessment_inputs')});
+  // Only templates the server takes for this task's team (B3).
+  const offered=useFittingTemplates(templates.data?.items,target);const [draft,setDraft]=useState(saved),[baseline,setBaseline]=useState(saved),[reason,setReason]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+  // The code of a save refused because of its template: it offers to save without it (B6).
+  const [refusal,setRefusal]=useState('');
+  const editable=can(saved,'edit_assessment_inputs');const dirty=JSON.stringify(draft)!==JSON.stringify(baseline)||!!reason||!!template;
+  const stale=saved.revision!==baseline.revision||saved.public_revision!==baseline.public_revision||saved.assignments.some(row=>baseline.assignments.find(old=>old.assignment_id===row.assignment_id)?.revision!==row.revision);
+  if(stale&&!dirty&&!busy){setDraft(saved);setBaseline(saved);}
+  const save=async(withoutTemplate=false)=>{
+    if(busy||!editable||stale)return false;
+    const applied=withoutTemplate?null:template;
+    if(withoutTemplate)setTemplate(null);
+    setError('');setNotice('');setRefusal('');setBusy(true);
+    try {
+      const value=await kkrApi.saveBatch(taskId,{expected_public_revision:baseline.public_revision,expected_revision:baseline.revision,criteria:draft.criteria,reason:reason||undefined,...(applied?{template_selection:applied}:{}),assignments:draft.assignments.map(row=>({assignment_id:row.assignment_id,expected_revision:row.revision,hours:row.hours,evaluation:row.evaluation,excluded:row.excluded,...(draft.historical_entry && row.effective_completed_at ? {effective_completed_at:row.effective_completed_at} : {})}))});
+      setDraft(value);setBaseline(value);setReason('');setTemplate(null);client.setQueryData(['accounting-batch',taskId],value);
+      await Promise.all([client.invalidateQueries({queryKey:['summary']}),client.invalidateQueries({queryKey:['assessments']}),client.invalidateQueries({queryKey:['season-statistics']}),client.invalidateQueries({queryKey:['kkr-control']}),client.invalidateQueries({queryKey:['kkr-history']})]);
+      setNotice('ККР сохранён');return true;
+    } catch(e){setError(userMessage(e));if(templateRefused(e))setRefusal(normalizeApiError(e).code);return false;} finally {setBusy(false);}
+  };
+  useUnsavedChanges({dirty,busy,label:'ККР задачи',save:()=>save(),discard:()=>{setDraft(saved);setBaseline(saved);setReason('');setTemplate(null);setRefusal('');}});
+  /** The template's values in the draft; executors' exclusions and the reason stay. */
+  const apply=async(chosen:KkrTemplate)=>{
+    const result=await profileFeaturesApi.prepare(chosen);setTemplate(result.selection);
+    setDraft(value=>({...value,criteria:result.values.criteria,assignments:value.assignments.map(row=>({...row,hours:result.values.hours,evaluation:result.values.evaluation}))}));
+  };
+  const reapply=async()=>{
+    if(!template)return;setBusy(true);setError('');setNotice('');
+    try {
+      const list=await client.fetchQuery({queryKey:['kkrTemplates'],queryFn:profileFeaturesApi.templates,staleTime:0});
+      const current=list.items.find(item=>item.template_id===template.template_id);
+      if(!current||current.archived)throw current?new ApiError('Шаблон в архиве',409,'template_archived'):new ApiError('Шаблон недоступен',404,'template_unavailable');
+      await apply(current);setRefusal('');setNotice('Шаблон подставлен заново. Проверьте поля и сохраните.');
+    } catch(e){setError(userMessage(e));} finally {setBusy(false);}
+  };
+  const patch=(id:string,values:Partial<AccountingBatch['assignments'][number]>)=>setDraft(value=>({...value,assignments:value.assignments.map(row=>row.assignment_id===id?{...row,...values}:row)}));
+  // The outcome of a save stands above the bar: the window scrolls to it when the bar was pressed further up.
+  useEffect(()=>{if(notice||error)message.current?.scrollIntoView?.({block:'nearest'});},[notice,error]);
+  return <section className={u.batch}><form id={formId} className={s.unified} onSubmit={event=>{event.preventDefault();void save();}}>
+    {saved.historical_entry ? <p className={w.muted}>Задача внесена задним числом. Укажите фактическую дату завершения для каждого исполнителя с положительной оценкой.</p> : <p className={w.muted}>Дата выполнения для ККР: {displayTaskDate(saved.completion_at ?? saved.closed_at, true)}{!saved.closed_at?' · У прежней закрытой задачи дата закрытия не зафиксирована. Сохраняется известная расчётная дата.':''}</p>}
+    {saved.season_closed&&<p className={w.warning}>Закрытый сезон: исправление создаст новую версию итогов. Укажите причину.</p>}
+    {stale&&<p className={w.warning}>Данные изменились. <button type="button" className={w.button} onClick={()=>{setDraft(saved);setBaseline(saved);setReason('');}}>Загрузить сохранённые</button></p>}
+    {editable&&offered.length>0&&<label className={`${w.field} ${s.templateField}`}>Применить шаблон<select aria-label="Шаблон ККР" value={template?.template_id??''} disabled={busy||stale} onChange={event=>{const chosen=offered.find(item=>item.template_id===event.target.value);if(!chosen){setTemplate(null);return;}setBusy(true);setRefusal('');void apply(chosen).catch(e=>setError(userMessage(e))).finally(()=>setBusy(false));}}><option value="">Выберите шаблон</option>{offered.map(item=><option key={item.template_id} value={item.template_id}>{item.values.title}</option>)}</select></label>}
+    <CriteriaGroup seasonId={seasonId} legend="Общие признаки задачи" disabled={!editable||busy||stale} checked={key=>draft.criteria[key]} onChange={(key,on)=>setDraft(value=>({...value,criteria:{...value.criteria,[key]:on}}))}/>
+    <KkrExecutors rows={draft.assignments} historical={saved.historical_entry ? {min:saved.assigned_at,max:saved.closed_at ?? new Date().toISOString()} : undefined} disabled={!editable||busy||stale} onPatch={patch}/>
+    {saved.season_closed&&editable&&<label className={w.field}>Причина исправления<textarea required value={reason} disabled={busy} onChange={event=>setReason(event.target.value)}/></label>}
+    {(notice||error)&&<div ref={message} className={u.messages}>
+      {notice&&<p role="status">{notice}</p>}
+      {error&&<div className={w.error} role="alert">{error}{refusal&&editable&&<div className={w.row}>
+        <button type="button" className={w.button} disabled={busy||stale} onClick={()=>void save(true)}>Сохранить без шаблона</button>
+        {refusal==='template_changed'&&template&&<button type="button" className={w.button} disabled={busy||stale} onClick={()=>void reapply()}>Подставить заново</button>}
+      </div>}</div>}
+    </div>}
+  </form>{can(saved,'edit_assessment_dates')&&<AccountingDates taskId={taskId}/>}
+  {(onClose||editable)&&<div className={u.footer}>
+    {onClose&&<button type="button" className={w.button} disabled={busy} onClick={()=>leave(onClose)}>Закрыть</button>}
+    {editable&&<button type="submit" form={formId} className={`${w.button} ${w.primary}`} disabled={busy||stale}>{busy?'Сохраняем…':'Сохранить ККР'}</button>}
+  </div>}</section>;
+}
+
+function AccountingDates({taskId}:{taskId:string}) {
+  const [open,setOpen]=useState(false);const client=useQueryClient();
+  const query=useQuery({queryKey:['assessments','task',taskId],queryFn:()=>tasksApi.inputs(taskId),enabled:open});
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}><summary>Изменить даты задачи</summary>{open&&<QueryState loading={query.isLoading} error={query.error}>{query.data&&<ActionForm revision={query.data.revision} record={`task-inputs:${taskId}`} onConflict={()=>void query.refetch()} fields={[{name:'deadline',label:'Дедлайн, МСК',type:'datetime-local',value:query.data.deadline_at?moscowInput(query.data.deadline_at):''},{name:'reason',label:'Причина изменения дат',required:true}]} onSubmit={async(values,revision)=>{const saved=await tasksApi.updateInputs(taskId,{expected_revision:revision!,...(text(values,'deadline')&&text(values,'deadline')!==(query.data!.deadline_at?moscowInput(query.data!.deadline_at):'')?{deadline_at:toUtc(text(values,'deadline'))}:{}),reason:text(values,'reason')});client.setQueryData(['assessments','task',taskId],saved);await Promise.all([client.invalidateQueries({queryKey:['accounting-batch',taskId]}),client.invalidateQueries({queryKey:['tasks']})]);return saved;}}/>}</QueryState>}</details>;
+}

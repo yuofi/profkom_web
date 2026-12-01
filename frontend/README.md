@@ -1,73 +1,45 @@
-# React + TypeScript + Vite
+# Profkom Web frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+[Документация](../docs/README.md) · [Frontend reference](docs/README.md) · [Памятка](../docs/USER_GUIDE.md)
 
-Currently, two official plugins are available:
+React 19, TypeScript and Vite; TanStack Query for server state, Formik and zod for forms, CSS Modules with the variables in `src/styles/vars.css`. API clients live in `src/utils/api/`; the texts of server errors are chosen by code in `src/utils/api/messages.ts`.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Environment
 
-## React Compiler
+The build embeds the browser environment marker and VK settings read in
+`src/utils/env.ts`. The dev and preview proxy reads its backend target at launch.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| Variable | Meaning |
+| --- | --- |
+| `VITE_ENVIRONMENT` | UI environment marker. The browser uses the same-origin `/api` |
+| `VITE_BACKEND_URL` | Backend target for the local Vite dev/preview proxy and the disposable HTTP integration suite |
+| `VITE_DEMO_MODE` | `true` serves synthetic demo data in development only; `false` works with a real API. Production builds never contain the mocks |
+| `VITE_APP_ID` | VK ID application number. Match the backend's `VK_CLIENT_ID` when enabling VK login |
+| `VITE_REDIRECT_URL` | The exact redirect address registered in VK ID. For `profcom-cmc.ru` use `https://profcom-cmc.ru` |
 
-## Expanding the ESLint configuration
+On the server the build takes these from `frontend/.env`: the Docker build copies the folder and runs `npm run build`.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Commands
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```sh
+npm ci
+npm run dev                 # development server
+npm run lint
+npm run build               # tsc -b and the production build into dist/
+npm test -- --run           # unit tests
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Integration (`npm run test:integration`) and browser checks (`npm run test:e2e`) need a disposable API from `backend/tests/live_api.py`; see [backend/TESTING.md](../backend/TESTING.md). They never use a shared or production server.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Production
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+`Dockerfile` builds the app and serves `dist/` with nginx. Browser requests use
+same-origin `/api/` with the session cookie. nginx serves precompressed static
+assets, applies the browser security headers and proxies requests to FastAPI.
+The repository config gzips API JSON outside the auth and file routes. Protected
+file reads use `/api/files/{id}/content`, where FastAPI checks access before handing
+byte delivery to nginx via internal `/_storage`.
+
+The tracked Compose file mounts certificates from `CERTS_DIR` (default `./certs`).
+Production uses a server-specific configuration with a read-only Let's Encrypt
+mount. Use [DEPLOY.md](../DEPLOY.md) to verify the actual configuration before a rollout.

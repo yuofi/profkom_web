@@ -44,6 +44,8 @@ Acceptance tests for BE-02: Сезоны, мероприятия, руковод
 from __future__ import annotations
 
 import pytest
+from test_api_contract import error_body
+from api_helpers import post_season
 from database import db
 
 
@@ -113,7 +115,7 @@ def test_seasons_открытие_сезона_переключает_is_current
     s1_id = r1.json()["season_id"]
 
     # Открываем Сезон 1
-    r_open1 = client.post(f"{SEASONS_URL}/{s1_id}/open", json={"expected_revision": 1}, headers=superuser.headers)
+    r_open1 = post_season(client,f"{SEASONS_URL}/{s1_id}/open", json={"expected_revision": 1}, headers=superuser.headers)
     assert r_open1.status_code == 200
     s1_data = r_open1.json()
     assert s1_data["state"] == "open"
@@ -137,7 +139,7 @@ def test_seasons_открытие_сезона_переключает_is_current
     assert s2["previous_season_id"] == s1_id
 
     # Открываем Сезон 2: Сезон 1 теряет is_current, но сохраняет свой state=open!
-    r_open2 = client.post(f"{SEASONS_URL}/{s2['season_id']}/open", json={"expected_revision": 1}, headers=superuser.headers)
+    r_open2 = post_season(client,f"{SEASONS_URL}/{s2['season_id']}/open", json={"expected_revision": 1}, headers=superuser.headers)
     assert r_open2.status_code == 200
     assert r_open2.json()["is_current"] is True
 
@@ -159,33 +161,33 @@ def test_seasons_последовательное_закрытие_препят�
         "title": "Сезон 1", "type": "winter_spring", "starts_at": "2026-01-01T00:00:00Z", "ends_at": "2026-05-31T23:59:59Z"
     }, headers=superuser.headers)
     s1_id = r1.json()["season_id"]
-    client.post(f"{SEASONS_URL}/{s1_id}/open", json={}, headers=superuser.headers)
+    post_season(client,f"{SEASONS_URL}/{s1_id}/open", json={}, headers=superuser.headers)
 
     # Сезон 2
     r2 = client.post(SEASONS_URL, json={
         "title": "Сезон 2", "type": "summer_autumn", "starts_at": "2026-06-01T00:00:00Z", "ends_at": "2026-08-31T23:59:59Z"
     }, headers=superuser.headers)
     s2_id = r2.json()["season_id"]
-    client.post(f"{SEASONS_URL}/{s2_id}/open", json={}, headers=superuser.headers)
+    post_season(client,f"{SEASONS_URL}/{s2_id}/open", json={}, headers=superuser.headers)
 
     # Переводим Сезон 2 в summarizing
-    client.post(f"{SEASONS_URL}/{s2_id}/begin-summary", json={}, headers=superuser.headers)
+    post_season(client,f"{SEASONS_URL}/{s2_id}/begin-summary", json={}, headers=superuser.headers)
 
     # Попытка закрыть Сезон 2 до закрытия Сезона 1 -> 409 с блокером previous_season_not_closed
-    r_close2 = client.post(f"{SEASONS_URL}/{s2_id}/close", json={}, headers=superuser.headers)
+    r_close2 = post_season(client,f"{SEASONS_URL}/{s2_id}/close", json={}, headers=superuser.headers)
     assert r_close2.status_code == 409
     err = r_close2.json()
-    assert err["detail"]["detail"] == "season_not_ready"
+    assert err["detail"]["code"] == "season_not_ready"
     blockers = err["detail"]["fields"]["blockers"]
     assert any(b["kind"] == "previous_season_not_closed" for b in blockers)
 
     # Переводим Сезон 1 в summarizing и закрываем его
-    client.post(f"{SEASONS_URL}/{s1_id}/begin-summary", json={}, headers=superuser.headers)
-    r_close1 = client.post(f"{SEASONS_URL}/{s1_id}/close", json={}, headers=superuser.headers)
+    post_season(client,f"{SEASONS_URL}/{s1_id}/begin-summary", json={}, headers=superuser.headers)
+    r_close1 = post_season(client,f"{SEASONS_URL}/{s1_id}/close", json={}, headers=superuser.headers)
     assert r_close1.status_code == 200
 
     # Теперь Сезон 2 успешно закрывается
-    r_close2_ok = client.post(f"{SEASONS_URL}/{s2_id}/close", json={}, headers=superuser.headers)
+    r_close2_ok = post_season(client,f"{SEASONS_URL}/{s2_id}/close", json={}, headers=superuser.headers)
     assert r_close2_ok.status_code == 200
     assert r_close2_ok.json()["season"]["state"] == "closed"
 
@@ -208,7 +210,7 @@ def test_seasons_patch_валидация_дедлайнов(client, superuser):
     # Попытка сократить сезон до 2026-05-10 (< ends_at мероприятия) -> 422
     r_patch = client.patch(f"{SEASONS_URL}/{s1['season_id']}", json={
         "expected_revision": s1["revision"],
-        "ends_at": "2026-05-10T00:00:00Z",
+        "ends_at": "2026-05-10T00:00:00Z", "reason":"Schedule adjustment",
     }, headers=superuser.headers)
     assert r_patch.status_code == 422
 
@@ -250,10 +252,10 @@ def test_events_создание_и_права_доступа(client, superuser,
     # Серия отчётов автоматически создана
     r_series = client.get(REPORT_SERIES_URL, headers=user.headers)
     assert r_series.status_code == 200
-    assert any(s["series_id"] == ev["report_series_id"] for s in r_series.json())
+    assert r_series.json()["items"] == []  # Unassigned users do not gain report-series access.
 
 
-def test_subevents_изоляция_списков_не_раскрывает_чужие_подмероприятия(client, superuser, user, make_user):
+def test_subevents_public_announcements_do_not_reveal_working_descriptions(client, superuser, user, make_user):
     user2 = make_user(email="user2@test.local")
     user3 = make_user(email="user3@test.local")
     r_s = client.post(SEASONS_URL, json={
@@ -281,34 +283,41 @@ def test_subevents_изоляция_списков_не_раскрывает_ч�
     client.put(f"/api/subevents/{sub1_id}/organizers", json={"user_ids": [user.user_id], "expected_revision": 1}, headers=superuser.headers)
     client.put(f"/api/subevents/{sub2_id}/organizers", json={"user_ids": [user2.user_id], "expected_revision": 1}, headers=superuser.headers)
 
-    # user запрашивает список подмероприятий: видит ТОЛЬКО "Лекции", НЕ видит "Квест"!
+    # Every approved activist discovers both announcements, but working text
+    # and report series remain scoped to the team.
     r_subs_user = client.get(f"{EVENTS_URL}/{ev_id}/subevents", headers=user.headers)
     assert r_subs_user.status_code == 200
-    sub_titles = [s["title"] for s in r_subs_user.json()]
-    assert "Лекции" in sub_titles
-    assert "Квест" not in sub_titles
+    by_id = {row["subevent_id"]: row for row in r_subs_user.json()["items"]}
+    assert set(by_id) == {sub1_id, sub2_id}
+    assert by_id[sub1_id]["description"]["body"] == "Лекционная часть"
+    assert by_id[sub1_id]["working_access"]
+    assert by_id[sub2_id]["description"]["body"] == ""
+    assert not by_id[sub2_id]["working_access"]
+    assert by_id[sub2_id]["report_series_id"] is None and by_id[sub2_id]["capabilities"] == []
 
-    # user пытается напрямую открыть чужое подмероприятие "Квест" -> 403 Forbidden!
-    r_direct = client.get(f"/api/subevents/{sub2_id}", headers=user.headers)
-    assert r_direct.status_code == 403
+    direct = client.get(f"/api/subevents/{sub2_id}", headers=user.headers)
+    assert direct.status_code == 200 and direct.json() == by_id[sub2_id]
+    assert client.get("/api/subevents/subevent-missing", headers=user.headers).status_code == 404
+    assert client.get(f"/api/subevents/{sub2_id}/meeting", headers=user.headers).status_code == 404
 
-    # user3 (вообще не участвует) видит пустой список и 403 на прямой доступ
-    r_subs_user3 = client.get(f"{EVENTS_URL}/{ev_id}/subevents", headers=user3.headers)
-    assert r_subs_user3.status_code == 200
-    assert len(r_subs_user3.json()) == 0
-    assert client.get(f"/api/subevents/{sub1_id}", headers=user3.headers).status_code == 403
+    outsiders = client.get(f"{EVENTS_URL}/{ev_id}/subevents", headers=user3.headers)
+    assert outsiders.status_code == 200 and len(outsiders.json()["items"]) == 2
+    for row in outsiders.json()["items"]:
+        assert not row["working_access"] and row["description"]["body"] == ""
+        assert row["report_series_id"] is None and row["capabilities"] == []
+    direct = client.get(f"/api/subevents/{sub1_id}", headers=user3.headers)
+    assert direct.status_code == 200 and not direct.json()["working_access"]
 
-    # Председатель/тачки видят оба подмероприятия
-    r_subs_su = client.get(f"{EVENTS_URL}/{ev_id}/subevents", headers=superuser.headers)
-    assert r_subs_su.status_code == 200
-    assert len(r_subs_su.json()) == 2
+    chair = client.get(f"{EVENTS_URL}/{ev_id}/subevents", headers=superuser.headers)
+    assert chair.status_code == 200 and len(chair.json()["items"]) == 2
+    assert all(row["working_access"] and row["description"]["body"] for row in chair.json()["items"])
 
 
 def test_events_copy_структуры_без_старых_задач_и_людей(client, superuser, user):
     r_s1 = client.post(SEASONS_URL, json={
         "title": "2025", "type": "winter_spring", "starts_at": "2025-01-01T00:00:00Z", "ends_at": "2025-05-31T23:59:59Z"
     }, headers=superuser.headers)
-    client.post(f"{SEASONS_URL}/{r_s1.json()['season_id']}/open", json={}, headers=superuser.headers)
+    post_season(client,f"{SEASONS_URL}/{r_s1.json()['season_id']}/open", json={}, headers=superuser.headers)
 
     r_s2 = client.post(SEASONS_URL, json={
         "title": "2026", "type": "winter_spring", "starts_at": "2026-01-01T00:00:00Z", "ends_at": "2026-05-31T23:59:59Z"
@@ -441,21 +450,23 @@ def test_deputies_валидация_лимита_и_запрет_самоназ
     lead = r_ev.json()["leaders"][0]
     lead_aid = lead["role_assignment_id"]
 
-    # Самоназначение руководителя своим замом -> 409
+    # Самоназначение руководителя своим замом -> 422
     r_self = client.put(f"/api/role-assignments/{lead_aid}/deputies", json={"user_ids": [user.user_id], "expected_revision": 1}, headers=superuser.headers)
-    assert r_self.status_code == 409
+    assert r_self.status_code == 422 and r_self.json()["detail"]["code"] == "self_deputy"
 
-    # Лимит замов: максимум 2. Попытка назначить 3 -> 409
+    # Лимит замов: максимум 2. Попытка назначить 3 -> 422
     r_overflow = client.put(f"/api/role-assignments/{lead_aid}/deputies", json={"user_ids": [user2.user_id, user3.user_id, 9999], "expected_revision": 1}, headers=superuser.headers)
-    assert r_overflow.status_code == 409
+    assert r_overflow.status_code == 422 and r_overflow.json()["detail"]["code"] == "deputy_limit"
+    assert r_overflow.json()["detail"]["fields"] == {"limit": 2}
 
 
 def test_block_leader_назначение_мастера_не_добавляет_в_члены(client, superuser, user):
     # Создаём блок через существующий API
-    client.post("/api/blocks", json={"name": "media", "master": "старый", "hr": "хр", "cnt_of_human": 0, "arr_of_human": []}, headers=superuser.headers)
+    from models import Block
+    db.create_block(Block(name='media',master='старый'))
 
     # Назначаем user мастером блока
-    r_set = client.put("/api/blocks/media/leader", json={"user_id": user.user_id}, headers=superuser.headers)
+    r_set = client.put("/api/blocks/media/leader", json={"user_id": user.user_id,"expected_revision":1}, headers=superuser.headers)
     assert r_set.status_code == 200
     block_data = r_set.json()
     assert block_data["name"] == "media"
@@ -500,8 +511,8 @@ def test_meeting_главный_созвон_скрыт_от_организат�
     # 2. Ответственный user2 видит главный созвон
     assert client.get(f"{EVENTS_URL}/{ev_id}/meeting", headers=user2.headers).status_code == 200
 
-    # 3. Организатор user3 НЕ видит главный созвон -> 403 Forbidden!
-    assert client.get(f"{EVENTS_URL}/{ev_id}/meeting", headers=user3.headers).status_code == 403
+    # 3. Организатор user3 НЕ видит главный созвон -> 404, как без доступа к объекту (A-SEC-6)
+    assert client.get(f"{EVENTS_URL}/{ev_id}/meeting", headers=user3.headers).status_code == 404
 
 
 def test_meeting_созвон_подмероприятия_доступен_организатору(client, superuser, user, make_user):
@@ -538,18 +549,51 @@ def test_meeting_созвон_подмероприятия_доступен_ор
         "title": "Хак", "starts_at": "2026-03-02T19:00:00Z", "join_url": "https://hack.me"
     }, headers=user2.headers).status_code == 403
 
-    # Посторонний user3 не видит созвон -> 403
-    assert client.get(f"/api/subevents/{sub_id}/meeting", headers=user3.headers).status_code == 403
+    # Посторонний user3 не видит созвон -> 404
+    assert client.get(f"/api/subevents/{sub_id}/meeting", headers=user3.headers).status_code == 404
 
     # Удаление созвона
     r_del = client.delete(f"/api/subevents/{sub_id}/meeting", headers=user.headers)
     assert r_del.status_code == 200
-    assert client.get(f"/api/subevents/{sub_id}/meeting", headers=user2.headers).status_code == 404
+    r_gone = client.get(f"/api/subevents/{sub_id}/meeting", headers=user2.headers)
+    assert (r_gone.status_code, r_gone.json()) == (200, None)
 
 
 # ═════════════════════════════════════════════════════════════
 #  5. ИСПРАВЛЕНИЕ ОШИБОЧНОГО СЕЗОНА (POST /season-corrections)
 # ═════════════════════════════════════════════════════════════
+
+def test_meeting_без_объявления_200_null(client, superuser, user, make_user):
+    """FIX_PLAN 1.3 (A-EVT-1): a missing announcement is 200 null; 404 is only a missing owner."""
+    outsider = make_user(email="user3@test.local")
+    r_s = client.post(SEASONS_URL, json={
+        "title": "Сезон 1", "type": "winter_spring", "starts_at": "2026-01-01T00:00:00Z", "ends_at": "2026-05-31T23:59:59Z"
+    }, headers=superuser.headers)
+    ev_id = client.post(EVENTS_URL, json={"season_id": r_s.json()["season_id"], "title": "Посвят"}, headers=superuser.headers).json()["event_id"]
+    sub_id = client.post(f"{EVENTS_URL}/{ev_id}/subevents", json={"title": "Квест"}, headers=superuser.headers).json()["subevent_id"]
+    assert client.put(f"/api/subevents/{sub_id}/leaders", json={"user_ids": [user.user_id], "expected_revision": 1}, headers=superuser.headers).status_code == 200
+    event_meeting, sub_meeting = f"{EVENTS_URL}/{ev_id}/meeting", f"/api/subevents/{sub_id}/meeting"
+    for path, reader in ((event_meeting, superuser), (sub_meeting, superuser), (sub_meeting, user)):
+        r = client.get(path, headers=reader.headers)
+        assert (r.status_code, r.json()) == (200, None), path
+
+    meeting = {"title": "Синхрон", "starts_at": "2026-03-02T19:00:00Z", "join_url": "https://telemost.yandex.ru/1"}
+    assert client.put(sub_meeting, json=meeting, headers=user.headers).status_code == 200
+    assert client.get(sub_meeting, headers=user.headers).json()["title"] == "Синхрон"
+    assert client.delete(sub_meeting, headers=user.headers).status_code == 200
+    r = client.get(sub_meeting, headers=user.headers)
+    assert (r.status_code, r.json()) == (200, None)
+    # The form announces it again after removal.
+    assert client.put(sub_meeting, json=meeting, headers=user.headers).status_code == 200
+
+    for path in (f"{EVENTS_URL}/missing/meeting", "/api/subevents/missing/meeting"):
+        r = client.get(path, headers=superuser.headers)
+        assert (r.status_code, r.json()["detail"]["code"]) == (404, "not_found"), path
+    for path in (event_meeting, sub_meeting):
+        r = client.get(path, headers=outsider.headers)
+        assert r.status_code == 404, path
+        assert "join_url" not in r.text
+
 
 def test_season_corrections_только_тачки_атомарный_перенос(client, superuser, user):
     # Создаём два сезона
@@ -557,7 +601,7 @@ def test_season_corrections_только_тачки_атомарный_пере�
         "title": "Сезон 1", "type": "winter_spring", "starts_at": "2026-01-01T00:00:00Z", "ends_at": "2026-05-31T23:59:59Z"
     }, headers=superuser.headers)
     s1_id = r_s1.json()["season_id"]
-    client.post(f"{SEASONS_URL}/{s1_id}/open", json={}, headers=superuser.headers)
+    post_season(client,f"{SEASONS_URL}/{s1_id}/open", json={}, headers=superuser.headers)
 
     r_s2 = client.post(SEASONS_URL, json={
         "title": "Сезон 2", "type": "summer_autumn", "starts_at": "2026-06-01T00:00:00Z", "ends_at": "2026-08-31T23:59:59Z"
@@ -605,3 +649,42 @@ def test_season_corrections_только_тачки_атомарный_пере�
     r_check = client.get(f"{EVENTS_URL}/{ev_id}", headers=superuser.headers)
     assert r_check.status_code == 200
     assert r_check.json()["season_id"] == s2_id
+
+
+def test_series_choice_on_creation_continues_history(client, superuser, user, make_user):
+    """FIX_PLAN 2.21 (A-EVT-12): a new instance may continue an existing series; a
+    subevent only a child series of its own event's series."""
+    other = make_user(email="user2@test.local")
+    past = client.post(SEASONS_URL, json={"title": "Сезон 1", "type": "winter_spring", "starts_at": "2026-01-01T00:00:00Z",
+                                          "ends_at": "2026-05-31T23:59:59Z"}, headers=superuser.headers).json()
+    assert client.post(f"{SEASONS_URL}/{past['season_id']}/open", json={"expected_revision": 1}, headers=superuser.headers).status_code == 200
+    old = client.post(EVENTS_URL, json={"season_id": past["season_id"], "title": "Посвят"}, headers=superuser.headers).json()
+    assert client.put(f"{EVENTS_URL}/{old['event_id']}/leaders", json={"user_ids": [other.user_id], "expected_revision": 1}, headers=superuser.headers).status_code == 200
+    old_sub = client.post(f"{EVENTS_URL}/{old['event_id']}/subevents", json={"title": "Лекции"}, headers=superuser.headers).json()
+    foreign = client.post(EVENTS_URL, json={"season_id": past["season_id"], "title": "Другое"}, headers=superuser.headers).json()
+    foreign_sub = client.post(f"{EVENTS_URL}/{foreign['event_id']}/subevents", json={"title": "Чужое"}, headers=superuser.headers).json()
+    report = client.post("/api/reports", json={"owner_kind": "event", "owner_id": old["event_id"], "kind": "final", "title": "Итог",
+                                               "content": "Прошлый год", "file_ids": []}, headers=other.headers).json()
+    assert client.post(f"/api/reports/{report['report_id']}/publish", json={"expected_revision": 1}, headers=other.headers).status_code == 200
+    nxt = client.post(SEASONS_URL, json={"title": "Следующий", "type": "winter_spring", "starts_at": "2027-01-01T00:00:00Z",
+                                         "ends_at": "2027-05-31T23:59:59Z"}, headers=superuser.headers).json()
+
+    r = client.post(EVENTS_URL, json={"season_id": nxt["season_id"], "title": "Посвят 2027", "report_series_id": old["report_series_id"]}, headers=other.headers)
+    assert r.status_code == 403
+    r = client.post(EVENTS_URL, json={"season_id": nxt["season_id"], "title": "Посвят 2027", "report_series_id": old["report_series_id"]}, headers=superuser.headers)
+    assert r.status_code == 200, r.text
+    new = r.json()
+    assert new["report_series_id"] == old["report_series_id"]
+    assert client.put(f"{EVENTS_URL}/{new['event_id']}/leaders", json={"user_ids": [user.user_id], "expected_revision": 1}, headers=superuser.headers).status_code == 200
+    history = client.get("/api/report-history", params={"series_id": new["report_series_id"]}, headers=user.headers)
+    assert [x["report_id"] for x in history.json()["items"]] == [report["report_id"]], history.text
+
+    count = len(client.get(f"{EVENTS_URL}/{new['event_id']}/subevents", headers=superuser.headers).json()["items"])
+    r = client.post(f"{EVENTS_URL}/{new['event_id']}/subevents", json={"title": "Чужая серия", "report_series_id": foreign_sub["report_series_id"]}, headers=user.headers)
+    assert r.status_code == 422, r.text
+    assert len(client.get(f"{EVENTS_URL}/{new['event_id']}/subevents", headers=superuser.headers).json()["items"]) == count
+    r = client.post(f"{EVENTS_URL}/{new['event_id']}/subevents", json={"title": "Лекции 2027", "report_series_id": old_sub["report_series_id"]}, headers=user.headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["report_series_id"] == old_sub["report_series_id"]
+    fresh = client.post(f"{EVENTS_URL}/{new['event_id']}/subevents", json={"title": "Новое"}, headers=user.headers).json()
+    assert fresh["report_series_id"] not in (old_sub["report_series_id"], foreign_sub["report_series_id"])
