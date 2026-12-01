@@ -539,7 +539,7 @@ it("uses real queue and parent breadcrumbs while keeping the scope in task param
   const task = makeTask({ queue: { queue_id: "queue-design", name: "Дизайн", key: "DSN" }, parent_task: { task_id: "parent-task", task_key: "WEB-12", title: "Подготовить запуск" } });
   await mountTask(task);
   const trail = page!.container.querySelector('[aria-label="Путь задачи"]')!;
-  expect([...trail.querySelectorAll("a")].map(link => link.getAttribute("href"))).toEqual(["/tasks/queues/queue-design", "/tasks/parent-task"]);
+  expect([...trail.querySelectorAll("a")].map(link => link.getAttribute("href"))).toEqual(["/tasks/DSN", "/tasks/parent-task"]);
   expect(trail.tagName).toBe("NAV");expect([...trail.querySelectorAll("a")].map(link => link.textContent)).toEqual(["Дизайн", "Подготовить запуск"]);
   expect(trail.querySelector('[aria-current="page"]')?.textContent).toBe(task.task_key);expect(trail.querySelectorAll('a,[aria-current="page"]')).toHaveLength(3);
   expect(trail.textContent).not.toContain("WEB-12");expect(trail.textContent).toContain("Дизайн");expect(trail.textContent).not.toContain("DSN");expect(trail.textContent).not.toContain(task.scope_title);
@@ -555,7 +555,7 @@ it.each([true, false])("without a parent the breadcrumb has only the queue and c
   await mountTask(task);
   const trail = page!.container.querySelector('[aria-label="Путь задачи"]')!;
   expect(trail.querySelectorAll('a,[aria-current="page"]')).toHaveLength(2);
-  expect(trail.querySelector("a")?.textContent).toBe(hasQueue ? "Дизайн" : "Очереди");expect(trail.querySelector("a")?.getAttribute("href")).toBe(hasQueue ? "/tasks/queues/queue-design" : "/tasks/queues");
+  expect(trail.querySelector("a")?.textContent).toBe(hasQueue ? "Дизайн" : "Очереди");expect(trail.querySelector("a")?.getAttribute("href")).toBe(hasQueue ? "/tasks/DSN" : "/tasks/queues");
   expect(trail.querySelector('[aria-current="page"]')?.textContent).toBe(task.task_key);
 });
 
@@ -570,7 +570,7 @@ it("a task whose queue the reader cannot open shows the queue as text and suppor
   expect(page!.container.querySelector('[aria-label="Параметры задачи"] a[href="/support"]')).not.toBeNull();
   await page!.cleanup();vi.restoreAllMocks();
   await mountTask(makeTask({ queue: { queue_id: "queue-open", name: "Открытая", key: "OPEN", readable: true } }));
-  expect(page!.container.querySelector('[aria-label="Путь задачи"] a[href="/tasks/queues/queue-open"]')).not.toBeNull();
+  expect(page!.container.querySelector('[aria-label="Путь задачи"] a[href="/tasks/OPEN"]')).not.toBeNull();
 });
 it("without any clipboard the share button offers the link selected for manual copying", async () => {
   vi.stubGlobal("navigator", {});const execCommand = document.execCommand;document.execCommand = vi.fn(() => false);
@@ -624,7 +624,7 @@ it("selects and clears a cross-queue parent in one combobox with revision protec
   await act(async () => dialog.querySelector<HTMLElement>('[role="option"]')!.click());await submit(dialog.querySelector("form")!);await waitForPage(page!);
   expect(update).toHaveBeenLastCalledWith(task.task_id, { expected_revision: task.revision - 1, parent_task_id: other.task_id });expect(dialog.isConnected).toBe(false);expect(page!.container.textContent).toContain("Изменения сохранены");expect(page!.container.querySelector('[aria-label="Путь задачи"]')?.textContent).toContain(other.title);
   const trail = page!.container.querySelector('[aria-label="Путь задачи"]')!;
-  expect([...trail.querySelectorAll("a")].map(link => [link.textContent, link.getAttribute("href")])).toEqual([["Дизайн", "/tasks/queues/queue-design"], [other.title, "/tasks/other-task"]]);
+  expect([...trail.querySelectorAll("a")].map(link => [link.textContent, link.getAttribute("href")])).toEqual([["Дизайн", "/tasks/DSN"], [other.title, "/tasks/other-task"]]);
   expect(trail.querySelector('[aria-current="page"]')?.textContent).toBe(task.task_key);
   await click("Изменить родительскую задачу");const reopened = page!.container.querySelector("dialog")!;
   await act(async () => reopened.querySelector<HTMLButtonElement>('[aria-label="Убрать родительскую задачу"]')!.click());await submit(reopened.querySelector("form")!);await waitForPage(page!);

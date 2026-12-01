@@ -87,7 +87,7 @@ TABLES = (
     "submissions",
     "assignments",
     "tasks",
-    "task_queue_members", "task_queue_requests", "task_queues",
+    "task_queue_members", "task_queue_requests", "task_queue_key_aliases", "task_queues",
     "contributions",
     "master_bonuses",
     "season_summaries",

@@ -74,14 +74,14 @@ it("the event meeting page reads the team meetings in one request", async () => 
 /** The application's query client: reads go stale at once unless a prefetch just made them. */
 const appClient = () => new QueryClient({ queryCache: workspaceQueryCache(), defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: workspaceStaleTime } } });
 const reportsHref = (root: ParentNode) => Array.from(root.querySelectorAll("a")).find(a => a.textContent === "Отчёты")?.getAttribute("href") ?? null;
-const queuePage = (path: string) => mountWorkspace(<Routes><Route path="/tasks/queues/:id" element={<TaskQueuePage />} /></Routes>, { path, client: appClient() });
+const queuePage = (path: string) => mountWorkspace(<Routes><Route path="/tasks/:id" element={<TaskQueuePage />} /></Routes>, { path, client: appClient() });
 
 it("a queue page asks for its tasks together with the queue, and the list joins that read", async () => {
   mock = installMockTransport("chair", { delay: 0 });const queue = mock.state.queues[0], task = mock.state.tasks.find(item => item.queue?.queue_id === queue.queue_id)!;
   const release = hold(taskQueuesApi as unknown as Record<string, unknown>, "get"), pages = vi.spyOn(tasksApi, "listPage");
-  page = await queuePage(`/tasks/queues/${queue.queue_id}`);await settle();
+  page = await queuePage(`/tasks/${queue.key}`);await settle();
   // The list's own read, by the address: the same filters, so the same key.
-  expect(pages).toHaveBeenCalledOnce();expect(pages.mock.calls[0][0]).toEqual({ queue_id: queue.queue_id, mine: "false", unfinished: "false", overdue: "false", sort: "deadline", order: "asc", limit: 20, include_facets: false });
+  expect(pages).toHaveBeenCalledOnce();expect(pages.mock.calls[0][0]).toEqual({ queue_id: queue.key, mine: "false", unfinished: "false", overdue: "false", sort: "deadline", order: "asc", limit: 20, include_facets: false });
   await release();await waitForPage(page, () => !!page!.container.textContent?.includes(task.title));
   // The list mounted after that read had answered and showed it without asking again.
   expect(pages).toHaveBeenCalledOnce();
@@ -91,8 +91,8 @@ it("a queue page asks for its tasks together with the queue, and the list joins 
 it("a queue calendar starts its planning read with the queue", async () => {
   mock = installMockTransport("chair", { delay: 0 });const queue = mock.state.queues[0];
   const release = hold(taskQueuesApi as unknown as Record<string, unknown>, "get"), pages = vi.spyOn(tasksApi, "listPage");
-  page = await queuePage(`/tasks/queues/${queue.queue_id}?view=calendar&month=2026-10`);await settle();
-  expect(pages).toHaveBeenCalledOnce();expect(pages.mock.calls[0][0]).toMatchObject({ queue_id: queue.queue_id, limit: 100, date_from: expect.any(String), date_to: expect.any(String) });
+  page = await queuePage(`/tasks/${queue.key}?view=calendar&month=2026-10`);await settle();
+  expect(pages).toHaveBeenCalledOnce();expect(pages.mock.calls[0][0]).toMatchObject({ queue_id: queue.key, limit: 100, date_from: expect.any(String), date_to: expect.any(String) });
   await release();await waitForPage(page, () => !!page!.container.querySelector('[aria-pressed="true"]'));
   expect(pages).toHaveBeenCalledOnce();
 });
@@ -101,7 +101,7 @@ it("a closed or missing queue refuses its tasks as it refuses the queue, and the
   mock = installMockTransport("organizer", { delay: 0 });const queue = mock.state.queues[0], titles = mock.state.tasks.filter(item => item.queue?.queue_id === queue.queue_id).map(item => item.title);
   queue.is_private = true;queue.owner = mock.state.people.find(person => person.user_id !== mock!.state.session.user_id)!;
   const pages = vi.spyOn(tasksApi, "listPage");
-  page = await queuePage(`/tasks/queues/${queue.queue_id}`);
+  page = await queuePage(`/tasks/${queue.key}`);
   await waitForPage(page, () => !!page!.container.textContent?.includes("Нет доступа к очереди"));
   expect(pages).toHaveBeenCalledOnce();
   const refused = await pages.mock.results[0].value.catch((error: unknown) => error);
@@ -111,7 +111,7 @@ it("a closed or missing queue refuses its tasks as it refuses the queue, and the
   expect(page.container.textContent).toContain(queue.name);expect(page.container.querySelector("table")).toBeNull();
   await page.cleanup();pages.mockClear();
 
-  page = await queuePage("/tasks/queues/queue-missing");
+  page = await queuePage("/tasks/MISSING");
   await waitForPage(page, () => !!page!.container.textContent?.includes("Очередь не найдена."));
   expect(await pages.mock.results[0].value.catch((error: unknown) => error)).toMatchObject({ status: 404 });
   expect(page.container.querySelector("table")).toBeNull();

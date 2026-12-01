@@ -1335,7 +1335,8 @@ export function installMockTransport(
         const queue: TaskQueue = { queue_id: id("queue"), name: String(data.name), key: String(data.key), scope: data.scope ? clone(data.scope) as TaskQueue["scope"] : null, owner: clone(owner), is_private: !!data.is_private, revision: 1, created_at: mockNow, access: "granted", can_request_access: false, access_request_status: null, capabilities: ["create_task", ...(owner.user_id === state.session.user_id ? ["manage_queue", "view_queue_requests"] : [])] };
         state.queues.push(queue);return [200, visibleQueue(queue)];
       }
-      const queue = state.queues.find(q => q.queue_id === parts[1]);
+      const readQueue = parts.length === 2 && method === "get";
+      const queue = state.queues.find(q => q.queue_id === parts[1] || (readQueue && q.key === parts[1]));
       if (!queue) return fail(404, "not_found", "Очередь недоступна");
       const owns = queue.owner?.user_id === state.session.user_id;
       if (parts[2] === "access-requests") {
@@ -1386,11 +1387,12 @@ export function installMockTransport(
     if (path === "/tasks") {
       if (method === "get") {
         // Like the server: a queue filter first runs the queue's own check (404, 403 with its body).
-        const listedQueue = url.searchParams.get("queue_id") ? state.queues.find(q => q.queue_id === url.searchParams.get("queue_id")) : undefined;
-        if (url.searchParams.get("queue_id") && !listedQueue) return fail(404, "not_found", "Очередь недоступна");
+        const address = url.searchParams.get("queue_id");
+        const listedQueue = address ? state.queues.find(q => q.queue_id === address || q.key === address) : undefined;
+        if (address && !listedQueue) return fail(404, "not_found", "Очередь недоступна");
         if (listedQueue && !readsQueue(listedQueue)) return queueRefusal(listedQueue);
         let tasks = filter(state.tasks, url).filter(readsTask);
-        if (url.searchParams.get("queue_id")) tasks = tasks.filter(t => t.queue?.queue_id === url.searchParams.get("queue_id"));
+        if (listedQueue) tasks = tasks.filter(t => t.queue?.queue_id === listedQueue.queue_id);
         // The mock's KKR control epics are the tasks of a queue keyed KKR.
         if (url.searchParams.get("exclude_kkr_control") === "true") tasks = tasks.filter(t => t.queue?.key !== "KKR");
         if (url.searchParams.get("scope_id"))

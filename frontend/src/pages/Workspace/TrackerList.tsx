@@ -46,7 +46,7 @@ const selectionKeys = ["queue_id", "mine", "status", "season_id", "scope_kind", 
 const defaultKeys = ["season_id", "unfinished"];
 const scopeKindNames: Record<string, string> = { block: "блок", subevent: "подмероприятие", event: "мероприятие", chair: "Работа председателя" };
 
-export function TrackerListPage({ queue, header }: { queue?: TaskQueue; header?: ReactNode }) {
+export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQueue; queueAddress?: string; header?: ReactNode }) {
   const navigate = useNavigate();
   const { session } = useSession();
   const [params, setParams] = useSearchParams(), location = useLocation();
@@ -61,7 +61,7 @@ export function TrackerListPage({ queue, header }: { queue?: TaskQueue; header?:
     return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", escape); };
   }, []);
   // The same read a queue page starts with the queue (PF-14): one definition, one key.
-  const read = trackerTaskRead(params, queue?.queue_id, settledSearch);
+  const read = trackerTaskRead(params, queueAddress ?? queue?.queue_id, settledSearch);
   const { view, month, zoom, range, cursor, filters } = read;
   const needsDefaults = !queue && !selectionKeys.some(key => params.has(key));
   const pageNumber = Math.max(1, Number(params.get("page")) || 1);

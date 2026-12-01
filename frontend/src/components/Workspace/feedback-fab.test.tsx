@@ -47,7 +47,7 @@ it("GL-20: on a wide screen it stays where it is", async () => {
 
 it("D-03: only a task page counts, not the task lists that share the prefix", () => {
   for (const path of ["/tasks/task-1", "/tasks/task-1/", "/tasks/queue-key-12"]) expect(isTaskPagePath(path), path).toBe(true);
-  for (const path of ["/tasks", "/tasks/", "/tasks/new", "/tasks/unresolved", "/tasks/queues", "/tasks/queues/q-1", "/events/e-1", "/"]) expect(isTaskPagePath(path), path).toBe(false);
+  for (const path of ["/tasks", "/tasks/", "/tasks/new", "/tasks/unresolved", "/tasks/queues", "/tasks/WEBSUPPORT", "/tasks/NEW", "/tasks/queues/q-1", "/events/e-1", "/"]) expect(isTaskPagePath(path), path).toBe(false);
   const css = readFileSync(`${__dirname}/FeedbackButton.module.css`, "utf8");
   // The same button and offsets; only the side changes.
   expect(css).toMatch(/\.trigger \{ position: fixed; right: 22px; bottom: 22px;[^}]*width: 48px; height: 48px;/);

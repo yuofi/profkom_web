@@ -24,7 +24,7 @@ export function SupportPage() {
   return <Page title="Поддержка сайта" description="Очередь WEBSUPPORT и обращения пользователей.">
     <QueryState loading={context.isLoading} error={context.error}>
       {current && <div className={s.stack}>
-        {current.can_triage && current.queue_id && <Link to={getTaskQueueRoute(current.queue_id)}>Открыть очередь WEBSUPPORT</Link>}
+        {current.can_triage && current.queue_id && <Link to={getTaskQueueRoute("WEBSUPPORT")}>Открыть очередь WEBSUPPORT</Link>}
         {!current.configured && <Empty>Очередь ещё не подключена. Отправленные обращения сохранены и ожидают настройки.</Empty>}
         {current.can_configure && <Card title="Блок поддержки"><QueryState loading={blocks.isLoading} error={blocks.error}><ActionForm fields={[{ name: "block", label: "IT-блок", type: "select", entity: "block", required: true, value: current.block_id ?? "", options: (blocks.data ?? []).map(block => ({ value: block.block_id, label: block.name, block })) }]}
           revision={current.revision} record="support:settings" onConflict={refresh} submitLabel="Сохранить блок поддержки" onSubmit={async (values, revision) => perform(() => supportApi.configure(text(values, "block"), revision!))} /></QueryState></Card>}

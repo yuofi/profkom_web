@@ -14,7 +14,7 @@ import uuid
 
 from sqlalchemy import text
 from database import (db, engine, SessionLocal, TaskORM, TaskTrackerORM, TaskActivityORM,
-    TaskQueueORM, TaskQueueRequestORM, TaskQueueMemberORM, UserORM, BlockORM,
+    TaskQueueORM, TaskQueueAddressORM, TaskQueueKeyAliasORM, TaskQueueRequestORM, TaskQueueMemberORM, UserORM, BlockORM,
     SubeventORM, EventORM, ContributionORM, AssignmentORM, LeadershipORM, RoleAssignmentORM, _user_to_ref_dc, _note_user)
 from errors import Forbidden, InvalidInput, NotFound, Conflict, revision_conflict
 from read_context import cached, orm_get, prime_get, reusable
@@ -522,10 +522,17 @@ def task_id_for_key(session, key):
                .join(TaskQueueORM, TaskTrackerORM.queue_id == TaskQueueORM.queue_id)
                .filter(TaskQueueORM.key == prefix, TaskTrackerORM.queue_number == number).scalar())
     if task_id is None:
-        from database import TaskQueueAddressORM
         task_id = (session.query(TaskQueueAddressORM.task_id)
                    .join(TaskQueueORM, TaskQueueAddressORM.queue_id == TaskQueueORM.queue_id)
                    .filter(TaskQueueORM.key == prefix, TaskQueueAddressORM.queue_number == number).scalar())
+    if task_id is None:
+        alias = session.get(TaskQueueKeyAliasORM, prefix)
+        if alias:
+            task_id = (session.query(TaskTrackerORM.task_id)
+                       .filter_by(queue_id=alias.queue_id, queue_number=number).scalar())
+            if task_id is None:
+                address = session.get(TaskQueueAddressORM, (alias.queue_id, number))
+                task_id = address.task_id if address else None
     if task_id or prefix != "TASK":
         return task_id
     return session.query(TaskTrackerORM.task_id).filter(TaskTrackerORM.task_number == number).scalar()
@@ -641,7 +648,8 @@ def default_queue(session, kind, scope_id, *, name=None, key=None, created_at=No
     rows += [q for q in session.new if isinstance(q,TaskQueueORM) and not q.deleted_at and q.scope_kind==kind and q.scope_id==scope_id and q.is_default and q not in rows]
     if rows:return rows[0]
     title=_scope_title(session,kind,scope_id)
-    used={q.key for q in session.query(TaskQueueORM)}|{q.key for q in session.new if isinstance(q,TaskQueueORM)}
+    used={key for key, in session.query(TaskQueueORM.key)} | {key for key, in session.query(TaskQueueKeyAliasORM.key)}
+    used.update(q.key for q in session.new if isinstance(q, (TaskQueueORM, TaskQueueKeyAliasORM)))
     if key is not None:
         validate_new_key(key, used)
     else:
@@ -803,9 +811,20 @@ def projection(session, queue, uid, *, include_assignable=True, binding=None):
     return result
 
 
-def get(queue_id,uid,*,include_assignable=True):
+def find_queue(session, address):
+    queue = session.get(TaskQueueORM, address)
+    if queue is not None or not re.fullmatch(QUEUE_KEY, address):
+        return queue
+    queue = session.query(TaskQueueORM).filter_by(key=address).one_or_none()
+    if queue is not None:
+        return queue
+    alias = session.get(TaskQueueKeyAliasORM, address)
+    return session.get(TaskQueueORM, alias.queue_id) if alias else None
+
+
+def get(address,uid,*,include_assignable=True):
     with db._session() as session:
-        queue=session.get(TaskQueueORM,queue_id)
+        queue=find_queue(session,address)
         if not queue:raise NotFound('Queue not found')
         result=projection(session,queue,uid,include_assignable=include_assignable)
         if result['access']=='locked':
@@ -907,7 +926,8 @@ def create(uid,name,key,scope=None,owner_user_id=None,is_private=False):
                 from block_lifecycle import require_active
                 require_active(session, sid)
         if not name.strip():raise InvalidInput('Queue name is required')
-        validate_new_key(key, {row.key for row in session.query(TaskQueueORM.key).filter_by(key=key)})
+        used = session.query(TaskQueueORM.key).filter_by(key=key).scalar() or session.get(TaskQueueKeyAliasORM, key)
+        validate_new_key(key, {key} if used else set())
         q=TaskQueueORM(queue_id=qid,name=name.strip(),key=key,scope_kind=kind,scope_id=sid,
             owner_user_id=uid,is_private=is_private,is_default=False,next_task_number=1,revision=1,created_at=now())
         if is_service_id(uid):q.owner_user_id=_owner_for_service(session,q,owner_user_id)

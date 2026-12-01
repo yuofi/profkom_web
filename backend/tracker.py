@@ -758,30 +758,30 @@ def _selection(session,uid,queue_id,season_id,scope_kind,scope_id):
         # The queue's own check first: a missing or closed queue refuses its task list exactly
         # like GET /task-queues/{id}, before the reader's task index is built. The queue page
         # starts both reads together (PF-14). get() refuses exactly when can_read() is false.
-        from database import TaskQueueORM
-        from task_queues import can_read, get
-        queue=session.get(TaskQueueORM,queue_id)
+        from task_queues import can_read, find_queue, get
+        queue=find_queue(session,queue_id)
         if not can_read(session,queue,uid):
             get(queue_id,uid,include_assignable=False)
+        queue_id=queue.queue_id
     from task_reads import TaskIndex
     index=TaskIndex(session,uid,season_id=season_id,scope_kind=scope_kind,scope_id=internal_scope)
     rows=index.readable()
     if queue_id:
         rows=[t for t in rows if t.queue and t.queue["queue_id"]==queue_id]
-    return index,rows,internal_scope
+    return index,rows,internal_scope,queue_id
 
 
 def task_facets(uid,*,queue_id=None,season_id=None,scope_kind=None,scope_id=None):
     """The facets task_page returns, for a filter panel that needs only them."""
     with db._session() as session:
-        index,rows,_=_selection(session,uid,queue_id,season_id,scope_kind,scope_id)
+        index,rows,_,_=_selection(session,uid,queue_id,season_id,scope_kind,scope_id)
         return _facets(index,rows)
 
 
 def task_page(uid,*,queue_id=None,season_id=None,scope_kind=None,scope_id=None,mine=False,status=None,q="",unfinished=False,overdue=False,assignee_user_id=None,task_type=None,priority=None,favorite=False,date_from=None,date_to=None,sort="deadline",order="asc",cursor=None,limit=20,converter,include_facets=True,exclude_kkr_control=False):
     from api_contract import cursor_page
     with db._session() as session:
-        index,rows,internal_scope=_selection(session,uid,queue_id,season_id,scope_kind,scope_id)
+        index,rows,internal_scope,queue_id=_selection(session,uid,queue_id,season_id,scope_kind,scope_id)
         facets=_facets(index,rows) if include_facets else {}
         # Only narrows the reader's own list: the correction picker skips managed control epics (PF-06).
         if exclude_kkr_control:rows=[t for t in rows if not is_control_task(session,t.task_id)]

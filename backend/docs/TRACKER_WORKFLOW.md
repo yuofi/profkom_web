@@ -138,11 +138,17 @@ source or stable chair work `chair`. Ordinary readers cannot create queues. Old
 unscoped queues are compatibility data, not a supported new source choice; explicit
 rebinding preserves history and never guesses source identity from personal names.
 
-A queue has an immutable unique key `^[A-Z][A-Z0-9]{0,31}$`: an uppercase ASCII letter,
+A queue has a unique key `^[A-Z][A-Z0-9]{0,31}$`: an uppercase ASCII letter,
 then uppercase ASCII letters or digits (owner 2026-11-08, В9; the create form turns lower
 case into capitals, the server does not). `KKR` and `WEBSUPPORT` are reserved (409
 `control_queue_conflict` / `queue_key_conflict`). Task numbers advance monotonically
-within a queue. Existing UUID URLs stay valid. Scope ACL and private-queue
+within a queue. The browser uses `/tasks/<queue key>`; legacy `/tasks/queues/<id>`
+URLs redirect after a successful read. Queue detail and task list/facets accept a
+key, a retired key or a stable ID for reads. Writes still use the stable ID.
+If an operator changes a queue key, save the old key in `task_queue_key_aliases`
+in the same transaction. Retired keys stay reserved and resolve task numbers
+in the original queue, including moved tasks. Existing UUID URLs stay valid.
+Scope ACL and private-queue
 owner/grant checks govern reading. An approved explicit queue grant works without
 ordinary team membership, and never grants private accounting/report authority.
 Chair/deputies and actual HR master/deputy read ordinary queues globally. The

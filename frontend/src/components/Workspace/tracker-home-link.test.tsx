@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useParams } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
 import { mountWorkspace, waitForPage } from "../../test/workspace";
@@ -16,14 +16,14 @@ let transport: ReturnType<typeof installMockTransport> | undefined;
 afterEach(async () => { await page?.cleanup();page = undefined;transport?.restore();transport = undefined;vi.restoreAllMocks(); });
 const stamp = () => [...page!.container.querySelectorAll<HTMLAnchorElement>("a")].find(link => link.textContent === "Профком ВМК · Трекер")!;
 const currentStamp = () => [...page!.container.querySelectorAll<HTMLElement>('[aria-current="page"]')].find(node => node.textContent === "Профком ВМК · Трекер");
+function TaskOrQueue() { return useParams().id === "TASK" ? <TaskQueuePage /> : <TrackerTaskPage />; }
 function trackerRoutes() {
   return <Routes>
     <Route path="/tasks" element={<TrackerListPage />} />
     <Route path="/tasks/new" element={<TrackerTaskCreatePage />} />
     <Route path="/tasks/queues" element={<TaskQueuesPage />} />
-    <Route path="/tasks/queues/:id" element={<TaskQueuePage />} />
     <Route path="/tasks/unresolved" element={<UnresolvedPage />} />
-    <Route path="/tasks/:id" element={<TrackerTaskPage />} />
+    <Route path="/tasks/:id" element={<TaskOrQueue />} />
   </Routes>;
 }
 it("GL-36: on the task list itself the stamp is the current page; with a query it resets it", async () => {
@@ -37,7 +37,7 @@ it("GL-36: on the task list itself the stamp is the current page; with a query i
 it.each(["list", "catalog", "queue", "task", "new", "unresolved"])("the %s tracker page keeps a real home link and opens the general task list", async (surface) => {
   transport = installMockTransport("chair", { delay: 0 });
   // On the list itself the stamp is a link only while filters are set: it resets them (SE-15).
-  const paths: Record<string, string> = { list: "/tasks?mine=false", catalog: "/tasks/queues", queue: "/tasks/queues/queue-tasks", task: `/tasks/${transport.state.tasks[0].task_id}`, new: "/tasks/new?queue_id=queue-tasks", unresolved: "/tasks/unresolved" };
+  const paths: Record<string, string> = { list: "/tasks?mine=false", catalog: "/tasks/queues", queue: "/tasks/TASK", task: `/tasks/${transport.state.tasks[0].task_id}`, new: "/tasks/new?queue_id=queue-tasks", unresolved: "/tasks/unresolved" };
   page = await mountWorkspace(trackerRoutes(), { path: paths[surface] });await waitForPage(page);
   const link = stamp();expect(link).toBeDefined();expect(link.getAttribute("href")).toBe("/tasks");
   await act(async () => link.click());await waitForPage(page);
@@ -51,7 +51,7 @@ it("the unfiltered list names its section without a link to itself", async () =>
 });
 it("the locked queue screen has the same way back without exposing its tasks", async () => {
   transport = installMockTransport("organizer", { delay: 0 });transport.state.queues[0].is_private = true;transport.state.queues[0].owner = transport.state.people[3];
-  page = await mountWorkspace(trackerRoutes(), { path: "/tasks/queues/queue-tasks", role: "organizer" });await waitForPage(page);
+  page = await mountWorkspace(trackerRoutes(), { path: "/tasks/TASK", role: "organizer" });await waitForPage(page);
   expect(page.container.querySelector("h1")?.textContent).toBe("Нет доступа к очереди");expect(page.container.querySelector("table")).toBeNull();
   const link = stamp();expect(link.getAttribute("href")).toBe("/tasks");await act(async () => link.click());await waitForPage(page);
   expect(page.container.querySelector("h1")?.textContent).toBe("Задачи");

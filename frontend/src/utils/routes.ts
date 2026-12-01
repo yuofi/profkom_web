@@ -55,12 +55,22 @@ export function isEventTabAddress(item: EventAddress, address: unknown): address
 }
 
 export const isTaskKey = (value: string) => /^[A-Z][A-Z0-9]{0,31}-[1-9][0-9]{0,18}$/.test(value);
+export const isTaskQueueKey = (value: string) => /^[A-Z][A-Z0-9]{0,31}$/.test(value);
 export const getTaskRoute = (task: string | { task_id: string; task_key?: string | null }) => {
   const address = typeof task === "string" ? task : task.task_key && isTaskKey(task.task_key) ? task.task_key : task.task_id;
   return `/tasks/${encodeURIComponent(address)}`;
 };
-/** A task page (`/tasks/:id`), not the list pages that share the prefix. */
-export const isTaskPagePath = (pathname: string) => /^\/tasks\/(?!(?:new|unresolved|queues)\/?$)[^/]+\/?$/.test(pathname);
+/** One variable path segment under the tracker. Fixed tracker tabs have their own routes. */
+export function trackerAddress(pathname: string) {
+  const match = /^\/tasks\/(?!(?:new|unresolved|queues)\/?$)([^/]+)\/?$/.exec(pathname);
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); }
+  catch { return match[1]; }
+}
+export const isTaskPagePath = (pathname: string) => {
+  const address = trackerAddress(pathname);
+  return address !== null && !isTaskQueueKey(address);
+};
 export const getTaskCreateRoute = ({ queueId, scope, parentTaskId }: { queueId?: string; scope?: { kind: "block" | "subevent" | "event" | "chair"; id: string }; parentTaskId?: string } = {}) => {
   const query = new URLSearchParams();
   if (queueId) query.set("queue_id", queueId);
@@ -72,7 +82,12 @@ export const getBroadcastsRoute = () => "/broadcasts";
 export const getBroadcastRoute = (id: string) => `/broadcasts/${encodeURIComponent(id)}`;
 export const getBotConsoleRoute = () => "/bot";
 export const getTaskQueuesRoute = () => "/tasks/queues";
-export const getTaskQueueRoute = (id: string) => `/tasks/queues/${encodeURIComponent(id)}`;
+export function getTaskQueueRoute(queue: string | { queue_id: string; key?: string | null }) {
+  const key = typeof queue === "string" ? queue : queue.key;
+  if (key && isTaskQueueKey(key)) return `/tasks/${key}`;
+  const id = typeof queue === "string" ? queue : queue.queue_id;
+  return `/tasks/queues/${encodeURIComponent(id)}`;
+}
 export const getBlockRoute = (id: string) =>
   `/blocks/${encodeURIComponent(id)}`;
 export const getReportRoute = (id: string) =>
