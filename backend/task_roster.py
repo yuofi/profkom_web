@@ -6,6 +6,16 @@ from errors import Conflict,NotFound,Forbidden,InvalidInput,revision_conflict,se
 from tracker import visible_task,metadata,ensure_roster,roster,participants,activity,now,can_edit_public,can_change_status
 
 
+def add_initial_assignee(session, task_id, uid, created_at, hours=0):
+    """Create the ledger and roster rows for an assignee already validated by the caller."""
+    assignment_id = f"assignment-{uuid.uuid4()}"
+    session.add(AssignmentORM(assignment_id=assignment_id, task_id=task_id, assignee_user_id=uid,
+                              status="assigned", hours=hours, revision=1, created_at=created_at))
+    session.add(TaskRosterORM(task_id=task_id, user_id=uid, role="assignee",
+                              assignment_id=assignment_id, created_at=created_at))
+    return assignment_id
+
+
 def _member(session,task,uid):
     return next((m for m in roster(session,task.task_id) if m.user_id==uid),None)
 

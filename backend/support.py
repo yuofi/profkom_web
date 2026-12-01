@@ -23,6 +23,7 @@ from errors import Forbidden, InvalidInput, NotFound, Conflict
 from registration import audit, version
 from validation import Command
 from read_context import cached
+from settings import settings
 
 
 def now():
@@ -319,6 +320,29 @@ def _accepts_reports(session, config=None):
     return bool(meta and not meta.archived_at and queue)
 
 
+def _auto_assign_report_task(session, task, meta):
+    from database import _user_to_ref_dc
+    from task_roster import add_initial_assignee
+    from tracker_collaboration import add_mention_comment
+
+    uid = settings.SUPPORT_DEFAULT_ASSIGNEE_USER_ID
+    if uid is None or not is_staff(session, uid):
+        return
+    user = session.get(UserORM, uid)
+    if user.is_service:
+        return
+    sender = session.query(UserORM.user_id).filter_by(is_service=True, account_state="active", banned=False).scalar()
+    if sender is None:
+        return
+    assignment_id = add_initial_assignee(session, task.task_id, uid, task.created_at)
+    meta.public_statuses_json = json.dumps({assignment_id: "open"})
+    meta.public_revisions_json = json.dumps({assignment_id: 1})
+    display_name = " ".join(_user_to_ref_dc(user).display_name.split())
+    label = re.sub(r"([\[\]\\])", r"\\\1", display_name)
+    add_mention_comment(session, task, sender,
+        f"[{label}](/contacts/{uid}), создан новый запрос в поддержку, обрати внимание.", [uid])
+
+
 def _task_for_report(session, report):
     if report.task_id:
         return
@@ -342,14 +366,16 @@ def _task_for_report(session, report):
                    deadline_at=None, assigned_at=report.created_at, created_by_user_id=creator,
                    created_at=report.created_at, criteria_json="{}", revision=1)
     session.add(task)
-    session.add(TaskTrackerORM(task_id=task_id, queue_id=queue.queue_id, queue_number=queue.next_task_number,
+    meta = TaskTrackerORM(task_id=task_id, queue_id=queue.queue_id, queue_number=queue.next_task_number,
                               status="assigned", roster_initialized=True, assessment_revision=1,
                               public_statuses_json="{}", public_revisions_json="{}", files_json="[]",
-                              public_updated_at=report.created_at, task_type="task", priority="normal"))
+                              public_updated_at=report.created_at, task_type="task", priority="normal")
+    session.add(meta)
     queue.next_task_number += 1
     report.task_id, report.state = task_id, "linked"
     report.attempts += 1
     session.flush()
+    _auto_assign_report_task(session, task, meta)
 
 
 def _outbox_due(session):

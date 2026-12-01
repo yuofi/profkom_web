@@ -6,7 +6,7 @@ import uuid
 import pytest
 from sqlalchemy import create_engine, text
 
-from database import db, TaskORM, ContributionORM, AssignmentORM
+from database import db, TaskORM, ContributionORM, AssignmentORM, CommentORM, NotificationORM, UserORM
 from models import Block
 from support_models import FeedbackORM, SupportNoteORM, upgrade_tasks
 from test_v13_tracker import work  # noqa: F401
@@ -157,6 +157,11 @@ def test_diagnostics_schema_refuses_raw_headers_urls_and_screenshot_payloads(cli
 def test_transient_link_failure_keeps_report_and_retry_links_exactly_one_task(client, superuser, make_user, monkeypatch):
     import support
     master, settings = setup_support(client, superuser, make_user)
+    service = make_user()
+    with db._session() as session:
+        session.get(UserORM, service.user_id).is_service = True
+        session.commit()
+    monkeypatch.setattr(support.settings, 'SUPPORT_DEFAULT_ASSIGNEE_USER_ID', master.user_id)
     actual = support._task_for_report
     def fail_after_insert(session, row):
         actual(session, row)
@@ -167,6 +172,8 @@ def test_transient_link_failure_keeps_report_and_retry_links_exactly_one_task(cl
     assert receipt['state'] == 'pending' and receipt['task_id'] is None
     with db._session() as session:
         assert session.query(TaskORM).count() == 0 and session.query(FeedbackORM).count() == 1
+        assert session.query(AssignmentORM).count() == session.query(CommentORM).count() == 0
+        assert session.query(NotificationORM).filter_by(kind='task_mention').count() == 0
     monkeypatch.setattr(support, '_task_for_report', actual)
     support.retry_pending()
     support.retry_pending()
@@ -174,6 +181,43 @@ def test_transient_link_failure_keeps_report_and_retry_links_exactly_one_task(cl
     assert receipt['task_key'] == 'WEBSUPPORT-1'
     with db._session() as session:
         assert session.query(TaskORM).count() == session.query(FeedbackORM).count() == 1
+        assignment = session.query(AssignmentORM).one()
+        assert assignment.assignee_user_id == master.user_id
+        assert session.query(CommentORM).one().author_user_id == service.user_id
+        notification = session.query(NotificationORM).filter_by(kind='task_mention').one()
+        assert notification.user_id == master.user_id
+        assert session.query(ContributionORM).count() == 0
+
+
+def test_auto_assignment_is_limited_to_current_support_staff(client, superuser, make_user, monkeypatch):
+    import support
+    master, settings = setup_support(client, superuser, make_user)
+    staff, service = make_user(), make_user()
+    with db._session() as session:
+        session.get(UserORM, service.user_id).is_service = True
+        session.commit()
+    monkeypatch.setattr(support.settings, 'SUPPORT_DEFAULT_ASSIGNEE_USER_ID', staff.user_id)
+    initial = ok(report(client)[0])
+    assert initial['task_id']
+    assert req(client, staff, 'get', '/task-queues/WEBSUPPORT').status_code == 403
+    assert not ok(req(client, master, 'get', f"/tasks/{initial['task_id']}"))['assignees']
+
+    settings = ok(req(client, master, 'put', '/support/staff',
+                      {'expected_revision':settings['revision'], 'user_ids':[staff.user_id]}))
+    assigned = ok(report(client)[0])
+    url = f"/tasks/{assigned['task_id']}"
+    assert [row['user_id'] for row in ok(req(client, staff, 'get', url))['assignees']] == [staff.user_id]
+    comment, = ok(req(client, staff, 'get', url + '/comments'))['items']
+    assert comment['author']['display_name'] == 'Сервисный аккаунт'
+    assert f'(/contacts/{staff.user_id})' in comment['content']['body']
+    assert 'создан новый запрос в поддержку, обрати внимание' in comment['content']['body']
+    assert [row['user_id'] for row in comment['mentioned_users']] == [staff.user_id]
+
+    ok(req(client, master, 'put', '/support/staff',
+           {'expected_revision':settings['revision'], 'user_ids':[]}))
+    last = ok(report(client)[0])
+    assert last['task_id'] and not ok(req(client, master, 'get', f"/tasks/{last['task_id']}"))['assignees']
+    assert req(client, staff, 'get', url).status_code == 404
 
 
 def test_rate_limit_idempotency_and_service_queue_cannot_be_opened_by_generic_commands(client, superuser, make_user):
