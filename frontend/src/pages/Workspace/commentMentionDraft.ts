@@ -1,10 +1,22 @@
-import type { UserRef } from "../../utils/api/contract";
+import type { Comment, UserRef } from "../../utils/api/contract";
 import { getContactRoute } from "../../utils/routes";
+import { describeCommentImages } from "./commentImages";
 
 interface PendingMention { user: UserRef; start: number; end: number; token: string }
 export interface CommentMentionDraft { body: string; pending: PendingMention[] }
 export const newCommentMentionDraft = (body = ""): CommentMentionDraft => ({ body, pending: [] });
 const localLink = /(?<!!|\\)\[(?:\\.|[^\]\\\n])*\]\(\/contacts\/([1-9][0-9]*)\)/g;
+
+export function quoteComment(comment: Pick<Comment, "author" | "content" | "attachments">) {
+  const plain = (value: string) => value.replace(/[\r\n]+/g, " ").replace(/[[\]\\`*_<>~]/g, "\\$&");
+  const author = plain(comment.author.display_name);
+  const body = describeCommentImages(comment.content.body.replace(/\r\n?/g, "\n"))
+    .replace(localLink, token => token.slice(1, token.lastIndexOf("](")))
+    .trimEnd();
+  const files = (comment.attachments ?? []).map(file => plain(file.name)).join(", ");
+  const text = body.trim() ? body : files ? `Вложения: ${files}` : "Комментарий без текста";
+  return [`**${author}**`, "", ...text.split("\n")].map(line => line ? `> ${line}` : ">").join("\n");
+}
 
 /** A conservative display subset; typed links never create notification intent. */
 function visibleProfiles(body: string): {id:number;start:number;end:number}[] {

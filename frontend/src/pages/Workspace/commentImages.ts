@@ -19,6 +19,13 @@ export function removeCommentImages(source: string, ids: string[]) {
   return source.replace(reference, (token, id: string) => ids.includes(id) ? "" : token);
 }
 
+export function describeCommentImages(source: string) {
+  return source.replace(reference, token => {
+    const caption = token.slice(2, token.lastIndexOf("](file:"));
+    return caption ? `Изображение: ${caption}` : "Изображение";
+  });
+}
+
 function prepareImage(file: File) {
   const extension = extensions.get(file.type) ?? (!file.type && file.name.match(/\.(png|jpe?g|webp)$/i)?.[1].toLowerCase());
   if (!extension) throw Error("Картинка должна быть в формате PNG, JPEG или WebP.");

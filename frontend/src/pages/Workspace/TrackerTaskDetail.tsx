@@ -7,7 +7,7 @@ import { TrackerTaskRelations } from "./TrackerTaskRelations";
 import { TeamChip } from "../../components/Workspace/TeamChip";
 import { TrackerHomeLink } from "../../components/Workspace/TrackerHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ActionForm } from "../../components/Workspace/ActionForm";
@@ -18,11 +18,11 @@ import { AnchoredPopover } from "../../components/Workspace/AnchoredPopover";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
 import { taskCollaborationApi } from "../../utils/api/taskCollaboration.api";
 import { TaskMentionPicker, TaskMentionApprovals } from "./TrackerTaskMentions";
-import { newCommentMentionDraft, changeCommentMentionBody, addCommentMention, keepCommentMentions, commentMentionUsers } from "./commentMentionDraft";
+import { newCommentMentionDraft, changeCommentMentionBody, addCommentMention, keepCommentMentions, commentMentionUsers, quoteComment } from "./commentMentionDraft";
 import { removeCommentImages, useCommentImageUploads } from "./commentImages";
 import { CommentMarkdown } from "./CommentMarkdown";
 import { MarkdownContent } from "../../components/Workspace/MarkdownContent";
-import { MarkdownEditor } from "../../components/Workspace/MarkdownEditor";
+import { MarkdownEditor, type MarkdownEditorHandle } from "../../components/Workspace/MarkdownEditor";
 import { Empty, Glyph, QueryState } from "../../components/Workspace/WorkspaceUI";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { useGuardedAction } from "../../components/Workspace/unsavedChangesHooks";
@@ -310,15 +310,21 @@ function TaskActivityContent({ task }: { task: Task }) {
 }
 function TaskComments({ task, order, query }: { task: Task; order: "newest" | "oldest"; query:ReturnType<typeof useTaskComments> }) {
   const comments = [...(query.data?.items ?? [])].sort((a, b) => (order === "newest" ? -1 : 1) * (a.created_at.localeCompare(b.created_at) || a.comment_id.localeCompare(b.comment_id)));
+  const editor = useRef<MarkdownEditorHandle>(null);
+  const mayComment = can(task, "comment_task");
+  const reply = (comment: Comment) => {
+    // Let the menu close and restore focus before moving it to the editor.
+    window.requestAnimationFrame(() => editor.current?.appendBlock(quoteComment(comment)));
+  };
   return <div className={s.commentStack}>
-    {can(task, "comment_task") && <CommentComposer task={task} />}
+    {mayComment && <CommentComposer task={task} editorRef={editor} />}
     <QueryState loading={query.isLoading} error={query.error} keepDataOnError={!!query.data}>
-      {comments.map(comment => <CommentItem key={comment.comment_id} task={task} comment={comment} />)}
+      {comments.map(comment => <CommentItem key={comment.comment_id} task={task} comment={comment} onReply={mayComment ? reply : undefined} />)}
       {!comments.length && <Empty>Пока нет комментариев. Здесь можно обсудить задачу.</Empty>}
     </QueryState>
   </div>;
 }
-function CommentComposer({ task, comment, onSaved }: { task: Task; comment?: Comment; onSaved?: () => void }) {
+function CommentComposer({ task, comment, onSaved, editorRef }: { task: Task; comment?: Comment; onSaved?: () => void; editorRef?: Ref<MarkdownEditorHandle> }) {
   const [draft,setDraft]=useState(()=>newCommentMentionDraft(comment?.content.body??""));const mentions=draft.pending.flatMap(item=>item.user.user_id===null?[]:[item.user.user_id]);const mentionedUsers=commentMentionUsers(draft,comment?.mentioned_users);const { perform } = useWorkspaceActions();
   const [files,setFiles]=useState<FileRef[]>(comment?.attachments??[]),[uploading,setUploading]=useState(false),[saving,setSaving]=useState(false),[filesOpen,setFilesOpen]=useState(false);
   const attachmentButton=useRef<HTMLButtonElement>(null),sent=useRef<RequestKey["current"]>(null),hint=useId();
@@ -349,7 +355,7 @@ function CommentComposer({ task, comment, onSaved }: { task: Task; comment?: Com
       try{await perform(()=>comment?tasksApi.editComment(comment.comment_id,richText(body),mentions,fileIds):tasksApi.comment(task.task_id,richText(body),mentions,fileIds,requestKey(sent,{body,mentions,fileIds})));sent.current=null;if(!comment){setDraft(newCommentMentionDraft());setFiles([]);images.reset();}onSaved?.();}
       finally{setSaving(false);}
     }}>
-    <MarkdownEditor value={body} onChange={changeBody} label={comment ? "Редактирование комментария" : "Новый комментарий"} name="body" rows={7} context="comment" variant="comment" draft={false} placeholder="Добавьте комментарий…" mentionUsers={mentionedUsers} disabled={saving} describedBy={hint}
+    <MarkdownEditor ref={editorRef} value={body} onChange={changeBody} label={comment ? "Редактирование комментария" : "Новый комментарий"} name="body" rows={7} context="comment" variant="comment" draft={false} placeholder="Добавьте комментарий…" mentionUsers={mentionedUsers} disabled={saving || uploading} describedBy={hint}
       onImageFiles={(input, insert) => images.add(input, 100 - allFiles.length - pending.length, insert)}
       renderPreview={() => body.trim() ? <CommentMarkdown body={body} mentionUsers={mentionedUsers} files={allFiles} pending={pending} /> : <p className={w.muted}>Здесь появится отформатированный текст.</p>}
       footer={<><button ref={attachmentButton} type="button" className={s.commentAttachment} disabled={uploading||saving} onClick={()=>setFilesOpen(!filesOpen)} aria-label="Прикрепить файлы к комментарию" aria-haspopup="dialog" aria-expanded={filesOpen}><Glyph name="attach_file"/><span>Прикрепить файлы{files.length?` · ${files.length}`:""}</span></button><TaskMentionPicker taskId={task.task_id} value={mentions} readersOnly={task.queue?.key==="WEBSUPPORT"||task.queue?.key==="KKR"} onChange={ids=>setDraft(draft=>keepCommentMentions(draft,ids))} onMentionUser={user=>setDraft(draft=>addCommentMention(draft,user))} /></>}/>
@@ -367,8 +373,8 @@ function CommentComposer({ task, comment, onSaved }: { task: Task; comment?: Com
     </AnchoredPopover>
   </ActionForm>;
 }
-function CommentItem({ task, comment }: { task: Task; comment: Comment }) {
-  return <UnsavedChangesScope><CommentItemContent task={task} comment={comment}/></UnsavedChangesScope>;
+function CommentItem({ task, comment, onReply }: { task: Task; comment: Comment; onReply?: (comment: Comment) => void }) {
+  return <UnsavedChangesScope><CommentItemContent task={task} comment={comment} onReply={onReply}/></UnsavedChangesScope>;
 }
 const commentsKey=(task:Task)=>["tasks",task.task_id,"comments"];
 /** Any reader ticks a comment's checklist (V4): one mark at a time per comment, against the
@@ -388,7 +394,7 @@ function useCommentChecklist(task:Task,comment:Comment,onError:(text:string)=>vo
   };
   return {pending,toggle};
 }
-function CommentItemContent({ task, comment }: { task: Task; comment: Comment }) {
+function CommentItemContent({ task, comment, onReply }: { task: Task; comment: Comment; onReply?: (comment: Comment) => void }) {
   const [editing,setEditing]=useState(false),[confirming,setConfirming]=useState(false),[deleting,setDeleting]=useState(false),[error,setError]=useState("");
   const leave=useGuardedAction(),client=useQueryClient(),{perform}=useWorkspaceActions(),marks=useCommentChecklist(task,comment,setError);
   const article=useRef<HTMLElement>(null),header=useRef<HTMLElement>(null),confirmButton=useRef<HTMLButtonElement>(null),backToMenu=useRef(false),questionId=useId();
@@ -406,12 +412,17 @@ function CommentItemContent({ task, comment }: { task: Task; comment: Comment })
     catch(failure){setError(userMessage(failure));setDeleting(false);void client.invalidateQueries({queryKey:commentsKey(task)});}
   };
   const editable=can(comment,"edit_comment"),asking=confirming&&!editing;
+  const reply = onReply && (() => onReply(comment));
   const actions:CommentMenuAction[]=[...(editable?[{label:"Редактировать",icon:"edit" as const,onSelect:()=>{setConfirming(false);setError("");setEditing(true);}}]:[]),...(can(comment,"delete_comment")?[{label:"Удалить",icon:"delete" as const,danger:true,onSelect:()=>{setError("");setConfirming(true);}}]:[])];
+  if (reply) actions.unshift({ label: "Ответить", icon: "reply", onSelect: reply });
   // While a deletion is sent its buttons stay focusable (aria-disabled): a refusal leaves the focus where it was.
   return <article ref={article} tabIndex={-1} className={s.comment} id={`task-comment-${comment.comment_id}`} data-confirming={asking||undefined}>
     <header ref={header}><div className={s.commentMeta}><PersonChip user={comment.author}/><time dateTime={comment.created_at}>{displayDate(comment.created_at)}{comment.updated_at?" · изменён":""}</time>{marks.pending.length>0&&<span role="status" className={s.savingNote}>Сохраняем отметку…</span>}</div>{editing&&editable?<button type="button" className={s.subtleButton} onClick={()=>leave(()=>setEditing(false))}>Отменить редактирование</button>
       :asking?<div role="group" aria-labelledby={questionId} className={s.commentConfirm} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();cancelDelete();}}}><span id={questionId}>Удалить комментарий?</span><button ref={confirmButton} type="button" className={`${s.subtleButton} ${s.confirmDelete}`} aria-disabled={deleting||undefined} aria-busy={deleting||undefined} onClick={()=>{void remove();}}>{deleting?"Удаляем…":"Удалить"}</button><button type="button" className={`${s.subtleButton} ${s.confirmCancel}`} aria-disabled={deleting||undefined} onClick={cancelDelete}>Отмена</button></div>
-      :<TrackerCommentMenu actions={actions} disabled={deleting||marks.pending.length>0}/>}</header>
+      :actions.length > 0 && <div className={s.commentActions}>
+        {reply && <button type="button" className={`${s.iconButton} ${s.commentReply}`} aria-label="Ответить" title="Ответить" onClick={reply} disabled={deleting}><Glyph name="reply" /></button>}
+        <TrackerCommentMenu actions={actions} disabled={deleting||marks.pending.length>0}/>
+      </div>}</header>
     {editing&&editable?<CommentComposer task={task} comment={comment} onSaved={()=>setEditing(false)}/>:<><CommentMarkdown body={comment.content.body} files={comment.attachments ?? []} mentionUsers={comment.mentioned_users??[]} onChecklistToggle={can(comment,"toggle_comment_checklist")?(offset,checked)=>{void marks.toggle(offset,checked);}:undefined} checklistDisabled={deleting||asking||marks.pending.length>0} checklistPending={marks.pending}/>{comment.attachments?.length>0&&<section aria-label="Вложения комментария"><Attachments files={comment.attachments}/></section>}</>}
     {error&&<p role="alert" className={w.error}>{error}</p>}
   </article>;
