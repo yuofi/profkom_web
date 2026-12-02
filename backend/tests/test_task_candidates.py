@@ -90,8 +90,9 @@ def test_add_watcher_uses_existing_access_and_leaves_assignees_and_accounting_in
     before = accounting(task['task_id'])
     assert 'add_task_watcher' in task['capabilities']
     member_view = ok(client.get(path, headers=assignee.headers))
-    assert 'add_task_watcher' not in member_view['capabilities']
-    possible = ok(client.get(path+'/mention-candidates', headers=editor.headers, params={'readers_only': True}))['items']
+    assert 'add_task_watcher' in member_view['capabilities']
+    assert 'remove_task_watcher' not in member_view['capabilities']
+    possible = ok(client.get(path+'/mention-candidates', headers=assignee.headers, params={'readers_only': True}))['items']
     assert {superuser.user_id, assignee.user_id} <= {row['user_id'] for row in possible}
     assert outsider.user_id not in {row['user_id'] for row in possible}
 
@@ -99,12 +100,11 @@ def test_add_watcher_uses_existing_access_and_leaves_assignees_and_accounting_in
         return client.post(f'{path}/watchers/{target.user_id}/add', headers=actor.headers,
                            json={'expected_revision': revision})
 
-    assert add(superuser, actor=assignee).status_code == 403
     assert add(superuser, actor=outsider).status_code == 404
-    assert add(outsider).status_code == 403
+    assert add(outsider, actor=assignee).status_code == 403
     assert client.get(path, headers=outsider.headers).status_code == 404
     assert ok(add(assignee))['revision'] == task['revision']
-    result = ok(add(superuser))
+    result = ok(add(superuser, actor=assignee))
     assert result['revision'] == task['revision'] + 1
     assert {row['user_id'] for row in result['watchers']} == {superuser.user_id}
     assert result['assignees'] == task['assignees']

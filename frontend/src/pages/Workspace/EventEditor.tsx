@@ -6,7 +6,7 @@ import { richText } from "../../utils/api/contract";
 import { eventsApi } from "../../utils/api/events.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { isEventTabAddress, getEventRoute, getSubeventRoute } from "../../utils/routes";
-import { moscowInput, toUtc } from "../../utils/dates";
+import { moscowInput } from "../../utils/dates";
 import { usePeopleOptions, useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { MarkdownEditor } from "../../components/Workspace/MarkdownEditor";
@@ -16,7 +16,7 @@ import { Empty, QueryState } from "../../components/Workspace/WorkspaceUI";
 import { NEW_SERIES, chosenSeries, useSeriesField } from "./useReportSeries";
 import w from "../../components/Workspace/Workspace.module.css";
 import s from "./EventEditor.module.css";
-import { outsideParentPeriod } from "./eventDates";
+import { eventInputUtc, outsideParentPeriod } from "./eventDates";
 import { EventBreadcrumbs, EventTabs } from "./EventNavigation";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
 
@@ -52,8 +52,10 @@ function EventCanvas({ event, subevent, parent, seasons, series }: {
   const state = { title, description, announcement, seasonId, starts, ends, allDay, seriesId, queueName, queueKey, responsible }, [initial] = useState(state);
   const savedState = existing ? { ...initial, title: existing.title, description: existing.description.body, announcement: subevent?.announcement?.body ?? "", seasonId: event?.season_id ?? parent!.season_id, starts: input(existing.starts_at, existing.all_day), ends: input(existing.ends_at, existing.all_day), allDay: existing.all_day ?? false, seriesId: NEW_SERIES } : initial;
   const replace = () => { setTitle(savedState.title);setDescription(savedState.description);setAnnouncement(savedState.announcement);setSeasonId(savedState.seasonId);setStarts(savedState.starts);setEnds(savedState.ends);setAllDay(savedState.allDay);setSeriesId(savedState.seriesId);setQueueName(savedState.queueName);setQueueKey(savedState.queueKey);setResponsible(savedState.responsible); };
-  const utc = (value: string) => value ? toUtc(allDay ? `${value}T00:00` : value) : null;
-  const outside = parent && outsideParentPeriod({ starts_at: utc(starts), ends_at: utc(ends), all_day: allDay }, parent);
+  const startsAt = eventInputUtc(starts, allDay), endsAt = eventInputUtc(ends, allDay);
+  const invalidStart = !!starts && !startsAt, invalidEnd = !!ends && !endsAt;
+  const dateError = "Укажите корректную дату с четырёхзначным годом.";
+  const outside = parent && !invalidStart && !invalidEnd && outsideParentPeriod({ starts_at: startsAt, ends_at: endsAt, all_day: allDay }, parent);
   if (!child && !event && !available.length) return <Empty>Для мероприятия нужен открытый или запланированный сезон.</Empty>;
   const heading = existing ? `Редактирование ${child ? "подмероприятия" : "мероприятия"}` : `Новое ${child ? "подмероприятие" : "мероприятие"}`;
   const origin: unknown = (location.state as { returnTo?: unknown } | null)?.returnTo;
@@ -67,13 +69,14 @@ function EventCanvas({ event, subevent, parent, seasons, series }: {
       <h1 className={w.title}>{heading}</h1>
       {existing && <EventTabs item={existing} current="settings" returnTo={returnTo} />}
     </div></BrandedHeader>
-    <ActionForm fields={[]} actions={<Link className={w.button} to={back} onClick={click => { if (returns) { click.preventDefault();navigate(-1); } }}>Отмена</Link>} revision={existing?.revision} record={existing ? `${child ? "subevent" : "event"}:${subevent?.subevent_id ?? event?.event_id}` : undefined} externalState={state} savedExternalState={savedState} onReplaceWithSaved={replace} externalBusy={saving} allowExitSave={!!existing}
+    <ActionForm fields={[]} actions={<Link className={w.button} to={back} onClick={click => { if (returns) { click.preventDefault();navigate(-1); } }}>Отмена</Link>} revision={existing?.revision} record={existing ? `${child ? "subevent" : "event"}:${subevent?.subevent_id ?? event?.event_id}` : undefined} externalState={state} savedExternalState={savedState} onReplaceWithSaved={replace} externalBusy={saving} allowExitSave={!!existing} disabled={invalidStart || invalidEnd}
       submitLabel={existing ? "Сохранить изменения" : child ? "Создать подмероприятие" : "Создать мероприятие"} onConflict={refresh} onSubmit={async (_, revision) => {
         if (!title.trim()) throw Error(`Введите название ${noun}`);
-        if (starts && ends && utc(starts)! > utc(ends)!) throw Error("Окончание раньше начала");
+        if (invalidStart || invalidEnd) throw Error(dateError);
+        if (startsAt && endsAt && startsAt > endsAt) throw Error("Окончание раньше начала");
         setSaving(true);
         try {
-          const data = { title: title.trim(), description: richText(description), starts_at: utc(starts), ends_at: utc(ends), all_day: allDay };
+          const data = { title: title.trim(), description: richText(description), starts_at: startsAt, ends_at: endsAt, all_day: allDay };
           const patch = { title: data.title, description: data.description, ...(starts !== savedState.starts ? { starts_at: data.starts_at } : {}), ...(ends !== savedState.ends ? { ends_at: data.ends_at } : {}), ...(allDay !== savedState.allDay ? { all_day: data.all_day } : {}) };
           if (parent) {
             const body = { ...(subevent ? patch : data), announcement: richText(announcement) };
@@ -99,8 +102,22 @@ function EventCanvas({ event, subevent, parent, seasons, series }: {
         <MarkdownEditor name="description" label={child ? "Рабочее описание для команды" : "Описание мероприятия"} value={description} onChange={setDescription} rows={child ? 9 : 14} draft={false} context="task" disabled={saving} />
       </section><aside className={s.parameters} aria-label="Параметры мероприятия"><h2>Параметры</h2>
         {parent ? <p className={s.parent}><span>Мероприятие:</span> <Link to={getEventRoute(parent.event_id)}>{parent.title}</Link></p> : <label className={w.field}>Сезон<select name="season" value={seasonId} onChange={e => setSeasonId(e.target.value)} disabled={!!event || saving} required>{(event ? seasons.filter(item => item.season_id === event.season_id) : available).map(item => <option key={item.season_id} value={item.season_id}>{item.title}</option>)}</select></label>}
-        <label className={s.check}><input type="checkbox" checked={allDay} disabled={saving} onChange={e => { const checked = e.target.checked;setAllDay(checked);setStarts(starts ? checked ? starts.slice(0, 10) : `${starts.slice(0, 10)}T00:00` : "");setEnds(ends ? checked ? ends.slice(0, 10) : `${ends.slice(0, 10)}T00:00` : ""); }} />Целый день</label>
-        <div className={s.dates}><label className={w.field}>Начало{!allDay && ", МСК"}<input name="starts" type={allDay ? "date" : "datetime-local"} value={starts} onChange={e => setStarts(e.target.value)} disabled={saving} /></label><span aria-hidden="true">↓</span><label className={w.field}>Окончание{!allDay && ", МСК"}<input name="ends" type={allDay ? "date" : "datetime-local"} value={ends} onChange={e => setEnds(e.target.value)} disabled={saving} /></label></div>
+        <label className={s.check}><input type="checkbox" checked={allDay} disabled={saving} onChange={e => {
+          const checked = e.target.checked;
+          const changeMode = (value: string) => checked ? value.split("T")[0] : value && `${value}T00:00`;
+          setAllDay(checked);setStarts(changeMode(starts));setEnds(changeMode(ends));
+        }} />Целый день</label>
+        <div className={s.dates}>
+          <label className={w.field}><span>Начало{!allDay && ", МСК"}</span>
+            <input name="starts" type={allDay ? "date" : "datetime-local"} value={starts} onChange={e => setStarts(e.target.value)} disabled={saving} aria-invalid={invalidStart || undefined} aria-describedby={invalidStart ? "event-start-error" : undefined} />
+            {invalidStart && <small id="event-start-error" className={s.dateError}>{dateError}</small>}
+          </label>
+          <span aria-hidden="true">↓</span>
+          <label className={w.field}><span>Окончание{!allDay && ", МСК"}</span>
+            <input name="ends" type={allDay ? "date" : "datetime-local"} value={ends} onChange={e => setEnds(e.target.value)} disabled={saving} aria-invalid={invalidEnd || undefined} aria-describedby={invalidEnd ? "event-end-error" : undefined} />
+            {invalidEnd && <small id="event-end-error" className={s.dateError}>{dateError}</small>}
+          </label>
+        </div>
         <p className={s.note}>Даты необязательны. Конечная дата целого дня включена в период.</p>
         {outside && <p className={s.warning} role="status">Даты выходят за период главного мероприятия. Сохранение разрешено.</p>}
         {createQueue && <section className={w.stack} aria-label="Очередь подмероприятия">

@@ -342,12 +342,13 @@ def enrich_task(session,task,result,uid,facts=None):
             if (not member or member.role not in {"assignee","watcher"}) and not outsider:result.capabilities.append("watch_task")
             if member and member.role=="watcher":result.capabilities.append("unwatch_task")
             if can_edit_public(session,task,uid,facts):
-                result.capabilities += ["add_task_watcher", "remove_task_watcher"]
+                result.capabilities.append("remove_task_watcher")
                 if not closed_ledger and result.status!="cancelled":result.capabilities.append("assign_task_participants")
                 if participants(session,task.task_id):result.capabilities.append("remove_task_assignee")
                 from task_moves import can_move
                 if can_move(session,task,uid,facts):
                     result.capabilities.append("move_task")
+            if can_add_watcher(session,task,uid,facts):result.capabilities.append("add_task_watcher")
     if result.status=="cancelled":
         result.capabilities=[cap for cap in result.capabilities if cap not in {"view_assessment_inputs","edit_assessment_inputs","review_task"}]
     if facts.control() if facts else is_control_task(session,task.task_id):
@@ -430,6 +431,14 @@ def _can_edit_public(session,task,uid,facts):
 
 def can_edit_description(session,task,uid,facts=None):
     return can_edit_public(session,task,uid,facts)
+
+
+def can_add_watcher(session,task,uid,facts=None):
+    facts=_facts_for(facts,task)
+    if can_edit_public(session,task,uid,facts):return True
+    if facts.control() if facts else is_control_task(session,task.task_id):return False
+    if not (facts.readable(uid) if facts else db.can_read_task(uid,task,session)):return False
+    return any(assignment.assignee_user_id==uid for assignment in participants(session,task.task_id))
 
 
 def can_comment(session,task,uid):

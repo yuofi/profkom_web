@@ -2,6 +2,16 @@ import { displayDate, displayTime } from "../../utils/dates";
 import { moscowDay } from "../../utils/calendar";
 
 export interface EventPeriod { starts_at?: string | null; ends_at?: string | null; all_day?: boolean }
+
+/** A native date input can contain more digits than the API's four-digit year allows. */
+export function eventInputUtc(value: string, allDay: boolean): string | null {
+  const local = allDay ? `${value}T00:00` : value;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local)) return null;
+  const date = new Date(`${local}:00+03:00`);
+  const year = date.getUTCFullYear();
+  return year >= 1 && year <= 9999 ? date.toISOString() : null;
+}
+
 const dayLabel = (value: string) => new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone: "Europe/Moscow" }).format(new Date(value));
 export function eventPeriod(value: EventPeriod): string {
   const format = value.all_day ? dayLabel : displayDate;
