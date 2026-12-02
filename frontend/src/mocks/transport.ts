@@ -504,6 +504,9 @@ export function installMockTransport(
     task.capabilities = task.capabilities.filter(cap => !["edit_task_metadata", "add_task_links", "manage_task_links", "create_subtask", "edit_task_checklist", "change_task_type", "change_task_priority", "toggle_task_checklist", "assign_task_participants", "add_task_watcher", "remove_task_watcher", "remove_task_assignee"].includes(cap));
     if (state.session.account_state === "active" && readsTask(task)) {
       task.capabilities.push("toggle_task_checklist");
+      if (task.queue?.key !== "KKR" && task.assignees?.some(person => person.user_id === state.session.user_id)) {
+        task.capabilities.push("add_task_watcher");
+      }
       const season = state.seasons.find(item => item.season_id === task.season_id);
       const queue = state.queues.find(item => item.queue_id === task.queue?.queue_id);
       if (!["WEBSUPPORT", "KKR"].includes(task.queue?.key ?? "") && season?.state !== "closed") {
@@ -514,7 +517,10 @@ export function installMockTransport(
       }
     }
     if (publicTaskWritable(task)) {
-      if (task.capabilities.includes("edit_task")) task.capabilities.push("edit_task_metadata", "manage_task_links", "change_task_type", "change_task_priority", "assign_task_participants", "add_task_watcher", "remove_task_watcher", "remove_task_assignee");
+      if (task.capabilities.includes("edit_task")) {
+        task.capabilities.push("edit_task_metadata", "manage_task_links", "change_task_type", "change_task_priority", "assign_task_participants", "remove_task_watcher", "remove_task_assignee");
+        if (!task.capabilities.includes("add_task_watcher")) task.capabilities.push("add_task_watcher");
+      }
       if (task.capabilities.includes("edit_task_description") || task.capabilities.includes("edit_task")) task.capabilities.push("edit_task_checklist");
     }
   };

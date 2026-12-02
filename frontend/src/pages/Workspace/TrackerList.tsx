@@ -133,15 +133,18 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
         const [kind, id] = JSON.parse(value) as [string, string];
         next.set("scope_kind", kind); next.set("scope_id", id);
       }
-    } else if (value) next.set(key, value);
+    } else if (queue && key === "unfinished") next.set(key, value || "false");
+    else if (value) next.set(key, value);
     // Clearing a default keeps an explicit empty key, so the list does not snap back to the default.
     else if (!queue && defaultKeys.includes(key)) next.set(key, "");
     else next.delete(key);
+    if (queue && key === "status" && (value === "closed" || value === "cancelled")) next.set("unfinished", "false");
     next.delete("cursor"); next.delete("page"); next.delete("prev_cursor");
     setParams(next, { replace });
   };
   const turnPage = (nextCursor: string) => {
     const next = new URLSearchParams(params);
+    if (queue) next.set("unfinished", filters.unfinished);
     next.set("cursor", nextCursor); next.set("page", String(pageNumber + 1));
     if (cursor) next.set("prev_cursor", cursor); else next.delete("prev_cursor");
     setParams(next, { state: cursorStack ? { trackerCursors: [...cursorStack, cursor] } : null });
@@ -149,6 +152,7 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   const goBack = () => {
     const next = new URLSearchParams(params), before = cursorStack ? cursorStack.at(-1) ?? "" : previousCursor;
     const earlier = cursorStack?.slice(0, -1) ?? null;
+    if (queue) next.set("unfinished", filters.unfinished);
     if (before) {
       next.set("cursor", before); next.set("page", String(Math.max(2, pageNumber - 1)));
       if (earlier?.at(-1)) next.set("prev_cursor", earlier.at(-1)!); else next.delete("prev_cursor");
@@ -230,7 +234,7 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
     <div className={s.activeFilters} aria-label="Активные фильтры">
       {active.map((filter) => <span className={s.filterChip} key={filter.key}>{filter.label}<button type="button" aria-label={`Убрать фильтр: ${optionLabels[filter.key]}`} onClick={() => update(filter.key, "")}><Glyph name="close" /></button></span>)}
       {!active.length && !needsDefaults && <span className={s.filterHint}>Показаны все доступные вам задачи</span>}
-      {active.length > 1 && !atDefaults && !(filters.season_id && currentSeason.isLoading) && <button type="button" className={s.clear} onClick={() => { const next = new URLSearchParams();["view", "month", "zoom"].forEach(key => { const value = params.get(key);if (value) next.set(key, value); });setParams(next); }}>Сбросить все</button>}
+      {active.length > 1 && !atDefaults && !(filters.season_id && currentSeason.isLoading) && <button type="button" className={s.clear} onClick={() => { const next = new URLSearchParams();["view", "month", "zoom"].forEach(key => { const value = params.get(key);if (value) next.set(key, value); });if (queue) next.set("unfinished", "false");setParams(next); }}>Сбросить все</button>}
     </div>
     <QueryState loading={needsDefaults || (view === "list" ? query.isLoading || listLoading : timeline.isLoading)} error={error} keepDataOnError={view === "list" ? !!query.data : !!timeline.data} retry={() => { if (view === "list") void query.refetch();else void timeline.refetch(); }}>
       {view === "calendar" ? <TrackerCalendar tasks={tasks} range={range} month={month} onMonth={value => update("month", value)} /> : view === "gantt" ? <TrackerGantt tasks={tasks} range={range} month={month} onMonth={value => update("month", value)} zoom={zoom} onZoom={value => update("zoom", value)} /> : tasks.length ? <div className={s.tableWrap} aria-busy={listBusy || undefined}>

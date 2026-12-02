@@ -123,6 +123,34 @@ def test_support_staff_assignment_revocation_and_private_notes(client, superuser
     assert req(client, staff, "get", f"/support/tasks/{task_id}").status_code == 404
 
 
+def test_support_assignee_can_add_only_an_existing_reader_as_watcher(client, superuser, make_user):
+    master, settings = setup_support(client, superuser, make_user)
+    author, assignee, reader, outsider = (make_user() for _ in range(4))
+    ok(req(client, master, "put", "/support/staff", {
+        "expected_revision": settings["revision"], "user_ids": [assignee.user_id, reader.user_id],
+    }))
+    task_id = ok(report(client, author)[0])["task_id"]
+    path = f"/tasks/{task_id}"
+    task = ok(req(client, master, "get", path))
+    ok(req(client, master, "post", f"{path}/assignees/{assignee.user_id}/add", {"expected_revision": task["revision"]}))
+    task = ok(req(client, assignee, "get", path))
+    assert "add_task_watcher" in task["capabilities"]
+    assert not {"remove_task_watcher", "assign_task_participants"} & set(task["capabilities"])
+    assert "add_task_watcher" not in ok(req(client, reader, "get", path))["capabilities"]
+    candidates = ok(req(client, assignee, "get", path + "/mention-candidates?readers_only=true"))["items"]
+    assert reader.user_id in {person["user_id"] for person in candidates if person["can_assign"]}
+    assert outsider.user_id not in {person["user_id"] for person in candidates}
+    command = {"expected_revision": task["revision"]}
+    assert req(client, reader, "post", f"{path}/watchers/{author.user_id}/add", command).status_code == 403
+    assert req(client, assignee, "post", f"{path}/watchers/{outsider.user_id}/add", command).status_code == 403
+    assert req(client, outsider, "get", path).status_code == 404
+    added = ok(req(client, assignee, "post", f"{path}/watchers/{reader.user_id}/add", command))
+    assert [person["user_id"] for person in added["watchers"]] == [reader.user_id]
+    assert req(client, assignee, "post", f"{path}/watchers/{reader.user_id}/remove", {
+        "expected_revision": added["revision"],
+    }).status_code == 403
+
+
 def test_diagnostics_expire_at_ninety_days_and_deadline_is_explicit_versioned_staff_action(client, superuser, make_user):
     master, settings = setup_support(client, superuser, make_user)
     author = make_user()

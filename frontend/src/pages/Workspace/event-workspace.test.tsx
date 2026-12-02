@@ -77,6 +77,34 @@ it("creates a child using explicit public/work text and real all-day date fields
   const request=mock.adapter.history.post.find(request=>request.url?.endsWith("/subevents"))!;const body=JSON.parse(request.data);
   expect(body).toMatchObject({announcement:richText("Для всех"),description:richText("Для команды"),all_day:true,starts_at:"2026-10-27T21:00:00.000Z",ends_at:"2026-10-28T21:00:00.000Z"});expect(page.container.textContent).toContain("Страница подмероприятия");
 });
+it("keeps the subevent draft when a date has a five-digit year and saves after correction", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const parent = mock.state.events[0];
+  page = await mountWorkspace(<Routes><Route path="/events/:id/subevents/new" element={<SubeventCreatePage />} />
+    <Route path="/subevents/:id" element={<p>Подмероприятие сохранено</p>} /></Routes>, { path: `/events/${parent.event_id}/subevents/new` });
+  await waitForPage(page, () => !!page!.container.querySelector('[name="title"]'));
+  const { container } = page;
+  await change(field(container, "title"), "Заполненное название");
+  await change(field(container, "description"), "Заполненное описание");
+  await change(field(container, "starts"), "20260-10-28T12:30");
+  expect(field(container, "starts").getAttribute("aria-invalid")).toBe("true");
+  expect(container.textContent).toContain("Укажите корректную дату с четырёхзначным годом.");
+  expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  expect(field(container, "title").value).toBe("Заполненное название");
+  expect(field(container, "description").value).toBe("Заполненное описание");
+  await change(field(container, "starts"), "2026-10-28T12:30");
+  await change(field(container, "ends"), "20260-10-28T13:30");
+  expect(field(container, "ends").getAttribute("aria-invalid")).toBe("true");
+  expect(mock.adapter.history.post.some(request => request.url?.endsWith("/subevents"))).toBe(false);
+  await change(field(container, "ends"), "2026-10-28T13:30");
+  await submit(container.querySelector("form")!);
+  await waitForPage(page, () => container.textContent === "Подмероприятие сохранено");
+  const request = mock.adapter.history.post.find(entry => entry.url?.endsWith("/subevents"))!;
+  expect(JSON.parse(request.data)).toMatchObject({
+    title: "Заполненное название", description: richText("Заполненное описание"),
+    starts_at: "2026-10-28T09:30:00.000Z", ends_at: "2026-10-28T10:30:00.000Z",
+  });
+});
 it("opens the subevent editors at their own addresses and keeps the access checks there (EV-07)", async () => {
   mock=installMockTransport("chair",{delay:0});const parent=mock.state.events[0];const sub=mock.state.subevents.find(item=>item.event_id===parent.event_id)!;
   const routes=<Routes><Route path="/events/:id" element={<EventPage/>}/><Route path="/events/:id/subevents/new" element={<SubeventCreatePage/>}/><Route path="/subevents/:id" element={<SubeventPage/>}/><Route path="/subevents/:id/edit" element={<SubeventEditPage/>}/></Routes>;

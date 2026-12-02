@@ -21,6 +21,31 @@ async function mount(path: string, role: MockRole = "leader") {
   await waitForPage(page);
 }
 function button(label: string) { return [...page!.container.querySelectorAll("button")].find(p => p.textContent?.trim() === label)!; }
+it("opens a queue on unfinished tasks, saves the filter in pagination and can show closed tasks", async () => {
+  transport = installMockTransport("chair", { delay: 0 });
+  const queue = transport.state.queues[0];
+  const task = transport.state.tasks.find(item => item.queue?.queue_id === queue.queue_id)!;
+  task.status = "closed";
+  const read = tasksApi.listPage;
+  const pages = vi.spyOn(tasksApi, "listPage").mockImplementation(async (filters, signal) => {
+    const data = await read(filters, signal);
+    const params = new Map(Object.entries(filters ?? {}));
+    return params.get("unfinished") === "true" && !params.get("cursor") ? { ...data, next_cursor: "next" } : data;
+  });
+  await mount(`/tasks/${queue.key}`, "chair");
+  const { container } = page!;
+  const taskVisible = () => container.textContent?.includes(task.title) === true;
+  const remove = () => container.querySelector<HTMLButtonElement>('[aria-label="Убрать фильтр: Незавершённые"]');
+  await waitForPage(page!, () => !!remove());
+  expect(taskVisible()).toBe(false);
+  await act(async () => button("Далее").click());
+  await waitForPage(page!, () => container.textContent?.includes("Страница 2") === true);
+  expect(pages.mock.lastCall?.[0]).toMatchObject({ cursor: "next", unfinished: "true" });
+  await act(async () => remove()!.click());
+  await waitForPage(page!, taskVisible);
+  expect(remove()).toBeNull();
+  expect(pages.mock.lastCall?.[0]).toMatchObject({ unfinished: "false" });
+});
 it("keeps a legacy queue bookmark's filters and anchor on the short address", async () => {
   transport = installMockTransport("leader", { delay: 0 });
   function Location() {

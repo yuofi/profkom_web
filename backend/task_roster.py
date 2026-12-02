@@ -3,7 +3,7 @@ import json
 import uuid
 from database import db,TaskORM,TaskRosterORM,AssignmentORM,UserORM
 from errors import Conflict,NotFound,Forbidden,InvalidInput,revision_conflict,season_closed
-from tracker import visible_task,metadata,ensure_roster,roster,participants,activity,now,can_edit_public,can_change_status
+from tracker import visible_task,metadata,ensure_roster,roster,participants,activity,now,can_edit_public,can_add_watcher,can_change_status
 
 
 def add_initial_assignee(session, task_id, uid, created_at, hours=0):
@@ -42,7 +42,7 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
         task=visible_task(session,task_id,actor)
         from tracker import is_control_task
         if is_control_task(session,task_id):raise Forbidden("Control epic participants are managed automatically")
-        meta=metadata(session,task);ensure_roster(session,task,meta)
+        meta=metadata(session,task)
         if task.revision!=expected_revision:raise revision_conflict()
         if meta.status=="cancelled" and command in {"take","join","assign"}:
             raise Conflict("Reopen the cancelled task before assigning work","task_cancelled")
@@ -51,8 +51,12 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
         if command in {'join','take','assign','watch','add_watcher'}:
             from service_account import refuse
             refuse(session,uid)  # never an assignee or watcher (owner, 2026-11-08)
-        if other_participant and not can_edit_public(session,task,actor):
+        if command=='add_watcher':
+            if not can_add_watcher(session,task,actor):
+                raise Forbidden('Only task editors and current assignees may add watchers')
+        elif other_participant and not can_edit_public(session,task,actor):
             raise Forbidden('Only task editors may change other participants')
+        ensure_roster(session,task,meta)
         if command=='take' and not can_change_status(session,task,actor,'in_progress'):
             raise Forbidden('Only the task author may reopen a closed task')
         if command in {'join','take','assign'} and creates_closed_assignment(session,task,actor,uid):

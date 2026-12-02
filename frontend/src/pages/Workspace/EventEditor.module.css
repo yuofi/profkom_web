@@ -107,3 +107,4 @@
 }
 
 .team { scroll-margin-top: 16px; }
+.dateError { color: var(--error); }

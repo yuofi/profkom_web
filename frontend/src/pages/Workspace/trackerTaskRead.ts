@@ -22,7 +22,8 @@ export function trackerTaskRead(params: URLSearchParams, queueId: string | undef
     task_type: params.get("task_type") ?? "",
     priority: params.get("priority") ?? "",
     favorite: params.get("favorite") ?? "",
-    unfinished: params.get("unfinished") ?? "false",
+    // Older shared cursor URLs were generated with unfinished=false.
+    unfinished: params.get("unfinished") ?? (queueId && !params.get("status") && !cursor ? "true" : "false"),
     overdue: params.get("overdue") ?? "false",
     sort: params.get("sort") ?? "deadline",
     order: params.get("order") ?? "asc",
