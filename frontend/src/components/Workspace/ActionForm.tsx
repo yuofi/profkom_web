@@ -40,6 +40,8 @@ export interface Field {
   entity?: EntityKind;
   loading?: boolean;
   placeholder?: string;
+  /** A native select with a valid default can omit the empty option. */
+  omitEmptyOption?: boolean;
   hint?: string;
   /** The height of a markdown field in lines. */
   rows?: number;
@@ -580,7 +582,7 @@ export function ActionForm({
                       field.onSelectionChange?.([e.target.value]);
                     }}
                   >
-                    <option value="">Выберите…</option>
+                    {!field.omitEmptyOption && <option value="">Выберите…</option>}
                     {field.options?.map((o) => (
                       <option value={o.value} key={o.value}>
                         {o.label}

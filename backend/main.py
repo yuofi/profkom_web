@@ -721,10 +721,21 @@ class TaskPatchIn(Command):
     checklist: Optional[list[TaskChecklistIn]] = Field(default=None, max_length=200)
 
 
+TaskRelationKind = Literal["related", "blocks", "blocked_by", "epic", "epic_member", "milestone", "milestone_member"]
+
+
 class TaskLinkIn(Command):
     expected_revision: int
     target_task_id: str = Field(min_length=1,max_length=100)
-    kind: Literal["related", "blocks", "blocked_by", "epic", "epic_member", "milestone", "milestone_member"]
+    kind: TaskRelationKind
+
+
+class TaskRelationChangeIn(Command):
+    expected_revision: int
+    target_task_id: str = Field(min_length=1, max_length=100)
+    relation: Literal["link", "parent", "child"]
+    link_id: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    kind: Union[TaskRelationKind, Literal["parent"], None]
 
 
 class TaskFavoriteIn(Command):
@@ -3164,6 +3175,15 @@ def add_task_link(task_id: str,payload: TaskLinkIn,cur: User = Depends(get_curre
 def remove_task_link(task_id: str,link_id: str,payload: TaskRosterIn,cur: User = Depends(get_current_user)):
     from tracker_stage2 import remove_link
     return _to_task_public_out(remove_link(task_id,cur.user_id,payload.expected_revision,link_id))
+
+
+@router.patch("/tasks/{task_id}/relations", response_model=TaskPublicOut)
+def change_task_relation(task_id: str, payload: TaskRelationChangeIn, cur: User = Depends(get_current_user)):
+    from tracker_stage2 import change_relation
+    if (payload.relation == "link") != bool(payload.link_id):
+        raise InvalidInput("A link ID is required for a task link")
+    return _to_task_public_out(change_relation(task_id, cur.user_id, payload.expected_revision,
+        payload.target_task_id, payload.relation, payload.link_id, payload.kind))
 
 
 @router.post("/tasks/{task_id}/favorite", response_model=TaskPublicOut)

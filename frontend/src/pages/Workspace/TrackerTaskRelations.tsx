@@ -10,6 +10,7 @@ import { useDialogHold, useTaskCommand, useTaskFormCommand } from "./taskCommand
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
+import { TrackerCommentMenu } from "./TrackerCommentMenu";
 import { TrackerParentSelector } from "./TrackerParentSelector";
 import { TaskStatusBadge } from "./TaskStatusBadge";
 import s from "./TrackerTaskStage2.module.css";
@@ -27,26 +28,113 @@ const kindHelp: Record<LinkChoice,string> = {
 };
 function TaskReference({ task }: {task:TrackerTaskRef}) {return <Link className={s.taskLink} to={getTaskRoute(task)}><strong>{task.task_key}</strong><span>{task.title}</span><TaskStatusBadge status={task.status} className={s.taskStatus}/></Link>;}
 const canAddTaskLink = (task: Task) => can(task, "add_task_links") || can(task, "manage_task_links");
+type RelationTarget = NonNullable<Task["parent_task"]>;
+type SelectedRelation = { target: RelationTarget } & (
+  { relation: "child" | "parent" } | { relation: "link"; linkId: string; kind: TaskLinkKind }
+);
+type RelationAction = { mode: "change" | "remove"; selected: SelectedRelation };
+
+function replacementKinds(task: Task, selected: SelectedRelation): LinkChoice[] {
+  const current = selected.relation === "link" ? selected.kind : selected.relation;
+  const taskType = task.task_type ?? "task";
+  const targetType = selected.target.task_type ?? "task";
+  const hasEpic = task.links?.some(link => link.kind === "epic" &&
+    (selected.relation !== "link" || selected.linkId !== link.link_id));
+  return (Object.keys(kindChoices) as LinkChoice[]).filter(kind => {
+    if (kind === current) return false;
+    if (kind === "parent") return can(task, "edit_task") && !task.parent_task_id && !task.parent_task_unavailable;
+    if (kind === "epic") return taskType === "task" && targetType === "epic" && !hasEpic;
+    if (kind === "milestone") return taskType === "task" && targetType === "milestone";
+    if (kind === "epic_member") return taskType === "epic" && targetType === "task";
+    if (kind === "milestone_member") return taskType === "milestone" && targetType === "task";
+    return true;
+  });
+}
+
 /** `editing`/`onEditingChange` let the task card open the link editor from elsewhere. */
 export function TrackerTaskRelations({task,onEditParent,editing:openedOutside,onEditingChange}:{task:Task;onEditParent:()=>void;editing?:boolean;onEditingChange?:(open:boolean)=>void}) {
   const canAdd=canAddTaskLink(task),canRemove=can(task,"manage_task_links"),parentEditable=can(task,"edit_task"),links=task.links??[];
-  const [editingHere,setEditingHere]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [editingHere,setEditingHere]=useState(false);
+  const [action,setAction]=useState<RelationAction|null>(null);
   const editing=openedOutside??editingHere,setEditing=onEditingChange??setEditingHere;
-  const {refresh}=useWorkspaceActions(),run=useTaskCommand(task),linkHold=useDialogHold();
+  const linkHold=useDialogHold();
   const blocked=links.filter(link=>link.kind==="blocked_by" && link.task.status!=="closed");
-  // Queued with the card's other commands, so a link removed right after a checkmark is not refused as stale.
-  const remove=async(id:string)=>{if(busy)return;setBusy(true);setError("");try{await run(expected=>tasksApi.removeLink(task.task_id,id,{expected_revision:expected}));}catch(failure){setError(userMessage(failure));await refresh();}finally{setBusy(false);}};
+  const renderMenu = (selected: SelectedRelation) => {
+    const changeAllowed = replacementKinds(task, selected).length > 0;
+    return <TrackerCommentMenu label={`Действия со связью ${selected.target.task_key}`} actions={[
+      ...(changeAllowed ? [{label:"Изменить тип связи", icon:"share" as const, opensChoices:true, onSelect:() => setAction({mode:"change", selected})}] : []),
+      {label:"Удалить связь", icon:"delete", danger:true, onSelect:() => setAction({mode:"remove", selected})},
+    ]}/>;
+  };
   return <section id="task-relations" className={s.section} aria-label="Связанные задачи">
-    <div className={s.heading}><h2>Связанные задачи</h2><div className={s.headingActions}>{task.queue && can(task,"create_subtask") && <Link className={s.subtle} to={getTaskCreateRoute({queueId:task.queue.queue_id,parentTaskId:task.task_id})}>+ Создать подзадачу</Link>}{(canAdd||parentEditable)&&<button type="button" className={s.subtle} disabled={busy} onClick={()=>setEditing(true)} aria-label="Добавить связь">+ Добавить связь</button>}</div></div>
+    <div className={s.heading}><h2>Связанные задачи</h2><div className={s.headingActions}>{task.queue && can(task,"create_subtask") && <Link className={s.subtle} to={getTaskCreateRoute({queueId:task.queue.queue_id,parentTaskId:task.task_id})}>+ Создать подзадачу</Link>}{(canAdd||parentEditable)&&<button type="button" className={s.subtle} onClick={()=>setEditing(true)} aria-label="Добавить связь">+ Добавить связь</button>}</div></div>
     {!!blocked.length&&<p className={s.notice}>Есть незавершённые зависимости: {blocked.map(link=>link.task.task_key).join(", ")}. Рабочий статус можно менять независимо.</p>}
     <div className={s.relationGroups}>
-      <div className={s.relationGroup}><h3>Родительская задача</h3><div className={s.relationRow}>{task.parent_task ? <Link className={s.taskLink} to={getTaskRoute(task.parent_task)}><strong>{task.parent_task.task_key}</strong><span>{task.parent_task.title}</span></Link>:<span className={s.hint}>{task.parent_task_unavailable?"Недоступна":"Не выбрана"}</span>}{parentEditable&&<button type="button" className={s.subtle} onClick={onEditParent}>Изменить родительскую задачу</button>}</div></div>
-      {!!task.children?.length&&<div className={s.relationGroup}><h3>Подзадачи</h3><ul className={s.relationList}>{task.children.map(child=><li key={child.task_id}><TaskReference task={child}/></li>)}</ul></div>}
-      {(Object.keys(relationNames)as TaskLinkKind[]).map(kind=>{const group=links.filter(link=>link.kind===kind);return !!group.length&&<div className={s.relationGroup} key={kind}><h3>{relationNames[kind]}</h3><ul className={s.relationList}>{group.map(link=><li className={s.relationRow} key={link.link_id}><TaskReference task={link.task}/>{canRemove&&!link.managed&&<button type="button" className={s.itemAction} disabled={busy} aria-label={`Удалить связь: ${link.task.task_key}`} onClick={()=>{void remove(link.link_id);}}>×</button>}</li>)}</ul></div>;})}
+      <div className={s.relationGroup}><h3>Родительская задача</h3>
+        <div className={s.relationRow}>{task.parent_task ? <>
+          <Link className={s.taskLink} to={getTaskRoute(task.parent_task)}><strong>{task.parent_task.task_key}</strong><span>{task.parent_task.title}</span></Link>
+          {task.parent_task.can_manage_relation && renderMenu({relation:"parent", target:task.parent_task})}
+        </> : <span className={s.hint}>{task.parent_task_unavailable?"Недоступна":"Не выбрана"}</span>}
+        {parentEditable&&<button type="button" className={s.subtle} onClick={onEditParent}>Изменить родительскую задачу</button>}</div>
+      </div>
+      {!!task.children?.length&&<div className={s.relationGroup}><h3>Подзадачи</h3><ul className={s.relationList}>
+        {task.children.map(child=><li className={s.relationRow} key={child.task_id}>
+          <TaskReference task={child}/>
+          {child.can_manage_relation && renderMenu({relation:"child", target:child})}
+        </li>)}
+      </ul></div>}
+      {(Object.keys(relationNames)as TaskLinkKind[]).map(kind=>{
+        const group=links.filter(link=>link.kind===kind);
+        return !!group.length&&<div className={s.relationGroup} key={kind}><h3>{relationNames[kind]}</h3><ul className={s.relationList}>
+          {group.map(link=><li className={s.relationRow} key={link.link_id}>
+            <TaskReference task={link.task}/>
+            {canRemove&&!link.managed && renderMenu({relation:"link", target:link.task, kind:link.kind, linkId:link.link_id})}
+          </li>)}
+        </ul></div>;
+      })}
     </div>
-    {error&&<p role="alert" className={w.error}>{error}</p>}
+    {action && <RelationEditor task={task} action={action} onClose={()=>setAction(null)}/>}
     {editing&&(canAdd||parentEditable||linkHold.held)&&<UnsavedChangesScope><LinkEditor task={task} onSend={linkHold.hold} onClose={()=>{setEditing(false);linkHold.release();}}/></UnsavedChangesScope>}
   </section>;
+}
+function RelationEditor({task,action,onClose}:{task:Task;action:RelationAction;onClose:()=>void}) {
+  const {mode,selected}=action;
+  const choices=replacementKinds(task,selected);
+  const [kind,setKind]=useState<LinkChoice>(choices[0]??"related");
+  const [busy,setBusy]=useState(false),[error,setError]=useState("");
+  const {refresh}=useWorkspaceActions(),run=useTaskCommand(task);
+  const savingKind=mode==="change" ? kind : null;
+  const apply=async()=>{
+    setBusy(true);
+    setError("");
+    try {
+      await run(expected=>tasksApi.changeRelation(task.task_id,{
+        expected_revision:expected,
+        target_task_id:selected.target.task_id,
+        relation:selected.relation,
+        link_id:selected.relation==="link" ? selected.linkId : undefined,
+        kind:savingKind,
+      }));
+      onClose();
+    } catch (failure) {
+      setError(userMessage(failure));
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <TrackerTaskDialog title={mode==="remove" ? "Удалить связь?" : "Изменить тип связи"} onClose={onClose} busy={busy}>
+    <p><strong>{selected.target.task_key}</strong> · {selected.target.title}</p>
+    {mode==="remove" ? <p className={s.hint}>Связанная задача останется в своей очереди.</p> :
+      <KindCards choices={choices} value={kind} unavailable={{}} disabled={busy} onChange={setKind}/>}
+    {error&&<p role="alert" className={w.error}>{error}</p>}
+    <div className={s.relationDialogActions}>
+      <button type="button" className={s.subtle} onClick={onClose} disabled={busy}>Отмена</button>
+      <button type="button" className={mode==="remove" ? `${w.button} ${w.danger}` : w.button} disabled={busy || (mode==="change" && !choices.includes(kind))} onClick={()=>{void apply();}}>
+        {mode==="remove" ? "Удалить связь" : "Сохранить"}
+      </button>
+    </div>
+  </TrackerTaskDialog>;
 }
 function LinkEditor({task,onClose,onSend}:{task:Task;onClose:()=>void;onSend?:()=>void}) {
   const [kind,setKind]=useState<LinkChoice>("related"),[target,setTarget]=useState(""),[busy,setBusy]=useState(false);const {refresh}=useWorkspaceActions(),save=useTaskFormCommand(task.task_id,onSend),reasonId=useId();

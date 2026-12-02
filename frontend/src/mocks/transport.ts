@@ -487,6 +487,7 @@ export function installMockTransport(
   const personalFavorites = new Map<number, Set<string>>([[state.session.user_id, new Set(state.tasks.filter(task => task.is_favorite).map(task => task.task_id))]]);
   const taskLinks: { link_id: string; source: string; target: string; kind: "related" | "blocks" | "epic" | "milestone" }[] = [];
   const linkHistoryTargets = new Map<string, string>();
+  const assignmentGrants = new Map<string, Set<number>>();
   const publicTaskWritable = (task: Task) => task.scope.kind === "queue" || state.seasons.find(season => season.season_id === task.season_id)?.state !== "closed" || state.chair || role === "chair-deputy";
   const hydrateTask = (task: Task) => {
     task.status=publicStatus(task.status);
@@ -501,14 +502,24 @@ export function installMockTransport(
       const independentOwner = task.scope.kind === "queue" && (task.created_by?.user_id === state.session.user_id || queueOwner === state.session.user_id);
       if (state.session.account_state === "active" && readsTask(task) && (!closed || independentOwner)) task.capabilities.push("edit_task", "edit_task_description", "attach_task_file");
     }
-    task.capabilities = task.capabilities.filter(cap => !["edit_task_metadata", "add_task_links", "manage_task_links", "create_subtask", "edit_task_checklist", "change_task_type", "change_task_priority", "toggle_task_checklist", "assign_task_participants", "add_task_watcher", "remove_task_watcher", "remove_task_assignee"].includes(cap));
+    task.capabilities = task.capabilities.filter(cap => !["edit_task_metadata", "add_task_links", "manage_task_links", "create_subtask", "edit_task_checklist", "change_task_type", "change_task_priority", "toggle_task_checklist", "assign_task_participants", "add_task_watcher", "remove_task_watcher", "remove_task_assignee", "remove_self_task_assignee"].includes(cap));
     if (state.session.account_state === "active" && readsTask(task)) {
       task.capabilities.push("toggle_task_checklist");
-      if (task.queue?.key !== "KKR" && task.assignees?.some(person => person.user_id === state.session.user_id)) {
-        task.capabilities.push("add_task_watcher");
-      }
+      const assignee = !!task.assignees?.some(person => person.user_id === state.session.user_id);
+      const participant = assignee || task.watchers?.some(person => person.user_id === state.session.user_id);
       const season = state.seasons.find(item => item.season_id === task.season_id);
       const queue = state.queues.find(item => item.queue_id === task.queue?.queue_id);
+      const queueAccess = !!queue && readsQueue(queue);
+      const assignmentOnly = assignmentGrants.get(task.task_id)?.has(state.session.user_id) && !queueAccess;
+      if (task.queue?.key !== "KKR") {
+        if (assignee) task.capabilities.push("remove_self_task_assignee");
+        const editor = publicTaskWritable(task) && task.capabilities.includes("edit_task");
+        if (!assignmentOnly && (editor || participant && season?.state !== "closed" && (queue?.key !== "WEBSUPPORT" || queueAccess))) {
+          task.capabilities.push("add_task_watcher", "remove_task_watcher");
+          if (task.assignees?.length) task.capabilities.push("remove_task_assignee");
+          if (task.status !== "cancelled") task.capabilities.push("assign_task_participants");
+        }
+      }
       if (!["WEBSUPPORT", "KKR"].includes(task.queue?.key ?? "") && season?.state !== "closed") {
         task.capabilities.push("add_task_links");
         if (queue && !queue.deleted_at && readsQueue(queue) && queuePlace(queue).task_creation?.available
@@ -518,8 +529,7 @@ export function installMockTransport(
     }
     if (publicTaskWritable(task)) {
       if (task.capabilities.includes("edit_task")) {
-        task.capabilities.push("edit_task_metadata", "manage_task_links", "change_task_type", "change_task_priority", "assign_task_participants", "remove_task_watcher", "remove_task_assignee");
-        if (!task.capabilities.includes("add_task_watcher")) task.capabilities.push("add_task_watcher");
+        task.capabilities.push("edit_task_metadata", "manage_task_links", "change_task_type", "change_task_priority");
       }
       if (task.capabilities.includes("edit_task_description") || task.capabilities.includes("edit_task")) task.capabilities.push("edit_task_checklist");
     }
@@ -539,12 +549,16 @@ export function installMockTransport(
   const moveTargets = (task: Task) => state.queues.filter(queue => queue.queue_id !== task.queue?.queue_id &&
     readsQueue(queue) && queuePlace(queue).task_creation?.available);
   const taskRef = (task: Task): TrackerTaskRef => ({ task_id: task.task_id, task_key: task.task_key ?? "Задача", title: task.title, status: publicStatus(task.status), task_type: task.task_type ?? "task", starts_at: task.starts_at ?? null, deadline_at: task.deadline_at });
+  const hierarchyEditable = (task: Task, other: Task) =>
+    ![task, other].some(item => item.queue?.key === "KKR") &&
+    [task, other].some(item => publicTaskWritable(item) && item.capabilities.includes("edit_task"));
   const visibleTask = (task: Task): Task => {
     hydrateTask(task);const result = clone(task);
     const parentId = task.parent_task_id ?? task.parent_task?.task_id, parent = state.tasks.find(item => item.task_id === parentId && readsTask(item));
-    result.parent_task = parent ? { task_id: parent.task_id, task_key: parent.task_key ?? "Задача", title: parent.title } : null;
+    result.parent_task = parent ? { ...taskRef(parent), can_manage_relation: hierarchyEditable(task, parent) } : null;
     result.parent_task_id = parent?.task_id ?? null;result.parent_task_unavailable = !!parentId && !parent;
-    result.children = state.tasks.filter(child => child.parent_task_id === task.task_id && readsTask(child)).map(taskRef);
+    result.children = state.tasks.filter(child => child.parent_task_id === task.task_id && readsTask(child))
+      .map(child => ({ ...taskRef(child), can_manage_relation: hierarchyEditable(task, child) }));
     const inverse = { related: "related", blocks: "blocked_by", epic: "epic_member", milestone: "milestone_member" } as const;
     result.links = taskLinks.filter(link => link.source === task.task_id || link.target === task.task_id).flatMap(link => {
       const outward = link.source === task.task_id, other = state.tasks.find(item => item.task_id === (outward ? link.target : link.source));
@@ -580,9 +594,9 @@ export function installMockTransport(
     const checklist = "checklist" in data ? checklistValue(data.checklist, task?.checklist) : { value: task?.checklist ?? [] };if (checklist.error) return { error: checklist.error };
     return { value: { task_type: type as Task["task_type"], priority: priority as Task["priority"], starts_at: starts as string | null, starts_all_day: !!starts && ("starts_at" in data ? data.starts_all_day === true : !!task?.starts_all_day), checklist: checklist.value } };
   };
-  const linksReach = (from: string, to: string) => {
+  const linksReach = (from: string, to: string, exclude?: string) => {
     const seen = new Set<string>(), visit = [from];
-    while (visit.length) { const item = visit.pop()!;if (item === to) return true;if (seen.has(item)) continue;seen.add(item);taskLinks.filter(link => link.kind === "blocks" && link.source === item).forEach(link => visit.push(link.target)); }
+    while (visit.length) { const item = visit.pop()!;if (item === to) return true;if (seen.has(item)) continue;seen.add(item);taskLinks.filter(link => link.link_id !== exclude && link.kind === "blocks" && link.source === item).forEach(link => visit.push(link.target)); }
     return false;
   };
   const rememberLink = (task: Task, other: Task, added: boolean) => {
@@ -1540,7 +1554,7 @@ export function installMockTransport(
         return [200, visibleTask(task)];
       }
       const managesAccess=task.created_by?.user_id===state.session.user_id||state.queues.find(queue=>queue.queue_id===task.queue?.queue_id)?.owner?.user_id===state.session.user_id;
-      const approvesAssignee=(uid:number|null)=>managesAccess||!!uid&&(!!taskGrants.get(task.task_id)?.has(uid)||[...(task.assignees??[]),...(task.watchers??[])].some(person=>person.user_id===uid));
+      const approvesAssignee=(uid:number|null)=>managesAccess||candidateReads(uid);
       const candidateReads = (uid: number | null) => {
         if (!uid) return false;
         const queue = state.queues.find(item => item.queue_id === task.queue?.queue_id);
@@ -1563,9 +1577,9 @@ export function installMockTransport(
         if(!managesAccess)return denied();const row=mentionRequests.find(row=>row.request_id===parts[3]&&row.task_id===task.task_id);
         if(!row)return fail(404,"not_found","Призыв недоступен");if(mismatch(data,row))return conflict();if(row.status!=="pending")return fail(409,"conflict","Призыв уже обработан");
         row.status=parts[4]==="approve"?"approved":"rejected";row.revision++;row.capabilities=row.status==="approved"?["revoke_task_access"]:[];
-        if(row.status==="approved"&&row.target?.user_id){const ids=taskGrants.get(task.task_id)??new Set<number>();ids.add(row.target.user_id);taskGrants.set(task.task_id,ids);}return [200,clone(row)];
+        if(row.status==="approved"&&row.target?.user_id){const ids=taskGrants.get(task.task_id)??new Set<number>();ids.add(row.target.user_id);taskGrants.set(task.task_id,ids);assignmentGrants.get(task.task_id)?.delete(row.target.user_id);}return [200,clone(row)];
       }
-      if(parts[2]==="access") {if(!managesAccess)return denied();const uid=Number(parts[3]);taskGrants.get(task.task_id)?.delete(uid);mentionRequests.filter(row=>row.task_id===task.task_id&&row.target?.user_id===uid).forEach(row=>row.capabilities=[]);return [200,{revoked:true}];}
+      if(parts[2]==="access") {if(!managesAccess)return denied();const uid=Number(parts[3]);taskGrants.get(task.task_id)?.delete(uid);assignmentGrants.get(task.task_id)?.delete(uid);mentionRequests.filter(row=>row.task_id===task.task_id&&row.target?.user_id===uid).forEach(row=>row.capabilities=[]);return [200,{revoked:true}];}
       if(parts[2]==="description-checklist") {
         // Like the server, the offset counts UTF-16 code units (a JavaScript string index).
         if(mismatch(data,task))return conflict();const before=task.description.body,offset=data.offset;
@@ -1620,9 +1634,10 @@ export function installMockTransport(
         if (data.favorite) saved.add(task.task_id);else saved.delete(task.task_id);personalFavorites.set(state.session.user_id, saved);
         return [200, visibleTask(task)];
       }
-      if (parts[2] === "links") {
+      if (parts[2] === "links" || parts[2] === "relations") {
+        const replacing = parts[2] === "relations" && method === "patch";
         const editor = task.capabilities.includes("manage_task_links");
-        if (!editor && (method !== "post" || !task.capabilities.includes("add_task_links"))) return denied();
+        if (!replacing && !editor && (method !== "post" || !task.capabilities.includes("add_task_links"))) return denied();
         if (!Number.isInteger(data.expected_revision)) return fail(422, "invalid_input", "Укажите версию задачи");
         if (mismatch(data, task)) return conflict();
         if (parts.length === 4 && method === "delete") {
@@ -1632,22 +1647,63 @@ export function installMockTransport(
           const link = taskLinks[at], other = state.tasks.find(item => item.task_id === (link.source === task.task_id ? link.target : link.source));if (!other || !readsTask(other)) return fail(404, "not_found", "Связь недоступна");
           taskLinks.splice(at, 1);task.revision++;other.revision++;rememberLink(task, other, false);rememberLink(other, task, false);return [200, visibleTask(task)];
         }
-        if (parts.length !== 3 || method !== "post") return fail(404, "not_found", "Действие недоступно");
-        const extra = extraInputs(data, ["target_task_id", "kind"]);if (extra) return extra;
+        if (parts.length !== 3 || !replacing && method !== "post") return fail(404, "not_found", "Действие недоступно");
+        const extra = extraInputs(data, replacing ? ["target_task_id", "kind", "relation", "link_id"] : ["target_task_id", "kind"]);if (extra) return extra;
         const other = state.tasks.find(item => item.task_id === data.target_task_id && readsTask(item));
         if (!other) return fail(404, "not_found", "Задача недоступна");
-        if (other.queue?.key === "WEBSUPPORT" && !editor) return denied();
+        let previousIndex = -1;
+        let previousChild: Task | undefined;
+        if (replacing) {
+          if (data.relation === "link") {
+            if (!editor) return denied();
+            previousIndex = taskLinks.findIndex(link => link.link_id === data.link_id &&
+              (link.source === task.task_id && link.target === other.task_id || link.source === other.task_id && link.target === task.task_id));
+            if (previousIndex < 0) return fail(404, "not_found", "Связь недоступна");
+          } else {
+            if (!hierarchyEditable(task, other)) return denied();
+            previousChild = data.relation === "parent" && task.parent_task_id === other.task_id ? task :
+              data.relation === "child" && other.parent_task_id === task.task_id ? other : undefined;
+            if (!previousChild) return fail(404, "not_found", "Связь недоступна");
+          }
+        }
+        const removePrevious = () => {
+          if (previousIndex >= 0) taskLinks.splice(previousIndex, 1);
+          if (previousChild) { previousChild.parent_task_id = null;previousChild.parent_task = null; }
+          task.revision++;other.revision++;rememberLink(task, other, false);rememberLink(other, task, false);
+        };
+        if (replacing && data.kind === null) { removePrevious();return [200, visibleTask(task)]; }
+        if (other.queue?.key === "WEBSUPPORT" && !editor && !previousChild) return denied();
         if (other.task_id === task.task_id || other.season_id !== task.season_id) return fail(422, "invalid_input", "Недопустимая связь задач");
+        if (replacing && data.kind === "parent") {
+          if (!task.capabilities.includes("edit_task")) return denied();
+          if (previousChild === task) return [200, visibleTask(task)];
+          if (task.parent_task_id) return fail(409, "task_parent_conflict", "У задачи уже есть родительская");
+          const seen = new Set([task.task_id]);
+          for (let ancestor: Task | undefined = other; ancestor && ancestor !== previousChild;) {
+            if (seen.has(ancestor.task_id)) return fail(422, "invalid_input", "Цикл в связях задач");
+            seen.add(ancestor.task_id);
+            const parentId: string | null | undefined = ancestor.parent_task_id;
+            ancestor = state.tasks.find(item => item.task_id === parentId);
+          }
+          removePrevious();task.parent_task_id = other.task_id;task.revision++;other.revision++;
+          rememberLink(task, other, true);rememberLink(other, task, true);
+          return [200, visibleTask(task)];
+        }
         const requested = String(data.kind) as TaskLinkKind;
         if (!["related", "blocks", "blocked_by", "epic", "epic_member", "milestone", "milestone_member"].includes(requested)) return fail(422, "invalid_input", "Неизвестный тип связи");
         let source = task, target = other, kind: "related" | "blocks" | "epic" | "milestone";
         if (["blocked_by", "epic_member", "milestone_member"].includes(requested)) { source = other;target = task;kind = requested === "blocked_by" ? "blocks" : requested === "epic_member" ? "epic" : "milestone"; }
         else kind = requested as typeof kind;
         if (kind === "related" && source.task_id > target.task_id) [source, target] = [target, source];
-        if (taskLinks.some(link => link.kind === kind && link.source === source.task_id && link.target === target.task_id)) return [200, visibleTask(task)];
-        if (kind === "blocks" && linksReach(target.task_id, source.task_id)) return fail(422, "invalid_input", "Зависимости образуют цикл");
+        const existing = taskLinks.findIndex(link => link.kind === kind && link.source === source.task_id && link.target === target.task_id);
+        if (existing >= 0) {
+          if (replacing && existing !== previousIndex) removePrevious();
+          return [200, visibleTask(task)];
+        }
+        if (kind === "blocks" && linksReach(target.task_id, source.task_id, taskLinks[previousIndex]?.link_id)) return fail(422, "invalid_input", "Зависимости образуют цикл");
         if ((kind === "epic" || kind === "milestone") && ((source.task_type ?? "task") !== "task" || (target.task_type ?? "task") !== kind)) return fail(422, "invalid_input", "Типы задач несовместимы с этой связью");
-        if (kind === "epic" && taskLinks.some(link => link.kind === "epic" && link.source === source.task_id)) return fail(409, "task_epic_conflict", "У задачи уже есть эпик");
+        if (kind === "epic" && taskLinks.some((link, index) => index !== previousIndex && link.kind === "epic" && link.source === source.task_id)) return fail(409, "task_epic_conflict", "У задачи уже есть эпик");
+        if (replacing) removePrevious();
         taskLinks.push({ link_id: id("task-link"), source: source.task_id, target: target.task_id, kind });
         task.revision++;other.revision++;rememberLink(task, other, true);rememberLink(other, task, true);return [200, visibleTask(task)];
       }
@@ -1695,12 +1751,21 @@ export function installMockTransport(
         if(!task.capabilities.includes("assign_task_participants"))return denied();if(mismatch(data,task))return conflict();
         const person=state.people.find(person=>person.user_id===Number(parts[3]));if(!person)return fail(422,"invalid_input","Участник недоступен");
         if(!approvesAssignee(person.user_id))return fail(403,"task_access_approval_required","Сначала согласуйте доступ через призыв");
+        if (person.user_id !== null && !candidateReads(person.user_id)) {
+          if (task.queue?.key === "WEBSUPPORT") return denied();
+          for (const grants of [taskGrants, assignmentGrants]) {
+            const granted = grants.get(task.task_id) ?? new Set<number>();
+            granted.add(person.user_id);
+            grants.set(task.task_id, granted);
+          }
+        }
         task.assignees??=[];if(task.assignees.some(row=>row.user_id===person.user_id))return [200,visibleTask(task)];task.assignees.push(clone(person));task.watchers=task.watchers?.filter(row=>row.user_id!==person.user_id);
         if(!task.assignments.some(row=>row.assignee.user_id===person.user_id)){const aid=id("assignment");task.assignments.push({assignment_id:aid,assignee:clone(person),status:assignmentStatus(publicStatus(task.status)),revision:1,capabilities:[],submissions:[],assignee_unavailable_reason:null,review_note:null});state.assessments.push({assignment_id:aid,hours:0,evaluation:null,effective_completed_at:null,revision:1,workflow_revision:1,workflow_status:"assigned",capabilities:inputsCaps()});}
         refreshRoster(task);rememberTask(task,"roster_changed","Изменён состав задачи");return changed(task);
       }
       if (["join", "watch", "unwatch"].includes(parts[2]) || parts[2] === "assignees") {
-        if(parts[2]==="assignees"&&!task.capabilities.includes("remove_task_assignee"))return denied();
+        if (parts[2] === "assignees" && !task.capabilities.includes("remove_task_assignee")
+          && !(Number(parts[3]) === state.session.user_id && task.capabilities.includes("remove_self_task_assignee"))) return denied();
         if (mismatch(data, task)) return conflict();refreshRoster(task);
         if (parts[2] === "join") {
           if (!task.assignees!.some(p => p.user_id === state.session.user_id)) task.assignees!.push(clone(state.user));

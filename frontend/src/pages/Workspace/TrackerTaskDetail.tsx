@@ -249,21 +249,28 @@ function TaskPeopleParameters({ task }: { task: Task }) {
     .sort((a, b) => Number(a.disabled) - Number(b.disabled));
   const assignLocked = assignOpen && options.some(option => option.disabled);
   const unwatchable = selfWatching && can(task, "unwatch_task"), watchable = !unwatchable && !selfAssigned && can(task, "watch_task");
+  const stopWatching = () => { void act(revision => tasksApi.unwatch(task.task_id, revision)); };
   // A row beginning with a chip puts its label on the chip's centre line.
   return <>
     <dl>
       <div className={task.created_by ? s.chipPair : undefined}><dt>Автор</dt><dd>{task.created_by ? <PersonChip user={task.created_by} /> : <span className={w.muted}>Не указан</span>}</dd></div>
       <div className={assignees.length ? s.chipPair : undefined}><dt>Исполнители</dt><dd className={s.people}>{assignees.length ? assignees.map((person, index) => {
         const assignment = task.assignments.find(item => item.assignee.user_id === person.user_id);
-        return <div key={person.user_id ?? `anonymous-${index}`} className={s.rosterPerson}><PersonChip user={person} />{person.user_id !== null && can(task, "remove_task_assignee") && <button type="button" className={s.removePerson} disabled={busy} title="Перевести в наблюдатели" aria-label={`Убрать исполнителя: ${person.display_name}`} onClick={() => { void act(revision => tasksApi.removeAssignee(task.task_id, person.user_id!, revision)); }}>×</button>}{assignment?.assignee_unavailable_reason && <small className={s.unavailable}>{assignment.assignee_unavailable_reason === "archived" ? "В архиве" : "Вышел из команды"}</small>}</div>;
+        const self = person.user_id !== null && person.user_id === session?.user_id;
+        const canRemove = person.user_id !== null && (can(task, "remove_task_assignee") || self && can(task, "remove_self_task_assignee"));
+        return <div key={person.user_id ?? `anonymous-${index}`} className={s.rosterPerson}><PersonChip user={person} />{canRemove && <button type="button" className={s.removePerson} disabled={busy} title={self ? "Стать наблюдателем" : "Перевести в наблюдатели"} aria-label={`Убрать исполнителя: ${person.display_name}`} onClick={() => { void act(revision => tasksApi.removeAssignee(task.task_id, person.user_id!, revision)); }}>×</button>}{assignment?.assignee_unavailable_reason && <small className={s.unavailable}>{assignment.assignee_unavailable_reason === "archived" ? "В архиве" : "Вышел из команды"}</small>}</div>;
       }) : <span className={w.muted}>Не назначены</span>}</dd></div>
-      <div className={watchers.length ? s.chipPair : undefined}><dt>Наблюдатели</dt><dd className={s.people}>{watchers.length ? watchers.map((person, index) => <div className={s.rosterPerson} key={person.user_id ?? `anonymous-${index}`}><PersonChip user={person}/>{person.user_id!==null&&can(task,"remove_task_watcher")&&<button type="button" className={s.removePerson} disabled={busy} aria-label={`Убрать наблюдателя: ${person.display_name}`} onClick={()=>void act(revision=>tasksApi.removeWatcher(task.task_id,person.user_id!,revision))}>×</button>}</div>) : <span className={w.muted}>Нет наблюдателей</span>}</dd></div>
+      <div className={watchers.length ? s.chipPair : undefined}><dt>Наблюдатели</dt><dd className={s.people}>{watchers.length ? watchers.map((person, index) => {
+        const canStop = person.user_id !== null && person.user_id === session?.user_id && unwatchable;
+        const canRemove = person.user_id !== null && can(task, "remove_task_watcher");
+        return <div className={s.rosterPerson} key={person.user_id ?? `anonymous-${index}`}><PersonChip user={person} />{(canStop || canRemove) && <button type="button" className={s.removePerson} disabled={busy} title={canStop ? "Перестать наблюдать" : "Убрать наблюдателя"} aria-label={`Убрать наблюдателя: ${person.display_name}`} onClick={canStop ? stopWatching : () => { void act(revision => tasksApi.removeWatcher(task.task_id, person.user_id!, revision)); }}>×</button>}</div>;
+      }) : <span className={w.muted}>Нет наблюдателей</span>}</dd></div>
     </dl>
     {(joinable || assignable || canAddWatcher || unwatchable || watchable) && <div className={s.peopleActions} role="group" aria-label="Действия с людьми задачи">
       {joinable && <button type="button" className={s.subtleButton} disabled={busy} onClick={() => { void act(revision => tasksApi.join(task.task_id, revision)); }}>Стать исполнителем</button>}
       {assignable && <button type="button" className={s.subtleButton} disabled={busy} aria-expanded={assignOpen} onClick={() => setPicker(assignOpen ? null : "assignee")}>Добавить исполнителя</button>}
       {canAddWatcher && <button type="button" className={s.subtleButton} disabled={busy} aria-expanded={watcherOpen} onClick={() => setPicker(watcherOpen ? null : "watcher")}>Добавить наблюдателя</button>}
-      {unwatchable ? <button type="button" className={s.subtleButton} disabled={busy} onClick={() => { void act(revision => tasksApi.unwatch(task.task_id, revision)); }}>Перестать наблюдать</button> : watchable && <button type="button" className={s.subtleButton} disabled={busy} onClick={() => { void act(revision => tasksApi.watch(task.task_id, revision)); }}>Наблюдать</button>}
+      {unwatchable ? <button type="button" className={s.subtleButton} disabled={busy} onClick={stopWatching}>Перестать наблюдать</button> : watchable && <button type="button" className={s.subtleButton} disabled={busy} onClick={() => { void act(revision => tasksApi.watch(task.task_id, revision)); }}>Наблюдать</button>}
     </div>}
     {(assignOpen || watcherOpen) && <QueryState loading={false} error={candidates.error} retry={() => { void candidates.refetch(); }}>
       <EntityPicker label={watcherOpen ? "Новый наблюдатель" : "Новый исполнитель"} entity="person" value="" options={options} loading={candidates.isLoading} disabled={busy}

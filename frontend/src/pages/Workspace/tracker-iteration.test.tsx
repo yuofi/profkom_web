@@ -54,5 +54,5 @@ it('managed control links stay readable while only ordinary links expose removal
    {link_id:'ordinary-link',kind:'related' as const,managed:false,task:{task_id:'ordinary',task_key:'IT-2',title:'Обычная связь',status:'open' as const,task_type:'task' as const,deadline_at:null,starts_at:null}},
  ]};
  page=await mountWorkspace(<TrackerTaskRelations task={task} onEditParent={()=>{}}/>);
- expect(page.container.querySelector('a[href="/tasks/KKR-1"]')).not.toBeNull();expect(page.container.querySelector('[aria-label="Удалить связь: KKR-1"]')).toBeNull();expect(page.container.querySelector('[aria-label="Удалить связь: IT-2"]')).not.toBeNull();
+ expect(page.container.querySelector('a[href="/tasks/KKR-1"]')).not.toBeNull();expect(page.container.querySelector('[aria-label="Действия со связью KKR-1"]')).toBeNull();expect(page.container.querySelector('[aria-label="Действия со связью IT-2"]')).not.toBeNull();
 });

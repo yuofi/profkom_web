@@ -77,7 +77,7 @@ def test_status_menu_receives_only_allowed_transitions_and_control_epics_none(cl
     for actor in (work['master'],superuser):
         epic=client.get('/api/tasks/'+tid,headers=actor.headers).json()
         assert epic['allowed_statuses']==[]
-        assert not {'change_task_status','start_task','resume_task','submit_task_result','toggle_task_checklist'}&set(epic['capabilities'])
+        assert not {'change_task_status','start_task','resume_task','submit_task_result','toggle_task_checklist','remove_self_task_assignee'}&set(epic['capabilities'])
         response=client.post('/api/tasks/'+tid+'/status',headers=actor.headers,json={'expected_revision':epic['revision'],'status':'in_progress'})
         assert response.status_code==409 and response.json()['detail']['code']=='control_epic_managed'
 

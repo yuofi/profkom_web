@@ -127,7 +127,7 @@ function QueueCreateForm({ catalog }: { catalog: TaskQueueCatalog }) {
     { name: "name", label: "Название очереди", required: true },
     { name: "key", label: "Ключ очереди", required: true, normalize: value => value.toUpperCase(), hint: "Латинские заглавные буквы A–Z и цифры, первым символом — буква, не более\u00a032 символов; строчные буквы станут заглавными. Ключ после создания не меняется." },
     { name: "scope", label: "Команда очереди", type: "select", entity: "scope", required: true, value: scopes[0] ? JSON.stringify([scopes[0].kind,scopes[0].id]) : "", options: scopes.map(scope => ({ value: JSON.stringify([scope.kind, scope.id]), label: scope.title, scope: { kind: scope.kind, name: scope.title } })) },
-    { name: "visibility", label: "Доступ к очереди", type: "select", required: true, value: "public", options: [{ value: "public", label: "Участники команды" }, { value: "private", label: "По одобрению владельца" }] },
+    { name: "visibility", label: "Доступ к очереди", type: "select", required: true, omitEmptyOption: true, value: "public", options: [{ value: "public", label: "Участники команды" }, { value: "private", label: "По одобрению владельца" }] },
   ]} submitLabel="Создать очередь" resetOnSuccess allowExitSave={false} onSubmit={async values => {
     const key = text(values, "key").trim().toUpperCase();
     if (!QUEUE_KEY.test(key)) throw Error("Ключ начинается с латинской буквы и содержит только латинские буквы A–Z и цифры, не более\u00a032 символов");
@@ -154,7 +154,7 @@ function QueueEditForm({ queue, people }: { queue: TaskQueue; people: EntityOpti
   return <ActionForm title="Параметры очереди" fields={[
     { name: "name", label: "Название очереди", value: queue.name, required: true },
     { name: "owner", label: "Владелец очереди", type: "select", entity: "person", value: String(queue.owner?.user_id ?? ""), required: true, options },
-    { name: "visibility", label: "Доступ к очереди", type: "select", required: true, value: queue.is_private ? "private" : "scope", options: [{ value: "scope", label: queue.scope ? "Участники команды" : "Все активные пользователи" }, { value: "private", label: "По одобрению владельца" }] },
+    { name: "visibility", label: "Доступ к очереди", type: "select", required: true, omitEmptyOption: true, value: queue.is_private ? "private" : "scope", options: [{ value: "scope", label: queue.scope ? "Участники команды" : "Все активные пользователи" }, { value: "private", label: "По одобрению владельца" }] },
   ]} revision={queue.revision!} record={`task-queue:${queue.queue_id}`} onConflict={refresh} submitLabel="Сохранить очередь" onSubmit={async (values, expectedRevision) => {
     const saved = await perform(() => taskQueuesApi.update(queue.queue_id, { expected_revision: expectedRevision!, name: text(values, "name").trim(), owner_user_id: number(values, "owner"), is_private: text(values, "visibility") === "private" }));
     return { revision: saved.revision! };

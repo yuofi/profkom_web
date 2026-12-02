@@ -91,7 +91,7 @@ def test_add_watcher_uses_existing_access_and_leaves_assignees_and_accounting_in
     assert 'add_task_watcher' in task['capabilities']
     member_view = ok(client.get(path, headers=assignee.headers))
     assert 'add_task_watcher' in member_view['capabilities']
-    assert 'remove_task_watcher' not in member_view['capabilities']
+    assert 'remove_task_watcher' in member_view['capabilities']
     possible = ok(client.get(path+'/mention-candidates', headers=assignee.headers, params={'readers_only': True}))['items']
     assert {superuser.user_id, assignee.user_id} <= {row['user_id'] for row in possible}
     assert outsider.user_id not in {row['user_id'] for row in possible}

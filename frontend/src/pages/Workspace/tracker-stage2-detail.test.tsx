@@ -44,7 +44,17 @@ it("relations show one epic and multiple milestones independently from the paren
  const original=task();original.parent_task={task_id:"parent",task_key:"WEB-1",title:"Родитель"};const ref=(id:string,type:"task"|"milestone"|"epic")=>({task_id:id,task_key:id.toUpperCase(),title:id,status:"open" as const,starts_at:null,deadline_at:original.deadline_at,task_type:type});original.links=[{link_id:"e",kind:"epic",task:ref("epic","epic")},{link_id:"m1",kind:"milestone",task:ref("release","milestone")},{link_id:"m2",kind:"milestone",task:ref("design","milestone")}];original.children=[ref("child","task")];page=await mountWorkspace(<TrackerTaskRelations task={original} onEditParent={()=>{}}/>);expect(page.container.textContent).toContain("Входит в эпик");expect(page.container.textContent).toContain("Входит в вехи");expect(page.container.querySelector('a[href="/tasks/release"]')).not.toBeNull();expect(page.container.querySelector('a[href="/tasks/design"]')).not.toBeNull();expect(page.container.querySelector('a[href="/tasks/WEB-1"]')).not.toBeNull();expect(page.container.querySelector('a[href="/tasks/child"]')).not.toBeNull();
 });
 it("removing a relation sends its link ID with current public revision",async()=>{
- const original=task(),link:TaskLink={link_id:"link-1",kind:"related",task:{task_id:"other",task_key:"WEB-2",title:"Другая",status:"open",deadline_at:original.deadline_at,starts_at:null,task_type:"task"}};original.links=[link];const remove=vi.spyOn(tasksApi,"removeLink").mockResolvedValue({...original,links:[],revision:8});page=await mountWorkspace(<TrackerTaskRelations task={original} onEditParent={()=>{}}/>);await act(async()=>page!.container.querySelector<HTMLButtonElement>('[aria-label="Удалить связь: WEB-2"]')!.click());await waitForPage(page);expect(remove).toHaveBeenCalledExactlyOnceWith(original.task_id,"link-1",{expected_revision:7});
+ const original=task(),link:TaskLink={link_id:"link-1",kind:"related",task:{task_id:"other",task_key:"WEB-2",title:"Другая",status:"open",deadline_at:original.deadline_at,starts_at:null,task_type:"task"}};
+ original.links=[link];
+ const remove=vi.spyOn(tasksApi,"changeRelation").mockResolvedValue({...original,links:[],revision:8});
+ page=await mountWorkspace(<TrackerTaskRelations task={original} onEditParent={()=>{}}/>);
+ await act(async()=>page!.container.querySelector<HTMLButtonElement>('[aria-label="Действия со связью WEB-2"]')!.click());
+ const item=[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item=>item.textContent==="Удалить связь")!;
+ await act(async()=>item.click());
+ expect(remove).not.toHaveBeenCalled();
+ await act(async()=>button("Удалить связь").click());
+ await waitForPage(page);
+ expect(remove).toHaveBeenCalledExactlyOnceWith(original.task_id,{expected_revision:7,target_task_id:link.task.task_id,relation:"link",link_id:link.link_id,kind:null});
 });
 it("new public planning and checklist fields have readable history diffs",async()=>{
  page=await mountWorkspace(<TrackerTaskHistoryDiff changes={[{field:"task_type",before:"task",after:"milestone"},{field:"priority",before:"normal",after:"urgent"},{field:"checklist",before:["[ ] Первый"],after:["[x] Первый"]}]}/>);expect(page.container.textContent).toContain("Веха");expect(page.container.textContent).toContain("Срочный");expect(page.container.textContent).toContain("[x] Первый");
