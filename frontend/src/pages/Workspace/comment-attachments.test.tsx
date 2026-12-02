@@ -14,11 +14,12 @@ import { mountWorkspace,waitForPage,change,settle,submit,commentAction } from '.
 let page:Awaited<ReturnType<typeof mountWorkspace>>|undefined;
 afterEach(async()=>{await page?.cleanup();page=undefined;vi.restoreAllMocks();});
 const file:FileRef={file_id:'comment-file',name:'comment-notes.txt',mime_type:'text/plain',size_bytes:18};
-async function setup(){
+async function setup(available=[file]){
  const fixture=createFixtures('chair'),task={...fixture.tasks[0],capabilities:['comment_task'],status:'open' as const};let comments:Comment[]=[];
+ const attachmentRefs=(ids:string[])=>ids.map(id=>available.find(item=>item.file_id===id)!);
  vi.spyOn(tasksApi,'get').mockResolvedValue(task);const read=vi.spyOn(tasksApi,'comments').mockImplementation(async()=>({items:structuredClone(comments),next_cursor:null}));vi.spyOn(seasonsApi,'list').mockResolvedValue({items:fixture.seasons,next_cursor:null});vi.spyOn(historyApi,'list').mockResolvedValue({items:[],next_cursor:null});
- const save=vi.spyOn(tasksApi,'comment').mockImplementation(async(id,content,_mentions,ids)=>{const comment:Comment={comment_id:'persisted-comment',task_id:id,author:people[1],content,attachments:(ids??[]).map(()=>file),created_at:'2026-10-30T12:00:00Z',updated_at:null,capabilities:['edit_comment']};comments=[comment];return structuredClone(comment);});
- const edit=vi.spyOn(tasksApi,'editComment').mockImplementation(async(_id,content,_mentions,ids)=>{comments=[{...comments[0],content,attachments:ids===undefined?comments[0].attachments:ids.map(()=>file)}];return structuredClone(comments[0]);});
+ const save=vi.spyOn(tasksApi,'comment').mockImplementation(async(id,content,_mentions,ids)=>{const comment:Comment={comment_id:'persisted-comment',task_id:id,author:people[1],content,attachments:attachmentRefs(ids??[]),created_at:'2026-10-30T12:00:00Z',updated_at:null,capabilities:['edit_comment']};comments=[comment];return structuredClone(comment);});
+ const edit=vi.spyOn(tasksApi,'editComment').mockImplementation(async(_id,content,_mentions,ids)=>{comments=[{...comments[0],content,attachments:ids===undefined?comments[0].attachments:attachmentRefs(ids)}];return structuredClone(comments[0]);});
  const taskEdit=vi.spyOn(tasksApi,'update');
  const mount=async()=>{page=await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage/>}/></Routes>,{path:`/tasks/${task.task_id}`});await waitForPage(page);};await mount();return{task,save,edit,taskEdit,mount,read};
 }
@@ -58,4 +59,62 @@ it('a file-only comment is allowed and cannot be sent before the upload finishes
  expect(button.matches(':disabled')).toBe(true);expect(save).not.toHaveBeenCalled();await act(async()=>complete(file));await waitForPage(page!);expect(button.matches(':disabled')).toBe(false);
  await submit(frame.closest('form')!);await waitForPage(page!,()=>!!page!.container.querySelector('article [aria-label="Вложения комментария"]'));
  expect(save).toHaveBeenCalledWith(task.task_id,richText(''),[],[file.file_id],expect.stringMatching(/^[0-9a-f-]{36}$/));
+});
+
+const screenshot: FileRef = { file_id: 'file-first', name: 'Скриншот.png', mime_type: 'image/png', size_bytes: 32 };
+const photo: FileRef = { file_id: 'file-second', name: 'фото.jpg', mime_type: 'image/jpeg', size_bytes: 32 };
+function sendTransfer(input: HTMLElement, type: 'paste' | 'drop', files: File[]) {
+ const event = new Event(type, { bubbles: true, cancelable: true });
+ Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: { files, types: ['Files'] } });
+ input.dispatchEvent(event);
+ return event.defaultPrevented;
+}
+
+it('pastes and drops separate images in source order, renders bound bytes only, and keeps normal text paste', async () => {
+ const { task, save } = await setup([screenshot, photo]);
+ let finishFirst!: (file: FileRef) => void;
+ const upload = vi.spyOn(filesApi, 'upload').mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve; })).mockResolvedValueOnce(photo);
+ const frame = page!.container.querySelector('[data-markdown-editor="comment"]')!;
+ const input = frame.querySelector('textarea')!;
+ const source = 'До\nПосле\n\n![Чужой](file:file-unbound)';
+ await change(input, source);
+ await act(async () => { expect(sendTransfer(input, 'paste', [])).toBe(false); });
+ input.setSelectionRange(2, 2);
+ await act(async () => { expect(sendTransfer(input, 'paste', [new File(['png'], '', { type: 'image/png' })])).toBe(true); });
+ input.setSelectionRange(input.value.length, input.value.length);
+ await act(async () => { expect(sendTransfer(input, 'drop', [new File(['jpg'], photo.name, { type: photo.mime_type })])).toBe(true); });
+ // The second image can complete first without reordering either one's position.
+ expect(input.value).toContain('(file:file-second)');
+ expect(input.value.indexOf('Скриншот.png')).toBeLessThan(input.value.indexOf('После'));
+ await act(async () => finishFirst(screenshot));
+ expect(input.value).toContain('(file:file-first)');
+ expect(upload.mock.calls[0][0].name).toBe(screenshot.name);
+ expect(upload.mock.calls[0][1]).toEqual({ owner_kind: 'task', owner_id: task.task_id, purpose: 'comment' });
+ await act(async () => frame.querySelector<HTMLButtonElement>('[aria-label="Предпросмотр"]')!.click());
+ expect([...frame.querySelectorAll('img')].map(img => img.getAttribute('src'))).toEqual(['/api/files/file-first/content', '/api/files/file-second/content']);
+ expect(frame.textContent).toContain('Картинка недоступна · Чужой');
+ await submit(frame.closest('form')!);
+ await waitForPage(page!, () => page!.container.querySelectorAll('article img[src^="/api/files/"]').length === 2);
+ expect(save.mock.calls[0][3]).toEqual([screenshot.file_id, photo.file_id]);
+});
+
+it('allows retrying a failed image independently or removing it together with its Markdown', async () => {
+ const { save } = await setup([screenshot, photo]);
+ vi.spyOn(filesApi, 'upload').mockRejectedValueOnce(new ApiError('Ошибка загрузки', 503, 'server_error')).mockResolvedValueOnce(screenshot).mockResolvedValueOnce(photo);
+ const frame = page!.container.querySelector('[data-markdown-editor="comment"]')!;
+ const input = frame.querySelector('textarea')!, form = frame.closest('form')!;
+ await change(input, 'Проверка загрузки');
+ await act(async () => { sendTransfer(input, 'paste', [new File(['png'], screenshot.name, { type: screenshot.mime_type })]); });
+ expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+ expect(save).not.toHaveBeenCalled();
+ const retry = [...form.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Повторить')!;
+ await act(async () => retry.click());
+ expect(input.value).toContain('(file:file-first)');
+ await act(async () => { sendTransfer(input, 'drop', [new File(['jpg'], photo.name, { type: photo.mime_type })]); });
+ await act(async () => form.querySelector<HTMLButtonElement>('[aria-label="Убрать файл из комментария: фото.jpg"]')!.click());
+ expect(input.value).not.toContain('file-second');
+ expect(input.value).toContain('Проверка загрузки');
+ await submit(form);
+ await waitForPage(page!, () => !!page!.container.querySelector('article img[src="/api/files/file-first/content"]'));
+ expect(save.mock.calls[0][3]).toEqual([screenshot.file_id]);
 });
