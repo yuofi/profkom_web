@@ -117,6 +117,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('POST', '/api/tasks/{task_id}/checklist/{item_id}/toggle'),
     ('POST', '/api/tasks/{task_id}/links'),
     ('DELETE', '/api/tasks/{task_id}/links/{link_id}'),
+    ('PATCH', '/api/tasks/{task_id}/relations'),
     ('POST', '/api/tasks/{task_id}/join'),
     ('POST', '/api/tasks/{task_id}/watch'),
     ('POST', '/api/tasks/{task_id}/unwatch'),

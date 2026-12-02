@@ -135,7 +135,7 @@ def test_support_assignee_can_add_only_an_existing_reader_as_watcher(client, sup
     ok(req(client, master, "post", f"{path}/assignees/{assignee.user_id}/add", {"expected_revision": task["revision"]}))
     task = ok(req(client, assignee, "get", path))
     assert "add_task_watcher" in task["capabilities"]
-    assert not {"remove_task_watcher", "assign_task_participants"} & set(task["capabilities"])
+    assert {"remove_task_watcher", "assign_task_participants"} <= set(task["capabilities"])
     assert "add_task_watcher" not in ok(req(client, reader, "get", path))["capabilities"]
     candidates = ok(req(client, assignee, "get", path + "/mention-candidates?readers_only=true"))["items"]
     assert reader.user_id in {person["user_id"] for person in candidates if person["can_assign"]}
@@ -146,9 +146,53 @@ def test_support_assignee_can_add_only_an_existing_reader_as_watcher(client, sup
     assert req(client, outsider, "get", path).status_code == 404
     added = ok(req(client, assignee, "post", f"{path}/watchers/{reader.user_id}/add", command))
     assert [person["user_id"] for person in added["watchers"]] == [reader.user_id]
-    assert req(client, assignee, "post", f"{path}/watchers/{reader.user_id}/remove", {
+    removed = ok(req(client, assignee, "post", f"{path}/watchers/{reader.user_id}/remove", {
         "expected_revision": added["revision"],
-    }).status_code == 403
+    }))
+    assert removed["watchers"] == []
+
+
+def test_support_staff_detaches_seasonless_child_in_another_queue(client, superuser, make_user, work):
+    master, settings = setup_support(client, superuser, make_user)
+    reporter = work["member"]
+    ok(req(client, master, "put", "/support/staff", {
+        "expected_revision": settings["revision"], "user_ids": [work["master"].user_id],
+    }))
+    parent = ok(req(client, work["master"], "get", f"/tasks/{ok(report(client, reporter)[0])['task_id']}"))
+    child = ok(req(client, work["master"], "post", "/tasks", {
+        "queue_id": work["task"]["queue"]["queue_id"], "title": "Подзадача из другой очереди",
+        "parent_task_id": parent["task_id"],
+    }))
+    path = f"/tasks/{parent['task_id']}"
+    view = ok(req(client, work["master"], "get", path))
+    assert view["children"][0]["can_manage_relation"] is True
+    reader_view = ok(req(client, reporter, "get", path))
+    assert reader_view["children"][0]["can_manage_relation"] is False
+    data = {"expected_revision": view["revision"], "target_task_id": child["task_id"], "relation": "child", "kind": None}
+    assert req(client, reporter, "patch", path + "/relations", data).status_code == 403
+    assert req(client, work["master"], "patch", path + "/relations", {**data, "expected_revision": data["expected_revision"] + 1}).status_code == 409
+    refused = req(client, work["master"], "patch", path + "/relations", {**data, "kind": "epic"})
+    assert refused.status_code == 422, refused.text
+    assert ok(req(client, work["master"], "get", path)) == view
+    result = ok(req(client, work["master"], "patch", path + "/relations", {**data, "kind": "related"}))
+    assert not result["children"] and result["links"][0]["task"]["task_id"] == child["task_id"]
+    refreshed = ok(req(client, work["master"], "get", f"/tasks/{child['task_id']}"))
+    assert refreshed["parent_task_id"] is None and refreshed["queue"] == child["queue"]
+    link = result["links"][0]
+    removed = ok(req(client, work["master"], "patch", f"/tasks/{child['task_id']}/relations", {
+        **data, "expected_revision": refreshed["revision"], "target_task_id": parent["task_id"],
+        "relation": "link", "link_id": link["link_id"],
+    }))
+    assert not removed["links"] and not removed["children"]
+    new_child = ok(req(client, work["master"], "post", "/tasks", {
+        "queue_id": child["queue"]["queue_id"], "title": "Подзадача для отвязки", "parent_task_id": parent["task_id"],
+    }))
+    before = ok(req(client, work["master"], "get", path))
+    detached = ok(req(client, work["master"], "patch", path + "/relations", {
+        **data, "expected_revision": before["revision"], "target_task_id": new_child["task_id"],
+    }))
+    assert detached["children"] == []
+    assert ok(req(client, work["master"], "get", f"/tasks/{new_child['task_id']}"))["parent_task_id"] is None
 
 
 def test_diagnostics_expire_at_ninety_days_and_deadline_is_explicit_versioned_staff_action(client, superuser, make_user):

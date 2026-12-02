@@ -212,6 +212,9 @@ it("sends the owner's exact request revision and hides controls for participants
 it("validates a key of a leading Latin letter and capitals or digits, upper-cases it while typed, keeps service keys reserved", async () => {
   transport = installMockTransport("leader", { delay: 0 });await mount("/tasks/queues");await act(async () => button("Создать очередь").click());await waitForPage(page!);const create = vi.spyOn(taskQueuesApi, "create");
   const key = () => page!.container.querySelector<HTMLInputElement>('input[name="key"]')!, send = async () => { await submit(page!.container.querySelector<HTMLFormElement>('dialog form')!);await waitForPage(page!); };
+  const access = page!.container.querySelector<HTMLSelectElement>('dialog select[name="visibility"]')!;
+  expect([...access.options].map(option => option.textContent)).toEqual(["Участники команды", "По одобрению владельца"]);
+  expect(access.value).toBe("public");
   expect(page!.container.textContent).toContain("Латинские заглавные буквы A–Z и цифры, первым символом — буква");
   await change(page!.container.querySelector<HTMLInputElement>('input[name="name"]')!, "Веб-сайт");
   // 'Т1' starts with a Cyrillic Т.

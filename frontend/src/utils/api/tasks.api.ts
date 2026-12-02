@@ -66,6 +66,8 @@ export const tasksApi = {
   toggleChecklist: (id: string, itemId: string, data: Revision & { checked: boolean }) => request<Task>("post", `/tasks/${idPath(id)}/checklist/${idPath(itemId)}/toggle`, data),
   addLink: (id: string, data: Revision & { target_task_id: string; kind: TaskLinkKind }) => request<Task>("post", `/tasks/${idPath(id)}/links`, data),
   removeLink: (id: string, linkId: string, data: Revision) => request<Task>("delete", `/tasks/${idPath(id)}/links/${idPath(linkId)}`, data),
+  changeRelation: (id: string, data: Revision & { target_task_id: string; relation: "link" | "parent" | "child"; link_id?: string; kind: TaskLinkKind | "parent" | null }) =>
+    request<Task>("patch", `/tasks/${idPath(id)}/relations`, data),
   command: <C extends keyof AssignmentCommands>(
     id: string,
     command: C,

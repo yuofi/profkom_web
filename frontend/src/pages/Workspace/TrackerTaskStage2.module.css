@@ -26,3 +26,10 @@
 .kindHelp { font-size:12px;line-height:1.45;color:var(--on-surface-variant);overflow-wrap:anywhere; }
 @media(max-width:600px) { .kindGrid { grid-template-columns:minmax(0,1fr); } }
 @media(prefers-reduced-motion:reduce) { .kindCard { transition:none; } }
+.relationDialogActions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}

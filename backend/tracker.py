@@ -341,14 +341,16 @@ def enrich_task(session,task,result,uid,facts=None):
             if result.status!="cancelled" and can_change_status(session,task,uid,"in_progress",facts) and (not member or member.role!="assignee" or meta.status!="in_progress" or meta.legacy_mixed_statuses) and not new_row and not outsider:result.capabilities.append("take_task")
             if (not member or member.role not in {"assignee","watcher"}) and not outsider:result.capabilities.append("watch_task")
             if member and member.role=="watcher":result.capabilities.append("unwatch_task")
-            if can_edit_public(session,task,uid,facts):
-                result.capabilities.append("remove_task_watcher")
+            if can_manage_task_roster(session,task,uid,facts):
+                result.capabilities += ["add_task_watcher", "remove_task_watcher"]
                 if not closed_ledger and result.status!="cancelled":result.capabilities.append("assign_task_participants")
                 if participants(session,task.task_id):result.capabilities.append("remove_task_assignee")
+            if can_edit_public(session,task,uid,facts):
                 from task_moves import can_move
                 if can_move(session,task,uid,facts):
                     result.capabilities.append("move_task")
-            if can_add_watcher(session,task,uid,facts):result.capabilities.append("add_task_watcher")
+            if is_assignee_with_roster_access(session,task,uid,facts):
+                result.capabilities.append("remove_self_task_assignee")
     if result.status=="cancelled":
         result.capabilities=[cap for cap in result.capabilities if cap not in {"view_assessment_inputs","edit_assessment_inputs","review_task"}]
     if facts.control() if facts else is_control_task(session,task.task_id):
@@ -433,9 +435,36 @@ def can_edit_description(session,task,uid,facts=None):
     return can_edit_public(session,task,uid,facts)
 
 
-def can_add_watcher(session,task,uid,facts=None):
+def can_manage_task_roster(session,task,uid,facts=None):
     facts=_facts_for(facts,task)
-    if can_edit_public(session,task,uid,facts):return True
+    if facts:
+        return facts.value(("manage_roster",uid),lambda:_can_manage_task_roster(session,task,uid,facts))
+    return _can_manage_task_roster(session,task,uid,None)
+
+
+def _can_manage_task_roster(session,task,uid,facts):
+    from task_queues import task_queue,can_read
+    from tracker_collaboration_models import TaskAccessGrantORM
+    if facts.control() if facts else is_control_task(session,task.task_id):
+        return False
+    if not (facts.readable(uid) if facts else db.can_read_task(uid,task,session)):
+        return False
+    queue=task_queue(session,task)
+    queue_access=bool(queue and can_read(session,queue,uid))
+    grant=orm_get(session,TaskAccessGrantORM,(task.task_id,uid)) if not queue_access else None
+    if grant and grant.active and grant.source=="assignment":
+        return False
+    if can_edit_public(session,task,uid,facts):
+        return True
+    from support import is_support_queue
+    if task_state(session,task)=="closed" or (is_support_queue(session,queue) and not queue_access):
+        return False
+    return (any(member.user_id==uid and member.role in {"assignee","watcher"} for member in roster(session,task.task_id))
+            or any(assignment.assignee_user_id==uid for assignment in participants(session,task.task_id)))
+
+
+def is_assignee_with_roster_access(session,task,uid,facts=None):
+    facts=_facts_for(facts,task)
     if facts.control() if facts else is_control_task(session,task.task_id):return False
     if not (facts.readable(uid) if facts else db.can_read_task(uid,task,session)):return False
     return any(assignment.assignee_user_id==uid for assignment in participants(session,task.task_id))

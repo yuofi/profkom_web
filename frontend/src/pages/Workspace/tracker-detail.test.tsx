@@ -320,18 +320,35 @@ it("a link removed right after a checkmark waits for it and sends the next own r
     await later();if (data.expected_revision !== task.revision) throw new ApiError("Changed", 409, "revision_conflict");
     task = { ...task, revision: task.revision + 1, description: richText("- [x] Первый") };return task;
   });
-  const remove = vi.spyOn(tasksApi, "removeLink").mockImplementation(async (_id, _link, data) => {
+  const remove = vi.spyOn(tasksApi, "changeRelation").mockImplementation(async (_id, data) => {
     if (data.expected_revision !== task.revision) throw new ApiError("Changed", 409, "revision_conflict");
     task = { ...task, revision: task.revision + 1, links: [] };return task;
   });
   await mountTask(task);vi.mocked(tasksApi.get).mockImplementation(async () => task);
   await act(async () => page!.container.querySelector<HTMLInputElement>('section[aria-label="Описание задачи"] input[type="checkbox"]')!.click());
-  await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Удалить связь: WEB-2"]')!.click());
+  await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Действия со связью WEB-2"]')!.click());
+  await click("Удалить связь", document.querySelector('[role="menu"]')!);
+  await click("Удалить связь", document.querySelector("dialog")!);
   expect(remove).not.toHaveBeenCalled();
   await waitForPage(page!, () => releases.length > 0);await act(async () => releases.shift()!());
-  await waitForPage(page!, () => !page!.container.querySelector('[aria-label="Удалить связь: WEB-2"]'));
-  expect([marks.mock.calls[0][1].expected_revision, remove.mock.calls[0][2].expected_revision]).toEqual([8, 9]);
+  await waitForPage(page!, () => !page!.container.querySelector('[aria-label="Действия со связью WEB-2"]'));
+  expect([marks.mock.calls[0][1].expected_revision, remove.mock.calls[0][1].expected_revision]).toEqual([8, 9]);
   expect(page!.container.querySelector('section[aria-label="Связанные задачи"] [role="alert"], section[aria-label="Описание задачи"] [role="alert"]')).toBeNull();expect(task.revision).toBe(10);
+});
+
+it("offers relation actions only for manageable subtasks and saves the chosen type", async () => {
+  const child = { task_id: "child", task_key: "URES-1", title: "Задача другой очереди", status: "open" as const, deadline_at: null, starts_at: null, task_type: "task" as const, can_manage_relation: true };
+  const task = makeTask({ children: [child, { ...child, task_id:"other", task_key:"URS-2", can_manage_relation:false }], capabilities:["read_task","manage_task_links"] });
+  const changeRelation = vi.spyOn(tasksApi, "changeRelation").mockResolvedValue({ ...task, revision: task.revision + 1, children: [] });
+  await mountTask(task);
+  expect(page!.container.querySelector('[aria-label="Действия со связью URS-2"]')).toBeNull();
+  await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Действия со связью URES-1"]')!.click());
+  await click("Изменить тип связи", document.querySelector('[role="menu"]')!);
+  const dialog = document.querySelector("dialog")!;
+  expect(dialog.textContent).toContain("URES-1");
+  await act(async () => dialog.querySelector<HTMLInputElement>('[value="blocks"]')!.click());
+  await click("Сохранить", dialog);
+  expect(changeRelation).toHaveBeenCalledWith(task.task_id, {expected_revision:task.revision,target_task_id:child.task_id,relation:"child",kind:"blocks"});
 });
 
 /** A task with one checklist item whose title and description the reader edits, and its server (TR-01).
@@ -680,6 +697,35 @@ it("self joining and removing another assignee update the public roster and put 
   const nextRevision = task.revision;await act(async () => parameters.querySelector<HTMLButtonElement>(`[aria-label="Убрать исполнителя: ${other.display_name}"]`)!.click());await waitForPage(page!);
   expect(remove).toHaveBeenCalledWith(task.task_id, other.user_id, { expected_revision: nextRevision });expect(task.watchers?.map(person => person.user_id)).toEqual([other.user_id]);
 });
+it("a reader who joins another person's task can make themselves a watcher through their own cross", async () => {
+  const self = people.find(person => person.user_id === createFixtures("chair").session.user_id)!;
+  const author = people[1];
+  let task = makeTask({ created_by: author, assignees: [author], watchers: [], capabilities: ["read_task", "join_task"] });
+  const join = vi.spyOn(tasksApi, "join").mockImplementation(async () => {
+    task = { ...task, revision: task.revision + 1, assignees: [author, self], capabilities: ["read_task", "remove_self_task_assignee"] };
+    return task;
+  });
+  const remove = vi.spyOn(tasksApi, "removeAssignee").mockImplementation(async () => {
+    task = { ...task, revision: task.revision + 1, assignees: [author], watchers: [self], capabilities: ["read_task", "join_task", "unwatch_task"] };
+    return task;
+  });
+  await mountTask(task);
+  vi.mocked(tasksApi.get).mockImplementation(async () => task);
+  const cross = (name: string) => page!.container.querySelector<HTMLButtonElement>(`[aria-label="Убрать исполнителя: ${name}"]`);
+  expect(cross(author.display_name)).toBeNull();
+  await click("Стать исполнителем");await waitForPage(page!);
+  expect(join).toHaveBeenCalledOnce();
+  expect(cross(author.display_name)).toBeNull();
+  expect(cross(self.display_name)?.title).toBe("Стать наблюдателем");
+  const revision = task.revision;
+  await act(async () => cross(self.display_name)!.click());await waitForPage(page!);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(task.task_id, self.user_id, { expected_revision: revision });
+  const roster = page!.container.querySelector('[aria-label="Параметры задачи"]')!;
+  expect([...roster.querySelectorAll("dt")].find(label => label.textContent === "Наблюдатели")?.nextElementSibling?.textContent).toContain(self.display_name);
+  expect(cross(self.display_name)).toBeNull();
+  expect(cross(author.display_name)).toBeNull();
+});
+
 it("the assignee picker disables people without task access and explains the mention route", async () => {
   let task = makeTask({ assignees: [people[0]], watchers: [], capabilities: ["read_task", "assign_task_participants"] });
   vi.spyOn(taskCollaborationApi, "candidates").mockResolvedValue({ items: [{ ...people[1], can_assign: false }, { ...people[2], can_assign: true }], next_cursor: null });
@@ -696,13 +742,26 @@ it("the assignee picker disables people without task access and explains the men
   await act(async () => open.click());await waitForPage(page!);
   expect(assign).toHaveBeenCalledWith(task.task_id, people[2].user_id, { expected_revision: first });
 });
-it("readers can watch and unwatch independently of the accounting controls", async () => {
-  const self = people.find(person => person.user_id === createFixtures("chair").session.user_id)!;let task = makeTask({ assignees: [], watchers: [], capabilities: ["read_task", "watch_task", "unwatch_task"] });
+it.each(["Перестать наблюдать", "крестик возле своего имени"])("readers can unwatch through %s independently of the accounting controls", async action => {
+  const self = people.find(person => person.user_id === createFixtures("chair").session.user_id)!;
+  const other = people.find(person => person.user_id !== self.user_id)!;
+  let task = makeTask({ assignees: [], watchers: [other], capabilities: ["read_task", "watch_task", "unwatch_task"] });
   task.assignments = task.assignments.map(assignment => ({ ...assignment, capabilities: [] }));
-  const watch = vi.spyOn(tasksApi, "watch").mockImplementation(async () => { task = { ...task, watchers: [self], revision: task.revision + 1 };return task; });
-  const unwatch = vi.spyOn(tasksApi, "unwatch").mockImplementation(async () => { task = { ...task, watchers: [], revision: task.revision + 1 };return task; });
+  const watch = vi.spyOn(tasksApi, "watch").mockImplementation(async () => { task = { ...task, watchers: [other, self], revision: task.revision + 1 };return task; });
+  const unwatch = vi.spyOn(tasksApi, "unwatch").mockImplementation(async () => { task = { ...task, watchers: [other], revision: task.revision + 1 };return task; });
   await mountTask(task);vi.mocked(tasksApi.get).mockImplementation(async () => task);const first = task.revision;await click("Наблюдать");await waitForPage(page!);expect(watch).toHaveBeenCalledWith(task.task_id, { expected_revision: first });
-  const second = task.revision;await click("Перестать наблюдать");await waitForPage(page!);expect(unwatch).toHaveBeenCalledWith(task.task_id, { expected_revision: second });expect(page!.container.textContent).not.toContain("Учёт работы и ККР");
+  const cross = (name: string) => page!.container.querySelector<HTMLButtonElement>(`[aria-label="Убрать наблюдателя: ${name}"]`);
+  expect(cross(other.display_name)).toBeNull();
+  expect(cross(self.display_name)?.title).toBe("Перестать наблюдать");
+  const second = task.revision;
+  if (action === "Перестать наблюдать") await click(action);
+  else await act(async () => cross(self.display_name)!.click());
+  await waitForPage(page!);
+  expect(unwatch).toHaveBeenCalledExactlyOnceWith(task.task_id, { expected_revision: second });
+  expect(cross(self.display_name)).toBeNull();
+  const roster = page!.container.querySelector('[aria-label="Параметры задачи"]')!;
+  expect([...roster.querySelectorAll("dt")].find(label => label.textContent === "Наблюдатели")?.nextElementSibling?.textContent).toContain(other.display_name);
+  expect(page!.container.textContent).not.toContain("Учёт работы и ККР");
 });
 it("offers eligible readers in the watcher picker and updates the visible roster", async () => {
   const [assignee, watcher, candidate] = people;

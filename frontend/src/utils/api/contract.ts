@@ -585,6 +585,7 @@ export interface TaskChecklistInput { item_id?: string; text: string; checked: b
 export interface TrackerTaskRef {
   task_id: string; task_key: string; title: string; status: TaskPublicStatus;
   deadline_at: string | null; starts_at: string | null; task_type: TaskType;
+  can_manage_relation?: boolean;
 }
 export type TaskLinkKind = "related" | "blocks" | "blocked_by" | "epic" | "epic_member" | "milestone" | "milestone_member";
 export interface TaskLink { link_id: string; kind: TaskLinkKind; task: TrackerTaskRef; managed?: boolean }
@@ -622,7 +623,7 @@ export interface Task extends Versioned {
   task_key?: string;
   /** readable: the queue page opens for this user; a reader of one task may not read its queue. */
   queue?: TaskQueueRef & { readable?: boolean };
-  parent_task?: { task_id: string; task_key: string; title: string } | null;
+  parent_task?: Pick<TrackerTaskRef, "task_id" | "task_key" | "title"> & Partial<TrackerTaskRef> | null;
   parent_task_id?: string | null;
   parent_task_unavailable?: boolean;
   status?: TaskPublicStatus;

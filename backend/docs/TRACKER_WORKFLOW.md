@@ -194,11 +194,15 @@ ordinary creation cannot forge hours/criteria or manufacture membership.
 ## Roster, mentions and comments
 
 `TaskRoster` stores assignee/watcher/left roles independently of private outcomes.
-A current reader may self-join or watch. Task editors can add an existing reader
-as a watcher with `POST /api/tasks/{id}/watchers/{user_id}/add` and `expected_revision`.
+A current reader may self-join or watch. Task editors and current assignees or watchers
+with independent access may manage the roster. A grant issued by assignment alone
+allows only self-management. Closed seasons retain the existing editor rules, and
+support tickets require queue access for roster management.
+Watchers must already have task access. The add command takes `expected_revision`.
 The watcher picker requests `mention-candidates?readers_only=true`. Adding a watcher
 leaves task access and accounting unchanged. Current assignees and watchers keep their roles.
-Removing an assignee converts them to a watcher and preserves accounting. A watcher
+Removing an assignee converts them to a watcher and preserves accounting. Current
+assignees can do this for themselves (`remove_self_task_assignee`). A watcher
 may unwatch themselves. Rejoin reuses the person's accounting row rather than adding
 duplicate credit. Mutations use task revisions and publish only safe roster diffs.
 

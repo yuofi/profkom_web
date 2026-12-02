@@ -51,6 +51,70 @@ def test_remove_to_watcher_rejoin_reuses_ledger_and_invalidates_old_public_comma
     with db._session() as s:assert s.query(AssignmentORM).filter_by(task_id=tid,assignee_user_id=w['member'].user_id).count()==1
 
 
+def test_self_joined_assignee_and_watcher_with_queue_access_manage_roster(client,work):
+    author, member = work['master'], work['member']
+    created = client.post('/api/tasks',headers=author.headers,json={
+        **work['payload'],'assignees':[{'user_id':author.user_id,'hours':0}],
+    })
+    assert created.status_code == 200, created.text
+    task = created.json()
+    path = f"/api/tasks/{task['task_id']}"
+    mine = f"{path}/assignees/{member.user_id}/remove"
+    other = f"{path}/assignees/{author.user_id}/remove"
+    reader = client.get(path,headers=member.headers).json()
+    assert 'remove_self_task_assignee' not in reader['capabilities']
+    assert client.post(mine,headers=member.headers,json={'expected_revision':reader['revision']}).status_code == 403
+    joined = client.post(path+'/join',headers=member.headers,json={'expected_revision':reader['revision']})
+    assert joined.status_code == 200, joined.text
+    joined = joined.json()
+    assert 'remove_self_task_assignee' in joined['capabilities']
+    assert 'remove_task_assignee' in joined['capabilities']
+    command = {'expected_revision':joined['revision']}
+    before = accounting(task['task_id'])
+    assert client.patch(path,headers=member.headers,json={**command,'title':'Недоступная правка'}).status_code == 403
+    assert client.post(mine,headers=member.headers,json={'expected_revision':reader['revision']}).status_code == 409
+
+    response = client.post(mine,headers=member.headers,json=command)
+    assert response.status_code == 200, response.text
+    watched = response.json()
+    assert [person['user_id'] for person in watched['assignees']] == [author.user_id]
+    assert [person['user_id'] for person in watched['watchers']] == [member.user_id]
+    assert 'unwatch_task' in watched['capabilities'] and 'remove_self_task_assignee' not in watched['capabilities']
+    assert watched['status'] == joined['status'] and watched['revision'] == joined['revision'] + 1
+    assert accounting(task['task_id']) == before
+    removed = client.post(other,headers=member.headers,json={'expected_revision':watched['revision']})
+    assert removed.status_code == 200, removed.text
+    assert removed.json()['assignees'] == []
+    assert {person['user_id'] for person in removed.json()['watchers']} == {member.user_id,author.user_id}
+    assert accounting(task['task_id']) == before
+    history = client.get(path+'/history',headers=member.headers).json()['items']
+    roster_changes = [event for event in history if event['kind'] == 'roster_changed']
+    assert [event['actor']['user_id'] for event in roster_changes] == [member.user_id] * 3
+
+
+def test_assignment_only_reader_can_change_only_own_role(client,work):
+    task = work['task']
+    author, member, outsider = work['master'], work['member'], work['outside']
+    path = f"/api/tasks/{task['task_id']}"
+    assert client.get(path,headers=outsider.headers).status_code == 404
+    added = client.post(f'{path}/assignees/{outsider.user_id}/add', headers=author.headers,
+                        json={'expected_revision':task['revision']})
+    assert added.status_code == 200, added.text
+    own = client.get(path,headers=outsider.headers).json()
+    assert 'remove_self_task_assignee' in own['capabilities']
+    assert not {'assign_task_participants','add_task_watcher','remove_task_watcher','remove_task_assignee'} & set(own['capabilities'])
+    revision = {'expected_revision':own['revision']}
+    assert client.post(f'{path}/assignees/{member.user_id}/remove',headers=outsider.headers,json=revision).status_code == 403
+    assert client.post(f'{path}/watchers/{author.user_id}/add',headers=outsider.headers,json=revision).status_code == 403
+    watched = client.post(f'{path}/assignees/{outsider.user_id}/remove',headers=outsider.headers,json=revision)
+    assert watched.status_code == 200, watched.text
+    assert 'unwatch_task' in watched.json()['capabilities']
+    assert 'assign_task_participants' not in watched.json()['capabilities']
+    removed = client.post(path+'/unwatch',headers=outsider.headers,json={'expected_revision':watched.json()['revision']})
+    assert removed.status_code == 200, removed.text
+    assert removed.json()['watchers'] == []
+
+
 def test_watchers_are_persisted_get_comments_and_migration_twice_is_nondestructive(client,work,superuser):
     from tracker import seed_existing
     w=work;tid=w['task']['task_id'];t=read(client,w,w['master'])

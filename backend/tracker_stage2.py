@@ -204,10 +204,19 @@ def enrich(session, task, result, uid, facts=None):
             kind = link.kind if outgoing or link.kind == "related" else {"blocks":"blocked_by", "epic":"epic_member", "milestone":"milestone_member"}[link.kind]
             result.links.append(dict(link_id=link.link_id, kind=kind, task=ref,managed=(facts.control() if facts else is_control_task(session,task.task_id)) or is_control_task(session,other)))
     result.children = []
+    def hierarchy_ref(ref):
+        other = session.get(TaskORM, ref["task_id"])
+        ref["can_manage_relation"] = _can_manage_hierarchy(session, task, other, uid, facts)
+        return ref
+
+    if result.parent_task:
+        parent_ref = task_ref(session, result.parent_task["task_id"], uid)
+        if parent_ref:
+            result.parent_task = hierarchy_ref(parent_ref)
     for child in orm_rows(session,"task.children",task.task_id,lambda:session.query(TaskTrackerORM).filter_by(parent_task_id=task.task_id).order_by(TaskTrackerORM.queue_id, TaskTrackerORM.queue_number).all()):
         ref = task_ref(session, child.task_id, uid)
         if ref:
-            result.children.append(ref)
+            result.children.append(hierarchy_ref(ref))
     if uid:
         from task_seasons import can_assign
         if can_assign(session, task, uid, facts):
@@ -355,39 +364,107 @@ def _relation_activity(session, link, actor, removed=False):
 
 
 def add_link(task_id, uid, expected_revision, target_task_id, kind):
-    from support import is_support_queue
-    from task_queues import task_queue
-    from tracker import can_edit_public, is_control_task, visible_task
+    from tracker import visible_task
     with db.atomic():
         with db._session() as session:
             task = _editable(session, task_id, uid, expected_revision, adding=True)
             target = visible_task(session, target_task_id, uid)
-            if is_control_task(session,target_task_id):raise Conflict("Control epic relations are managed automatically","control_epic_managed")
-            if is_support_queue(session, task_queue(session, target)) and not can_edit_public(session, task, uid):
-                raise Forbidden("Cannot link support tickets")
-            if task.season_id != target.season_id:
-                raise InvalidInput("Linked tasks must belong to the same season")
-            source_id, target_id, kind = _canonical(task_id, target_task_id, kind)
-            existing = session.query(TaskLinkORM).filter_by(source_task_id=source_id, target_task_id=target_id, kind=kind).first()
-            if existing:
-                return db.get_task(task_id, uid)
-            if kind in {"epic", "milestone"}:
-                from tracker import metadata
-                source_type=metadata(session,session.get(TaskORM,source_id)).task_type or "task"
-                target_type=metadata(session,session.get(TaskORM,target_id)).task_type or "task"
-                if source_type!="task" or target_type!=kind:
-                    raise InvalidInput("Epic and milestone membership requires a task and the corresponding group type")
-                if kind=="epic" and session.query(TaskLinkORM).filter_by(source_task_id=source_id,kind="epic").first():
-                    raise Conflict("A task may belong to only one epic", "task_epic_conflict")
-            if kind == "blocks":
-                _check_dependency_cycle(session, source_id, target_id)
-            link = TaskLinkORM(link_id="tasklink-" + str(uuid.uuid4()), source_task_id=source_id,
-                target_task_id=target_id, kind=kind, created_by_user_id=uid,
-                created_at=datetime.now(timezone.utc).isoformat())
-            session.add(link)
-            _relation_activity(session, link, uid)
+            _insert_link(session, task, target, uid, kind)
             session.commit()
             return db.get_task(task_id, uid)
+
+
+def _insert_link(session, task, target, uid, kind, *, replacing_hierarchy=False):
+    from support import is_support_queue
+    from task_queues import task_queue
+    from tracker import can_edit_public, is_control_task, metadata
+    if is_control_task(session, target.task_id):
+        raise Conflict("Control epic relations are managed automatically", "control_epic_managed")
+    if (not replacing_hierarchy and is_support_queue(session, task_queue(session, target))
+            and not can_edit_public(session, task, uid)):
+        raise Forbidden("Cannot link support tickets")
+    if task.season_id != target.season_id:
+        raise InvalidInput("Linked tasks must belong to the same season")
+    source_id, target_id, kind = _canonical(task.task_id, target.task_id, kind)
+    if session.query(TaskLinkORM).filter_by(source_task_id=source_id, target_task_id=target_id, kind=kind).first():
+        return
+    if kind in {"epic", "milestone"}:
+        source_type = metadata(session, session.get(TaskORM, source_id)).task_type or "task"
+        target_type = metadata(session, session.get(TaskORM, target_id)).task_type or "task"
+        if source_type != "task" or target_type != kind:
+            raise InvalidInput("Epic and milestone membership requires a task and the corresponding group type")
+        if kind == "epic" and session.query(TaskLinkORM).filter_by(source_task_id=source_id, kind="epic").first():
+            raise Conflict("A task may belong to only one epic", "task_epic_conflict")
+    if kind == "blocks":
+        _check_dependency_cycle(session, source_id, target_id)
+    link = TaskLinkORM(link_id="tasklink-" + str(uuid.uuid4()), source_task_id=source_id,
+        target_task_id=target_id, kind=kind, created_by_user_id=uid,
+        created_at=datetime.now(timezone.utc).isoformat())
+    session.add(link)
+    _relation_activity(session, link, uid)
+
+
+def _can_manage_hierarchy(session, task, other, uid, facts=None):
+    from tracker import can_edit_public, is_control_task
+    return bool(uid and not is_control_task(session, task.task_id) and not is_control_task(session, other.task_id)
+                and (can_edit_public(session, task, uid, facts) or can_edit_public(session, other, uid)))
+
+
+def _write_parent(session, child, parent, uid, *, removing=False):
+    from tracker import activity, metadata
+    values = (parent.task_id, None) if removing else (None, parent.task_id)
+    metadata(session, child).parent_task_id = values[1]
+    child.revision += 1
+    parent.revision += 1
+    activity(session, child, "task_updated", uid, "Изменена родительская задача",
+             changes=[dict(field="parent_task_id", label="Родительская задача", before=values[0], after=values[1])])
+    activity(session, parent, "task_link_removed" if removing else "task_link_added", uid,
+             "Отвязана подзадача" if removing else "Добавлена подзадача",
+             changes=[dict(field="links", label="Связи задач", before=["child:" + child.task_id] if removing else [],
+                           after=[] if removing else ["child:" + child.task_id])])
+
+
+def change_relation(task_id, uid, expected_revision, target_id, relation, link_id, kind):
+    from task_queues import validate_parent
+    from tracker import can_edit_public, is_control_task, metadata, visible_task
+    with db.atomic(), db._session() as session:
+        task = visible_task(session, task_id, uid)
+        target = visible_task(session, target_id, uid)
+        if is_control_task(session, task_id) or is_control_task(session, target_id):
+            raise Conflict("Control epic relations are managed automatically", "control_epic_managed")
+        if task.revision != expected_revision:
+            raise revision_conflict()
+        if relation == "link":
+            if not can_edit_public(session, task, uid):
+                raise Forbidden("Cannot edit task relations")
+            link = session.get(TaskLinkORM, link_id)
+            if not link or {link.source_task_id, link.target_task_id} != {task_id, target_id}:
+                raise NotFound("Task relation not found")
+            if kind and kind != "parent" and _canonical(task_id, target_id, kind) == (link.source_task_id, link.target_task_id, link.kind):
+                return db.get_task(task_id, uid)
+            _relation_activity(session, link, uid, removed=True)
+            session.delete(link)
+        else:
+            child, parent = (task, target) if relation == "parent" else (target, task)
+            if not _can_manage_hierarchy(session, task, target, uid):
+                raise Forbidden("Cannot edit task relations")
+            if metadata(session, child).parent_task_id != parent.task_id:
+                raise NotFound("Task relation not found")
+            if relation == kind:
+                return db.get_task(task_id, uid)
+            _write_parent(session, child, parent, uid, removing=True)
+        session.flush()
+        if kind == "parent":
+            if not can_edit_public(session, task, uid):
+                raise Forbidden("Cannot edit the task's parent")
+            if metadata(session, task).parent_task_id:
+                raise Conflict("The task already has a parent", "task_parent_conflict")
+            validate_parent(session, task_id, task.season_id, target_id, uid)
+            _write_parent(session, task, target, uid)
+        elif kind:
+            _insert_link(session, task, target, uid, kind, replacing_hierarchy=relation!="link")
+        session.commit()
+        return db.get_task(task_id, uid)
 
 
 def remove_link(task_id, uid, expected_revision, link_id):
@@ -412,7 +489,7 @@ def public_link_change(session, values, uid):
     """Do not retain cached title/key or reveal a revoked target in activity diffs."""
     if not isinstance(values, list):
         return []
-    names = {"related": "Связана с", "blocks": "Блокирует", "blocked_by": "Зависит от",
+    names = {"child": "Подзадача", "related": "Связана с", "blocks": "Блокирует", "blocked_by": "Зависит от",
         "epic":"Эпик", "epic_member":"Задача эпика", "milestone":"Веха", "milestone_member":"Задача вехи"}
     result = []
     for value in values:
