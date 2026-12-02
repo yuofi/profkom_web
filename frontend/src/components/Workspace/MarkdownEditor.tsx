@@ -35,16 +35,21 @@ export interface MarkdownEditorProps {
   renderInsertTools?: (tools: MarkdownInsertTools) => ReactNode;
   /** Mounted only while preview is open, so a remote preview does no background work. */
   renderPreview?: () => ReactNode;
+  /** Receives images from the active text field. The handler inserts source synchronously. */
+  onImageFiles?: (files: File[], insert: MarkdownInsertTools["insert"]) => void;
 }
 
 /** The source stays Markdown: inserting a command never rewrites the rest of a document. */
 export function MarkdownEditor({
   value, onChange, label = "Содержимое в Markdown", name, rows = 18,
   context = "material", placeholder, disabled = false, variant = "default", footer, mentionUsers,
-  required, invalid, describedBy, renderInsertTools, renderPreview,
+  required, invalid, describedBy, renderInsertTools, renderPreview, onImageFiles,
 }: MarkdownEditorProps) {
   const input = useRef<HTMLTextAreaElement>(null), fieldId = useId(), Field = variant === "comment" ? "label" : "div";
+  const imageInput = useRef<HTMLInputElement>(null);
   const selection = useRef<{ start: number; end: number; scrollTop?: number } | null>(null);
+  const imageCaret = useRef<typeof selection.current>(null);
+  const handlesImages = !!onImageFiles;
   const beforeInput = useRef<Snapshot | null>(null);
   const undo = useRef<Snapshot[]>([]);
   const redo = useRef<Snapshot[]>([]);
@@ -59,13 +64,18 @@ export function MarkdownEditor({
     onChange(next);
   };
   useLayoutEffect(() => {
-    const next = selection.current;
-    if (!next || !input.current) return;
+    const node = input.current;
+    if (!node) return;
+    const command = selection.current;
+    // Completing an upload replaces its Markdown destination while the user may be typing elsewhere.
+    const next = command ?? (handlesImages && document.activeElement === node ? imageCaret.current : null);
+    if (!next) return;
     selection.current = null;
-    input.current.focus();
-    input.current.setSelectionRange(next.start, next.end);
-    if (next.scrollTop !== undefined) input.current.scrollTop = next.scrollTop;
-  }, [value, preview]);
+    if (command) node.focus();
+    node.setSelectionRange(next.start, next.end);
+    if (next.scrollTop !== undefined) node.scrollTop = next.scrollTop;
+    if (handlesImages) imageCaret.current = { start: node.selectionStart, end: node.selectionEnd, scrollTop: node.scrollTop };
+  }, [value, preview, handlesImages]);
   useLayoutEffect(() => {
     const node = input.current;
     if (!node) return;
@@ -195,7 +205,10 @@ export function MarkdownEditor({
           {<EditorTool label={"Чеклист"} disabled={disabled} onClick={() => prefixLines(() => "- [ ] ")}>{"☑"}</EditorTool>}
           {<EditorTool label={"Цитата"} disabled={disabled} onClick={() => prefixLines(() => "> ")}>{"❞"}</EditorTool>}
           {<EditorTool label={"Ссылка"} disabled={disabled} onClick={() => insert("[", "](https://example.com)")} hint={"Ссылка · Cmd/Ctrl+K"}><EditorIcon name="link" /></EditorTool>}
-          {<EditorTool label={"Изображение"} disabled={disabled} onClick={() => insert("![", "](/avatars/default.svg)", "Описание изображения")}>{<Glyph name="image" />}</EditorTool>}
+          {<EditorTool label={onImageFiles ? "Вставить изображение" : "Изображение"} disabled={disabled} onClick={() => {
+            if (onImageFiles) imageInput.current?.click();
+            else insert("![", "](/avatars/default.svg)", "Описание изображения");
+          }}><Glyph name="image" /></EditorTool>}
           {<EditorTool label={"Код в строке"} disabled={disabled} onClick={() => insert("`", "`", "код")} hint={"Код в строке"} className={editor.code}>{"‹›"}</EditorTool>}
           {<EditorTool label={"Блок кода"} disabled={disabled} onClick={insertCodeBlock} hint={"Блок кода"} className={editor.code}>{"{ }"}</EditorTool>}
           {<EditorTool label={"Таблица"} disabled={disabled} onClick={() => insert("\n\n| Заголовок 1 | Заголовок 2 | Заголовок 3 |\n| --- | --- | --- |\n| Ячейка 1 | Ячейка 2 | Ячейка 3 |\n| Ячейка 4 | Ячейка 5 | Ячейка 6 |\n\n")}><EditorIcon name="table" /></EditorTool>}
@@ -213,9 +226,39 @@ export function MarkdownEditor({
         {variant === "comment" && <span className={editor.srOnly}>{label}</span>}
         <textarea ref={input} id={fieldId} name={name} className={editor.input} value={value} rows={rows} placeholder={placeholder} disabled={disabled}
           required={required} aria-invalid={invalid || undefined} aria-describedby={describedBy}
+          onPaste={onImageFiles && (event => {
+            const { files, items } = event.clipboardData;
+            const images = Array.from(files ?? []).filter(file => file.type.startsWith("image/"));
+            if (!images.length) for (const item of Array.from(items ?? [])) {
+              if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+              const file = item.getAsFile();
+              if (file) images.push(file);
+            }
+            if (!images.length) return;
+            event.preventDefault();
+            if (!disabled) onImageFiles(images, insertSource);
+          })}
+          onDragOver={onImageFiles && (event => {
+            if (!event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = disabled ? "none" : "copy";
+          })}
+          onDrop={onImageFiles && (event => {
+            if (!event.dataTransfer.files.length) return;
+            event.preventDefault();
+            if (!disabled) onImageFiles(Array.from(event.dataTransfer.files), insertSource);
+          })}
+          onSelect={handlesImages ? event => {
+            const node = event.currentTarget;
+            imageCaret.current = { start: node.selectionStart, end: node.selectionEnd, scrollTop: node.scrollTop };
+          } : undefined}
           onChange={(event) => {
             remember(undo.current, beforeInput.current ?? snapshot()); redo.current = [];track();
             beforeInput.current = null;
+            if (handlesImages) {
+              const node = event.currentTarget;
+              imageCaret.current = { start: node.selectionStart, end: node.selectionEnd, scrollTop: node.scrollTop };
+            }
             onChange(event.target.value);
           }}
           onKeyDown={(event) => {
@@ -236,6 +279,11 @@ export function MarkdownEditor({
             if (key === "y") restore("redo");
           }} />
       </Field>}
+      {onImageFiles && !preview && <input ref={imageInput} type="file" hidden multiple accept="image/png,image/jpeg,image/webp" onChange={event => {
+        const files = Array.from(event.currentTarget.files ?? []);
+        event.currentTarget.value = "";
+        if (!disabled && files.length) onImageFiles(files, insertSource);
+      }} />}
       {preview && <div className={editor.preview} role="region" aria-label={`Просмотр: ${label}`}>
         {renderPreview ? renderPreview() : value.trim() ? <MarkdownContent body={value} mentionUsers={mentionUsers} /> : <p className={editor.empty}>Здесь появится отформатированный текст.</p>}
       </div>}

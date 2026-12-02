@@ -19,6 +19,8 @@ import { EntityPicker } from "../../components/Workspace/EntityPicker";
 import { taskCollaborationApi } from "../../utils/api/taskCollaboration.api";
 import { TaskMentionPicker, TaskMentionApprovals } from "./TrackerTaskMentions";
 import { newCommentMentionDraft, changeCommentMentionBody, addCommentMention, keepCommentMentions, commentMentionUsers } from "./commentMentionDraft";
+import { removeCommentImages, useCommentImageUploads } from "./commentImages";
+import { CommentMarkdown } from "./CommentMarkdown";
 import { MarkdownContent } from "../../components/Workspace/MarkdownContent";
 import { MarkdownEditor } from "../../components/Workspace/MarkdownEditor";
 import { Empty, Glyph, QueryState } from "../../components/Workspace/WorkspaceUI";
@@ -317,24 +319,51 @@ function TaskComments({ task, order, query }: { task: Task; order: "newest" | "o
   </div>;
 }
 function CommentComposer({ task, comment, onSaved }: { task: Task; comment?: Comment; onSaved?: () => void }) {
-  const [draft,setDraft]=useState(()=>newCommentMentionDraft(comment?.content.body??""));const {body}=draft;const mentions=draft.pending.flatMap(item=>item.user.user_id===null?[]:[item.user.user_id]);const mentionedUsers=commentMentionUsers(draft,comment?.mentioned_users);const { perform } = useWorkspaceActions();
+  const [draft,setDraft]=useState(()=>newCommentMentionDraft(comment?.content.body??""));const mentions=draft.pending.flatMap(item=>item.user.user_id===null?[]:[item.user.user_id]);const mentionedUsers=commentMentionUsers(draft,comment?.mentioned_users);const { perform } = useWorkspaceActions();
   const [files,setFiles]=useState<FileRef[]>(comment?.attachments??[]),[uploading,setUploading]=useState(false),[saving,setSaving]=useState(false),[filesOpen,setFilesOpen]=useState(false);
-  const attachmentButton=useRef<HTMLButtonElement>(null),sent=useRef<RequestKey["current"]>(null);
-  return <ActionForm fields={[]} externalState={{body,mentions,files}} savedExternalState={{body:comment?.content.body??"",mentions:[],files:comment?.attachments??[]}} externalBusy={uploading} allowExitSave={false} resetOnSuccess={!comment} submitLabel={comment ? "Сохранить комментарий" : "Добавить комментарий"} successMessage={comment?"Комментарий сохранён":"Комментарий добавлен"}
+  const attachmentButton=useRef<HTMLButtonElement>(null),sent=useRef<RequestKey["current"]>(null),hint=useId();
+  const images = useCommentImageUploads(task.task_id, draft.body);
+  const { body, pending } = images;
+  const allFiles = [...files, ...images.files];
+  const imageUploading = pending.some(upload => upload.state === "loading");
+  const imageFailed = pending.some(upload => upload.state === "failed");
+  const changeBody = (value: string) => setDraft(current => changeCommentMentionBody(changeCommentMentionBody(current, body), value));
+  const removeFile = (fileId: string) => {
+    const ids = images.remove(fileId);
+    setFiles(current => current.filter(file => file.file_id !== fileId));
+    setDraft(current => changeCommentMentionBody(current, removeCommentImages(current.body, ids)));
+  };
+  const changeAttachments = (next: FileRef[]) => {
+    const removed = files.filter(file => !next.some(item => item.file_id === file.file_id)).map(file => file.file_id);
+    if (removed.length) setDraft(current => changeCommentMentionBody(current, removeCommentImages(current.body, removed)));
+    setFiles(next);
+  };
+  return <ActionForm fields={[]} externalState={{body,mentions,files:allFiles}} savedExternalState={{body:comment?.content.body??"",mentions:[],files:comment?.attachments??[]}} externalBusy={uploading} submitDisabled={imageUploading || imageFailed} allowExitSave={false} resetOnSuccess={!comment} submitLabel={comment ? "Сохранить комментарий" : "Добавить комментарий"} successMessage={comment?"Комментарий сохранён":"Комментарий добавлен"}
     onSubmit={async () => {
-      if(uploading)throw Error("Дождитесь загрузки файлов");if(!body.trim()&&!files.length)throw Error("Напишите комментарий или прикрепите файл");
+      if(uploading || imageUploading)throw Error("Дождитесь загрузки файлов");
+      if(imageFailed)throw Error("Повторите загрузку или уберите незагруженную картинку");
+      if(!body.trim()&&!allFiles.length)throw Error("Напишите комментарий или прикрепите файл");
       setSaving(true);setFilesOpen(false);
       // A new comment repeated after a lost answer is not added twice (GL-07).
-      const fileIds=files.map(file=>file.file_id);
-      try{await perform(()=>comment?tasksApi.editComment(comment.comment_id,richText(body),mentions,fileIds):tasksApi.comment(task.task_id,richText(body),mentions,fileIds,requestKey(sent,{body,mentions,fileIds})));sent.current=null;if(!comment){setDraft(newCommentMentionDraft());setFiles([]);}onSaved?.();}
+      const fileIds=allFiles.map(file=>file.file_id);
+      try{await perform(()=>comment?tasksApi.editComment(comment.comment_id,richText(body),mentions,fileIds):tasksApi.comment(task.task_id,richText(body),mentions,fileIds,requestKey(sent,{body,mentions,fileIds})));sent.current=null;if(!comment){setDraft(newCommentMentionDraft());setFiles([]);images.reset();}onSaved?.();}
       finally{setSaving(false);}
     }}>
-    <MarkdownEditor value={body} onChange={value=>setDraft(draft=>changeCommentMentionBody(draft,value))} label={comment ? "Редактирование комментария" : "Новый комментарий"} name="body" rows={7} context="comment" variant="comment" draft={false} placeholder="Добавьте комментарий…" mentionUsers={mentionedUsers} disabled={saving}
+    <MarkdownEditor value={body} onChange={changeBody} label={comment ? "Редактирование комментария" : "Новый комментарий"} name="body" rows={7} context="comment" variant="comment" draft={false} placeholder="Добавьте комментарий…" mentionUsers={mentionedUsers} disabled={saving} describedBy={hint}
+      onImageFiles={(input, insert) => images.add(input, 100 - allFiles.length - pending.length, insert)}
+      renderPreview={() => body.trim() ? <CommentMarkdown body={body} mentionUsers={mentionedUsers} files={allFiles} pending={pending} /> : <p className={w.muted}>Здесь появится отформатированный текст.</p>}
       footer={<><button ref={attachmentButton} type="button" className={s.commentAttachment} disabled={uploading||saving} onClick={()=>setFilesOpen(!filesOpen)} aria-label="Прикрепить файлы к комментарию" aria-haspopup="dialog" aria-expanded={filesOpen}><Glyph name="attach_file"/><span>Прикрепить файлы{files.length?` · ${files.length}`:""}</span></button><TaskMentionPicker taskId={task.task_id} value={mentions} readersOnly={task.queue?.key==="WEBSUPPORT"||task.queue?.key==="KKR"} onChange={ids=>setDraft(draft=>keepCommentMentions(draft,ids))} onMentionUser={user=>setDraft(draft=>addCommentMention(draft,user))} /></>}/>
-    {files.length>0&&<section className={s.commentDraftFiles} aria-label="Файлы в черновике комментария"><Attachments files={files}/><div className={w.row}>{files.map(file=><button type="button" key={file.file_id} className={s.subtleButton} disabled={uploading||saving} aria-label={`Убрать файл из комментария: ${file.name}`} onClick={()=>setFiles(files=>files.filter(item=>item.file_id!==file.file_id))}>× {file.name}</button>)}</div></section>}
+    <p className={s.commentImageHint} id={hint}>Вставьте картинку из буфера или перетащите её в поле.</p>
+    {images.notice && <p className={w.error} role="status">{images.notice}</p>}
+    {!!pending.length && <ul className={s.commentUploads} aria-label="Загрузка картинок">{pending.map(upload => upload.state !== "ready" && <li key={upload.id}>
+      <span role={upload.state === "failed" ? "alert" : "status"}>{upload.file.name} · {upload.state === "failed" ? upload.error : "Загружается…"}</span>
+      {upload.state === "failed" && <button className={s.subtleButton} type="button" onClick={() => { void images.retry(upload.id, upload.file); }}>Повторить</button>}
+      <button className={s.subtleButton} type="button" onClick={() => removeFile(upload.id)}>Убрать</button>
+    </li>)}</ul>}
+    {allFiles.length>0&&<section className={s.commentDraftFiles} aria-label="Файлы в черновике комментария"><Attachments files={allFiles}/><div className={w.row}>{allFiles.map(file=><button type="button" key={file.file_id} className={s.subtleButton} disabled={uploading||saving} aria-label={`Убрать файл из комментария: ${file.name}`} onClick={()=>removeFile(file.file_id)}>× {file.name}</button>)}</div></section>}
     <AnchoredPopover open={filesOpen} anchorRef={attachmentButton} label="Файлы комментария" onRequestClose={()=>setFilesOpen(false)} busy={uploading||saving} width={440}>
       <p className={w.muted}>Файлы добавятся вместе с комментарием. После загрузки можно закрыть это окно и продолжить писать.</p>
-      <AttachmentPicker owner_kind="task" owner_id={task.task_id} purpose="comment" files={files} onChange={setFiles} onBusyChange={setUploading}/>
+      <AttachmentPicker owner_kind="task" owner_id={task.task_id} purpose="comment" files={files} onChange={changeAttachments} onBusyChange={setUploading}/>
     </AnchoredPopover>
   </ActionForm>;
 }
@@ -383,7 +412,7 @@ function CommentItemContent({ task, comment }: { task: Task; comment: Comment })
     <header ref={header}><div className={s.commentMeta}><PersonChip user={comment.author}/><time dateTime={comment.created_at}>{displayDate(comment.created_at)}{comment.updated_at?" · изменён":""}</time>{marks.pending.length>0&&<span role="status" className={s.savingNote}>Сохраняем отметку…</span>}</div>{editing&&editable?<button type="button" className={s.subtleButton} onClick={()=>leave(()=>setEditing(false))}>Отменить редактирование</button>
       :asking?<div role="group" aria-labelledby={questionId} className={s.commentConfirm} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();cancelDelete();}}}><span id={questionId}>Удалить комментарий?</span><button ref={confirmButton} type="button" className={`${s.subtleButton} ${s.confirmDelete}`} aria-disabled={deleting||undefined} aria-busy={deleting||undefined} onClick={()=>{void remove();}}>{deleting?"Удаляем…":"Удалить"}</button><button type="button" className={`${s.subtleButton} ${s.confirmCancel}`} aria-disabled={deleting||undefined} onClick={cancelDelete}>Отмена</button></div>
       :<TrackerCommentMenu actions={actions} disabled={deleting||marks.pending.length>0}/>}</header>
-    {editing&&editable?<CommentComposer task={task} comment={comment} onSaved={()=>setEditing(false)}/>:<><MarkdownContent body={comment.content.body} mentionUsers={comment.mentioned_users??[]} onChecklistToggle={can(comment,"toggle_comment_checklist")?(offset,checked)=>{void marks.toggle(offset,checked);}:undefined} checklistDisabled={deleting||asking||marks.pending.length>0} checklistPending={marks.pending}/>{comment.attachments?.length>0&&<section aria-label="Вложения комментария"><Attachments files={comment.attachments}/></section>}</>}
+    {editing&&editable?<CommentComposer task={task} comment={comment} onSaved={()=>setEditing(false)}/>:<><CommentMarkdown body={comment.content.body} files={comment.attachments ?? []} mentionUsers={comment.mentioned_users??[]} onChecklistToggle={can(comment,"toggle_comment_checklist")?(offset,checked)=>{void marks.toggle(offset,checked);}:undefined} checklistDisabled={deleting||asking||marks.pending.length>0} checklistPending={marks.pending}/>{comment.attachments?.length>0&&<section aria-label="Вложения комментария"><Attachments files={comment.attachments}/></section>}</>}
     {error&&<p role="alert" className={w.error}>{error}</p>}
   </article>;
 }

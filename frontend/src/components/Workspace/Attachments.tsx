@@ -27,6 +27,10 @@ function useFileDownload() {
   };
   return { error, busy, download };
 }
+export function AttachmentPreview({ file, onClose }: { file: FileRef; onClose: () => void }) {
+  const { error, busy, download } = useFileDownload();
+  return <FilePreview file={file} onClose={onClose} onDownload={() => { void download(file); }} downloading={busy === file.file_id} downloadError={error} />;
+}
 export function Attachments({ files }: { files: FileRef[] }) {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const { error, busy, download } = useFileDownload();

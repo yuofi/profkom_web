@@ -14,6 +14,11 @@ by the acting user. An authorized editor of another user's comment may retain it
 existing files. Comment DTOs expose `attachments` as safe FileRefs: ID, name, MIME
 type and size only.
 
+Image paste and file drop in the tracker comment editor use the same upload.
+Markdown `![caption](file:file-…)` renders an image inline only when the file is
+a PNG, JPEG or WebP bound to that comment (or its current draft). The client reads
+the image through the protected `/content` route.
+
 An unpublished file is readable only by its uploader while that user still has
 current task access. A current comment binding publishes it to current task
 readers. Byte/download/preview requests recheck that access. Removing the last

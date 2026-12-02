@@ -123,6 +123,7 @@ export function ActionForm({
   successMessage = "Изменения сохранены",
   children,
   disabled = false,
+  submitDisabled = false,
   revision,
   revisionKey,
   record,
@@ -165,6 +166,8 @@ export function ActionForm({
   successMessage?: string;
   children?: ReactNode;
   disabled?: boolean;
+  /** Work in the draft can continue while its submit action waits for a prerequisite. */
+  submitDisabled?: boolean;
   savedDetails?: ReactNode;
   onReplaceWithSaved?: () => void;
   /** All input is in the fields: an untouched form takes a newer revision with its values. */
@@ -382,7 +385,7 @@ export function ActionForm({
   // The success note speaks of the saved input: the first new change takes it away.
   if (message && form.dirty) setMessage("");
   const saveForNavigation = async () => {
-    if (disabled || externalBusy || form.isSubmitting || refreshing) return false;
+    if (disabled || submitDisabled || externalBusy || form.isSubmitting || refreshing) return false;
     submitted.current = false;
     await form.submitForm();
     return submitted.current;
@@ -453,12 +456,13 @@ export function ActionForm({
   };
   return (
     <form ref={formElement} className={s.form} onSubmit={event => {
+      if (submitDisabled) { event.preventDefault();return; }
       if (!lastStep) { event.preventDefault(); void nextStep(); }
       else form.handleSubmit(event);
     }} noValidate onKeyDown={(event) => {
       if (editorShortcut(event) === "s") {
         event.preventDefault();
-        if (allowExitSave && variant !== "danger" && (fields.length > 0 || externalState !== undefined) && !disabled && !externalBusy && !form.isSubmitting) void form.submitForm();
+        if (allowExitSave && variant !== "danger" && (fields.length > 0 || externalState !== undefined) && !disabled && !submitDisabled && !externalBusy && !form.isSubmitting) void form.submitForm();
       }
     }}>
       <fieldset
@@ -683,7 +687,7 @@ export function ActionForm({
             type="submit"
             aria-label={form.isSubmitting ? undefined : submitTitle}
             title={submitTitle}
-            disabled={form.isSubmitting || refreshing || disabled || (lastStep && (unchanged || pendingRemoval.length > 0 || awaitingCommand || (versioned && (changedRevision || stale))))}
+            disabled={form.isSubmitting || refreshing || disabled || submitDisabled || (lastStep && (unchanged || pendingRemoval.length > 0 || awaitingCommand || (versioned && (changedRevision || stale))))}
           >
             {form.isSubmitting ? "Сохраняем…" : !lastStep ? "Продолжить →" : submitLabel}
           </button>

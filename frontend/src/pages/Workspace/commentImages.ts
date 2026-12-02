@@ -1,0 +1,92 @@
+import { useEffect, useRef, useState } from "react";
+import { createClientId } from "../../utils/clientId";
+import { fileMetadata } from "../../utils/filePolicy";
+import { filesApi } from "../../utils/api/files.api";
+import { userMessage } from "../../utils/api/messages";
+import type { FileRef } from "../../utils/api/contract";
+
+const extensions = new Map([["image/png", "png"], ["image/jpeg", "jpg"], ["image/jpg", "jpg"], ["image/webp", "webp"]]);
+const reference = /!\[(?:\\.|[^\]\\\r\n])*\]\(file:([A-Za-z0-9_-]{1,105})\)/g;
+type Upload = { id: string } & (
+  { state: "loading" | "failed"; file: File; error?: string } |
+  { state: "ready"; result: FileRef }
+);
+
+export const isCommentImage = (file: FileRef) => extensions.has(file.mime_type);
+const commentImageIds = (source: string) => new Set(Array.from(source.matchAll(reference), match => match[1]));
+
+export function removeCommentImages(source: string, ids: string[]) {
+  return source.replace(reference, (token, id: string) => ids.includes(id) ? "" : token);
+}
+
+function prepareImage(file: File) {
+  const extension = extensions.get(file.type) ?? (!file.type && file.name.match(/\.(png|jpe?g|webp)$/i)?.[1].toLowerCase());
+  if (!extension) throw Error("Картинка должна быть в формате PNG, JPEG или WebP.");
+  const label = file.name || `Скриншот.${extension}`;
+  // Clipboard providers may supply no filename or one with an extension inconsistent with the bytes.
+  const name = file.type && !new RegExp(`\\.${extension === "jpg" ? "jpe?g" : extension}$`, "i").test(label)
+    ? `${label.replace(/\.[^.]*$/, "")}.${extension}` : label;
+  const normalized = name === file.name ? file : new File([file], name, { type: file.type });
+  fileMetadata("task", normalized);
+  return normalized;
+}
+
+export function useCommentImageUploads(taskId: string, source: string) {
+  const [uploads, setUploads] = useState<Upload[]>([]), [notice, setNotice] = useState("");
+  const controllers = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const active = controllers.current;
+    return () => { for (const controller of active.values()) controller.abort();active.clear(); };
+  }, []);
+  const ready = new Map(uploads.flatMap(upload => upload.state === "ready" ? [[upload.id, upload.result] as const] : []));
+  // Undo snapshots can still contain the original placeholder after its upload finished.
+  const body = source.replace(reference, (token, id: string) => {
+    const file = ready.get(id);
+    return file ? token.slice(0, -id.length - 1) + file.file_id + ")" : token;
+  });
+  const refs = commentImageIds(body);
+  const files = Array.from(ready.values()).filter(file => refs.has(file.file_id));
+  const pending = uploads.filter(upload => upload.state !== "ready" && refs.has(upload.id));
+
+  const start = async (id: string, file: File) => {
+    if (controllers.current.has(id)) return;
+    const controller = new AbortController();
+    controllers.current.set(id, controller);
+    setUploads(current => current.map(upload => upload.id === id ? { id, file, state: "loading" } : upload));
+    try {
+      const result = await filesApi.upload(file, { owner_kind: "task", owner_id: taskId, purpose: "comment" }, undefined, controller.signal);
+      if (!controller.signal.aborted) setUploads(current => current.map(upload => upload.id === id ? { id, result, state: "ready" } : upload));
+    } catch (error) {
+      if (!controller.signal.aborted) setUploads(current => current.map(upload => upload.id === id ? { id, file, state: "failed", error: userMessage(error) } : upload));
+    } finally { controllers.current.delete(id); }
+  };
+
+  const add = (input: File[], available: number, insert: (source: string) => void) => {
+    const batch: { id: string; file: File; state: "loading" }[] = [];
+    const errors = new Set<string>();
+    for (const item of input) {
+      if (batch.length >= available) { errors.add("К комментарию можно прикрепить до 100 файлов.");break; }
+      try { batch.push({ id: `temp-${createClientId()}`, file: prepareImage(item), state: "loading" }); }
+      catch (error) { errors.add(userMessage(error)); }
+    }
+    setNotice([...errors].join(" "));
+    if (!batch.length) return;
+    const tokens = batch.map(({ file, id }) => `![${file.name.replace(/[[\]\\]/g, "\\$&")}](file:${id})`);
+    insert(`\n\n${tokens.join("\n\n")}\n\n`);
+    setUploads(current => [...current, ...batch]);
+    for (const job of batch) void start(job.id, job.file);
+  };
+
+  const remove = (fileId: string) => {
+    const id = uploads.find(upload => upload.state === "ready" && upload.result.file_id === fileId)?.id ?? fileId;
+    controllers.current.get(id)?.abort();
+    setUploads(current => current.filter(upload => upload.id !== id));
+    return [id, fileId];
+  };
+
+  const reset = () => {
+    for (const controller of controllers.current.values()) controller.abort();
+    controllers.current.clear();setUploads([]);setNotice("");
+  };
+  return { body, files, pending, notice, add, remove, retry: start, reset };
+}

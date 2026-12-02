@@ -75,7 +75,7 @@ function ChecklistCheckbox({ body, onMark, busy, pending, ...props }: InputHTMLA
 }
 /** What a render needs inside the custom elements; read from context so that the element
  * types below stay the same across renders and a checkbox is never remounted mid-click. */
-interface MarkdownState { body: string; onMark?: (offset: number, checked: boolean) => void; busy: boolean; pending?: readonly number[]; mentionUsers?: UserRef[]; renderFence?: MarkdownContentProps["renderFence"]; materialFiles?: boolean; anchorPrefix?: string; sectionAnchors?: Readonly<Record<string, string>>; materialFileIds?: readonly string[] }
+interface MarkdownState { body: string; onMark?: (offset: number, checked: boolean) => void; busy: boolean; pending?: readonly number[]; mentionUsers?: UserRef[]; renderFence?: MarkdownContentProps["renderFence"]; renderFileImage?: MarkdownContentProps["renderFileImage"]; materialFiles?: boolean; anchorPrefix?: string; sectionAnchors?: Readonly<Record<string, string>>; materialFileIds?: readonly string[] }
 const MarkdownStateContext = createContext<MarkdownState>({ body: "", busy: false });
 const materialFileUrl = (url: string) => /^file:file-[A-Za-z0-9_-]{1,100}$/.test(url) ? `/api/files/${encodeURIComponent(url.slice(5))}/content` : url;
 function MarkdownLink({ node, href, children, ...props }: ComponentProps<"a"> & ExtraProps) {
@@ -102,6 +102,11 @@ function MarkdownInput({ node, ...props }: ComponentProps<"input"> & ExtraProps)
 }
 const components: Components = {
   a: MarkdownLink,
+  img: function MarkdownImage({ node, src, alt, ...props }) {
+    void node;
+    const { renderFileImage } = useContext(MarkdownStateContext);
+    return renderFileImage && src?.startsWith("file:") ? renderFileImage(src.slice(5), alt ?? "") : <img {...props} src={src} alt={alt} />;
+  },
   li: ({ node, children, ...props }) => {
     const offset = node?.properties["data-checklist-offset"], label = node?.properties["data-checklist-label"];
     const position = typeof offset === "number" ? { offset, label: String(label ?? "Пункт чеклиста") } : null;
@@ -153,25 +158,32 @@ const components: Components = {
 };
 /** A checklist mark is one source offset (a string index of `body`, in UTF-16 code units as
  * micromark counts them): the reader command flips that marker only. */
-export interface MarkdownContentProps { body: string; onChecklistToggle?: (offset: number, checked: boolean) => void; checklistDisabled?: boolean; checklistPending?: readonly number[]; mentionUsers?: UserRef[]; renderFence?: (language: string, meta: string, source: string) => ReactNode; materialFiles?: boolean; anchorPrefix?: string; sectionAnchors?: Readonly<Record<string, string>>; materialFileIds?: readonly string[] }
+export interface MarkdownContentProps { body: string; onChecklistToggle?: (offset: number, checked: boolean) => void; checklistDisabled?: boolean; checklistPending?: readonly number[]; mentionUsers?: UserRef[]; renderFence?: (language: string, meta: string, source: string) => ReactNode; renderFileImage?: (fileId: string, alt: string) => ReactNode; materialFiles?: boolean; anchorPrefix?: string; sectionAnchors?: Readonly<Record<string, string>>; materialFileIds?: readonly string[] }
 // A journal already owns h1/h2. Body headings stay below that structure, including
 // headings in deferred panels, without altering the author's saved Markdown.
 const journalComponents: Components = { ...components,
   h1: ({ children }) => <h3>{children}</h3>, h2: ({ children }) => <h3>{children}</h3>,
   h3: ({ children }) => <h4>{children}</h4>, h4: ({ children }) => <h5>{children}</h5>, h5: ({ children }) => <h6>{children}</h6>,
 };
-export function MarkdownContent({ body, onChecklistToggle, checklistDisabled = false, checklistPending, mentionUsers, renderFence, materialFiles = false, anchorPrefix, sectionAnchors, materialFileIds }: MarkdownContentProps) {
+export function MarkdownContent({ body, onChecklistToggle, checklistDisabled = false, checklistPending, mentionUsers, renderFence, renderFileImage, materialFiles = false, anchorPrefix, sectionAnchors, materialFileIds }: MarkdownContentProps) {
   const needsMath = body.includes("$"), math = useMath(needsMath);
   // Until formulas load, a marker inside $$…$$ would look like a task: no marks meanwhile.
   const marksBusy = checklistDisabled || (needsMath && !math);
   return (
-    <div className={`${s.markdown} ${md.content}`}><MarkdownStateContext.Provider value={{ body, onMark: onChecklistToggle, busy: marksBusy, pending: checklistPending, mentionUsers, renderFence, materialFiles, anchorPrefix, sectionAnchors, materialFileIds }}>
+    <div className={`${s.markdown} ${md.content}`}><MarkdownStateContext.Provider value={{ body, onMark: onChecklistToggle, busy: marksBusy, pending: checklistPending, mentionUsers, renderFence, renderFileImage, materialFiles, anchorPrefix, sectionAnchors, materialFileIds }}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkBreaks, ...(sectionAnchors ? [[journalMarkdown, { source: body }] as [typeof journalMarkdown, { source: string }]] : []), ...(renderFence ? [remarkFenceMetadata] : []), ...(math ? [math.remarkMath] : []), [remarkChecklistPositions, { source: body }]]}
         rehypePlugins={math ? [[math.rehypeKatex, { trust: false, strict: "error", maxExpand: 1000, maxSize: 20, macros: {} }]] : []}
         skipHtml
         // Files of a material are API addresses, checked on every request (decision 23).
-        urlTransform={(url, key, node) => materialFileIds && node.tagName === "img" && key === "src" && (!url.startsWith("file:") || !materialFileIds.includes(url.slice(5))) ? undefined : defaultUrlTransform(apiUrl(materialFiles ? materialFileUrl(url) : url))}
+        urlTransform={(url, key, node) => {
+          if (node.tagName === "img" && key === "src") {
+            // Only the scoped image renderer receives the reference, which is never a browser URL.
+            if (renderFileImage && url.startsWith("file:")) return url;
+            if (materialFileIds && (!url.startsWith("file:") || !materialFileIds.includes(url.slice(5)))) return undefined;
+          }
+          return defaultUrlTransform(apiUrl(materialFiles ? materialFileUrl(url) : url));
+        }}
         components={sectionAnchors ? journalComponents : components}
       >
         {body}

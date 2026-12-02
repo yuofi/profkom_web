@@ -186,6 +186,13 @@ dialog.dialog { margin: auto; }
 .commentAttachment:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 .commentDraftFiles { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--outline-variant); border-radius: 9px; background: var(--surface-container-low); }
+.commentImageHint { margin: 0; color: var(--on-surface-variant); font-size: 13px; }
+.commentUploads { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
+.commentUploads li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.commentImagePlaceholder { display: inline-block; padding: 5px 10px; border-radius: 8px; background: var(--surface-container-high); color: var(--on-surface-variant); }
+.commentImage { display: inline-block; max-width: 100%; padding: 0; border: 1px solid var(--outline-variant); border-radius: 12px; background: var(--surface-container-low); overflow: hidden; vertical-align: middle; cursor: zoom-in; }
+.commentImage img { display: block; width: auto; height: auto; max-height: 420px; object-fit: contain; }
+.commentImage:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 
 /* The subevent season hint is the links' tooltip (D-03); a screen without hover keeps it on the card. */
 .seasonContext .seasonHint { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
