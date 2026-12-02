@@ -43,6 +43,7 @@ export const ICONS = [
   "pending_actions",
   "person",
   "picture_as_pdf",
+  "reply",
   "save",
   "school",
   "security",

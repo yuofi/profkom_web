@@ -4,7 +4,7 @@ import { act } from "react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { createFixtures, people } from "../../mocks/fixtures";
-import { commentAction, mountWorkspace, settle, waitForPage } from "../../test/workspace";
+import { change, commentAction, mountWorkspace, settle, submit, waitForPage } from "../../test/workspace";
 import { tasksApi } from "../../utils/api/tasks.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { historyApi } from "../../utils/api/history.api";
@@ -18,9 +18,9 @@ const BODY = "😀 План\n- [ ] Купить бумагу\n- [x] Позвон
 const file = { file_id: "file-comment", name: "смета.pdf", mime_type: "application/pdf", size_bytes: 10 };
 const task: Task = { ...createFixtures("chair").tasks[0], status: "in_progress", capabilities: ["read_task", "comment_task"], attachments: [], submissions: [] };
 const makeComment = (extra: Partial<Comment> = {}): Comment => ({ comment_id: "comment-marks", attachments: [], task_id: task.task_id, author: people[1], content: richText(BODY), created_at: "2026-11-08T10:00:00Z", updated_at: null, capabilities: ["edit_comment", "toggle_comment_checklist", "delete_comment"], ...extra });
-async function mount(comments: Comment[]) {
+async function mount(comments: Comment[], currentTask = task) {
   vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: createFixtures("chair").seasons, next_cursor: null });
-  vi.spyOn(tasksApi, "get").mockResolvedValue(task);
+  vi.spyOn(tasksApi, "get").mockResolvedValue(currentTask);
   const read = vi.spyOn(tasksApi, "comments").mockResolvedValue({ items: comments, next_cursor: null });
   vi.spyOn(historyApi, "list").mockResolvedValue({ items: [], next_cursor: null });
   page = await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage />} /></Routes>, { path: `/tasks/${task.task_id}` });
@@ -30,6 +30,7 @@ async function mount(comments: Comment[]) {
 const article = () => page!.container.querySelector<HTMLElement>("article")!;
 const boxes = () => [...article().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
 const button = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === text);
+const replyButton = (root: ParentNode = article()) => root.querySelector<HTMLButtonElement>('header button[aria-label="Ответить"]');
 const trigger = (root: ParentNode = article()) => root.querySelector<HTMLButtonElement>('header [aria-haspopup="menu"]');
 const question = (root: ParentNode = article()) => root.querySelector<HTMLElement>('header [role="group"]');
 const tab = (name: string) => [...page!.container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item => item.textContent === name)!;
@@ -73,19 +74,66 @@ it("marks stay read-only without the capability and in the editor preview", asyn
 it("the «⋯» menu offers the comment's own commands with their icons and is keyboard operable", async () => {
   await mount([makeComment({ comment_id: "own" }), makeComment({ comment_id: "foreign", created_at: "2026-11-08T09:00:00Z", capabilities: [] })]);
   const [own, foreign] = [...page!.container.querySelectorAll("article")];
-  expect(foreign.querySelector('[aria-haspopup="menu"]')).toBeNull();expect(button(foreign, "Редактировать")).toBeUndefined();
+  expect(trigger(foreign)).not.toBeNull();expect(replyButton(foreign)?.title).toBe("Ответить");expect(button(foreign, "Редактировать")).toBeUndefined();
+  expect(replyButton(foreign)?.querySelector('[data-icon="reply"][aria-hidden="true"]')).not.toBeNull();
   const opener = trigger(own)!;
   expect(opener.getAttribute("aria-label")).toBe("Действия с комментарием");expect(button(own, "Редактировать")).toBeUndefined();
   await act(async () => { opener.focus();opener.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });await settle();
   const menu = document.getElementById(opener.getAttribute("aria-controls")!)!, items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(items.map(item => item.textContent)).toEqual(["Редактировать", "Удалить"]);
+  expect(items.map(item => item.textContent)).toEqual(["Ответить", "Редактировать", "Удалить"]);
   // Owner 2026-11-08, В5, variant Б: a pencil and a trash can before the words, out of the accessible name;
   // only «Удалить» takes the danger colour.
-  expect(items.map(item => item.querySelector('[data-icon][aria-hidden="true"]')?.getAttribute("data-icon"))).toEqual(["edit", "delete"]);
-  expect(items.map(item => /commentMenuDanger/.test(item.className))).toEqual([false, true]);
-  expect(document.activeElement?.textContent).toBe("Редактировать");
+  expect(items.map(item => item.querySelector('[data-icon][aria-hidden="true"]')?.getAttribute("data-icon"))).toEqual(["reply", "edit", "delete"]);
+  expect(items.map(item => /commentMenuDanger/.test(item.className))).toEqual([false, false, true]);
+  expect(document.activeElement?.textContent).toBe("Ответить");
   await act(async () => menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));await settle();
   expect(document.querySelector('[role="menu"]')).toBeNull();expect(document.activeElement).toBe(opener);
+});
+
+it("both reply actions append a quote to the existing draft and focus it, including from preview", async () => {
+  const original = makeComment({ capabilities: [], content: richText("Первая строка\n\nВторая строка") });
+  await mount([original]);
+  const field = () => page!.container.querySelector<HTMLTextAreaElement>('[data-markdown-editor="comment"] textarea');
+  const quote = `> **${original.author.display_name}**\n>\n> Первая строка\n>\n> Вторая строка\n\n`;
+  await change(field()!, "Уже пишу ответ");
+  field()!.select();
+  await act(async () => replyButton()!.click());
+  await waitForPage(page!, () => field()?.value.endsWith(quote) === true);
+  expect(field()?.value).toBe(`Уже пишу ответ\n\n${quote}`);
+  expect(document.activeElement).toBe(field());
+  expect(field()!.selectionStart).toBe(field()!.value.length);
+
+  const composer = field()!.closest('[data-markdown-editor="comment"]')!;
+  await act(async () => composer.querySelector<HTMLButtonElement>('[aria-label="Предпросмотр"]')!.click());
+  expect(composer.querySelector("blockquote")?.textContent).toContain("Вторая строка");
+  await commentAction(article(), "Ответить");
+  await waitForPage(page!, () => field()?.value === `Уже пишу ответ\n\n${quote}${quote}`);
+  expect(document.activeElement).toBe(field());
+  await act(async () => composer.querySelector<HTMLButtonElement>('[aria-label="Отменить"]')!.click());
+  expect(field()?.value).toBe(`Уже пишу ответ\n\n${quote}`);
+});
+
+it("publishes a plain quote of attached images and mentions without rebinding the source files or pinging anyone", async () => {
+  const image = { ...file, file_id: "file-picture", name: "схема.png", mime_type: "image/png" };
+  const person = people[2];
+  const original = makeComment({ attachments: [image], mentioned_users: [person], content: richText(`Посмотрите, [${person.display_name}](/contacts/${person.user_id})\n\n![Схема](file:${image.file_id})`) });
+  const save = vi.spyOn(tasksApi, "comment").mockResolvedValue(original);
+  await mount([original]);
+  const field = () => page!.container.querySelector<HTMLTextAreaElement>('[data-markdown-editor="comment"] textarea')!;
+  await act(async () => replyButton()!.click());
+  await waitForPage(page!, () => field().value.includes("Изображение: Схема"));
+  const quoted = `> **${original.author.display_name}**\n>\n> Посмотрите, ${person.display_name}\n>\n> Изображение: Схема\n\n`;
+  expect(field().value).toBe(quoted);
+  await change(field(), quoted + "Проверил.");
+  await submit(field().form!);
+  await waitForPage(page!);
+  expect(save).toHaveBeenCalledWith(task.task_id, richText(quoted + "Проверил."), [], [], expect.any(String));
+});
+
+it("does not offer reply to a reader without permission to comment", async () => {
+  await mount([makeComment({ capabilities: [] })], { ...task, capabilities: ["read_task"] });
+  expect(replyButton()).toBeNull();
+  expect(trigger()).toBeNull();
 });
 
 it("deleting asks once more in the comment's header, can be withdrawn, and leaves no placeholder or comment files", async () => {
@@ -129,7 +177,7 @@ it("a deleted comment hands the focus to its neighbour, unless the focus has alr
   await confirmDeletion("a");
   expect(document.activeElement).toBe(trigger(comment("b")));
   await confirmDeletion("b");
-  expect(document.activeElement).toBe(comment("plain"));expect(comment("plain").tabIndex).toBe(-1);
+  expect(document.activeElement).toBe(trigger(comment("plain")));expect(comment("plain").tabIndex).toBe(-1);
   // The last comment of the list hands it to the one above.
   await confirmDeletion("e");
   expect(document.activeElement).toBe(trigger(comment("d")));

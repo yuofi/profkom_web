@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { MarkdownContent } from "./MarkdownContent";
 import { Glyph } from "./WorkspaceUI";
 import { editorShortcut } from "../../utils/editorShortcuts";
@@ -9,6 +9,7 @@ import type { UserRef } from "../../utils/api/contract";
 
 type Snapshot = { value: string; start: number; end: number };
 export interface MarkdownInsertTools { insert: (source: string) => void }
+export interface MarkdownEditorHandle { appendBlock: (source: string) => void }
 /** The extension receives an event callback; rendering it never reads the textarea selection. */
 function InsertTools({ render, insert }: { render: (tools: MarkdownInsertTools) => ReactNode; insert: (source: string) => void }) {
   return render({ insert });
@@ -16,6 +17,7 @@ function InsertTools({ render, insert }: { render: (tools: MarkdownInsertTools) 
 export interface MarkdownEditorProps {
   value: string;
   onChange: (value: string) => void;
+  ref?: Ref<MarkdownEditorHandle>;
   draft?: boolean;
   label?: string;
   name?: string;
@@ -41,7 +43,7 @@ export interface MarkdownEditorProps {
 
 /** The source stays Markdown: inserting a command never rewrites the rest of a document. */
 export function MarkdownEditor({
-  value, onChange, label = "Содержимое в Markdown", name, rows = 18,
+  value, onChange, ref, label = "Содержимое в Markdown", name, rows = 18,
   context = "material", placeholder, disabled = false, variant = "default", footer, mentionUsers,
   required, invalid, describedBy, renderInsertTools, renderPreview, onImageFiles,
 }: MarkdownEditorProps) {
@@ -93,13 +95,18 @@ export function MarkdownEditor({
     setPreview(false);
     emit(insertMarkdown(value, old.start, old.end, before + (selected ? "" : fallback), after), old.start + before.length, old.start + before.length + middle.length);
   };
-  const insertSource = (source: string) => {
+  const insertSource = (source: string, atEnd = false) => {
     if (disabled) return;
     const old = snapshot();
     remember(undo.current, old);redo.current = [];
     setPreview(false);
-    emit(value.slice(0, old.start) + source + value.slice(old.end), old.start + source.length);
+    const start = atEnd ? value.length : old.start, end = atEnd ? start : old.end;
+    emit(value.slice(0, start) + source + value.slice(end), start + source.length);
   };
+  useImperativeHandle(ref, () => ({ appendBlock(source) {
+    const gap = !value || value.endsWith("\n\n") ? "" : value.endsWith("\n") ? "\n" : "\n\n";
+    insertSource(gap + source + "\n\n", true);
+  } }));
   const editLines = (transform: (line: string, index: number) => string) => {
     if (disabled) return;
     const old = snapshot();
