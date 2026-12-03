@@ -39,6 +39,7 @@ os.environ.setdefault("S3_TENANT_ID", "test-tenant")
 os.environ.setdefault("S3_REGION_NAME", "ru-central-1")
 # VK ID application of the test site; urlopen is always mocked (mock_vk)
 os.environ.setdefault("VK_CLIENT_ID", "test-vk-app")
+os.environ["VK_AVATAR_API_TOKEN"] = ""
 # PB-31: набор идёт в WAL — в журнале, который включают на сервере отдельным шагом.
 # Журнал по умолчанию (DELETE) проверяет test_sqlite_wal.
 os.environ["SQLITE_JOURNAL_MODE"] = "WAL"
@@ -311,6 +312,7 @@ def mock_vk(monkeypatch) -> Callable[..., dict]:
             raise OSError(f"unexpected URL in test: {url}")
 
         monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr("vk_avatar._read_vk_profile", lambda req: _json.loads(fake_urlopen(req).read()))
         return state
 
     return configure

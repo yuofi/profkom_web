@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     ADMIN_NAME: str = ""
     ADMIN_PASSWORD: str = ""
     DATABASE_PATH: str = ""
+    # Optional server-side VK API credential for profile photo reads after VK ID login.
+    VK_AVATAR_API_TOKEN: str = ""
     # WAL only where backend/.env names it (PB-31): on a server a separately approved step of
     # DEPLOY.md, section 7. Otherwise the rollback journal.
     SQLITE_JOURNAL_MODE: Literal["WAL", "DELETE"] = "DELETE"
