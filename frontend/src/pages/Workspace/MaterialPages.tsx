@@ -16,6 +16,7 @@ import { can, useSession } from "../../utils/session";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
+import { GUIDES_SECTION_LABEL } from "../../components/Workspace/sections";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { canRetainData, normalizeApiError } from "../../utils/api/request";
 import type { Material } from "../../utils/api/contract";
@@ -52,12 +53,12 @@ export function MaterialsPage() {
   const byTitle = (a: Material, b: Material) => a.title.localeCompare(b.title, "ru");
   const ready = visibleItems.filter(m => !m.placeholder).sort(byTitle);
   const preparing = visibleItems.filter(m => m.placeholder).sort(byTitle);
-  // «Все материалы» shows each nonempty section under its title and count; a chosen section
+  // «Все гайды» shows each nonempty section under its title and count; a chosen section
   // is the filter's own, so it needs no title (D-09).
   const groups = SECTIONS.map(section => ({ ...section, items: ready.filter(m => sectionOf(m) === section.kind) })).filter(group => group.items.length > 0);
   return (
     <Page
-      title="Материалы"
+      title={GUIDES_SECTION_LABEL}
       description="КМБ, гайды и полезные документы для работы."
       actions={can(session, "create_material") && <RouteLink to={getMaterialCreateRoute()}><Glyph name="add" />Создать материал</RouteLink>}
     >
@@ -70,7 +71,7 @@ export function MaterialsPage() {
           <label className={s.field}>
             Раздел
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="">Все материалы</option>
+              <option value="">Все гайды</option>
               <option value="kmb">КМБ</option>
               <option value="guide">Гайды блоков</option>
               <option value="general">Общие документы</option>
@@ -95,7 +96,7 @@ export function MaterialsPage() {
           )}
           {query.data?.items.length === 0 && (
             <Empty>
-              Материалы готовятся. Начните с КМБ или уточните у мастера блока,
+              Гайды готовятся. Начните с КМБ или уточните у мастера блока,
               какие документы нужны для первой задачи.
             </Empty>
           )}
@@ -105,7 +106,7 @@ export function MaterialsPage() {
     </Page>
   );
 }
-/** A section of «Все материалы»: its title with the count, then its cards titled one level below. */
+/** A section of «Все гайды»: its title with the count, then its cards titled one level below. */
 function MaterialSection({ id, label, items }: { id: string; label: string; items: Material[] }) {
   return <>
     <h2 id={id} className={cards.groupTitle}>{label} <span className={s.muted}>· {items.length}</span></h2>
@@ -171,7 +172,7 @@ export function MaterialCreatePage() {
   const { session } = useSession();
   return can(session, "create_material")
     ? <section className={`${s.page} ${u.page}`}><UnsavedChangesScope><Suspense fallback={loading}><MaterialEditor /></Suspense></UnsavedChangesScope></section>
-    : <Page title="Новый материал"><Empty>Создание материалов недоступно.</Empty><RouteLink to="/materials">Все материалы</RouteLink></Page>;
+    : <Page title="Новый материал"><Empty>Создание материалов недоступно.</Empty><RouteLink to="/materials">Все гайды</RouteLink></Page>;
 }
 export function MaterialPage() {
   const { id = "" } = useParams();
@@ -194,8 +195,8 @@ export function MaterialPage() {
   if (m && editing && manageable) return <section className={`${s.page} ${u.page}`}><QueryState loading={false} error={query.error} keepDataOnError retry={() => { void query.refetch(); }}><UnsavedChangesScope><Suspense fallback={loading}><MaterialEditor key={m.material_id} material={m} onClose={() => setEditing(false)} /></Suspense></UnsavedChangesScope></QueryState></section>;
   return <section className={`${s.page} ${u.page}`}>
     {/* The header and the way back stay when the material cannot be read (GL-28). */}
-    {journal ? <div className={u.header}><div className={u.titleRow}><SectionHomeLink to="/materials" label="Материалы" />{manageable && <button type="button" className={u.pencil} aria-label="Редактировать материал" title="Редактировать материал" onClick={() => setEditing(true)}><Glyph name="edit" /></button>}</div>{manageable && m && <p className={s.description}>{m.published_at ? `Опубликовано ${displayDate(m.published_at)}` : "Опубликовано"}{m.draft_content ? " · есть неопубликованный черновик" : ""}</p>}</div>
-      : <BrandedHeader className={u.header}><div><SectionHomeLink to="/materials" label="Материалы" /><div className={u.titleRow}><h1 className={s.title}>{m?.title ?? (missing ? "Материал недоступен" : "Материал")}</h1>{manageable && <button type="button" className={u.pencil} aria-label="Редактировать материал" title="Редактировать материал" onClick={() => setEditing(true)}><Glyph name="edit" /></button>}</div>{m?.description && <p className={s.description}>{m.description}</p>}{manageable && m && <p className={s.description}>{m.published_content ? m.published_at ? `Опубликовано ${displayDate(m.published_at)}` : "Опубликовано" : "Не опубликовано"}{m.draft_content ? " · есть неопубликованный черновик" : ""}</p>}</div></BrandedHeader>}
+    {journal ? <div className={u.header}><div className={u.titleRow}><SectionHomeLink to="/materials" label={GUIDES_SECTION_LABEL} />{manageable && <button type="button" className={u.pencil} aria-label="Редактировать материал" title="Редактировать материал" onClick={() => setEditing(true)}><Glyph name="edit" /></button>}</div>{manageable && m && <p className={s.description}>{m.published_at ? `Опубликовано ${displayDate(m.published_at)}` : "Опубликовано"}{m.draft_content ? " · есть неопубликованный черновик" : ""}</p>}</div>
+      : <BrandedHeader className={u.header}><div><SectionHomeLink to="/materials" label={GUIDES_SECTION_LABEL} /><div className={u.titleRow}><h1 className={s.title}>{m?.title ?? (missing ? "Материал недоступен" : "Материал")}</h1>{manageable && <button type="button" className={u.pencil} aria-label="Редактировать материал" title="Редактировать материал" onClick={() => setEditing(true)}><Glyph name="edit" /></button>}</div>{m?.description && <p className={s.description}>{m.description}</p>}{manageable && m && <p className={s.description}>{m.published_content ? m.published_at ? `Опубликовано ${displayDate(m.published_at)}` : "Опубликовано" : "Не опубликовано"}{m.draft_content ? " · есть неопубликованный черновик" : ""}</p>}</div></BrandedHeader>}
     {missing ? <div role="alert"><Empty>Материал не найден или доступ к нему закрыт.</Empty></div> : <QueryState loading={query.isLoading} error={query.error} keepDataOnError={!!m} retry={() => { void query.refetch(); }}>
       {m && <>
         <Reading className={u.reading}>
@@ -206,6 +207,6 @@ export function MaterialPage() {
         {m.audience && <div className={u.audience}><MaterialAudience material={m} /></div>}
       </>}
     </QueryState>}
-    {!query.isLoading && <Link className={s.linkButton} to="/materials">Все материалы</Link>}
+    {!query.isLoading && <Link className={s.linkButton} to="/materials">Все гайды</Link>}
   </section>;
 }

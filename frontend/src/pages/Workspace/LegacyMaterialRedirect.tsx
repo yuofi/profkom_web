@@ -18,6 +18,6 @@ export function LegacyMaterialRedirect() {
   const missing = !id || (!!query.error && [403, 404, 422].includes(normalizeApiError(query.error).status));
   return <Page title="Материал">
     {missing ? <div role="alert"><Empty>Материал не найден или больше недоступен.</Empty></div> : <QueryState loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>{null}</QueryState>}
-    {!query.isLoading && <Link className={s.linkButton} to="/materials">Все материалы</Link>}
+    {!query.isLoading && <Link className={s.linkButton} to="/materials">Все гайды</Link>}
   </Page>;
 }

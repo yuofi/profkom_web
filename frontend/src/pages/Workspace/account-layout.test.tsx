@@ -19,7 +19,7 @@ it("GL-18: a rejected application has its own frame and stamp on any address, th
   await settle();await settle();
   // The mark of the site, and a stamp that names this screen, not the section in the address.
   expect(page.container.textContent).toContain("ПрофкомВМК МГУ");
-  expect(stamp()).toBe("Профком ВМК · Регистрация");expect(page.container.textContent).not.toContain("Материалы");
+  expect(stamp()).toBe("Профком ВМК · Регистрация");expect(page.container.textContent).not.toContain("Гайды");
   expect(page.container.querySelector("a")).toBeNull();
   expect(page.container.textContent).toContain("Причина: Нет номера группы");
   expect([...page.container.querySelectorAll("button")].map(node => node.textContent)).toContain("Выйти");
