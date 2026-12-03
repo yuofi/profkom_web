@@ -99,38 +99,38 @@ it("represents selected filters as independent removable chips and removes only 
   await waitForPage(page!);
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ mine: "false", q: "общая" }), expect.any(AbortSignal));
 });
-it("opens a bare list on the current season's unfinished work and keeps a cleared default cleared", async () => {
+it("opens a bare list on unfinished work across seasons and keeps a cleared default cleared", async () => {
+  const current = vi.spyOn(seasonsApi, "current");
   const { list } = await mount("/tasks");
   const filters = () => page!.container.querySelector('[aria-label="Активные фильтры"]')!.textContent!, url = () => new URLSearchParams(page!.container.querySelector("[data-location]")!.textContent!);
-  expect(list.mock.calls.length).toBeGreaterThan(0);
-  expect(list.mock.calls.every(call => (call[0] as { season_id?: string; unfinished?: string }).season_id === "season-1" && (call[0] as { unfinished?: string }).unfinished === "true")).toBe(true);
-  expect(url().get("season_id")).toBe("season-1");expect(url().get("unfinished")).toBe("true");
-  expect(filters()).toContain("Сезон: Осень и зима 2026");expect(filters()).toContain("Незавершённые");
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ unfinished: "true", sort: "updated", order: "desc" }), expect.any(AbortSignal));
+  expect(list.mock.lastCall?.[0]).not.toHaveProperty("season_id");expect(current).not.toHaveBeenCalled();
+  expect(url().has("season_id")).toBe(false);expect(url().get("unfinished")).toBe("true");
+  expect(filters()).not.toContain("Сезон:");expect(filters()).toContain("Незавершённые");
   expect(filters()).not.toContain("Показаны все доступные вам задачи");expect(button("Сбросить все")).toBeUndefined();
-  await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Убрать фильтр: Сезон"]')!.click());await waitForPage(page!);
   await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Убрать фильтр: Незавершённые"]')!.click());await waitForPage(page!);
-  expect(url().get("season_id")).toBe("");expect(url().get("unfinished")).toBe("");
+  expect(url().has("season_id")).toBe(false);expect(url().get("unfinished")).toBe("");
   expect(list.mock.lastCall?.[0]).not.toHaveProperty("season_id");expect(list.mock.lastCall?.[0]).not.toHaveProperty("unfinished");
   expect(filters()).toContain("Показаны все доступные вам задачи");
 });
-it("does not name a season «выбран» or offer a reset while the current season is still being read", async () => {
-  let release: (() => void) | undefined;const current = seasonsApi.current;
-  vi.spyOn(seasonsApi, "current").mockImplementation(async () => { await new Promise<void>(resolve => { release = resolve; });return current(); });
+it("keeps an explicit season and resolves its name before offering a reset", async () => {
+  let release: (() => void) | undefined;const list = seasonsApi.list;
+  vi.spyOn(seasonsApi, "list").mockImplementation(async () => { await new Promise<void>(resolve => { release = resolve; });return list(); });
   transport = installMockTransport("chair", { delay: 0 });vi.spyOn(tasksApi, "listPage").mockResolvedValue({ items: [], next_cursor: null, total: 0, scopes: [], assignees: [] });
   page = await mountWorkspace(<Routes><Route path="/tasks" element={<><TrackerListPage /><Location /></>} /></Routes>, { path: "/tasks?season_id=season-1&unfinished=true" });
   for (let wait = 0; !release && wait < 100; wait++) await settle();
   const filters = () => page!.container.querySelector('[aria-label="Активные фильтры"]')!.textContent!;
   expect(filters()).toContain("Сезон: …");expect(filters()).not.toContain("выбран");expect(button("Сбросить все")).toBeUndefined();
   await act(async () => release!());await waitForPage(page);
-  expect(filters()).toContain("Сезон: Осень и зима 2026");expect(button("Сбросить все")).toBeUndefined();
+  expect(filters()).toContain("Сезон: Осень и зима 2026");expect(button("Сбросить все")).toBeDefined();
 });
-it("resets every filter back to the current open work", async () => {
+it("resets every filter back to unfinished work across seasons", async () => {
   const { list } = await mount("/tasks?mine=true&status=in_progress&view=list");
   expect(list.mock.calls.every(call => !("season_id" in (call[0] as object)))).toBe(true);
   await act(async () => button("Сбросить все").click());await waitForPage(page!);
   const url = new URLSearchParams(page!.container.querySelector("[data-location]")!.textContent!);
-  expect([...url.keys()].sort()).toEqual(["season_id", "unfinished", "view"]);
-  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ season_id: "season-1", unfinished: "true" }), expect.any(AbortSignal));
+  expect([...url.keys()].sort()).toEqual(["unfinished", "view"]);
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ unfinished: "true", sort: "updated", order: "desc" }), expect.any(AbortSignal));
   expect(list.mock.lastCall?.[0]).not.toHaveProperty("status");
 });
 it("names the chair team filter and lets it be removed without probing team creation", async () => {
@@ -145,12 +145,25 @@ it("names the chair team filter and lets it be removed without probing team crea
 it("uses real next cursors and resets pagination when search changes", async () => {
   const { list } = await mount("/tasks", params => ({ items: [], next_cursor: "cursor" in params ? null : "page-two", total: 23, scopes: [], assignees: [] }));
   await act(async () => button("Далее").click()); await waitForPage(page!);
-  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "page-two" }), expect.any(AbortSignal));
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "page-two", sort: "updated", order: "desc" }), expect.any(AbortSignal));
   expect(page!.container.textContent).toContain("Страница 2");
   await change(page!.container.querySelector<HTMLInputElement>('[aria-label="Поиск задач"]')!, "TASK-17"); await waitForPage(page!, () => (list.mock.lastCall?.[0] as { q?: string })?.q === "TASK-17");
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ q: "TASK-17" }), expect.any(AbortSignal));
   expect(list.mock.lastCall?.[0]).not.toHaveProperty("cursor");
   expect(page!.container.textContent).toContain("Страница 1");
+});
+it("reverses the updated column, switches to deadline, and clears a previous page cursor", async () => {
+  const { task } = await mount("/tasks?unfinished=true&sort=updated&order=desc&cursor=two&page=2");
+  const list = vi.mocked(tasksApi.listPage);
+  const sortBy = (label: string) => [...page!.container.querySelectorAll<HTMLButtonElement>("th button")].find(node => node.textContent?.startsWith(label))!;
+  expect(sortBy("Обновлено").closest("th")?.getAttribute("aria-sort")).toBe("descending");
+  await act(async () => sortBy("Обновлено").click());await waitForPage(page!);
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "updated", order: "asc" }), expect.any(AbortSignal));
+  expect(list.mock.lastCall?.[0]).not.toHaveProperty("cursor");
+  expect(sortBy("Обновлено").closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+  await act(async () => sortBy("Дедлайн").click());await waitForPage(page!);
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "deadline", order: "asc" }), expect.any(AbortSignal));
+  expect(page!.container.querySelector(`a[href="/tasks/${task.task_key}"]`)).not.toBeNull();
 });
 it("preserves a modifier click on the whole row as a new-tab navigation", async () => {
   const { task } = await mount();

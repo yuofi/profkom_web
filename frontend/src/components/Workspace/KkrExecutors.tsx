@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { AccountingRow } from "../../utils/api/kkr.api";
 import { formatHours, parseHours } from "../../utils/kkrAccounting";
 import { moscowInput, toUtc } from "../../utils/dates";
@@ -7,7 +7,13 @@ import k from "./KkrExecutors.module.css";
 import w from "./Workspace.module.css";
 
 type Evaluation = Exclude<AccountingRow["evaluation"], null>;
-interface Props { rows: AccountingRow[]; disabled: boolean; historical?: { min: string; max: string }; onPatch: (id: string, values: Partial<AccountingRow>) => void }
+interface Props {
+  rows: AccountingRow[];
+  disabled: boolean;
+  historical?: { min: string; max: string };
+  onPatch: (id: string, values: Partial<AccountingRow>) => void;
+  onFill?: (hours: number, evaluation: Evaluation) => void;
+}
 
 /** The four evaluations: −1 and 0 are «не выполнено», 1 and 1,5 «зачтено». */
 const evaluations: { value: Evaluation; label: string; done: boolean }[] = [
@@ -21,32 +27,63 @@ const evaluations: { value: Evaluation; label: string; done: boolean }[] = [
  * checkbox. On a laptop one line per person under a header; on a phone the person and «Исключить»,
  * then the hours and the four buttons across the width.
  */
-export function KkrExecutors({ rows, disabled, historical, onPatch }: Props) {
+export function KkrExecutors({ rows, disabled, historical, onPatch, onFill }: Props) {
+  const [hoursRevision, setHoursRevision] = useState(0);
   return <div className={k.executors}>
+    {onFill && rows.length > 1 && <FillExecutors count={rows.filter(row => !row.excluded).length} disabled={disabled} onFill={(hours, evaluation) => {
+      onFill(hours, evaluation);
+      // Replace any unfinished hours text, even when the new number matches the old value.
+      setHoursRevision(revision => revision + 1);
+    }} />}
     <div className={k.head} aria-hidden="true"><span>Исполнитель</span><span>Часы</span><span>Оценка</span><span>Учёт</span></div>
-    <ul aria-label="Исполнители">{rows.map(row => <Executor key={row.assignment_id} row={row} disabled={disabled} historical={historical} onPatch={onPatch} />)}</ul>
+    <ul aria-label="Исполнители">{rows.map(row => <Executor key={row.assignment_id} row={row} disabled={disabled} historical={historical} onPatch={onPatch} hoursRevision={row.excluded ? 0 : hoursRevision} />)}</ul>
   </div>;
 }
 
-function Executor({ row, disabled, historical, onPatch }: Omit<Props, "rows"> & { row: AccountingRow }) {
+const plural = new Intl.PluralRules("ru");
+
+function FillExecutors({ count, disabled, onFill }: { count: number; disabled: boolean; onFill: NonNullable<Props["onFill"]> }) {
+  const heading = useId();
+  const [draftHours, setDraftHours] = useState("");
+  const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
+  const [status, setStatus] = useState("");
+  const hours = parseHours(draftHours);
+  const executorWord = plural.select(count) === "one" ? "исполнителю" : "исполнителям";
+  const blocked = disabled || count === 0 || hours == null || evaluation == null;
+  const apply = () => {
+    if (blocked || hours == null || evaluation == null) return;
+    onFill(hours, evaluation);
+    setStatus("Значения подставлены. При необходимости поправьте отдельные строки.");
+  };
+  return <section className={k.bulk} aria-labelledby={heading}>
+    <h3 id={heading}>Заполнить всем</h3>
+    <div className={k.bulkFields}>
+      <label className={w.field}>Часы
+        <input aria-label="Часы для всех" type="text" inputMode="decimal" autoComplete="off" value={draftHours} disabled={disabled}
+          onChange={event => { setDraftHours(hoursText(event.target.value)); setStatus(""); }}
+          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); apply(); } }} />
+      </label>
+      <div className={k.bulkEvaluation}>
+        <span aria-hidden="true">Оценка</span>
+        <EvaluationInput label="Оценка для всех" value={evaluation} disabled={disabled} onChange={value => { setEvaluation(value); setStatus(""); }} />
+      </div>
+      <button type="button" className={w.button} disabled={blocked} onClick={apply}>Применить к {count} {executorWord}</button>
+    </div>
+    <p role="status">{status || "Часы и оценка подставятся всем, кто участвует в учёте. Затем можно поправить отдельные строки."}</p>
+  </section>;
+}
+
+function Executor({ row, disabled, historical, onPatch, hoursRevision }: Omit<Props, "rows" | "onFill"> & { row: AccountingRow; hoursRevision: number }) {
   const name = row.assignee.display_name, off = disabled || row.excluded;
   const patch = (values: Partial<AccountingRow>) => onPatch(row.assignment_id, values);
   return <li className={k.row} data-excluded={row.excluded || undefined}>
     <div className={k.who}><UserChip user={row.assignee} />{!row.is_current && <small>Прежний исполнитель</small>}</div>
     <label className={k.hours} data-disabled={off || undefined}>
-      <HoursInput value={row.hours} label={`Часы: ${name}`} disabled={off} required={!row.excluded} onChange={hours => patch({ hours })} />
+      <HoursInput key={hoursRevision} value={row.hours} label={`Часы: ${name}`} disabled={off} required={!row.excluded} onChange={hours => patch({ hours })} />
       <span aria-hidden="true">ч</span>
     </label>
     <div className={k.evaluation}>
-      {/* One group with one chosen value: arrows move the choice, Tab leaves the group. */}
-      <div className={k.choices} role="radiogroup" aria-label={`Оценка: ${name}`} aria-required={!row.excluded}>
-        {evaluations.map(option => <label key={option.value} data-done={option.done || undefined}>
-          <input type="radio" name={`evaluation-${row.assignment_id}`} value={option.value} required={!row.excluded} disabled={off}
-            checked={row.evaluation === option.value} onChange={() => patch({ evaluation: option.value })} />
-          <span aria-hidden="true">{option.label}</span>
-          <span className={k.hidden}>{option.label}, {option.done ? "зачтено" : "не выполнено"}</span>
-        </label>)}
-      </div>
+      <EvaluationInput label={`Оценка: ${name}`} value={row.evaluation} required={!row.excluded} disabled={off} onChange={evaluation => patch({ evaluation })} />
       <div className={k.caption} aria-hidden="true"><span>не выполнено</span><span>зачтено</span></div>
     </div>
     <label className={k.exclude}>
@@ -63,6 +100,23 @@ function Executor({ row, disabled, historical, onPatch }: Omit<Props, "rows"> & 
   </li>;
 }
 
+function EvaluationInput({ label, value, disabled, required = false, onChange }: { label: string; value: Evaluation | null; disabled: boolean; required?: boolean; onChange: (value: Evaluation) => void }) {
+  const name = useId();
+  return <div className={k.choices} role="radiogroup" aria-label={label} aria-required={required}>
+    {evaluations.map(option => <label key={option.value} data-done={option.done || undefined}>
+      <input type="radio" name={name} value={option.value} required={required} disabled={disabled}
+        checked={value === option.value} onChange={() => onChange(option.value)} />
+      <span aria-hidden="true">{option.label}</span>
+      <span className={k.hidden}>{option.label}, {option.done ? "зачтено" : "не выполнено"}</span>
+    </label>)}
+  </div>;
+}
+
+function hoursText(value: string) {
+  const [head, ...tail] = value.replace(/[^\d.,]/g, "").replace(/\./g, ",").split(",");
+  return tail.length ? `${head},${tail.join("")}` : head;
+}
+
 /** A text field for hours: a comma or a dot, no spin arrows; what is typed stays until it is a number. */
 function HoursInput({ value, onChange, label, disabled, required }: { value: number | null; onChange: (value: number | null) => void; label: string; disabled: boolean; required: boolean }) {
   const [text, setText] = useState(() => formatHours(value)), [seen, setSeen] = useState(value), input = useRef<HTMLInputElement>(null);
@@ -72,8 +126,7 @@ function HoursInput({ value, onChange, label, disabled, required }: { value: num
   useEffect(() => { input.current?.setCustomValidity(parseHours(text) === undefined ? "Укажите часы числом, например 2,5" : ""); }, [text]);
   return <input ref={input} type="text" inputMode="decimal" autoComplete="off" placeholder="0" aria-label={label} disabled={disabled} required={required} value={text}
     onChange={event => {
-      const [head, ...tail] = event.target.value.replace(/[^\d.,]/g, "").replace(/\./g, ",").split(",");
-      const next = tail.length ? `${head},${tail.join("")}` : head, parsed = parseHours(next);
+      const next = hoursText(event.target.value), parsed = parseHours(next);
       setText(next);
       if (parsed !== undefined) onChange(parsed);
     }}

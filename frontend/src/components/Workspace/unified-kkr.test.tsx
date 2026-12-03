@@ -46,6 +46,39 @@ it('saves shared criteria and every assignee atomically with their own captured 
  await submit(page!.container.querySelector('form')!);await waitForPage(page!);
  expect(save).toHaveBeenCalledTimes(1);expect(save.mock.calls[0][1]).toMatchObject({expected_public_revision:4,expected_revision:2,assignments:saved.assignments.map((row,index)=>({assignment_id:row.assignment_id,expected_revision:row.revision,hours:index===0?0:row.hours,evaluation:index===0?0:1,excluded:false}))});
 });
+it('fills only counted executors in the draft and saves later individual edits', async () => {
+ const seed = fixture();
+ const excluded = { ...seed.assignments[1], assignment_id: 'excluded', excluded: true, hours: 9, evaluation: 0 as const };
+ const saved = await mount({ ...seed, assignments: [...seed.assignments, excluded] });
+ const save = vi.spyOn(kkrApi, 'saveBatch').mockImplementation(answer(saved));
+ const allHours = page!.container.querySelector<HTMLInputElement>('[aria-label="Часы для всех"]')!;
+ const allEvaluation = page!.container.querySelector<HTMLElement>('[aria-label="Оценка для всех"]')!;
+ const individualHours = () => [...page!.container.querySelectorAll<HTMLInputElement>('input[aria-label^="Часы:"]')];
+ const apply = buttons('Применить к 2 исполнителям');
+ expect(apply.disabled).toBe(true);
+ await change(individualHours()[0], ',');
+ await change(allHours, '2,0');
+ await rate(allEvaluation, '1.5');
+ await click('Применить к 2 исполнителям');
+ expect(save).not.toHaveBeenCalled();
+ expect(individualHours().map(field => field.value)).toEqual(['2', '2', '9']);
+ expect(groups().map(chosen)).toEqual(['1.5', '1.5', '0']);
+ await change(individualHours()[1], '3,5');
+ await rate(groups()[1], '0');
+ await click('Сохранить ККР');
+ expect(save).toHaveBeenCalledOnce();
+ expect(save.mock.calls[0][1].assignments).toMatchObject([
+  { hours: 2, evaluation: 1.5, expected_revision: 5 },
+  { hours: 3.5, evaluation: 0, expected_revision: 6 },
+  { hours: 9, evaluation: 0, excluded: true, expected_revision: 6 },
+ ]);
+});
+it('shows no bulk editor for a reader of assessments', async () => {
+ const saved = fixture();
+ await mount({ ...saved, capabilities: ['view_assessment_inputs'] });
+ expect(page!.container.querySelector('[aria-label="Часы для всех"]')).toBeNull();
+ expect(buttons('Сохранить ККР')).toBeUndefined();
+});
 it('has no «Позже»: the window closes with ✕ at once while nothing is typed',async()=>{
  await mount();expect([...page!.container.querySelectorAll('button')].map(b=>b.textContent)).not.toContain('Позже');
  await click('Закрыть окно');expect(prompt()).toBeUndefined();expect(page!.container.textContent).toContain('Окно закрыто');

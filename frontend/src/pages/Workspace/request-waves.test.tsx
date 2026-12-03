@@ -81,7 +81,7 @@ it("a queue page asks for its tasks together with the queue, and the list joins 
   const release = hold(taskQueuesApi as unknown as Record<string, unknown>, "get"), pages = vi.spyOn(tasksApi, "listPage");
   page = await queuePage(`/tasks/${queue.key}`);await settle();
   // The list's own read, by the address: the same filters, so the same key.
-  expect(pages).toHaveBeenCalledOnce();expect(pages.mock.calls[0][0]).toEqual({ queue_id: queue.key, mine: "false", unfinished: "true", overdue: "false", sort: "deadline", order: "asc", limit: 20, include_facets: false });
+  expect(pages).toHaveBeenCalledOnce();expect(pages.mock.calls[0][0]).toEqual({ queue_id: queue.key, mine: "false", unfinished: "true", overdue: "false", sort: "updated", order: "desc", limit: 20, include_facets: false });
   await release();await waitForPage(page, () => !!page!.container.textContent?.includes(task.title));
   // The list mounted after that read had answered and showed it without asking again.
   expect(pages).toHaveBeenCalledOnce();

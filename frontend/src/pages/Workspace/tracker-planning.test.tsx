@@ -54,7 +54,7 @@ it("fails rather than showing a truncated or partially authorized period", async
 it("switches views without dropping selected filters and preserves the view when filters clear", async () => {
   const source = task();const get = await list("/tasks?mine=true&task_type=epic&priority=high&favorite=true&month=2026-10", () => ({ items: [source], next_cursor: null, total: 1, scopes: [], assignees: [] }));
   await act(async () => button("Календарь").click());await waitForPage(page!);expect(page!.container.querySelector('[aria-label="Календарь задач"]')).not.toBeNull();expect(get.mock.calls.some(call => (call[0] as Record<string, unknown>).date_from === "2026-09-27T21:00:00.000Z")).toBe(true);
-  expect(page!.container.querySelector('[aria-label="Активные фильтры"]')?.textContent).toContain("Тип: Эпик");expect(page!.container.querySelector('[data-location]')?.textContent).toContain("favorite=true");await act(async () => button("Гантт").click());await waitForPage(page!);expect(page!.container.querySelector('[aria-label="Диаграмма Гантта"]')).not.toBeNull();
+  expect(page!.container.querySelector('[aria-label="Активные фильтры"]')?.textContent).toContain("Тип: Эпик");expect(page!.container.querySelector('[data-location]')?.textContent).toContain("favorite=true");await act(async () => button("Гант").click());await waitForPage(page!);expect(page!.container.querySelector('[aria-label="Диаграмма Ганта"]')).not.toBeNull();
   await act(async () => button("Сбросить все").click());await waitForPage(page!);const search = new URLSearchParams(page!.container.querySelector('[data-location]')!.textContent!);expect(search.get("view")).toBe("gantt");expect(search.get("month")).toBe("2026-10");expect(search.has("favorite")).toBe(false);
 });
 it("changes a personal favorite without opening the row or changing public revision", async () => {
@@ -100,7 +100,7 @@ it.each(["calendar", "gantt"] as const)("never lets a background list 500 mask a
   denied = true;await act(async () => { await client.invalidateQueries({ queryKey: ["tasks"] }); });await waitForPage(page!);
   // Deliberately use a cache without dropRefusedData: the component itself must refuse stale data.
   expect(plan.state.data).toEqual([source]);expect((plan.state.error as ApiError).status).toBe(403);
-  expect(page!.container.querySelector('[role="alert"]')).not.toBeNull();expect(page!.container.textContent).not.toContain(source.title);expect(page!.container.textContent).not.toContain("Задач в периоде:");expect(page!.container.querySelector('[aria-label="Календарь задач"],[aria-label="Диаграмма Гантта"]')).toBeNull();
+  expect(page!.container.querySelector('[role="alert"]')).not.toBeNull();expect(page!.container.textContent).not.toContain(source.title);expect(page!.container.textContent).not.toContain("Задач в периоде:");expect(page!.container.querySelector('[aria-label="Календарь задач"],[aria-label="Диаграмма Ганта"]')).toBeNull();
 });
 
 it("requests a half-open period that includes its final millisecond and excludes the next midnight", async () => {

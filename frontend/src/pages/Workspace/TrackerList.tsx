@@ -41,10 +41,15 @@ const optionLabels: Record<string, string> = {
   mine: "Назначение", status: "Статус", season_id: "Сезон", scope: "Команда",
   assignee_user_id: "Исполнитель", unfinished: "Незавершённые", overdue: "Просроченные", q: "Поиск", queue_id: "Очередь", task_type: "Тип", priority: "Приоритет", favorite: "Избранное",
 };
-// Any of these makes the selection explicit; a bare main list opens on the current season's unfinished work.
+// A bare main list shows unfinished work across all seasons. Explicit selection links keep their own filters.
 const selectionKeys = ["queue_id", "mine", "status", "season_id", "scope_kind", "scope_id", "assignee_user_id", "q", "task_type", "priority", "favorite", "unfinished", "overdue", "cursor"];
-const defaultKeys = ["season_id", "unfinished"];
 const scopeKindNames: Record<string, string> = { block: "блок", subevent: "подмероприятие", event: "мероприятие", chair: "Работа председателя" };
+
+function SortHeader({ label, className, order, onClick }: { label: string; className: string; order?: string; onClick: () => void }) {
+  return <th scope="col" className={className} aria-sort={order === "desc" ? "descending" : order === "asc" ? "ascending" : "none"}>
+    <button type="button" onClick={onClick}>{label}<span aria-hidden="true">{order === "desc" ? "↓" : order === "asc" ? "↑" : "↕"}</span></button>
+  </th>;
+}
 
 export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQueue; queueAddress?: string; header?: ReactNode }) {
   const navigate = useNavigate();
@@ -83,17 +88,14 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   const facets = useQuery({ queryKey: ["tasks", "facets", selection], queryFn: ({ signal }) => tasksApi.facets(selection, signal), enabled: !needsDefaults && (filtersOpen || scopeFiltered) });
   const queues = useQuery({ queryKey: ["tasks", "queues", "catalog"], queryFn: taskQueuesApi.catalog, enabled: !queue && (filtersOpen || !!filters.queue_id) });
   const createAccess = useQuery({ queryKey: ["tasks", "queues", "create-access"], queryFn: taskQueuesApi.createAccess, enabled: !queue });
-  const currentSeason = useQuery({ queryKey: ["seasons", "current"], queryFn: seasonsApi.current, enabled: !queue && (needsDefaults || !!filters.season_id) });
-  const currentSeasonFilter = !!filters.season_id && filters.season_id === currentSeason.data?.season_id;
   useEffect(() => {
-    if (!needsDefaults || currentSeason.isPending) return;
+    if (!needsDefaults) return;
     const next = new URLSearchParams(params);
-    if (currentSeason.data) next.set("season_id", currentSeason.data.season_id);
     next.set("unfinished", "true");
     // The bare list with only its defaults is still the section's own page: the stamp stays current (GL-36).
     setParams(next, { replace: true, state: params.toString() ? null : { sectionDefaults: true } });
-  }, [needsDefaults, currentSeason.isPending, currentSeason.data, params, setParams]);
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: filtersOpen || !!filters.season_id && !currentSeasonFilter && (!!queue || !currentSeason.isPending) });
+  }, [needsDefaults, params, setParams]);
+  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: filtersOpen || !!filters.season_id });
   const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts, enabled: filtersOpen || !!filters.assignee_user_id });
   const peopleOptions = filtersOpen && !people.isFetching && (!people.error || canRetainData(people.error)) ? people.data : undefined;
   const seasonOptions = filtersOpen && !seasons.isFetching && (!seasons.error || canRetainData(seasons.error)) ? seasons.data : undefined;
@@ -135,8 +137,8 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
       }
     } else if (queue && key === "unfinished") next.set(key, value || "false");
     else if (value) next.set(key, value);
-    // Clearing a default keeps an explicit empty key, so the list does not snap back to the default.
-    else if (!queue && defaultKeys.includes(key)) next.set(key, "");
+    // Keep an explicit opt-out from the main list's unfinished filter.
+    else if (key === "unfinished") next.set(key, "");
     else next.delete(key);
     if (queue && key === "status" && (value === "closed" || value === "cancelled")) next.set("unfinished", "false");
     next.delete("cursor"); next.delete("page"); next.delete("prev_cursor");
@@ -145,6 +147,7 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   const turnPage = (nextCursor: string) => {
     const next = new URLSearchParams(params);
     if (queue) next.set("unfinished", filters.unfinished);
+    next.set("sort", filters.sort); next.set("order", filters.order);
     next.set("cursor", nextCursor); next.set("page", String(pageNumber + 1));
     if (cursor) next.set("prev_cursor", cursor); else next.delete("prev_cursor");
     setParams(next, { state: cursorStack ? { trackerCursors: [...cursorStack, cursor] } : null });
@@ -153,15 +156,17 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
     const next = new URLSearchParams(params), before = cursorStack ? cursorStack.at(-1) ?? "" : previousCursor;
     const earlier = cursorStack?.slice(0, -1) ?? null;
     if (queue) next.set("unfinished", filters.unfinished);
+    next.set("sort", filters.sort); next.set("order", filters.order);
     if (before) {
       next.set("cursor", before); next.set("page", String(Math.max(2, pageNumber - 1)));
       if (earlier?.at(-1)) next.set("prev_cursor", earlier.at(-1)!); else next.delete("prev_cursor");
     } else { next.delete("cursor"); next.delete("page"); next.delete("prev_cursor"); }
     setParams(next, { state: earlier && before ? { trackerCursors: earlier } : null });
   };
-  const changeSort = (sort: string) => {
+  const changeSort = (sort: string, toggle = false) => {
     const next = new URLSearchParams(params);
-    next.set("sort", sort); next.set("order", filters.sort === sort && filters.order === "asc" ? "desc" : "asc");
+    const order = toggle && filters.sort === sort ? (filters.order === "asc" ? "desc" : "asc") : sort === "updated" ? "desc" : "asc";
+    next.set("sort", sort); next.set("order", order);
     next.delete("cursor"); next.delete("page"); next.delete("prev_cursor"); setParams(next);
   };
   // Resting on the task's own link counts; on another control of the row (a person's chip,
@@ -184,7 +189,7 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   if (filters.priority) active.push({ key: "priority", label: `Приоритет: ${taskPriorityNames[filters.priority] ?? filters.priority}` });
   if (filters.favorite) active.push({ key: "favorite", label: filters.favorite === "true" ? "Избранные задачи" : "Неизбранные задачи" });
   if (filters.q) active.push({ key: "q", label: `Поиск: ${filters.q}` });
-  if (filters.season_id) active.push({ key: "season_id", label: `Сезон: ${seasons.data?.items.find((item) => item.season_id === filters.season_id)?.title ?? (currentSeasonFilter ? currentSeason.data?.title : null) ?? (currentSeason.isLoading || seasons.isLoading ? "…" : "выбран")}` });
+  if (filters.season_id) active.push({ key: "season_id", label: `Сезон: ${seasons.data?.items.find((item) => item.season_id === filters.season_id)?.title ?? (seasons.isLoading ? "…" : "выбран")}` });
   if (filterScope) active.push({ key: "scope", label: `Команда: ${filterScope.kind === "chair" ? scopeKindNames.chair : selectedScope?.title ?? scopeKindNames[filterScope.kind]}` });
   if (filters.assignee_user_id) {
     const person = people.data?.find((item) => String(item.user_id) === filters.assignee_user_id);
@@ -192,7 +197,6 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   }
   if (filters.unfinished === "true") active.push({ key: "unfinished", label: "Незавершённые" });
   if (filters.overdue === "true") active.push({ key: "overdue", label: "Просроченные" });
-  const atDefaults = !queue && [...params.keys()].every(key => !selectionKeys.includes(key) || defaultKeys.includes(key)) && filters.unfinished === "true" && (currentSeasonFilter || !currentSeason.data && !filters.season_id);
   // A queue that takes no new task now keeps «Создать задачу» in place, disabled, with its reason (owner 2026-11-08, В8).
   const refusal = queue && can(queue, "create_task") && !queueTakesTasks(queue) ? queueCreationNotice(queue) : null;
   return <section className={s.page}>
@@ -209,7 +213,7 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
       {queue && refusal && <RefusedCreate queue={queue} reason={refusal} />}
       {(queue ? can(queue, "create_task") && queueTakesTasks(queue) : canCreateInScope || ((!createAccess.error || canRetainData(createAccess.error)) && createAccess.data?.can_create_task === true)) && <Link className={w.linkButton} to={getTaskCreateRoute({ queueId: queue?.queue_id, ...(scope ? { scope } : {}) })} title="Создать задачу"><Glyph name="add" /><span className={s.toolLabel}>Создать задачу</span></Link>}
       <div className={s.views} aria-label="Представление задач">
-        {([["list", "Список"], ["calendar", "Календарь"], ["gantt", "Гантт"]] as const).map(([key, label]) => <button key={key} type="button" aria-pressed={view === key} onClick={() => update("view", key === "list" ? "" : key)}>{label}</button>)}
+        {([["list", "Список"], ["calendar", "Календарь"], ["gantt", "Гант"]] as const).map(([key, label]) => <button key={key} type="button" aria-pressed={view === key} onClick={() => update("view", key === "list" ? "" : key)}>{label}</button>)}
       </div>
       <details ref={filterMenu} className={s.filters} onToggle={event => setFiltersOpen(event.currentTarget.open)}>
         <summary title="Добавить фильтр"><Glyph name="filter_list" /><span className={s.toolLabel}>Добавить фильтр</span></summary>
@@ -222,7 +226,7 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
           {!queue && <label className={w.field}>Очередь<select aria-label="Очередь" value={filters.queue_id} onChange={event => update("queue_id", event.target.value)}><option value="">Все доступные очереди</option>{queues.data?.items.filter(item => item.access === "granted").map(item => <option key={item.queue_id} value={item.queue_id}>{item.key} · {item.name}</option>)}</select></label>}
           {!queue && <EntityPicker label="Команда" value={scopeValue} onChange={value => update("scope", value)} placeholder="Все команды" options={[{ value: "", label: "Все команды" }, ...(filterScope && !selectedScope ? [{ value: scopeValue, label: filterScope.kind === "chair" ? scopeKindNames.chair : "Текущая команда", scope: { kind: filterScope.kind, name: filterScope.kind === "chair" ? scopeKindNames.chair : "Текущая команда" } }] : []), ...scopes.map(item => ({ value: JSON.stringify([item.kind, item.id]), label: item.title, scope: { kind: item.kind, name: item.title } }))]} />}
           <EntityPicker label="Исполнитель" value={filters.assignee_user_id} onChange={value => update("assignee_user_id", value)} placeholder="Все исполнители" options={[{ value: "", label: "Все исполнители" }, ...(peopleOptions?.filter(item => item.in_profcom).map(item => ({ value: String(item.user_id), label: [item.surname, item.name, item.patronymic].filter(Boolean).join(" "), user: { user_id: item.user_id, display_name: [item.surname, item.name, item.patronymic].filter(Boolean).join(" "), avatar_url: item.photo_url ?? null } })) ?? [])]} />
-          <label className={w.field}>Сортировать<select aria-label="Сортировать" value={filters.sort} onChange={(event) => update("sort", event.target.value)}><option value="deadline">По дедлайну</option><option value="updated">По обновлению</option><option value="created">По созданию</option><option value="priority">По приоритету</option><option value="starts">По плановому началу</option></select></label>
+          <label className={w.field}>Сортировать<select aria-label="Сортировать" value={filters.sort} onChange={(event) => changeSort(event.target.value)}><option value="deadline">По дедлайну</option><option value="updated">По обновлению</option><option value="created">По созданию</option><option value="priority">По приоритету</option><option value="starts">По плановому началу</option></select></label>
           <label className={w.field}>Порядок<select aria-label="Порядок" value={filters.order} onChange={(event) => update("order", event.target.value)}><option value="asc">По возрастанию</option><option value="desc">По убыванию</option></select></label>
           <label className={w.check}><input type="checkbox" checked={filters.favorite === "true"} onChange={event => update("favorite", event.target.checked ? "true" : "")} />Только избранные</label>
           <label className={w.check}><input type="checkbox" checked={filters.unfinished === "true"} onChange={(event) => update("unfinished", event.target.checked ? "true" : "")} />Незавершённые</label>
@@ -234,12 +238,17 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
     <div className={s.activeFilters} aria-label="Активные фильтры">
       {active.map((filter) => <span className={s.filterChip} key={filter.key}>{filter.label}<button type="button" aria-label={`Убрать фильтр: ${optionLabels[filter.key]}`} onClick={() => update(filter.key, "")}><Glyph name="close" /></button></span>)}
       {!active.length && !needsDefaults && <span className={s.filterHint}>Показаны все доступные вам задачи</span>}
-      {active.length > 1 && !atDefaults && !(filters.season_id && currentSeason.isLoading) && <button type="button" className={s.clear} onClick={() => { const next = new URLSearchParams();["view", "month", "zoom"].forEach(key => { const value = params.get(key);if (value) next.set(key, value); });if (queue) next.set("unfinished", "false");setParams(next); }}>Сбросить все</button>}
+      {active.length > 1 && !(filters.season_id && seasons.isLoading) && <button type="button" className={s.clear} onClick={() => { const next = new URLSearchParams();["view", "month", "zoom"].forEach(key => { const value = params.get(key);if (value) next.set(key, value); });if (queue) next.set("unfinished", "false");setParams(next); }}>Сбросить все</button>}
     </div>
     <QueryState loading={needsDefaults || (view === "list" ? query.isLoading || listLoading : timeline.isLoading)} error={error} keepDataOnError={view === "list" ? !!query.data : !!timeline.data} retry={() => { if (view === "list") void query.refetch();else void timeline.refetch(); }}>
       {view === "calendar" ? <TrackerCalendar tasks={tasks} range={range} month={month} onMonth={value => update("month", value)} /> : view === "gantt" ? <TrackerGantt tasks={tasks} range={range} month={month} onMonth={value => update("month", value)} zoom={zoom} onZoom={value => update("zoom", value)} /> : tasks.length ? <div className={s.tableWrap} aria-busy={listBusy || undefined}>
         <table className={s.table} aria-label="Список задач" {...columnFit(tasks)}>
-          <thead><tr><th scope="col" className={s.colKey}>Ключ</th><th scope="col">Задача</th><th scope="col" className={s.colAssignees}>Исполнители</th><th scope="col" className={s.colStatus}>Статус</th><th scope="col" className={s.colDeadline} aria-sort={filters.sort === "deadline" ? filters.order === "desc" ? "descending" : "ascending" : "none"}><button onClick={() => changeSort("deadline")}>Дедлайн {filters.sort === "deadline" && (filters.order === "asc" ? "↑" : "↓")}</button></th>{showScope && <th scope="col" className={s.colScope}>Команда</th>}<th scope="col" className={s.colUpdated} aria-sort={filters.sort === "updated" ? filters.order === "desc" ? "descending" : "ascending" : "none"}><button onClick={() => changeSort("updated")}>Обновлено {filters.sort === "updated" && (filters.order === "asc" ? "↑" : "↓")}</button></th></tr></thead>
+          <thead><tr>
+            <th scope="col" className={s.colKey}>Ключ</th><th scope="col">Задача</th><th scope="col" className={s.colAssignees}>Исполнители</th><th scope="col" className={s.colStatus}>Статус</th>
+            <SortHeader label="Дедлайн" className={s.colDeadline} order={filters.sort === "deadline" ? filters.order : undefined} onClick={() => changeSort("deadline", true)} />
+            {showScope && <th scope="col" className={s.colScope}>Команда</th>}
+            <SortHeader label="Обновлено" className={s.colUpdated} order={filters.sort === "updated" ? filters.order : undefined} onClick={() => changeSort("updated", true)} />
+          </tr></thead>
           <tbody>{tasks.map((task) => <tr key={task.task_id} tabIndex={0} aria-label={`Открыть задачу ${task.task_key ?? task.title}`} {...prefetchTask(task.task_id)} onClick={(event) => open(event, task)} onAuxClick={(event) => open(event, task)} onKeyDown={(event) => openKeyboard(event, task)}>
             <td className={s.key} data-label="Ключ"><div className={s.keyRow}><div className={s.classificationControls}><TaskClassificationMenu task={task} field="task_type" iconOnly /><TaskClassificationMenu task={task} field="priority" iconOnly /></div><span className={s.keyName}><span className={s.keyText}>{task.task_key ?? "Задача"}</span><TrackerFavoriteButton task={task} compact /></span></div></td>
             <td className={s.taskTitle}><Link to={getTaskRoute(task)}>{task.title}</Link></td>
