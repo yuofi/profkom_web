@@ -10,6 +10,9 @@ export function trackerTaskRead(params: URLSearchParams, queueId: string | undef
   const month = planningMonth(params.get("month")), zoom: "week" | "month" = params.get("zoom") === "month" ? "month" : "week";
   const range = planningRange(month, view === "calendar" ? "calendar" : "gantt", zoom);
   const cursor = params.get("cursor") ?? "";
+  // Legacy pagination links may omit the sort settings encoded in their cursor.
+  const sort = params.get("sort") ?? (cursor ? "deadline" : "updated");
+  const order = params.get("order") ?? (cursor || params.has("sort") ? "asc" : "desc");
   const filters = {
     queue_id: queueId ?? params.get("queue_id") ?? "",
     mine: params.get("mine") ?? "false",
@@ -25,8 +28,8 @@ export function trackerTaskRead(params: URLSearchParams, queueId: string | undef
     // Older shared cursor URLs were generated with unfinished=false.
     unfinished: params.get("unfinished") ?? (queueId && !params.get("status") && !cursor ? "true" : "false"),
     overdue: params.get("overdue") ?? "false",
-    sort: params.get("sort") ?? "deadline",
-    order: params.get("order") ?? "asc",
+    sort,
+    order,
     limit: 20,
     ...(cursor ? { cursor } : {}),
   };
