@@ -520,9 +520,10 @@ export function installMockTransport(
           if (task.status !== "cancelled") task.capabilities.push("assign_task_participants");
         }
       }
-      if (!["WEBSUPPORT", "KKR"].includes(task.queue?.key ?? "") && season?.state !== "closed") {
+      const supportTask = task.queue?.key === "WEBSUPPORT";
+      if (task.queue?.key !== "KKR" && season?.state !== "closed" && (!supportTask || queueAccess && assignee)) {
         task.capabilities.push("add_task_links");
-        if (queue && !queue.deleted_at && readsQueue(queue) && queuePlace(queue).task_creation?.available
+        if (!supportTask && queue && !queue.deleted_at && readsQueue(queue) && queuePlace(queue).task_creation?.available
           && (task.scope.kind === "block" || season?.state === "open" || season?.state === "planned" && task.scope.kind !== "chair"))
           task.capabilities.push("create_subtask");
       }
@@ -1672,8 +1673,12 @@ export function installMockTransport(
           task.revision++;other.revision++;rememberLink(task, other, false);rememberLink(other, task, false);
         };
         if (replacing && data.kind === null) { removePrevious();return [200, visibleTask(task)]; }
-        if (other.queue?.key === "WEBSUPPORT" && !editor && !previousChild) return denied();
-        if (other.task_id === task.task_id || other.season_id !== task.season_id) return fail(422, "invalid_input", "Недопустимая связь задач");
+        const supportQueue = state.queues.find(queue => queue.key === "WEBSUPPORT" && [task.queue?.queue_id, other.queue?.queue_id].includes(queue.queue_id));
+        const supportReference = data.kind === "related" && supportQueue && readsQueue(supportQueue);
+        if (other.queue?.key === "WEBSUPPORT" && !editor && !previousChild && !supportReference) return denied();
+        if (other.task_id === task.task_id || other.season_id !== task.season_id && !supportReference) return fail(422, "invalid_input", "Недопустимая связь задач");
+        if (other.season_id !== task.season_id && state.seasons.find(season => season.season_id === other.season_id)?.state === "closed"
+            && !(publicTaskWritable(other) && other.capabilities.includes("edit_task"))) return denied();
         if (replacing && data.kind === "parent") {
           if (!task.capabilities.includes("edit_task")) return denied();
           if (previousChild === task) return [200, visibleTask(task)];

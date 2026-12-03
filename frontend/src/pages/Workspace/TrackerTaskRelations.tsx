@@ -142,12 +142,13 @@ function LinkEditor({task,onClose,onSend}:{task:Task;onClose:()=>void;onSend?:()
   const choices=(Object.keys(kindChoices)as LinkChoice[]).filter(key=>key==="parent"?can(task,"edit_task"):allowed&&(key==="epic"||key==="milestone"?type==="task":key==="epic_member"?type==="epic":key==="milestone_member"?type==="milestone":true));
   // A held dialog (useDialogHold) whose rights are gone keeps the chosen kind and target in sight.
   const actualKind=choices.includes(kind)?kind:choices[0]??kind,targetType:TaskType|undefined=actualKind==="epic"?"epic":actualKind==="milestone"?"milestone":["epic_member","milestone_member"].includes(actualKind)?"task":undefined;
+  const acrossSeasons = actualKind === "related" && task.queue?.key === "WEBSUPPORT";
   // A chosen epic dims «Входит в эпик» with the reason below; a held dialog without rights dims the kind it keeps.
   const epicTaken=!!hasEpic&&type==="task",unavailable:Partial<Record<LinkChoice,string>>=!choices.length?{[actualKind]:""}:epicTaken?{epic:reasonId}:{};
   return <TrackerTaskDialog title="Добавить связь" onClose={onClose} busy={busy}><ActionForm fields={[]} revision={task.revision} record={`task:${task.task_id}`} externalState={{kind:actualKind,target}} savedExternalState={{kind:choices.includes("related")?"related":choices[0],target:""}} onReplaceWithSaved={()=>{setKind(choices.includes("related")?"related":choices[0]);setTarget("");}} onConflict={refresh} submitLabel="Добавить связь"
     onSubmit={async(_,expectedRevision)=>{if(!target)throw Error("Выберите доступную задачу для связи");setBusy(true);try{const saved=await save(expectedRevision!,expected=>actualKind==="parent"?tasksApi.update(task.task_id,{expected_revision:expected,parent_task_id:target}):tasksApi.addLink(task.task_id,{expected_revision:expected,target_task_id:target,kind:actualKind}));onClose();return saved;}finally{setBusy(false);}}}>
     <KindCards choices={choices.length?choices:[actualKind]} value={actualKind} unavailable={unavailable} disabled={busy} onChange={value=>{setKind(value);setTarget("");}}/>
-    <TrackerParentSelector key={`${actualKind}:${targetType??"any"}`} value={target} onChange={setTarget} taskId={task.task_id} seasonId={task.season_id} taskType={targetType} label="Связанная задача" disabled={busy}/>
+    <TrackerParentSelector key={`${actualKind}:${targetType??"any"}`} value={target} onChange={setTarget} taskId={task.task_id} seasonId={acrossSeasons ? undefined : task.season_id} taskType={targetType} label="Связанная задача" disabled={busy}/>
     {epicTaken&&<p id={reasonId} className={s.hint}>У задачи уже выбран эпик. Чтобы заменить его, сначала удалите прежнюю связь.</p>}
   </ActionForm></TrackerTaskDialog>;
 }

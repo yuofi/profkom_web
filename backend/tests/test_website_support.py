@@ -6,7 +6,7 @@ import uuid
 import pytest
 from sqlalchemy import create_engine, text
 
-from database import db, TaskORM, ContributionORM, AssignmentORM, CommentORM, NotificationORM, UserORM
+from database import db, TaskORM, ContributionORM, AssignmentORM, CommentORM, NotificationORM, SeasonORM, UserORM
 from models import Block
 from support_models import FeedbackORM, SupportNoteORM, upgrade_tasks
 from test_v13_tracker import work  # noqa: F401
@@ -150,6 +150,59 @@ def test_support_assignee_can_add_only_an_existing_reader_as_watcher(client, sup
         "expected_revision": added["revision"],
     }))
     assert removed["watchers"] == []
+
+
+def test_support_assignee_can_link_readable_work_across_seasons(client, superuser, make_user, work):
+    master, settings = setup_support(client, superuser, make_user)
+    author, reader = make_user(), make_user()
+    assignee = work["member"]
+    ok(req(client, master, "put", "/support/staff", {
+        "expected_revision": settings["revision"], "user_ids": [assignee.user_id, reader.user_id],
+    }))
+    task_path = f"/tasks/{ok(report(client, author)[0])['task_id']}"
+    task = ok(req(client, master, "get", task_path))
+    task = ok(req(client, master, "post", f"{task_path}/assignees/{assignee.user_id}/add", {"expected_revision": task["revision"]}))
+    target_path = f"/tasks/{work['task']['task_id']}"
+    target = ok(req(client, assignee, "get", target_path))
+    assert task["season_id"] is None and target["season_id"]
+    assert "add_task_links" in ok(req(client, assignee, "get", task_path))["capabilities"]
+    for who in (author, reader):
+        assert "add_task_links" not in ok(req(client, who, "get", task_path))["capabilities"]
+    payload = {"expected_revision": task["revision"], "target_task_id": target["task_id"], "kind": "related"}
+    assert req(client, author, "post", task_path + "/links", payload).status_code == 403
+    assert req(client, reader, "post", task_path + "/links", payload).status_code == 403
+    assert req(client, assignee, "post", task_path + "/links", {**payload, "kind": "blocks"}).status_code == 422
+
+    from test_tracker_queues import make_queue, create_in
+    hidden = create_in(client, work, make_queue(client, work, 'HIDDENSUPPORT', private=True), assignees=[])
+    assert req(client, assignee, "post", task_path + "/links", {**payload, "target_task_id": hidden["task_id"]}).status_code == 404
+    linked = ok(req(client, assignee, "post", task_path + "/links", payload))
+    assert linked["season_id"] is None and linked["links"][0]["task"]["task_id"] == target["task_id"]
+    updated_target = ok(req(client, assignee, "get", target_path))
+    assert updated_target["season_id"] == target["season_id"]
+    assert updated_target["links"][0]["task"]["task_id"] == linked["task_id"]
+    assert ok(req(client, author, "get", task_path))["links"] == []
+    assert req(client, author, "get", target_path).status_code == 404
+
+    unplaced = create_in(client, work, work["task"]["queue"], season_id=None, assignees=[])
+    ok(req(client, assignee, "post", task_path + "/links", {
+        **payload, "expected_revision": linked["revision"], "target_task_id": unplaced["task_id"],
+    }))
+    unplaced_path = f"/tasks/{unplaced['task_id']}"
+    unplaced = ok(req(client, work["master"], "get", unplaced_path))
+    placed = ok(req(client, work["master"], "patch", unplaced_path, {
+        "expected_revision": unplaced["revision"], "season_id": target["season_id"],
+    }))
+    assert placed["season_id"] == target["season_id"] and placed["links"] == []
+    assert ok(req(client, assignee, "get", unplaced_path))["links"][0]["task"]["task_id"] == linked["task_id"]
+
+    archived_target = create_in(client, work, work["task"]["queue"], assignees=[])
+    with db.atomic(), db._session() as session:
+        session.get(SeasonORM, archived_target["season_id"]).state = "closed"
+    latest = ok(req(client, assignee, "get", task_path))
+    assert req(client, assignee, "post", task_path + "/links", {
+        **payload, "expected_revision": latest["revision"], "target_task_id": archived_target["task_id"],
+    }).status_code == 403
 
 
 def test_support_staff_detaches_seasonless_child_in_another_queue(client, superuser, make_user, work):

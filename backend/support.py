@@ -102,7 +102,12 @@ def owns_task(session, task_id, uid):
 
 
 def is_support_task(session, task):
-    return bool(task and session.query(FeedbackORM).filter_by(task_id=task.task_id).first())
+    return bool(task and session.query(FeedbackORM.report_id).filter_by(task_id=task.task_id).first())
+
+
+def is_support_reference(session, task, other, kind):
+    """A plain link to a report does not affect either task's season."""
+    return kind == "related" and (is_support_task(session, task) or is_support_task(session, other))
 
 
 def context(uid):

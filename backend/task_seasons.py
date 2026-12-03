@@ -79,13 +79,17 @@ def assign(session, task, season_id, uid):
 
 
 def validate_linked_season(session, task, meta, season_id, *, ignore_controls=False):
+    from support import is_support_reference
     neighbors = set()
     if meta.parent_task_id:
         neighbors.add(meta.parent_task_id)
     neighbors.update(row.task_id for row in session.query(TaskTrackerORM.task_id).filter_by(parent_task_id=task.task_id))
     for link in session.query(TaskLinkORM).filter(or_(TaskLinkORM.source_task_id == task.task_id,
                                                      TaskLinkORM.target_task_id == task.task_id)):
-        neighbors.add(link.target_task_id if link.source_task_id == task.task_id else link.source_task_id)
+        other_id = link.target_task_id if link.source_task_id == task.task_id else link.source_task_id
+        if link.kind == "related" and is_support_reference(session, task, session.get(TaskORM, other_id), link.kind):
+            continue
+        neighbors.add(other_id)
     if ignore_controls and neighbors:
         from domain_models import KkrControlEpicORM
         neighbors.difference_update(row.task_id for row in session.query(KkrControlEpicORM.task_id).filter(

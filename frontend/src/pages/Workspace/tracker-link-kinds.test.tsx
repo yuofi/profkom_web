@@ -60,6 +60,21 @@ it("a chosen card is sent as the link kind and filters the targets by the group 
   expect(add).toHaveBeenCalledExactlyOnceWith(source.task_id, { expected_revision: 7, target_task_id: epic.task_id, kind: "epic" });
 });
 
+it("a support assignee can choose a readable task from a season for a plain link", async () => {
+  const target = task({ task_id: "target", task_key: "IT-4", season_id: "season-1" });
+  const queue = createFixtures("chair").tasks[0].queue!;
+  const source = task({ task_id: "support", queue: { ...queue, key: "WEBSUPPORT" }, season_id: null, capabilities: ["add_task_links"] });
+  const list = vi.spyOn(tasksApi, "listPage").mockResolvedValue({ items: [target], total: 1, next_cursor: null });
+  const add = vi.spyOn(tasksApi, "addLink").mockResolvedValue({ ...source, revision: 8 });
+  const dialog = await openDialog(source);
+  await act(async () => dialog.querySelector<HTMLInputElement>('[role="combobox"]')!.focus());
+  await waitForPage(page!, () => !!dialog.querySelector('[role="option"]'));
+  expect(list.mock.lastCall?.[0]).not.toHaveProperty("season_id");
+  await act(async () => dialog.querySelector<HTMLElement>('[role="option"]')!.click());
+  await submit(dialog.querySelector("form")!);await waitForPage(page!);
+  expect(add).toHaveBeenCalledExactlyOnceWith(source.task_id, { expected_revision: 7, target_task_id: target.task_id, kind: "related" });
+});
+
 it("an epic already chosen dims «Входит в эпик» and names the reason, the other kinds stay available", async () => {
   const dialog = await openDialog(task({ links: [epicLink] }));
   const epic = radios(dialog).find(radio => radio.value === "epic")!;
