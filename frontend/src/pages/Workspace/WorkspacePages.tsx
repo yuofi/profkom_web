@@ -130,7 +130,7 @@ export function DashboardPage() {
       <div className={d.taskPanels} role="region" aria-label="Задачи по срокам" aria-busy={day.isPlaceholderData || undefined}>
         {!!shown?.overdue_count && <Card className={`${d.panel} ${d.overdue}`}><DashboardHeading title="Просроченные" count={shown.overdue_count} to="/tasks?mine=true&unfinished=true&overdue=true" linkLabel="Все просроченные задачи" /><WorkdayTasks tasks={shown.overdue_tasks} overdue /></Card>}
         {/* The box filters both lists and stays here while the day loads or fails, so it can always be turned back. */}
-        <Card className={d.panel}><DashboardHeading title="Ближайшие задачи" to="/tasks?mine=true&unfinished=true&sort=deadline" linkLabel="Все мои задачи" />
+        <Card className={d.panel}><DashboardHeading title="Ближайшие задачи" to="/tasks?mine=true&unfinished=true" linkLabel="Все мои задачи" />
           <div className={d.taskMeta}>{shown && !shown.overdue_count && <span className={d.note}>Просроченных задач нет</span>}<label className={d.watching}><input type="checkbox" checked={watching} onChange={event => setWatching(event.target.checked)} />Также задачи, за которыми я наблюдаю</label></div>
           <QueryState loading={day.isLoading} error={day.error} retry={() => void day.refetch()}>{day.data && <><WorkdayTasks tasks={day.data.tasks} />{!day.data.tasks.length && <p className={d.note}>Нет задач с будущим дедлайном.</p>}{!!day.data.undated_count && <p className={d.undated}>Без срока: {day.data.undated_count}</p>}</>}</QueryState>
         </Card>

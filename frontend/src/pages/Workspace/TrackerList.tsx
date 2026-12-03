@@ -68,7 +68,11 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   // The same read a queue page starts with the queue (PF-14): one definition, one key.
   const read = trackerTaskRead(params, queueAddress ?? queue?.queue_id, settledSearch);
   const { view, month, zoom, range, cursor, filters } = read;
-  const needsDefaults = !queue && !selectionKeys.some(key => params.has(key));
+  const addUnfinished = !queue && !selectionKeys.some(key => params.has(key));
+  // Old versions tagged the current-season filter they added to a bare tracker URL.
+  const oldDefaultSeason = !queue && location.state?.sectionDefaults === true && params.has("season_id");
+  const needsDefaults = addUnfinished || oldDefaultSeason;
+  const addSort = view === "list" && (!params.get("sort") || !params.get("order"));
   const pageNumber = Math.max(1, Number(params.get("page")) || 1);
   // Cursors of earlier pages live in this history entry (they survive a reload); the URL
   // keeps the immediately previous cursor so an opened link can still step back once.
@@ -89,13 +93,19 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   const queues = useQuery({ queryKey: ["tasks", "queues", "catalog"], queryFn: taskQueuesApi.catalog, enabled: !queue && (filtersOpen || !!filters.queue_id) });
   const createAccess = useQuery({ queryKey: ["tasks", "queues", "create-access"], queryFn: taskQueuesApi.createAccess, enabled: !queue });
   useEffect(() => {
-    if (!needsDefaults) return;
+    if (!needsDefaults && !addSort) return;
     const next = new URLSearchParams(params);
-    next.set("unfinished", "true");
+    if (oldDefaultSeason) next.delete("season_id");
+    if (addUnfinished) next.set("unfinished", "true");
+    if (addSort) {
+      next.set("sort", filters.sort);
+      next.set("order", filters.order);
+    }
     // The bare list with only its defaults is still the section's own page: the stamp stays current (GL-36).
-    setParams(next, { replace: true, state: params.toString() ? null : { sectionDefaults: true } });
-  }, [needsDefaults, params, setParams]);
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: filtersOpen || !!filters.season_id });
+    const state = addUnfinished && !params.size ? { sectionDefaults: true } : location.state;
+    navigate({ search: `?${next}`, hash: location.hash }, { replace: true, state });
+  }, [needsDefaults, addSort, oldDefaultSeason, addUnfinished, filters.sort, filters.order, params, navigate, location.hash, location.state]);
+  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: filtersOpen || !!filters.season_id && !oldDefaultSeason });
   const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts, enabled: filtersOpen || !!filters.assignee_user_id });
   const peopleOptions = filtersOpen && !people.isFetching && (!people.error || canRetainData(people.error)) ? people.data : undefined;
   const seasonOptions = filtersOpen && !seasons.isFetching && (!seasons.error || canRetainData(seasons.error)) ? seasons.data : undefined;
@@ -189,7 +199,7 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   if (filters.priority) active.push({ key: "priority", label: `Приоритет: ${taskPriorityNames[filters.priority] ?? filters.priority}` });
   if (filters.favorite) active.push({ key: "favorite", label: filters.favorite === "true" ? "Избранные задачи" : "Неизбранные задачи" });
   if (filters.q) active.push({ key: "q", label: `Поиск: ${filters.q}` });
-  if (filters.season_id) active.push({ key: "season_id", label: `Сезон: ${seasons.data?.items.find((item) => item.season_id === filters.season_id)?.title ?? (seasons.isLoading ? "…" : "выбран")}` });
+  if (filters.season_id && !oldDefaultSeason) active.push({ key: "season_id", label: `Сезон: ${seasons.data?.items.find((item) => item.season_id === filters.season_id)?.title ?? (seasons.isLoading ? "…" : "выбран")}` });
   if (filterScope) active.push({ key: "scope", label: `Команда: ${filterScope.kind === "chair" ? scopeKindNames.chair : selectedScope?.title ?? scopeKindNames[filterScope.kind]}` });
   if (filters.assignee_user_id) {
     const person = people.data?.find((item) => String(item.user_id) === filters.assignee_user_id);
