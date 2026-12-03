@@ -40,9 +40,9 @@ file-reading rights. Browser/profile reads made before the import finishes may n
 a refresh to show it. Neither the external photo URL nor a storage URL reaches clients.
 
 Failed or superseded imports queue object deletion through the existing retention
-mechanism, without calling DELETE on storage. A pending import left by an interrupted
-process is retired on that user's next VK login after its one-hour expiry. Physical
-deletion remains the existing separately authorized cleanup operation.
+mechanism, without calling DELETE on storage. An interrupted process can leave an
+unattached pending upload. A later login honors the recorded attempt and does not
+retry the import. Physical deletion remains a separate cleanup operation.
 
 The approved one-time backfill uses `python -m scripts.backfill_vk_avatars` from
 `backend/`. With `--apply` it claims the same attempts as login, processes only
