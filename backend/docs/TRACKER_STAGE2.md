@@ -67,7 +67,11 @@ check includes hidden relations without exposing their IDs or titles.
 
 Readers of an ordinary task in a season that is still editable (or with no season)
 can add a relation to another readable task. Links may cross readable queues within
-the same season. Closed-season, managed control and support permissions remain in force.
+the same season. A support staff member assigned to a WEBSUPPORT ticket can add links
+from it. A plain `related` link can connect a support ticket to a readable task from
+any season, provided the actor is support staff and may edit the target if its season
+is closed. The link leaves the tasks' seasons and the readers of both tasks intact.
+Managed control and closed-season restrictions remain in force.
 The «Создать подзадачу» action uses `create_subtask` when the parent is readable and
 its queue accepts new tasks in the parent's season. The form starts with that same
 season and parent. DELETE `/api/tasks/{id}/links/{link_id}` with a task

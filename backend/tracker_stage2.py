@@ -331,13 +331,15 @@ def _check_dependency_cycle(session, source, target):
 
 def _reader_can_add_link(session, task, uid, facts=None):
     from support import is_support_queue
-    from task_queues import task_queue, task_read
-    from tracker import is_control_task, task_state
+    from task_queues import can_read, task_queue, task_read
+    from tracker import is_assignee_with_roster_access, is_control_task, task_state
 
-    return (task_state(session, task) != "closed"
-            and not (facts.control() if facts else is_control_task(session, task.task_id))
-            and not is_support_queue(session, task_queue(session, task))
-            and (facts.readable(uid) if facts else task_read(session, task, uid)))
+    if task_state(session, task) == "closed" or (facts.control() if facts else is_control_task(session, task.task_id)):
+        return False
+    queue = task_queue(session, task)
+    if is_support_queue(session, queue):
+        return can_read(session, queue, uid) and is_assignee_with_roster_access(session, task, uid, facts)
+    return facts.readable(uid) if facts else task_read(session, task, uid)
 
 
 def _editable(session, task_id, uid, expected_revision, *, adding=False):
@@ -375,16 +377,23 @@ def add_link(task_id, uid, expected_revision, target_task_id, kind):
 
 
 def _insert_link(session, task, target, uid, kind, *, replacing_hierarchy=False):
-    from support import is_support_queue
+    from support import is_staff, is_support_queue, is_support_reference
     from task_queues import task_queue
-    from tracker import can_edit_public, is_control_task, metadata
+    from tracker import can_edit_public, is_control_task, metadata, task_state
     if is_control_task(session, target.task_id):
         raise Conflict("Control epic relations are managed automatically", "control_epic_managed")
-    if (not replacing_hierarchy and is_support_queue(session, task_queue(session, target))
-            and not can_edit_public(session, task, uid)):
+    target_support = is_support_queue(session, task_queue(session, target))
+    different_seasons = task.season_id != target.season_id
+    support_reference = ((different_seasons or target_support)
+                         and is_support_reference(session, task, target, kind)
+                         and is_staff(session, uid))
+    if not replacing_hierarchy and target_support and not support_reference and not can_edit_public(session, task, uid):
         raise Forbidden("Cannot link support tickets")
-    if task.season_id != target.season_id:
-        raise InvalidInput("Linked tasks must belong to the same season")
+    if different_seasons:
+        if not support_reference:
+            raise InvalidInput("Linked tasks must belong to the same season")
+        if task_state(session, target) == "closed" and not can_edit_public(session, target, uid):
+            raise Forbidden("Cannot edit task relations")
     source_id, target_id, kind = _canonical(task.task_id, target.task_id, kind)
     if session.query(TaskLinkORM).filter_by(source_task_id=source_id, target_task_id=target_id, kind=kind).first():
         return
