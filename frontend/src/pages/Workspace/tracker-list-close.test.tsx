@@ -34,6 +34,6 @@ it.each([false, true])("closing from a list checks the saved task's accounting p
     ? page!.container.querySelector("[data-location]")?.textContent === `/tasks/${task.task_key}?kkr=1`
     : !!page!.container.querySelector('[aria-label^="Статус задачи: Закрыта"]:not(:disabled):not([aria-disabled="true"])')));
   expect(save).toHaveBeenCalledWith(task.task_id, { expected_revision: originalRevision, status: "closed" });
-  expect(page.container.querySelector("[data-location]")?.textContent).toBe(mayViewAccounting ? `/tasks/${task.task_key}?kkr=1` : "/tasks?mine=false");
+  expect(page.container.querySelector("[data-location]")?.textContent).toBe(mayViewAccounting ? `/tasks/${task.task_key}?kkr=1` : "/tasks?mine=false&sort=updated&order=desc");
   expect(page.container.querySelector("table") !== null).toBe(!mayViewAccounting);
 });

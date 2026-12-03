@@ -106,12 +106,32 @@ it("opens a bare list on unfinished work across seasons and keeps a cleared defa
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ unfinished: "true", sort: "updated", order: "desc" }), expect.any(AbortSignal));
   expect(list.mock.lastCall?.[0]).not.toHaveProperty("season_id");expect(current).not.toHaveBeenCalled();
   expect(url().has("season_id")).toBe(false);expect(url().get("unfinished")).toBe("true");
+  expect(url().get("sort")).toBe("updated");expect(url().get("order")).toBe("desc");
   expect(filters()).not.toContain("Сезон:");expect(filters()).toContain("Незавершённые");
   expect(filters()).not.toContain("Показаны все доступные вам задачи");expect(button("Сбросить все")).toBeUndefined();
   await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Убрать фильтр: Незавершённые"]')!.click());await waitForPage(page!);
   expect(url().has("season_id")).toBe(false);expect(url().get("unfinished")).toBe("");
   expect(list.mock.lastCall?.[0]).not.toHaveProperty("season_id");expect(list.mock.lastCall?.[0]).not.toHaveProperty("unfinished");
   expect(filters()).toContain("Показаны все доступные вам задачи");
+});
+it("removes a season previously added by the tracker before reading tasks", async () => {
+  transport = installMockTransport("chair", { delay: 0 });
+  const list = vi.spyOn(tasksApi, "listPage").mockResolvedValue({ items: [], next_cursor: null, total: 0, scopes: [], assignees: [] });
+  page = await mountWorkspace(<Routes>
+    <Route path="/old-default" element={<Navigate to="/tasks?unfinished=true&season_id=season-1" replace state={{ sectionDefaults: true }} />} />
+    <Route path="/tasks" element={<><TrackerListPage /><Location /></>} />
+  </Routes>, { path: "/old-default" });
+  await waitForPage(page);
+  const url = new URLSearchParams(page.container.querySelector("[data-location]")!.textContent!);
+  expect(url.toString()).toBe("unfinished=true&sort=updated&order=desc");
+  expect(list).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ unfinished: "true", sort: "updated", order: "desc" }), expect.any(AbortSignal));
+  expect(list.mock.lastCall?.[0]).not.toHaveProperty("season_id");
+});
+it("defaults a partial updated sort to newest first and preserves a manually chosen season", async () => {
+  const { list } = await mount("/tasks?sort=updated&season_id=season-1");
+  const url = new URLSearchParams(page!.container.querySelector("[data-location]")!.textContent!);
+  expect(url.get("order")).toBe("desc");expect(url.get("season_id")).toBe("season-1");
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ season_id: "season-1", sort: "updated", order: "desc" }), expect.any(AbortSignal));
 });
 it("keeps an explicit season and resolves its name before offering a reset", async () => {
   let release: (() => void) | undefined;const list = seasonsApi.list;
@@ -129,7 +149,7 @@ it("resets every filter back to unfinished work across seasons", async () => {
   expect(list.mock.calls.every(call => !("season_id" in (call[0] as object)))).toBe(true);
   await act(async () => button("Сбросить все").click());await waitForPage(page!);
   const url = new URLSearchParams(page!.container.querySelector("[data-location]")!.textContent!);
-  expect([...url.keys()].sort()).toEqual(["unfinished", "view"]);
+  expect([...url.keys()].sort()).toEqual(["order", "sort", "unfinished", "view"]);
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ unfinished: "true", sort: "updated", order: "desc" }), expect.any(AbortSignal));
   expect(list.mock.lastCall?.[0]).not.toHaveProperty("status");
 });

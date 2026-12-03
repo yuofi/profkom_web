@@ -116,6 +116,7 @@ it("returns from settings to the same filtered subevent tasks and links to the t
   const sub = mock.state.subevents[0];
   const event = mock.state.events.find(item => item.event_id === sub.event_id)!;
   const search = `?scope_kind=subevent&scope_id=${sub.subevent_id}&q=example`;
+  const resolvedSearch = `${search}&sort=updated&order=desc`;
   page = await mount(`/tasks${search}`);
   const crumbs = page.container.querySelector('[aria-label="Путь к разделу мероприятия"]')!;
   const tabs = () => page!.container.querySelector('[aria-label="Вкладки мероприятия"]')!;
@@ -128,11 +129,11 @@ it("returns from settings to the same filtered subevent tasks and links to the t
 
   await act(async () => link("Настройки", tabs()).click());
   await waitForPage(page, () => !!page!.container.querySelector('[name="title"]'));
-  expect(link("Задачи", tabs()).getAttribute("href")).toBe(`/tasks${search}`);
+  expect(link("Задачи", tabs()).getAttribute("href")).toBe(`/tasks${resolvedSearch}`);
   await act(async () => link("Отмена").click());
   await waitForPage(page);
 
-  expect(page.router.state.location.search).toBe(search);
+  expect(page.router.state.location.search).toBe(resolvedSearch);
   await act(async () => link("Команда", tabs()).click());
   await waitForPage(page);
   expect(page.router.state.location.hash).toBe("#team");

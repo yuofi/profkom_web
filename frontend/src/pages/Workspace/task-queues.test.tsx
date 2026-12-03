@@ -56,7 +56,7 @@ it("keeps a legacy queue bookmark's filters and anchor on the short address", as
     <Route path="/tasks/queues/:id" element={<TaskQueuePage />} /></Routes><Location /></>, {
     path: "/tasks/queues/queue-tasks?mine=true#work", role: "leader",
   });
-  await waitForPage(page, () => page!.container.querySelector("[data-location]")?.textContent === "/tasks/TASK?mine=true#work"
+  await waitForPage(page, () => page!.container.querySelector("[data-location]")?.textContent === "/tasks/TASK?mine=true&sort=updated&order=desc#work"
     && page!.container.querySelector("h1")?.textContent === "Задачи встречи");
 });
 it("shows a locked queue in the directory without its owner or scope", async () => {

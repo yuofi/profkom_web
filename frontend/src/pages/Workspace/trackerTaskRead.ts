@@ -11,8 +11,8 @@ export function trackerTaskRead(params: URLSearchParams, queueId: string | undef
   const range = planningRange(month, view === "calendar" ? "calendar" : "gantt", zoom);
   const cursor = params.get("cursor") ?? "";
   // Legacy pagination links may omit the sort settings encoded in their cursor.
-  const sort = params.get("sort") ?? (cursor ? "deadline" : "updated");
-  const order = params.get("order") ?? (cursor || params.has("sort") ? "asc" : "desc");
+  const sort = params.get("sort") || (cursor ? "deadline" : "updated");
+  const order = params.get("order") || (cursor || sort !== "updated" ? "asc" : "desc");
   const filters = {
     queue_id: queueId ?? params.get("queue_id") ?? "",
     mine: params.get("mine") ?? "false",
