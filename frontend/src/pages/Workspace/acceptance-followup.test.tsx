@@ -182,7 +182,7 @@ it("creates, edits, publishes and deletes a material through available routes", 
       (m) => m.material_id === material.material_id,
     ),
   ).toBe(false);
-  expect(page.container.querySelector("h1")?.textContent).toBe("Материалы");
+  expect(page.container.querySelector("h1")?.textContent).toBe("Гайды");
   // Deletion is reversible: the chair restores it from the deleted list (decision 18).
   await settle();
   const deleted = Array.from(page.container.querySelectorAll("details")).find(

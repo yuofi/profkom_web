@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
+import { GUIDES_SECTION_LABEL } from "../../components/Workspace/sections";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { MarkdownContent } from "../../components/Workspace/MarkdownContent";
 import { MarkdownEditor } from "../../components/Workspace/MarkdownEditor";
@@ -60,7 +61,7 @@ export function MaterialEditor({ material: m, onClose }: { material?: Material; 
   const close = () => { if (onClose) leave(onClose);else navigate("/materials"); };
   const stateDetails = <><dl><dt>Название</dt><dd>{saved.title}</dd><dt>Описание</dt><dd>{saved.description || "—"}</dd><dt>Ссылка на оригинал</dt><dd>{saved.original || "—"}</dd></dl>{saved.format === "journal-v1" && m?.draft_content ? <MaterialContent content={m.draft_content} materialId={`${m.material_id}-conflict`} title={saved.title} /> : <MarkdownContent body={saved.body} />}</>;
   return <>
-    <BrandedHeader className={s.header}><div><SectionHomeLink to="/materials" label="Материалы" /><nav aria-label="Путь редактора материала"><Link to="/materials">Материалы</Link><span>›</span><span>{m ? "Редактирование материала" : "Новый материал"}</span></nav><div className={s.titleRow}><h1 className={w.title}>{m ? "Редактировать материал" : "Новый материал"}</h1><button type="button" className={w.button} disabled={saving} onClick={close}>{m ? "Готово" : "Отмена"}</button></div><p className={w.description}>{m ? "Сохраните изменения в черновик. Публикация обновит материал для читателей." : "Заполните материал и сохраните черновик. Опубликовать его можно отдельным действием."}</p></div></BrandedHeader>
+    <BrandedHeader className={s.header}><div><SectionHomeLink to="/materials" label={GUIDES_SECTION_LABEL} /><nav aria-label="Путь редактора материала"><Link to="/materials">{GUIDES_SECTION_LABEL}</Link><span>›</span><span>{m ? "Редактирование материала" : "Новый материал"}</span></nav><div className={s.titleRow}><h1 className={w.title}>{m ? "Редактировать материал" : "Новый материал"}</h1><button type="button" className={w.button} disabled={saving} onClick={close}>{m ? "Готово" : "Отмена"}</button></div><p className={w.description}>{m ? "Сохраните изменения в черновик. Публикация обновит материал для читателей." : "Заполните материал и сохраните черновик. Опубликовать его можно отдельным действием."}</p></div></BrandedHeader>
     <div className={s.workspace}>
       <section className={s.main} aria-label="Текст материала">
         {editable ? <ActionForm fields={[]} revision={m?.revision} record={m ? `material:${m.material_id}` : undefined} externalState={external} savedExternalState={saved} externalBusy={saving || uploading} savedDetails={stateDetails} onReplaceWithSaved={replace} onConflict={refresh} submitLabel={m ? "Сохранить черновик" : "Создать черновик"} allowExitSave={!!m} onSubmit={async (_values, revision) => {

@@ -27,7 +27,7 @@ it("keeps the way back on a closed material and sends old links to the material 
   await page.cleanup();
   page = await mountWorkspace(routes, { path: "/guides/987654" });await waitForPage(page);
   expect(page.container.textContent).toContain("Материал не найден или больше недоступен.");
-  expect(page.container.textContent).not.toContain("Проверьте введённые данные");expect([...page.container.querySelectorAll('a[href="/materials"]')].some(link => link.textContent === "Все материалы")).toBe(true);
+  expect(page.container.textContent).not.toContain("Проверьте введённые данные");expect([...page.container.querySelectorAll('a[href="/materials"]')].some(link => link.textContent === "Все гайды")).toBe(true);
 });
 
 it("puts finished materials first, folds guides in preparation and keeps the search in the URL", async () => {
@@ -52,7 +52,7 @@ it("puts finished materials first, folds guides in preparation and keeps the sea
 const sections = () => [...page!.container.querySelectorAll("h2")].filter(heading => !heading.closest('[class*="grid"] > section')).map(heading => heading.textContent);
 const cardsOf = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('[class*="grid"] > section')];
 
-it("D-09: «Все материалы» groups the cards under section titles with counts; a chosen section has none", async () => {
+it("D-09: «Все гайды» groups the cards under section titles with counts; a chosen section has none", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
   const template = mock.state.materials.find(m => m.kind === "kmb")!;
   mock.state.materials.push(

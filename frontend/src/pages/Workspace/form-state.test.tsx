@@ -255,20 +255,20 @@ it("A09: empty filtered materials explain the result and reset search and kind t
 it("A09: an empty catalogue differs from a filtered result and an error", async () => {
   mock = installMockTransport("organizer", { delay: 0 }); mock.state.materials.length = 0;
   page = await mountWorkspace(<MaterialsPage />, { role: "organizer" }); await settle();
-  expect(page.container.textContent).toContain("Материалы готовятся");
+  expect(page.container.textContent).toContain("Гайды готовятся");
   expect(page.container.textContent).not.toContain("Ничего не найдено");
   await page.cleanup(); page = undefined; mock.restore();
   mock = installMockTransport("organizer", { delay: 0, scenario: "error" });
   page = await mountWorkspace(<MaterialsPage />, { role: "organizer" }); await settle();
   expect(page.container.querySelector('[role="alert"]')?.textContent).toContain("Сервис временно недоступен");
-  expect(page.container.textContent).not.toMatch(/Материалы готовятся|Ничего не найдено/);
+  expect(page.container.textContent).not.toMatch(/Гайды готовятся|Ничего не найдено/);
 });
 
 it("A09: initial loading does not claim that the catalogue is empty", async () => {
   mock = installMockTransport("organizer", { delay: 40 });
   page = await mountWorkspace(<MaterialsPage />, { role: "organizer" });
   expect(page.container.textContent).toContain("Загружаем данные");
-  expect(page.container.textContent).not.toMatch(/Материалы готовятся|Ничего не найдено/);
+  expect(page.container.textContent).not.toMatch(/Гайды готовятся|Ничего не найдено/);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 65)));
   expect(page.container.querySelector("h2")).not.toBeNull();
 });

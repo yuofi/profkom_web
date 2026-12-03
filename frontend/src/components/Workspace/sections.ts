@@ -17,6 +17,8 @@ export interface Section {
   under?: string[];
 }
 
+export const GUIDES_SECTION_LABEL = "Гайды";
+
 /** The menu: every page is in one of its sections, and the section gives it the colour. */
 export const SECTIONS: Section[] = [
   { to: "/", label: "Рабочее пространство", icon: "space_dashboard", tone: "yellow" },
@@ -31,7 +33,7 @@ export const SECTIONS: Section[] = [
   { to: "/broadcasts", label: "Рассылки", icon: "send", tone: "sky" },
   { to: "/bot", label: "Консоль бота", icon: "sync", tone: "lilac" },
   { to: "/blocks", label: "Блоки", icon: "groups", tone: "peach" },
-  { to: "/materials", label: "Материалы", icon: "menu_book", tone: "rose", under: ["/guides", "/docs", "/info"] },
+  { to: "/materials", label: GUIDES_SECTION_LABEL, icon: "menu_book", tone: "rose", under: ["/guides", "/docs", "/info"] },
   { to: "/pgas", label: "ПГАС", icon: "workspace_premium", tone: "yellow" },
 ];
 
