@@ -306,16 +306,21 @@ def test_bez_telefona_sushchestvuyushchiy_ne_zatiraetsya(client, mock_vk, make_u
 # ─────────────────────────────────────────────────────────────
 #  4. Аватар и S3
 # ─────────────────────────────────────────────────────────────
-def test_avatar_novogo_polzovatelya_importiruetsya(client, mock_vk, mock_s3):
+def test_avatar_novogo_polzovatelya_importiruetsya_posle_odobreniya(client, mock_vk, mock_s3):
     mock_vk(user_id='777',avatar='https://sun1.vk.com/avatar.jpg?cs=400x400')
     r=_post(client,access_token='tok')
     from directory import avatar_url
     assert r.status_code==200
-    assert avatar_url(_sub(r.json()['access_token'])).startswith('/api/files/')
+    uid = _sub(r.json()['access_token'])
+    assert avatar_url(uid) == "/avatars/default.svg" and not mock_s3["upload"]
+    db.update_user(uid, account_state="active")
+    assert _post(client, access_token="tok").status_code == 200
+    assert avatar_url(uid).startswith('/api/files/')
     assert len(mock_s3['upload']) == 1
 
 
-def test_avatar_bez_cs_importiruetsya(client, mock_vk, mock_s3):
+def test_avatar_bez_cs_importiruetsya(client, mock_vk, mock_s3, make_user):
+    db.link_external_identity(make_user().user_id, "vk:777")
     mock_vk(user_id='777',avatar='https://sun1.vk.com/avatar.jpg')
     _post(client,access_token='tok')
     assert len(mock_s3['upload']) == 1
@@ -351,7 +356,8 @@ def test_avatar_ne_perezapisyvaetsya_esli_photo_url_uzhe_est(client, mock_vk, mo
     assert db.get_user(victim.user_id).photo_url == "https://cdn.test/old.jpg", "photo_url затёрт"
 
 
-def test_vk_photo_query_sohranyaetsya_pri_importe(client, mock_vk, mock_s3):
+def test_vk_photo_query_sohranyaetsya_pri_importe(client, mock_vk, mock_s3, make_user):
+    db.link_external_identity(make_user().user_id, "vk:777")
     mock_vk(user_id='777',avatar='https://sun1.vk.com/avatar.jpg?cs=400x400&secret=synthetic')
     _post(client,access_token='tok')
     assert mock_s3['upload'][0]['url'] == 'https://sun1.vk.com/avatar.jpg?cs=400x400&secret=synthetic'

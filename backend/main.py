@@ -1557,8 +1557,15 @@ def _vk_sign_in(payload: VKLoginIn, background_tasks: BackgroundTasks, issue):
             from notifications import registration_submitted
             registration_submitted(session,application)
         issued = issue(user.user_id)
-    from vk_avatar import import_avatar
-    background_tasks.add_task(import_avatar, user.user_id, identity["subject"], identity.get("avatar"))
+        should_import = False
+        if user.account_state == "active":
+            from database import ExternalIdentityORM
+            from vk_avatar import import_slot
+            should_import = (not session.get(ExternalIdentityORM, identity["subject"]).vk_avatar_import_attempted_at
+                             and import_slot(session, user.user_id, identity["subject"])[0])
+    if should_import:
+        from vk_avatar import import_avatar
+        background_tasks.add_task(import_avatar, user.user_id, identity["subject"], identity.get("avatar"), payload.access_token)
     return issued
 
 

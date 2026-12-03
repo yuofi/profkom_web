@@ -84,6 +84,7 @@ def serve():
         S3_BUCKET_NAME="synthetic",
         S3_TENANT_ID="synthetic",
         S3_REGION_NAME="test",
+        VK_AVATAR_API_TOKEN="",
         FRONTEND_URL=args.frontend_origin,
         ADMIN_NAME="",
         ADMIN_PASSWORD="",

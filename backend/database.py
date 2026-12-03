@@ -257,6 +257,7 @@ class ExternalIdentityORM(Base):
     __tablename__ = "external_identities"
     subject = Column(String, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, unique=True)
+    vk_avatar_import_attempted_at = Column(String, nullable=True)
 
 
 class LeadershipORM(Base):
@@ -782,6 +783,17 @@ import service_account_models
 Base.metadata.create_all(bind=engine)
 support_models.upgrade_tasks(engine)
 service_account_models.upgrade(engine)
+
+
+def _ensure_sqlite_vk_avatar_attempt_column():
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as conn:
+            columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(external_identities)")}
+            if "vk_avatar_import_attempted_at" not in columns:
+                conn.exec_driver_sql("ALTER TABLE external_identities ADD COLUMN vk_avatar_import_attempted_at VARCHAR")
+
+
+_ensure_sqlite_vk_avatar_attempt_column()
 
 
 def _ensure_sqlite_queue_deletion():
