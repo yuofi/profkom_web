@@ -9,7 +9,7 @@ import json
 import uuid
 
 from sqlalchemy import or_
-from database import db, TaskORM, TaskTrackerORM, TaskChecklistORM, TaskLinkORM, TaskFavoriteORM
+from database import db, SeasonORM, TaskORM, TaskTrackerORM, TaskChecklistORM, TaskLinkORM, TaskFavoriteORM
 from errors import Forbidden, InvalidInput, NotFound, Conflict, revision_conflict
 from read_context import orm_rows, prime_rows, cached
 from tracker_status import BACKLOG
@@ -203,6 +203,56 @@ def patch(task_id, uid, expected_revision, values):
             return db.get_task(task_id, uid)
 
 
+def can_edit_own_task_start(session, task, meta, uid, facts=None):
+    from support import is_staff, is_support_queue
+    from task_queues import active, task_queue
+    from tracker import is_control_task
+
+    if uid != task.created_by_user_id or meta.task_type == BACKLOG or not active(session, uid):
+        return False
+    if facts.control() if facts is not None else is_control_task(session, task.task_id):
+        return False
+    if not (facts.readable(uid) if facts is not None else db.can_read_task(uid, task, session)):
+        return False
+    queue = task_queue(session, task)
+    return not is_support_queue(session, queue) or is_staff(session, uid)
+
+
+def correct_own_task_start(task_id, uid, expected_revision, starts_at, starts_all_day, reason):
+    from tracker import activity, metadata, visible_task
+    from validation import planned_start, validate_planned_start
+
+    with db.atomic(), db._session() as session:
+        task = visible_task(session, task_id, uid)
+        meta = metadata(session, task)
+        if not can_edit_own_task_start(session, task, meta, uid):
+            raise Forbidden("Only the task author can change its planned start with this action")
+        if task.revision != expected_revision:
+            raise revision_conflict()
+        if not reason.strip():
+            raise InvalidInput("Reason is required")
+
+        start = planned_start(starts_at, all_day=starts_all_day, previous=meta.starts_at)
+        old_all_day = bool(meta.starts_all_day)
+        if (start, starts_all_day) != (meta.starts_at, old_all_day):
+            season = session.get(SeasonORM, task.season_id) if task.season_id else None
+            validate_planned_start(start, task.deadline_at, season)
+            before = {"starts_at": meta.starts_at, "starts_all_day": old_all_day}
+            after = {"starts_at": start, "starts_all_day": starts_all_day}
+            changes = [dict(field="starts_at", label=LABELS["starts_at"], before=meta.starts_at, after=start)] if start != meta.starts_at else []
+            if starts_all_day != old_all_day:
+                changes.append(dict(field="starts_all_day", label="Начало на весь день",
+                                    before="Да" if old_all_day else "Нет", after="Да" if starts_all_day else "Нет"))
+            meta.starts_at, meta.starts_all_day = start, starts_all_day
+            meta.assessment_revision = (meta.assessment_revision or 1) + 1
+            task.revision += 1
+            db.record_task_inputs_audit(session, task, uid, reason, before, after)
+            activity(session, task, "task_updated", uid, "Изменено плановое начало задачи",
+                     at=task.updated_at, changes=changes)
+            session.commit()
+        return db.get_task(task_id, uid)
+
+
 def task_ref(session, task_id, uid):
     from tracker import metadata
     from tracker_status import public_status
@@ -252,6 +302,8 @@ def enrich(session, task, result, uid, facts=None):
             result.children.append(hierarchy_ref(ref))
     if uid:
         from task_seasons import can_assign
+        if can_edit_own_task_start(session, task, meta, uid, facts):
+            result.capabilities.append("edit_own_task_start")
         if can_assign(session, task, uid, facts):
             result.capabilities.append("assign_season")
         if can_edit_public(session, task, uid, facts):

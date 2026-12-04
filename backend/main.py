@@ -799,6 +799,13 @@ class TaskStatusIn(Command):
     reason: Optional[str] = None
 
 
+class TaskStartDateIn(Command):
+    expected_revision: int
+    starts_at: Optional[str]
+    starts_all_day: bool = Field(strict=True)
+    reason: str
+
+
 class TaskHistoryChangeOut(BaseModel):
     before_users: Optional[list[UserRefOut]] = None
     after_users: Optional[list[UserRefOut]] = None
@@ -3176,6 +3183,16 @@ def patch_task(task_id: str, payload: TaskPatchIn, cur: User = Depends(get_curre
         values["description"]=_to_rich_text_body(payload.description)
     t=patch(task_id,cur.user_id,payload.expected_revision,values)
     return _to_task_public_out(t)
+
+
+@router.patch("/tasks/{task_id}/start-date", response_model=TaskPublicOut)
+def correct_own_task_start(task_id: str, payload: TaskStartDateIn, cur: User = Depends(get_current_user)):
+    from tracker_stage2 import correct_own_task_start as correct_start
+    task = correct_start(task_id, cur.user_id, payload.expected_revision, payload.starts_at,
+                         payload.starts_all_day, payload.reason)
+    result = _to_task_public_out(task)
+    result.chat_announcement = task_chat.task_summary(task.task_id, cur.user_id)
+    return result
 
 
 @router.get("/tasks/{task_id}/move-targets", response_model=list[TaskMoveTargetOut])

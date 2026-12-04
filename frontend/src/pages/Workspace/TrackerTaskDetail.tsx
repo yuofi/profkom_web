@@ -31,6 +31,7 @@ import { tasksApi } from "../../utils/api/tasks.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { TaskSeasonParameter } from "./TaskSeasonParameter";
 import { TaskDeadlineParameter, TaskDeadlineValue } from "./TaskDeadlineParameter";
+import { TaskStartParameter } from "./TaskStartParameter";
 import { userMessage } from "../../utils/api/messages";
 import { richText, type Comment, type FileRef, type Page, type Revision, type Task } from "../../utils/api/contract";
 import { can } from "../../utils/session";
@@ -116,6 +117,7 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
   const reviewNotes = [...new Set(task.assignments.map(assignment => assignment.review_note?.trim()).filter((note): note is string => !!note))];
   const backlog = task.task_type === "backlog";
   const hasAccounting = !backlog && taskStatus(task)==="closed" && can(task,"view_assessment_inputs");
+  const canChangeStartHere = can(task, "edit_own_task_start") && (!hasAccounting || !task.season_id || task.scope.kind === "queue");
   const savedEditor = () => { setCopied("");setSaved("Изменения сохранены"); };
   return <>
     <BrandedHeader className={s.header}>
@@ -163,6 +165,7 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
             <div className={s.chipRow} role="group" aria-label="Статус, тип и приоритет"><TaskStatusMenu task={task} onClosed={()=>setKkrOpen(true)} /><TaskClassificationMenu task={task} field="task_type" /><TaskClassificationMenu task={task} field="priority" /></div>
             <dl>
               <div><dt>Дата выдачи, МСК</dt><dd>{displayTaskDate(task.created_at, true)}</dd></div>
+              {canChangeStartHere && <TaskStartParameter task={task} onSaved={savedEditor} />}
               {!backlog && <TaskDeadlineParameter task={task} now={now} onSaved={savedEditor} />}
             </dl>
           </ParameterGroup>

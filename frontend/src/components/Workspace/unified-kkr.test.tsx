@@ -15,16 +15,16 @@ import { tasksApi } from '../../utils/api/tasks.api';
 import { ApiError } from '../../utils/api/request';
 import { UnifiedKkrEditor } from './UnifiedKkrEditor';
 import { profileFeaturesApi, type KkrTemplate } from '../../utils/api/profileFeatures.api';
-import { emptyCriteria } from '../../utils/api/contract';
+import { emptyCriteria, type Task } from '../../utils/api/contract';
 let page:Awaited<ReturnType<typeof mountWorkspace>>|undefined;
 let transport:ReturnType<typeof installMockTransport>|undefined;
 afterEach(async()=>{await page?.cleanup();page=undefined;transport?.restore();transport=undefined;vi.restoreAllMocks();});
 function fixture():AccountingBatch {
  const state=createFixtures('chair');return {task_id:state.tasks[0].task_id,public_revision:4,revision:2,criteria:state.inputs.criteria,closed_at:'2026-10-30T02:00:00Z',season_closed:false,assigned_at:state.inputs.assigned_at,deadline_at:state.inputs.deadline_at,capabilities:['edit_assessment_inputs'],assignments:state.tasks[0].assignments.map((a,index)=>({assignment_id:a.assignment_id,assignee:a.assignee,hours:index+2,evaluation:null,excluded:false,effective_completed_at:null,revision:index+5,is_current:true}))};
 }
-async function mount(saved=fixture()) {
+async function mount(saved=fixture(), taskChanges:Partial<Task>={}) {
  transport=installMockTransport('chair',{delay:0});vi.spyOn(kkrApi,'batch').mockResolvedValue(saved);
- const task={...transport.state.tasks[0],status:'closed' as const,closed_at:saved.closed_at};
+ const task={...transport.state.tasks[0],status:'closed' as const,closed_at:saved.closed_at,...taskChanges};
  // As on the task page: the window's ✕, Escape and backdrop close it through the guard.
  function Harness(){const [open,setOpen]=useState(true);return open?<UnsavedChangesScope><TrackerTaskDialog title="Учёт работы и ККР" onClose={()=>setOpen(false)}><UnifiedKkrEditor task={task} onClose={()=>setOpen(false)}/></TrackerTaskDialog></UnsavedChangesScope>:<p>Окно закрыто</p>;}
  const client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:Infinity,staleTime:Infinity}}});const container=document.createElement('div');document.body.append(container);const root=createRoot(container);const router=createMemoryRouter([{path:'/',element:<UnsavedChangesProvider><Harness/></UnsavedChangesProvider>}]);
@@ -65,6 +65,34 @@ it('corrects the common task start with its reason and leaves the deadline input
   expected_revision:2, expected_public_revision:4,
   starts_at:'2026-10-19T06:00:00.000Z', starts_all_day:false, reason:'Уточнили общее начало работ',
  });
+});
+it('lets the task author in KKR correct only the shared start, through the public start action', async () => {
+ const task:Task = {...createFixtures('chair').tasks[0], starts_at:'2026-10-19T07:00:00Z', revision:4,
+  capabilities:['view_assessment_inputs','edit_own_task_start']};
+ const inputs=vi.spyOn(tasksApi,'inputs');
+ const updateInputs=vi.spyOn(tasksApi,'updateInputs');
+ const batch=fixture();
+ const correct=vi.spyOn(tasksApi,'correctStart').mockImplementation(async()=>{
+  vi.mocked(kkrApi.batch).mockResolvedValue({...batch,public_revision:5,revision:3});
+  return {...task,starts_at:null,starts_all_day:false,revision:5};
+ });
+ await mount(batch,task);
+ await act(async()=>page!.container.querySelector('summary')!.click());
+ const start=page!.container.querySelector<HTMLInputElement>('input[name="starts_at"]')!;
+ const form=start.closest('form')!;
+ expect(form.querySelector('input[name="deadline_at"]')).toBeNull();
+ await change(start,'');
+ await submit(form);
+ expect(correct).not.toHaveBeenCalled();
+ await change(form.querySelector<HTMLInputElement>('input[name="reason"]')!,'Раньше указали дату по ошибке');
+ await submit(form);
+ await waitForPage(page!,()=>page!.client.getQueryData<AccountingBatch>(['accounting-batch',task.task_id])?.public_revision===5);
+ expect(page!.client.getQueryData<Task>(['tasks',task.task_id])?.revision).toBe(5);
+ expect(correct).toHaveBeenCalledExactlyOnceWith(task.task_id,{
+  expected_revision:4, starts_at:null, starts_all_day:false, reason:'Раньше указали дату по ошибке',
+ });
+ expect(inputs).not.toHaveBeenCalled();
+ expect(updateInputs).not.toHaveBeenCalled();
 });
 it('saves shared criteria and every assignee atomically with their own captured revisions, accepting zero',async()=>{
  const saved=await mount();const save=vi.spyOn(kkrApi,'saveBatch').mockImplementation(async(_id,data)=>({...saved,criteria:data.criteria,assignments:saved.assignments.map((row,i)=>({...row,...data.assignments[i],revision:row.revision+1}))}));

@@ -6489,6 +6489,18 @@ class Database:
                                     "Forbidden: only the chair, deputies, HR master and HR deputy change task dates",
                                     "Forbidden: only the chair, deputies and HR master change task dates in a closed season")
 
+    def record_task_inputs_audit(self, session, task, user_id, reason, before, after):
+        task.updated_at = datetime.now(timezone.utc).isoformat()
+        session.add(AuditLogORM(
+            target_kind="task",
+            target_id=task.task_id,
+            changed_by_user_id=user_id,
+            reason=reason,
+            old_values_json=json.dumps(before),
+            new_values_json=json.dumps(after),
+            created_at=task.updated_at,
+        ))
+
     def patch_task_assessment_inputs(
         self,
         task_id: str,
@@ -6515,7 +6527,7 @@ class Database:
                                     "Forbidden: only the chair, deputies and HR master can edit assessment inputs in a closed season")
             self.require_accountable_task(session, t)
             from participation import dt
-            from validation import task_time, timestamp
+            from validation import planned_start, task_time, timestamp, validate_planned_start
             from task_seasons import period
             if assigned_at is not None:assigned_at=timestamp(assigned_at)
             if deadline_all_day is not None and deadline_at is None:
@@ -6533,9 +6545,7 @@ class Database:
             new_start_all_day = old_start_all_day
             if start_supplied:
                 new_start_all_day = bool(starts_all_day)
-                starts_at = task_time(starts_at, all_day=new_start_all_day)
-                if starts_at is None or old_start is None or dt(starts_at) != dt(old_start):
-                    new_start = starts_at
+                new_start = planned_start(starts_at, all_day=new_start_all_day, previous=old_start)
             start_changed = (new_start, new_start_all_day) != (old_start, old_start_all_day)
             self.require_dates_right(user_id, t, season and season.state, (
                 (assigned_at, t.assigned_at), (deadline_at, t.deadline_at),
@@ -6557,11 +6567,8 @@ class Database:
             final_deadline = deadline_at or t.deadline_at
             if change_accounting and final_deadline is not None:
                 period(assigned_at or t.assigned_at, final_deadline, season, start_moved=assigned_at is not None and deadline_at is None)
-            if (start_changed or deadline_at is not None) and new_start is not None:
-                if final_deadline is not None and dt(new_start) > dt(final_deadline):
-                    raise InvalidInput("Task start must not be after the deadline", "task_start_after_deadline")
-                if season is not None and dt(new_start) > dt(season.ends_at):
-                    raise InvalidInput("Task start must not be after the season ends", "task_season_dates")
+            if start_changed or deadline_at is not None:
+                validate_planned_start(new_start, final_deadline, season)
             old_assigned = t.assigned_at
             old_deadline = t.deadline_at
             old_criteria = json.loads(t.criteria_json or "{}")
@@ -6583,26 +6590,14 @@ class Database:
             meta.assessment_revision=(meta.assessment_revision or 1)+1
             if start_changed or t.deadline_at != old_deadline or meta.deadline_all_day != old_all_day:
                 t.revision += 1
-            t.updated_at = datetime.now(timezone.utc).isoformat()
-
-            session.add(
-                AuditLogORM(
-                    target_kind="task",
-                    target_id=t.task_id,
-                    changed_by_user_id=user_id,
-                    reason=reason,
-                    old_values_json=json.dumps({
-                        "assigned_at": old_assigned, "starts_at": old_start, "starts_all_day": old_start_all_day,
-                        "deadline_at": old_deadline, "deadline_all_day": old_all_day, "criteria": old_criteria,
-                    }),
-                    new_values_json=json.dumps({
-                        "assigned_at": t.assigned_at, "starts_at": meta.starts_at, "starts_all_day": meta.starts_all_day,
-                        "deadline_at": t.deadline_at, "deadline_all_day": meta.deadline_all_day,
-                        "criteria": json.loads(t.criteria_json or "{}"),
-                    }),
-                    created_at=t.updated_at,
-                )
-            )
+            self.record_task_inputs_audit(session, t, user_id, reason, {
+                "assigned_at": old_assigned, "starts_at": old_start, "starts_all_day": old_start_all_day,
+                "deadline_at": old_deadline, "deadline_all_day": old_all_day, "criteria": old_criteria,
+            }, {
+                "assigned_at": t.assigned_at, "starts_at": meta.starts_at, "starts_all_day": meta.starts_all_day,
+                "deadline_at": t.deadline_at, "deadline_all_day": meta.deadline_all_day,
+                "criteria": json.loads(t.criteria_json or "{}"),
+            })
 
             if change_accounting:
                 assignments = session.query(AssignmentORM).filter(AssignmentORM.task_id == t.task_id).all()

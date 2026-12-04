@@ -70,6 +70,59 @@ async function mountTask(task: Task, comments: Comment[] = [], search = "") {
   page = await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage />} /></Routes>, { path: `/tasks/${task.task_id}${search}` });
   await waitForPage(page);return page;
 }
+it.each(["without accounting rights", "without a bound season"])("lets an author %s change the date on the task card", async (scenario) => {
+  const noSeason = scenario === "without a bound season";
+  const task = makeTask({ task_key: "TASK-123", status: "closed", starts_at: "2026-10-19T07:00:00Z",
+    ...(noSeason ? {season_id:null} : {}),
+    capabilities: ["read_task", "edit_own_task_start", ...(noSeason ? ["view_assessment_inputs"] : [])] });
+  const correct = vi.spyOn(tasksApi, "correctStart").mockResolvedValue({ ...task, revision:task.revision + 1, starts_at:"2026-10-19T06:00:00.000Z" });
+  await mountTask(task);
+  if (!noSeason) expect(kkrApi.batch).not.toHaveBeenCalled();
+  await click("Изменить дату начала");
+  const dialog = document.querySelector("dialog")!;
+  const form = dialog.querySelector("form")!;
+  await change(form.querySelector<HTMLInputElement>('input[name="starts_at"]')!, "2026-10-19T09:00");
+  await change(form.querySelector<HTMLInputElement>('input[name="reason"]')!, "Сверили время начала");
+  await submit(form);
+  await waitForPage(page!);
+  expect(correct).toHaveBeenCalledExactlyOnceWith(task.task_id, {
+    expected_revision:task.revision, starts_at:"2026-10-19T06:00:00.000Z", starts_all_day:false, reason:"Сверили время начала",
+  });
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(page!.container.querySelector('time[datetime="2026-10-19T06:00:00.000Z"]')).not.toBeNull();
+  if (!noSeason) expect(kkrApi.batch).not.toHaveBeenCalled();
+});
+it("refreshes the stable task after a start-date conflict on a legacy key", async () => {
+  const task = makeTask({ task_id:"task-1", task_key:"IT-17", starts_at:"2026-10-19T07:00:00Z",
+    capabilities:["read_task", "edit_own_task_start"] });
+  const get = vi.spyOn(tasksApi, "get").mockResolvedValue(task);
+  const fresh = {...task, starts_at:"2026-10-19T08:00:00Z", revision:task.revision + 1};
+  const correct = vi.spyOn(tasksApi, "correctStart").mockImplementation(async () => {
+    get.mockResolvedValue(fresh);
+    throw new ApiError("Запись изменилась",409,"revision_conflict");
+  });
+  page = await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage />} /></Routes>, { path:"/tasks/TASK-123" });
+  await waitForPage(page,()=>page!.container.textContent!.includes("Изменить дату начала"));
+  expect(get).toHaveBeenCalledWith("TASK-123");
+  await click("Изменить дату начала");
+  const form=document.querySelector<HTMLFormElement>("dialog form")!;
+  const start=form.querySelector<HTMLInputElement>('input[name="starts_at"]')!;
+  const reason=form.querySelector<HTMLInputElement>('input[name="reason"]')!;
+  await change(start,"2026-10-19T09:00");
+  await change(reason,"Сверили время начала");
+  await submit(form);
+  await waitForPage(page,()=>!!form.querySelector('[role="alert"]'));
+  get.mockClear();
+  await click("Обновить данные",form);
+  expect(get).toHaveBeenCalledWith(task.task_id);
+  expect(get).not.toHaveBeenCalledWith("TASK-123");
+  expect(correct).toHaveBeenCalledExactlyOnceWith(task.task_id,{
+    expected_revision:task.revision,starts_at:"2026-10-19T06:00:00.000Z",starts_all_day:false,reason:"Сверили время начала",
+  });
+  expect(start.value).toBe("2026-10-19T09:00");
+  expect(reason.value).toBe("Сверили время начала");
+  expect(form.textContent).toContain("11:00");
+});
 it.each(["task-1", "IT-17"])("opens %s at the canonical address and keeps its query and fragment", async (address) => {
   const task = makeTask({ task_id: "task-1", task_key: "IT-17" });
   const get = vi.spyOn(tasksApi, "get").mockResolvedValue(task);

@@ -230,6 +230,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('PATCH', '/api/subevents/{subevent_id}'),
     ('PATCH', '/api/tasks/{task_id}'),
     ('PATCH', '/api/tasks/{task_id}/assessment-inputs'),
+    ('PATCH', '/api/tasks/{task_id}/start-date'),
     ('POST', '/api/accounts/{user_id}/archive'),
     ('POST', '/api/accounts/{user_id}/temporary-password'),
     ('POST', '/api/accounts/{user_id}/restore'),

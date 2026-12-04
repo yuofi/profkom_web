@@ -4,13 +4,14 @@ import type { Task, TaskInputs } from '../../utils/api/contract';
 import { kkrApi, type AccountingBatch } from '../../utils/api/kkr.api';
 import { userMessage } from '../../utils/api/messages';
 import { can } from '../../utils/session';
-import { displayTaskDate, moscowInput, toTaskDateUtc } from '../../utils/dates';
+import { displayTaskDate, taskDateChanged, taskDateDraft, toTaskDateUtc } from '../../utils/dates';
 import { profileFeaturesApi, type KkrTemplate, type TemplateSelection } from '../../utils/api/profileFeatures.api';
 import { ApiError, normalizeApiError } from '../../utils/api/request';
 import { tasksApi } from '../../utils/api/tasks.api';
 import { TaskDateField } from '../../pages/Workspace/TaskDateField';
 import { CriteriaGroup } from './CriteriaGroup';
 import { ActionForm } from './ActionForm';
+import { OwnTaskStartForm } from './OwnTaskStartForm';
 import { templateRefused, useFittingTemplates, type TemplateTarget } from '../../utils/kkrTemplates';
 import { text } from './formValues';
 import { useGuardedAction, useUnsavedChanges } from './unsavedChangesHooks';
@@ -25,9 +26,10 @@ import u from './UnifiedKkrEditor.module.css';
 export function UnifiedKkrEditor({task,onClose}: {task:Task;onClose?:()=>void}) {
   const query=useQuery({queryKey:['accounting-batch',task.task_id],queryFn:()=>kkrApi.batch(task.task_id),enabled:can(task,'view_assessment_inputs')});
   if (!can(task,'view_assessment_inputs')) return <Empty>Учёт ККР доступен уполномоченным руководителям.</Empty>;
-  return <QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>{query.data&&<BatchEditor taskId={task.task_id} seasonId={task.season_id} saved={query.data} onClose={onClose} target={task.scope.kind==='queue'?{kind:'chair',id:null}:{kind:task.scope.kind,id:task.scope.id}}/>}</QueryState>;
+  return <QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>{query.data&&<BatchEditor task={task} saved={query.data} onClose={onClose} target={task.scope.kind==='queue'?{kind:'chair',id:null}:{kind:task.scope.kind,id:task.scope.id}}/>}</QueryState>;
 }
-function BatchEditor({taskId,seasonId,saved,target,onClose}:{taskId:string;seasonId:string | null;saved:AccountingBatch;target:TemplateTarget;onClose?:()=>void}) {
+function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatch;target:TemplateTarget;onClose?:()=>void}) {
+  const { task_id:taskId, season_id:seasonId } = task;
   const formId=useId(),leave=useGuardedAction(),message=useRef<HTMLDivElement>(null);
   const client=useQueryClient();const [template,setTemplate]=useState<TemplateSelection|null>(null);const templates=useQuery({queryKey:['kkrTemplates'],queryFn:profileFeaturesApi.templates,enabled:can(saved,'edit_assessment_inputs')});
   // Only templates the server takes for this task's team (B3).
@@ -83,7 +85,8 @@ function BatchEditor({taskId,seasonId,saved,target,onClose}:{taskId:string;seaso
         {refusal==='template_changed'&&template&&<button type="button" className={w.button} disabled={busy||stale} onClick={()=>void reapply()}>Подставить заново</button>}
       </div>}</div>}
     </div>}
-  </form>{can(saved,'edit_assessment_dates')&&<AccountingDates taskId={taskId}/>}
+  </form>{can(saved,'edit_assessment_dates') ? <AccountingDates taskId={taskId} /> :
+    can(task,'edit_own_task_start') && <details><summary>Изменить даты задачи</summary><OwnTaskStartForm task={task} /></details>}
   {(onClose||editable)&&<div className={u.footer}>
     {onClose&&<button type="button" className={w.button} disabled={busy} onClick={()=>leave(onClose)}>Закрыть</button>}
     {editable&&<button type="submit" form={formId} className={`${w.button} ${w.primary}`} disabled={busy||stale}>{busy?'Сохраняем…':'Сохранить ККР'}</button>}
@@ -101,23 +104,17 @@ function AccountingDates({taskId}:{taskId:string}) {
   </details>;
 }
 
-const dateDraft = (value: string | null, allDay: boolean) => ({
-  value: value ? moscowInput(value).slice(0, allDay ? 10 : 16) : "",
-  allDay: !!value && allDay,
-});
-const dateChanged = (draft: ReturnType<typeof dateDraft>, saved: ReturnType<typeof dateDraft>) =>
-  draft.value !== saved.value || (!!draft.value && draft.allDay !== saved.allDay);
 const dateRevision = (inputs: TaskInputs) => `${inputs.revision}:${inputs.public_revision}`;
 
 function AccountingDateForm({ inputs, refresh }: { inputs: TaskInputs; refresh: () => Promise<unknown> }) {
   const client = useQueryClient();
   const initial = {
-    start: dateDraft(inputs.starts_at, inputs.starts_all_day),
-    deadline: dateDraft(inputs.deadline_at, inputs.deadline_all_day),
+    start: taskDateDraft(inputs.starts_at, inputs.starts_all_day),
+    deadline: taskDateDraft(inputs.deadline_at, inputs.deadline_all_day),
   };
   const [draft, setDraft] = useState(initial);
-  const startChanged = dateChanged(draft.start, initial.start);
-  const deadlineChanged = !!draft.deadline.value && dateChanged(draft.deadline, initial.deadline);
+  const startChanged = taskDateChanged(draft.start, initial.start);
+  const deadlineChanged = !!draft.deadline.value && taskDateChanged(draft.deadline, initial.deadline);
 
   return <ActionForm
     revisionKey={dateRevision(inputs)}
