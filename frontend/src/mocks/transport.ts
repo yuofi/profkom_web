@@ -556,6 +556,9 @@ export function installMockTransport(
   const hierarchyEditable = (task: Task, other: Task) =>
     ![task, other].some(item => item.queue?.key === "KKR") &&
     [task, other].some(item => publicTaskWritable(item) && item.capabilities.includes("edit_task"));
+  const ownStartEditable = (task: Task) => state.session.account_state === "active"
+    && task.created_by?.user_id === state.session.user_id && task.task_type !== "backlog"
+    && !["KKR", "WEBSUPPORT"].includes(task.queue?.key ?? "") && readsTask(task);
   const visibleTask = (task: Task): Task => {
     hydrateTask(task);const result = clone(task);
     const parentId = task.parent_task_id ?? task.parent_task?.task_id, parent = state.tasks.find(item => item.task_id === parentId && readsTask(item));
@@ -573,6 +576,7 @@ export function installMockTransport(
     result.allowed_statuses ??= !result.capabilities.includes("change_task_status") ? [] : closer ? ["open", "in_progress", "completed", "closed", "cancelled"] : ["closed","cancelled"].includes(publicStatus(task.status)) ? [] : ["open", "in_progress", "completed"];
     if (task.task_type === "backlog") result.allowed_statuses = result.allowed_statuses.filter(status => status !== "in_progress" && status !== "completed");
     if (movable(task)) result.capabilities.push("move_task");
+    if (ownStartEditable(task)) result.capabilities.push("edit_own_task_start");
     if (publicStatus(task.status) === "cancelled") {
       result.capabilities = result.capabilities.filter(cap => !["view_assessment_inputs","edit_assessment_inputs","review_task","join_task","take_task"].includes(cap));
     }
@@ -1826,6 +1830,33 @@ export function installMockTransport(
         for(const uid of new Set(mentions)){if(!mentionRequests.some(row=>row.task_id===task.task_id&&row.target?.user_id===uid&&row.status==="pending"))mentionRequests.push({request_id:id("mention"),task_id:task.task_id,task_key:task.task_key??null,target:clone(state.people.find(person=>person.user_id===uid)!),requested_by:clone(state.user),comment_id:comment.comment_id,status:"pending",created_at:mockNow,revision:1,capabilities:["approve_task_mention","reject_task_mention"]});}
         state.comments.push(comment);rememberTask(task, "comment_added", "Добавлен комментарий");rememberKey(data,task.task_id,()=>comment);
         return [201, clone(comment)];
+      }
+      if (parts[2] === "start-date" && method === "patch") {
+        if (!ownStartEditable(task)) return denied();
+        const extra = extraInputs(data, ["starts_at", "starts_all_day", "reason"]);
+        if (extra) return extra;
+        if (!Number.isInteger(data.expected_revision) || typeof data.reason !== "string" || !data.reason.trim()
+          || typeof data.starts_all_day !== "boolean" || !("starts_at" in data)
+          || (data.starts_at === null && data.starts_all_day)) return fail(422, "invalid_input", "Проверьте дату начала и причину");
+        if (mismatch(data, task)) return conflict();
+        const date = stage2Patch(data, task);
+        if (date.error) return date.error;
+        const start = date.value!.starts_at ?? null;
+        const season = state.seasons.find(item => item.season_id === task.season_id);
+        if (start && season && Date.parse(start) > Date.parse(season.ends_at))
+          return fail(422, "task_season_dates", "Начало задачи позже конца сезона");
+        const previous = task.starts_at ?? null;
+        const allDay = !!date.value!.starts_all_day;
+        if (start !== previous || allDay !== !!task.starts_all_day) {
+          task.starts_at = start;
+          task.starts_all_day = allDay;
+          task.revision++;
+          const inputs = taskInputs.get(task.task_id);
+          if (inputs) inputs.revision++;
+          rememberTask(task, "task_updated", "Изменено плановое начало задачи", undefined, undefined,
+            [{ field: "starts_at", label: "Плановое начало", before: previous, after: start }]);
+        }
+        return [200, visibleTask(task)];
       }
       if (parts[2] === "assessment-inputs") {
         if (!task.season_id) return denied();

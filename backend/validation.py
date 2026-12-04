@@ -23,6 +23,22 @@ def task_time(value, *, all_day=False, end=False):
     return timestamp(datetime.combine(day, time(23, 59, 59) if end else time.min, moscow))
 
 
+def planned_start(value, *, all_day, previous):
+    start = task_time(value, all_day=all_day)
+    if start is not None and previous is not None and dt(start) == dt(previous):
+        return previous
+    return start
+
+
+def validate_planned_start(start, deadline, season):
+    if start is None:
+        return
+    if deadline is not None and dt(start) > dt(deadline):
+        raise InvalidInput("Task start must not be after the deadline", "task_start_after_deadline")
+    if season is not None and dt(start) > dt(season.ends_at):
+        raise InvalidInput("Task start must not be after the season ends", "task_season_dates")
+
+
 def period(assigned, deadline, season_end, start="assigned_at", start_moved=False):
     """assigned_at <= deadline_at <= season end, refused with the field to correct.
 

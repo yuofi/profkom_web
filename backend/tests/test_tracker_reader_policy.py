@@ -134,8 +134,14 @@ def test_independent_queue_any_active_creator_blank_task_and_self_only(client,wo
     payload={'queue_id':q['queue_id'],'season_id':work['task']['season_id'],'title':'Без исполнителей','description':'','deadline_at':work['task']['deadline_at']}
     r=client.post('/api/tasks',headers=actor.headers,json=payload);assert r.status_code==200,r.text;t=r.json()
     assert t['scope']=={'kind':'queue','id':q['queue_id']} and not t['assignees'] and not t['watchers']
-    assert {'edit_task','edit_task_description','attach_task_file'}<=set(t['capabilities'])
+    assert {'edit_task','edit_task_description','attach_task_file','edit_own_task_start'}<=set(t['capabilities'])
     assert not {'view_assessment_inputs','edit_assessment_inputs'}&set(t['capabilities'])
+    edited = client.patch(f"/api/tasks/{t['task_id']}/start-date", headers=actor.headers, json={
+        'expected_revision': t['revision'], 'starts_at': t['deadline_at'], 'starts_all_day': False,
+        'reason': 'План работы в личной очереди',
+    })
+    assert edited.status_code == 200 and edited.json()['starts_at'] == t['deadline_at'], edited.text
+    t = edited.json()
     assert client.post('/api/tasks',headers=actor.headers,json={**payload,'assignees':[{'user_id':work['member'].user_id}]}).status_code==403
     r=client.post('/api/tasks/'+t['task_id']+'/join',headers=work['member'].headers,json={'expected_revision':t['revision']});assert r.status_code==200,r.text
     assert [u['user_id'] for u in r.json()['assignees']]==[work['member'].user_id]

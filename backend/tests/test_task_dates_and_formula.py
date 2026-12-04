@@ -146,6 +146,64 @@ def test_common_start_correction_uses_both_revisions_and_audits_reason(client, h
     assert cleared["starts_at"] is None and not cleared["starts_all_day"]
 
 
+@pytest.mark.parametrize("season_closed", [False, True])
+def test_ordinary_author_corrects_only_their_own_planned_start(client, hierarchy, superuser, season_closed):
+    author = hierarchy["organizer_a"]
+    lead = hierarchy["responsible_a"]
+    outsider = hierarchy["outsider"]
+    day = (datetime.now(ZoneInfo("Europe/Moscow")) + timedelta(days=1)).date()
+    initial = f"{day}T11:00:00+03:00"
+    deadline = f"{day}T18:00:00+03:00"
+    task = require(client.post("/api/tasks", headers=author.headers, json={
+        **payload(hierarchy, hierarchy["subs"][0], author),
+        "assignees": [], "starts_at": initial, "deadline_at": deadline,
+    }))
+    path = f"/api/tasks/{task['task_id']}"
+    if season_closed:
+        with db._session() as session:
+            session.get(SeasonORM, task["season_id"]).state = "closed"
+            session.commit()
+    author_view = require(client.get(path, headers=author.headers))
+    lead_view = require(client.get(path, headers=lead.headers))
+    assert "edit_own_task_start" in author_view["capabilities"]
+    assert "edit_own_task_start" not in lead_view["capabilities"]
+    assert client.get(path + "/assessment-inputs", headers=author.headers).status_code == 403
+    inputs = require(client.get(path + "/assessment-inputs", headers=superuser.headers))
+    command = {"expected_revision": author_view["revision"], "starts_at": f"{day}T12:00:00+03:00",
+               "starts_all_day": False, "reason": "Исправление времени начала автором"}
+
+    def correct(actor, **values):
+        return client.patch(path + "/start-date", headers=actor.headers, json={**command, **values})
+
+    assert correct(lead).status_code == 403
+    assert correct(outsider).status_code == 404
+    assert correct(author, deadline_at=deadline).status_code == 422
+    assert correct(author, reason=" ").status_code == 422
+    assert correct(author, starts_at=None, starts_all_day=True).status_code == 422
+    assert correct(author, starts_at=f"{day}T19:00:00+03:00").status_code == 422
+    assert correct(author, expected_revision=author_view["revision"] + 1).status_code == 409
+    assert require(client.get(path + "/assessment-inputs", headers=superuser.headers)) == inputs
+
+    updated = require(correct(author))
+    assert updated["revision"] == author_view["revision"] + 1
+    assert datetime.fromisoformat(updated["starts_at"]) == datetime.fromisoformat(command["starts_at"])
+    assert updated["deadline_at"] == task["deadline_at"]
+    assert not {"criteria", "assigned_at", "assessment_revision"} & set(updated)
+    updated_inputs = require(client.get(path + "/assessment-inputs", headers=superuser.headers))
+    assert updated_inputs["revision"] == inputs["revision"] + 1
+    assert updated_inputs["assigned_at"] == inputs["assigned_at"]
+    assert updated_inputs["criteria"] == inputs["criteria"]
+    assert correct(author).status_code == 409
+    history = require(client.get("/api/history", params={"target_kind": "task", "target_id": task["task_id"]},
+                                 headers=superuser.headers))
+    assert any(event["reason"] == command["reason"] for event in history["items"])
+    activity = require(client.get(path + "/history", headers=author.headers))
+    assert any(change["field"] == "starts_at" and change["after"] == updated["starts_at"]
+               for event in activity["items"] for change in event["changes"])
+    cleared = require(correct(author, starts_at=None, expected_revision=updated["revision"]))
+    assert cleared["starts_at"] is None and not cleared["starts_all_day"]
+
+
 def test_past_task_uses_explicit_issue_and_completion_dates(client, hierarchy, monkeypatch):
     w = hierarchy
     actor = w["responsible_a"]

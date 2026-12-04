@@ -39,6 +39,12 @@ export const displayTime = (value: string) =>
   Number.isNaN(Date.parse(value)) ? "—" : moscowTime.format(new Date(value));
 export const moscowInput = (value: string) =>
   new Date(Date.parse(value) + 3 * 3600_000).toISOString().slice(0, 16);
+export const taskDateDraft = (value: string | null | undefined, allDay?: boolean) => ({
+  value: value ? moscowInput(value).slice(0, allDay ? 10 : 16) : "",
+  allDay: !!value && !!allDay,
+});
+export const taskDateChanged = (draft: ReturnType<typeof taskDateDraft>, saved: ReturnType<typeof taskDateDraft>) =>
+  draft.value !== saved.value || (!!draft.value && draft.allDay !== saved.allDay);
 export const toUtc = (value: string) =>
   new Date(`${value}:00+03:00`).toISOString();
 

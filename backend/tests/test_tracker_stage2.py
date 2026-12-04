@@ -403,7 +403,7 @@ def test_backlog_keeps_checklist_without_work_accounting_or_conversion(client, w
     assert backlog['deadline_at'] is None
     assert not {'take_task', 'join_task', 'assign_task_participants', 'review_task',
                 'view_assessment_inputs', 'edit_assessment_inputs', 'change_task_type',
-                'create_subtask'} & set(backlog['capabilities'])
+                'create_subtask', 'edit_own_task_start'} & set(backlog['capabilities'])
     response = client.post('/api/tasks', headers=actor.headers, json={
         **work['payload'], 'parent_task_id': backlog['task_id'], 'season_id': season_id,
     })
@@ -421,6 +421,10 @@ def test_backlog_keeps_checklist_without_work_accounting_or_conversion(client, w
     assert client.post(f'{path}/status', headers=actor.headers, json={**revision, 'status': 'in_progress'}).status_code == 422
     assert update(client, backlog, actor, task_type='task').status_code == 422
     assert update(client, backlog, actor, starts_at=work['payload']['deadline_at']).status_code == 422
+    response = client.patch(f'{path}/start-date', headers=actor.headers, json={
+        **revision, 'starts_at': work['payload']['deadline_at'], 'starts_all_day': False, 'reason': 'Неверный тип',
+    })
+    assert response.status_code == 403
     response = client.post(f'{path}/status', headers=actor.headers, json={**revision, 'status': 'closed'})
     assert response.status_code == 200, response.text
     with db._session() as session:
