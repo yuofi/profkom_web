@@ -436,6 +436,10 @@ def test_area_lead_extends_deadline_without_other_date_rights(client, work, supe
     assert client.patch(url, headers=w["master"].headers, json={
         **change, "assigned_at": (dt(lead["assigned_at"]) - timedelta(hours=1)).isoformat(),
     }).status_code == 403
+    assert client.patch(url, headers=w["master"].headers, json={
+        **change, "starts_at": (dt(lead["assigned_at"]) + timedelta(hours=1)).isoformat(),
+        "expected_public_revision": lead["public_revision"],
+    }).status_code == 403
     r = client.patch(url, headers=w["master"].headers, json=change)
     assert r.status_code == 200, r.text
     assert dt(r.json()["deadline_at"]) == dt(extended)
