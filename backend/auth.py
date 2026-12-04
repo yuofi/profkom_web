@@ -376,7 +376,7 @@ OWN_TRANSACTION = {"/api/auth/login", "/api/auth/vk", "/api/auth/vk/link",
                    "/api/auth/register", "/api/auth/change-password"}
 OWN_TRANSACTION_PATTERN = re.compile(r"/api/accounts/[^/]+/temporary-password")
 MATERIAL_OWN_TRANSACTION = re.compile(r"/api/materials(?:/[^/]+(?:/(?:publish|preview))?)?")
-KKR_FORMULA_PREVIEW = re.compile(r"/api/seasons/[^/]+/kkr-formula/preview")
+KKR_PREVIEW = re.compile(r"/api/(?:seasons/[^/]+/kkr-formula|tasks/[^/]+/accounting-batch)/preview")
 
 
 def own_transaction(path: str) -> bool:
@@ -416,7 +416,7 @@ async def unit_of_work(request: Request):
             and MATERIAL_OWN_TRANSACTION.fullmatch(request.url.path)):
         yield
         return
-    preview = request.method == "POST" and KKR_FORMULA_PREVIEW.fullmatch(request.url.path)
+    preview = request.method == "POST" and KKR_PREVIEW.fullmatch(request.url.path)
     async with db.async_atomic(write=not preview and request.method not in {"GET", "HEAD", "OPTIONS"},
                                label=f"{request.method} {request.url.path}"):
         yield

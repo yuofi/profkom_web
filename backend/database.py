@@ -553,6 +553,7 @@ class AssignmentORM(Base):
     evaluation = Column(Float, nullable=True)
     effective_completed_at = Column(String, nullable=True)
     review_note = Column(Text, nullable=True)
+    accounting_comment = Column(Text, nullable=True)
     assignee_unavailable_reason = Column(String, nullable=True)  # "left_scope" | "archived"
     revision = Column(Integer, default=1, nullable=False)
     # Assessment inputs (hours, evaluation, completion date) have their own revision, so a
@@ -571,7 +572,8 @@ def _advance_inputs_revision(session, _context, _instances):
     command made it: a correction, a decision or the assignee's own submission."""
     for obj in session.dirty:
         if isinstance(obj, AssignmentORM) and obj.assignment_id not in session.info.get("manual_inputs_revision",set()) and any(
-            sa_inspect(obj).attrs[name].history.has_changes() for name in (*ASSESSMENT_INPUTS,"status")
+            sa_inspect(obj).attrs[name].history.has_changes()
+            for name in (*ASSESSMENT_INPUTS, "status", "accounting_comment")
         ):
             obj.inputs_revision = (obj.inputs_revision or 1) + 1
 
@@ -1567,11 +1569,16 @@ _ensure_sqlite_reports_columns()
 
 
 def _ensure_sqlite_assignment_columns() -> None:
-    """Add the separate revision of assessment inputs to assignments if missing."""
+    """Add private accounting fields to existing assignments."""
     with engine.begin() as conn:
         rows = conn.execute(text("PRAGMA table_info(assignments)")).fetchall()
-        if rows and "inputs_revision" not in {r[1] for r in rows}:
+        if not rows:
+            return
+        columns = {row[1] for row in rows}
+        if "inputs_revision" not in columns:
             conn.execute(text("ALTER TABLE assignments ADD COLUMN inputs_revision INTEGER NOT NULL DEFAULT 1"))
+        if "accounting_comment" not in columns:
+            conn.execute(text("ALTER TABLE assignments ADD COLUMN accounting_comment TEXT"))
 
 
 _ensure_sqlite_assignment_columns()

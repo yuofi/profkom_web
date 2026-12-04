@@ -158,6 +158,7 @@ export function installMockTransport(
     }
     return result;
   };
+  const accountingComments = new Map<string, string>();
   const taskInputs = new Map<string, TaskInputs>([
     [state.inputs.task_id, state.inputs],
   ]);
@@ -1610,22 +1611,50 @@ export function installMockTransport(
         if (publicStatus(task.status) === "cancelled") return fail(409,"task_cancelled","Задача отменена");
         if (!task.capabilities.includes("view_assessment_inputs")) return denied();
         if (publicStatus(task.status) !== "closed") return fail(409,"task_not_closed","Сначала закройте задачу");
-        const inputs=taskInputs.get(task.task_id)??{...clone(state.inputs),task_id:task.task_id,deadline_at:task.deadline_at};taskInputs.set(task.task_id,inputs);
-        const assessments=task.assignments.map(assignment=>({assignment,inputs:state.assessments.find(row=>row.assignment_id===assignment.assignment_id)!}));
-        const closed=state.seasons.find(season=>season.season_id===task.season_id)?.state==="closed";
+        const inputs = taskInputs.get(task.task_id) ?? { ...clone(state.inputs), task_id: task.task_id, deadline_at: task.deadline_at };
+        const assessments = task.assignments.map(assignment => ({ assignment, inputs: state.assessments.find(row => row.assignment_id === assignment.assignment_id)! }));
+        const closed = state.seasons.find(season => season.season_id === task.season_id)?.state === "closed";
         const completedAt = workCompletedAt(task);
-        if(method==="put"){
-          if(!inputs.capabilities.includes("edit_assessment_inputs"))return denied();
-          if(data.expected_public_revision!==task.revision||data.expected_revision!==inputs.revision)return conflict();
-          const given=data.assignments as {assignment_id:string;expected_revision:number;hours:number|null;evaluation:-1|0|1|1.5|null;excluded:boolean}[];
-          if(!Array.isArray(given)||given.length!==assessments.length||new Set(given.map(row=>row.assignment_id)).size!==assessments.length)return conflict();
-          for(const value of given){const row=assessments.find(item=>item.assignment.assignment_id===value.assignment_id);if(!row||value.expected_revision!==row.inputs.revision)return conflict();if(!value.excluded&&(value.hours===null||!Number.isFinite(value.hours)||value.hours<0||value.evaluation===null))return fail(422,"missing_assessment","Заполните часы и оценки");}
-          if(closed&&!data.reason)return fail(422,"invalid_input","Укажите причину исправления");
-          const refused=profileFeatures.checkTemplate(data.template_selection);if(refused)return refused;
-          if(JSON.stringify(inputs.criteria)!==JSON.stringify(data.criteria)){inputs.criteria=clone(data.criteria) as TaskInputs["criteria"];inputs.revision++;}
-          for(const value of given){const row=assessments.find(item=>item.assignment.assignment_id===value.assignment_id)!;row.inputs.hours=value.hours;row.inputs.evaluation=value.excluded?null:value.evaluation;row.inputs.workflow_status=value.excluded?"cancelled":value.evaluation!>0?"accepted":"not_completed";row.inputs.effective_completed_at=completedAt??row.inputs.effective_completed_at;row.inputs.revision++;}
+        const preview = method === "post" && parts[3] === "preview";
+        // Demo points use the same synthetic calculation as its report fixtures.
+        const score = (hours: number | null, evaluation: number | null, excluded: boolean) =>
+          excluded || hours === null || !Number.isFinite(hours) || hours < 0 || evaluation === null ? null : Math.round(hours * evaluation * 100) / 100;
+        if (method === "put" || preview) {
+          if (!inputs.capabilities.includes("edit_assessment_inputs")) return denied();
+          if (data.expected_public_revision !== task.revision || data.expected_revision !== inputs.revision) return conflict();
+          const given = data.assignments as { assignment_id: string; expected_revision: number; hours: number | null; evaluation: -1 | 0 | 1 | 1.5 | null; excluded: boolean; comment?: string | null }[];
+          if (!Array.isArray(given) || given.length !== assessments.length || new Set(given.map(row => row.assignment_id)).size !== assessments.length) return conflict();
+          for (const value of given) {
+            const row = assessments.find(item => item.assignment.assignment_id === value.assignment_id);
+            if (!row || value.expected_revision !== row.inputs.revision) return conflict();
+            if (!preview && !value.excluded && score(value.hours, value.evaluation, false) === null) return fail(422,"missing_assessment","Заполните часы и оценки");
+          }
+          if (preview) return [200, { assignments: given.map(value => ({ assignment_id: value.assignment_id, score: score(value.hours, value.evaluation, value.excluded) })) }];
+          if (closed && !data.reason) return fail(422,"invalid_input","Укажите причину исправления");
+          const refused = profileFeatures.checkTemplate(data.template_selection);
+          if (refused) return refused;
+          if (JSON.stringify(inputs.criteria) !== JSON.stringify(data.criteria)) { inputs.criteria = clone(data.criteria) as TaskInputs["criteria"]; inputs.revision++; }
+          for (const value of given) {
+            const row = assessments.find(item => item.assignment.assignment_id === value.assignment_id)!;
+            const comment = value.comment?.trim();
+            if (value.comment !== undefined) {
+              if (comment) accountingComments.set(value.assignment_id, comment);
+              else accountingComments.delete(value.assignment_id);
+            }
+            row.inputs.hours = value.hours;
+            row.inputs.evaluation = value.excluded ? null : value.evaluation;
+            row.inputs.workflow_status = value.excluded ? "cancelled" : value.evaluation! > 0 ? "accepted" : "not_completed";
+            row.inputs.effective_completed_at = completedAt ?? row.inputs.effective_completed_at;
+            row.inputs.revision++;
+          }
+          taskInputs.set(task.task_id, inputs);
         }
-        return [200,{task_id:task.task_id,public_revision:task.revision,revision:inputs.revision,criteria:clone(inputs.criteria),closed_at:task.closed_at??null,season_closed:closed,assigned_at:inputs.assigned_at,created_at:task.created_at,deadline_at:task.deadline_at,completion_at:completedAt,capabilities:clone(inputs.capabilities),assignments:assessments.map(({assignment,inputs:row})=>({assignment_id:assignment.assignment_id,assignee:clone(assignment.assignee),hours:row.hours,evaluation:row.evaluation,excluded:row.workflow_status==="cancelled",effective_completed_at:row.effective_completed_at,revision:row.revision,is_current:true}))}];
+        return [200, { task_id: task.task_id, public_revision: task.revision, revision: inputs.revision, criteria: clone(inputs.criteria), closed_at: task.closed_at ?? null, season_closed: closed, assigned_at: inputs.assigned_at, created_at: task.created_at, deadline_at: task.deadline_at, completion_at: completedAt, capabilities: clone(inputs.capabilities), assignments: assessments.map(({ assignment, inputs: row }) => ({
+          assignment_id: assignment.assignment_id, assignee: clone(assignment.assignee), hours: row.hours, evaluation: row.evaluation, excluded: row.workflow_status === "cancelled",
+          comment: accountingComments.get(assignment.assignment_id) ?? null,
+          score: score(row.hours, row.evaluation, row.workflow_status === "cancelled"),
+          effective_completed_at: row.effective_completed_at, revision: row.revision, is_current: true,
+        })) }];
       }
       if (parts[2] === "history") return list((taskHistory.get(task.task_id) ?? []).map(event => {
         const result = clone(event), targetId = linkHistoryTargets.get(event.event_id), target = state.tasks.find(item => item.task_id === targetId);

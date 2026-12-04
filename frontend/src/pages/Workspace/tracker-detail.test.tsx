@@ -58,7 +58,7 @@ it("asks for confirmation before moving a task to a different queue", async () =
 const accountingBatch = (task: Task, rows: Partial<AccountingBatch["assignments"][number]>[] = []): AccountingBatch => ({
   task_id: task.task_id, public_revision: task.revision, revision: 1, criteria: emptyCriteria(), closed_at: "2026-10-30T02:00:00Z", season_closed: false,
   assigned_at: "2026-10-20T09:00:00Z", deadline_at: null, capabilities: [],
-  assignments: task.assignments.map((assignment, index) => ({ assignment_id: assignment.assignment_id, assignee: assignment.assignee, hours: null, evaluation: null, excluded: false, effective_completed_at: null, revision: 1, is_current: true, ...rows[index] })),
+  assignments: task.assignments.map((assignment, index) => ({ assignment_id: assignment.assignment_id, assignee: assignment.assignee, hours: null, evaluation: null, excluded: false, comment: null, score: null, effective_completed_at: null, revision: 1, is_current: true, ...rows[index] })),
 });
 async function mountTask(task: Task, comments: Comment[] = [], search = "") {
   vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: createFixtures("chair").seasons, next_cursor: null });

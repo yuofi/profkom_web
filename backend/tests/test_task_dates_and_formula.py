@@ -227,9 +227,14 @@ def test_past_task_uses_explicit_issue_and_completion_dates(client, hierarchy, m
     data = batch_payload(stored)
     path = f"/api/tasks/{task['task_id']}/accounting-batch"
     assert client.put(path, headers=actor.headers, json=data).status_code == 422
+    assert require(client.post(path + '/preview', headers=actor.headers, json=data))['assignments'][0]['score'] is None
+    data['assignments'][0]['effective_completed_at'] = 'invalid date'
+    assert require(client.post(path + '/preview', headers=actor.headers, json=data))['assignments'][0]['score'] is None
     data["assignments"][0]["effective_completed_at"] = completed
+    previewed = require(client.post(path + '/preview', headers=actor.headers, json=data))['assignments'][0]['score']
     result = require(client.put(path, headers=actor.headers, json=data))
     assert result["assignments"][0]["effective_completed_at"] == completed
+    assert result['assignments'][0]['score'] == previewed == pytest.approx(4)
     with db._session() as session:
         score = session.query(ContributionORM).filter_by(assignment_id=data["assignments"][0]["assignment_id"]).one().score
         assert score == pytest.approx(4)  # Historical deadlines before creation use the one-day floor.

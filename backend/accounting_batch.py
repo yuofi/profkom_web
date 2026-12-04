@@ -4,12 +4,16 @@ import json
 import math
 from typing import Literal
 from fastapi import Depends
-from pydantic import Field, StrictFloat, StrictInt
-from validation import Command, hours as validate_hours, assessment
+from pydantic import BaseModel, Field, StrictFloat, StrictInt
+from validation import Command, assessment, hours as validate_hours
 from errors import InvalidInput, Forbidden, NotFound, revision_conflict, Conflict
 from auth import get_current_user
 from models import User
-from database import ContributionORM, db, TaskORM, TaskTrackerORM, SeasonORM, AssignmentORM, UserORM, _user_to_ref_dc, _recalculate_assignment_contribution, KKR_CRITERIA, criteria_flags
+from database import (
+    AssignmentORM, ContributionORM, KKR_CRITERIA, SeasonORM, TaskORM,
+    TaskTrackerORM, UserORM, _recalculate_assignment_contribution,
+    _user_to_ref_dc, calculate_kkr_score, criteria_flags, db,
+)
 from registration import audit, now
 import access
 from participation import dt
@@ -43,13 +47,24 @@ def projection(task_id, uid):
         task,meta,season=_load(session,task_id,uid)
         editable=access.allowed(uid,'task.inputs.edit',task.scope_kind,task.scope_id,state=season.state)
         from tracker import participants
+        from season_coefficients import weighted_score
         current={row.assignment_id for row in participants(session,task_id)}
+        assignments = session.query(AssignmentORM).filter_by(task_id=task_id).order_by(
+            AssignmentORM.created_at, AssignmentORM.assignment_id).all()
+        contributions = session.query(ContributionORM).filter(
+            ContributionORM.assignment_id.in_([row.assignment_id for row in assignments]),
+            ContributionORM.season_id == season.season_id,
+            ContributionORM.score.is_not(None),
+        )
+        scores = {entry.assignment_id: weighted_score(session, entry.season_id, entry.source_kind,
+                                                      entry.source_id, entry.score) for entry in contributions}
         rows=[]
-        for row in session.query(AssignmentORM).filter_by(task_id=task_id).order_by(AssignmentORM.created_at,AssignmentORM.assignment_id):
+        for row in assignments:
             ref=_user_to_ref_dc(session.get(UserORM,row.assignee_user_id))
             rows.append(dict(assignment_id=row.assignment_id,assignee=asdict(ref),hours=row.hours,evaluation=row.evaluation,
                 excluded=row.status=='cancelled',effective_completed_at=row.effective_completed_at,revision=row.inputs_revision,
-                is_current=row.assignment_id in current))
+                is_current=row.assignment_id in current, comment=row.accounting_comment,
+                score=scores.get(row.assignment_id) if row.status != 'cancelled' else None))
         return dict(task_id=task_id,public_revision=task.revision,revision=meta.assessment_revision,
             criteria=criteria_flags(task.criteria_json),closed_at=meta.closed_at,season_closed=season.state=='closed',
             assigned_at=task.assigned_at,created_at=task.created_at,deadline_at=task.deadline_at,completion_at=completion_at(session,task,meta),
@@ -57,13 +72,21 @@ def projection(task_id, uid):
             capabilities=(['edit_assessment_inputs'] if editable else [])+(['edit_assessment_dates'] if access.allowed(uid,'task.dates.edit',task.scope_kind,task.scope_id,state=season.state) else []))
 
 
-class BatchRow(Command):
+class PreviewRow(BaseModel):
+    # Preview checks dates and hours per row so one incomplete input does not hide other scores.
+    model_config = Command.model_config
+
     assignment_id:str
     expected_revision:StrictInt=Field(ge=1)
     hours:StrictFloat|StrictInt|None=None
     evaluation:Literal[-1,0,1,1.5]|None=None
     excluded:bool=False
     effective_completed_at: str | None = None
+    comment: str | None = Field(default=None, max_length=10000)
+
+
+class BatchRow(PreviewRow, Command):
+    """Saved values retain the shared command validators and date normalization."""
 
 
 class AccountingBatch(Command):
@@ -75,39 +98,93 @@ class AccountingBatch(Command):
     template_selection:dict|None=None
 
 
+class PreviewDraft(AccountingBatch):
+    assignments: list[PreviewRow] = Field(max_length=500)
+
+
+class AssignmentScore(BaseModel):
+    assignment_id: str
+    score: float | None
+
+
+class AccountingPreview(BaseModel):
+    assignments: list[AssignmentScore]
+
+
+def _draft_rows(session, task, meta, payload):
+    if payload.expected_public_revision != task.revision or payload.expected_revision != meta.assessment_revision:
+        raise revision_conflict()
+    rows = {row.assignment_id: row for row in session.query(AssignmentORM).filter_by(task_id=task.task_id)}
+    given = {value.assignment_id for value in payload.assignments}
+    if len(given) != len(payload.assignments) or given != set(rows):
+        raise revision_conflict('The task assignees changed; reload accounting')
+    if set(payload.criteria) != set(KKR_CRITERIA):
+        raise InvalidInput('Invalid criteria')
+    if any(value.expected_revision != rows[value.assignment_id].inputs_revision for value in payload.assignments):
+        raise revision_conflict()
+    return rows, criteria_flags(payload.criteria)
+
+
+def _included_completion(value, row, task, meta, default_completed):
+    if value.hours is None or value.evaluation is None:
+        raise InvalidInput('Hours and evaluation are required for every included assignee', 'missing_assessment')
+    if value.effective_completed_at is not None and not meta.historical_entry:
+        raise InvalidInput('Only a historical task accepts an explicitly recorded completion date')
+    if meta.historical_entry:
+        completed = value.effective_completed_at or row.effective_completed_at
+        if value.evaluation in (1, 1.5):
+            if not completed:
+                raise InvalidInput('Record the actual completion date', 'historical_completion_required')
+            if not dt(task.assigned_at) <= dt(completed) <= dt(meta.closed_at or now()):
+                raise InvalidInput('The completion must follow assignment and precede recorded closure', 'invalid_historical_dates')
+    else:
+        completed = default_completed or row.effective_completed_at
+    assessment(value.evaluation, completed)
+    return completed
+
+
+def preview(task_id, payload, uid):
+    from season_coefficients import weighted_score
+    from season_formula import season_rules
+
+    with db._session() as session:
+        task, meta, season = _load(session, task_id, uid, write=True)
+        rows, criteria = _draft_rows(session, task, meta, payload)
+        default_completed = completion_at(session, task, meta)
+        rules, _ = season_rules(session, season.season_id)
+        scores = []
+        for value in payload.assignments:
+            score = None
+            if not value.excluded:
+                try:
+                    if value.hours is not None:
+                        validate_hours(value.hours)
+                    completed = _included_completion(value, rows[value.assignment_id], task, meta, default_completed)
+                    raw = calculate_kkr_score(task.created_at, task.deadline_at, criteria, value.hours,
+                                              value.evaluation, completed, rules=rules)
+                    if raw is not None:
+                        score = weighted_score(session, season.season_id, task.scope_kind, task.scope_id, raw)
+                except (ValueError, OverflowError):
+                    # Incomplete and unsavable rows have no score while the draft is edited.
+                    pass
+            scores.append(AssignmentScore(assignment_id=value.assignment_id, score=score))
+        return AccountingPreview(assignments=scores)
+
+
 def save(task_id, payload, uid):
     with db.atomic():
       with db._session() as session:
         task,meta,season=_load(session,task_id,uid,True)
-        if payload.expected_public_revision!=task.revision or payload.expected_revision!=meta.assessment_revision:raise revision_conflict()
-        rows={r.assignment_id:r for r in session.query(AssignmentORM).filter_by(task_id=task_id)}
-        given=[r.assignment_id for r in payload.assignments]
-        if len(set(given))!=len(given) or set(given)!=set(rows):raise revision_conflict('The task assignees changed; reload accounting')
-        if set(payload.criteria)!=set(KKR_CRITERIA):raise InvalidInput('Invalid criteria')
-        criteria=criteria_flags(payload.criteria)
+        rows, criteria = _draft_rows(session, task, meta, payload)
         reason=(payload.reason or '').strip()
         if season.state=='closed' and not reason:raise InvalidInput('A closed season correction requires a reason')
         reason=reason or 'Заполнение ККР закрытой задачи'
         default_completed=completion_at(session,task,meta)
         # Validate the complete snapshot before touching a single row. 0 is a value.
         for value in payload.assignments:
-            row=rows[value.assignment_id]
-            if value.expected_revision!=row.inputs_revision:raise revision_conflict()
             if value.hours is not None:validate_hours(value.hours)
             if not value.excluded:
-                if value.hours is None or value.evaluation is None:raise InvalidInput('Hours and evaluation are required for every included assignee','missing_assessment')
-                completed = value.effective_completed_at
-                if completed is not None and not meta.historical_entry:
-                    raise InvalidInput("Only a historical task accepts an explicitly recorded completion date")
-                if meta.historical_entry:
-                    completed = completed or row.effective_completed_at
-                    if value.evaluation in (1, 1.5) and not completed:
-                        raise InvalidInput("Record the actual completion date", "historical_completion_required")
-                    if value.evaluation in (1, 1.5) and completed and not dt(task.assigned_at) <= dt(completed) <= dt(meta.closed_at or now()):
-                        raise InvalidInput("The completion must follow assignment and precede recorded closure", "invalid_historical_dates")
-                else:
-                    completed = default_completed or row.effective_completed_at
-                assessment(value.evaluation, completed)
+                _included_completion(value, rows[value.assignment_id], task, meta, default_completed)
         old_criteria=json.loads(task.criteria_json)
         # A stored key the table does not name is ignored, so the same choice saved again is no change.
         if criteria_flags(old_criteria)!=criteria:
@@ -116,7 +193,8 @@ def save(task_id, payload, uid):
         stamp=now()
         for value in payload.assignments:
             row=rows[value.assignment_id]
-            old=dict(hours=row.hours,evaluation=row.evaluation,effective_completed_at=row.effective_completed_at,status=row.status)
+            old=dict(hours=row.hours,evaluation=row.evaluation,effective_completed_at=row.effective_completed_at,
+                     status=row.status,accounting_comment=row.accounting_comment)
             row.status='cancelled' if value.excluded else ('accepted' if value.evaluation in (1,1.5) else 'not_completed')
             row.hours=value.hours
             row.evaluation=None if value.excluded else value.evaluation
@@ -125,8 +203,11 @@ def save(task_id, payload, uid):
                     row.effective_completed_at = value.effective_completed_at
             elif default_completed:
                 row.effective_completed_at = default_completed
+            if 'comment' in value.model_fields_set:
+                row.accounting_comment = (value.comment or '').strip() or None
             row.updated_at=stamp
-            new=dict(hours=row.hours,evaluation=row.evaluation,effective_completed_at=row.effective_completed_at,status=row.status)
+            new=dict(hours=row.hours,evaluation=row.evaluation,effective_completed_at=row.effective_completed_at,
+                     status=row.status,accounting_comment=row.accounting_comment)
             if old!=new:audit(session,'assignment',row.assignment_id,uid,reason,old,new)
             _recalculate_assignment_contribution(session,row,task)
             if payload.template_selection:
@@ -149,3 +230,6 @@ def register_routes(router):
     @router.put('/tasks/{task_id}/accounting-batch')
     def put_batch(task_id:str,payload:AccountingBatch,cur:User=Depends(get_current_user)):
         return save(task_id,payload,cur.user_id)
+    @router.post('/tasks/{task_id}/accounting-batch/preview', response_model=AccountingPreview)
+    def preview_batch(task_id:str,payload:PreviewDraft,cur:User=Depends(get_current_user)):
+        return preview(task_id,payload,cur.user_id)

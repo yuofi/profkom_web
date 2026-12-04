@@ -20,7 +20,7 @@ let page:Awaited<ReturnType<typeof mountWorkspace>>|undefined;
 let transport:ReturnType<typeof installMockTransport>|undefined;
 afterEach(async()=>{await page?.cleanup();page=undefined;transport?.restore();transport=undefined;vi.restoreAllMocks();});
 function fixture():AccountingBatch {
- const state=createFixtures('chair');return {task_id:state.tasks[0].task_id,public_revision:4,revision:2,criteria:state.inputs.criteria,closed_at:'2026-10-30T02:00:00Z',season_closed:false,assigned_at:state.inputs.assigned_at,deadline_at:state.inputs.deadline_at,capabilities:['edit_assessment_inputs'],assignments:state.tasks[0].assignments.map((a,index)=>({assignment_id:a.assignment_id,assignee:a.assignee,hours:index+2,evaluation:null,excluded:false,effective_completed_at:null,revision:index+5,is_current:true}))};
+ const state=createFixtures('chair');return {task_id:state.tasks[0].task_id,public_revision:4,revision:2,criteria:state.inputs.criteria,closed_at:'2026-10-30T02:00:00Z',season_closed:false,assigned_at:state.inputs.assigned_at,deadline_at:state.inputs.deadline_at,capabilities:['edit_assessment_inputs'],assignments:state.tasks[0].assignments.map((a,index)=>({assignment_id:a.assignment_id,assignee:a.assignee,hours:index+2,evaluation:null,excluded:false,comment:null,score:null,effective_completed_at:null,revision:index+5,is_current:true}))};
 }
 async function mount(saved=fixture(), taskChanges:Partial<Task>={}) {
  transport=installMockTransport('chair',{delay:0});vi.spyOn(kkrApi,'batch').mockResolvedValue(saved);
@@ -99,6 +99,50 @@ it('saves shared criteria and every assignee atomically with their own captured 
  await fill();const first=page!.container.querySelector<HTMLInputElement>('input[aria-label^="Часы:"]')!;await change(first,'0');await rate(groups()[0],'0');
  await submit(page!.container.querySelector('form')!);await waitForPage(page!);
  expect(save).toHaveBeenCalledTimes(1);expect(save.mock.calls[0][1]).toMatchObject({expected_public_revision:4,expected_revision:2,assignments:saved.assignments.map((row,index)=>({assignment_id:row.assignment_id,expected_revision:row.revision,hours:index===0?0:row.hours,evaluation:index===0?0:1,excluded:false}))});
+});
+it('keeps multiline comments optional and saves only the comment that changed', async () => {
+ const preview = vi.spyOn(kkrApi, 'previewBatch');
+ const seed = fixture();
+ seed.assignments = seed.assignments.map((row, index) => ({ ...row, evaluation: 1, excluded: index === 1, comment: index ? null : 'Ранее сохранён' }));
+ const saved = await mount(seed);
+ const save = vi.spyOn(kkrApi, 'saveBatch').mockImplementation(answer(saved));
+ const comments = [...executors()!.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Комментарий:"]')];
+ const value = 'Подготовили памятку.\nДобавили ответы на вопросы.\nПроверили результат.';
+ expect(comments.map(field => [field.value, field.required, field.readOnly])).toEqual([['Ранее сохранён', false, false], ['', false, false]]);
+ await change(comments[1], value);
+ expect(comments[1].parentElement?.dataset.comment).toBe(value);
+ await click('Сохранить ККР');
+ expect(preview).not.toHaveBeenCalled();
+ expect(save.mock.calls[0][1].assignments[0]).not.toHaveProperty('comment');
+ expect(save.mock.calls[0][1].assignments[1]).toMatchObject({ comment: value, excluded: true });
+ await change(comments[0], '');
+ await click('Сохранить ККР');
+ expect(save.mock.calls[1][1].assignments[0]).toMatchObject({ comment: null });
+});
+it('shows server preview points from changed criteria, hours and exclusions, with a real zero', async () => {
+ const seed = fixture();
+ seed.assignments = seed.assignments.map(row => ({ ...row, evaluation: 1, score: 2.5 }));
+ const preview = vi.spyOn(kkrApi, 'previewBatch').mockResolvedValue({ assignments: [
+  { assignment_id: seed.assignments[0].assignment_id, score: -0 },
+  { assignment_id: seed.assignments[1].assignment_id, score: null },
+ ] });
+ await mount(seed);
+ const scoreText = () => [...executors()!.querySelectorAll('output[aria-label^="ККР:"]')].map(field => field.textContent);
+ expect(scoreText()).toEqual(['2,5', '2,5']);
+ const creative = page!.container.querySelector<HTMLInputElement>('input[name="creative"]')!;
+ const hours = executors()!.querySelector<HTMLInputElement>('input[aria-label^="Часы:"]')!;
+ const excluded = [...executors()!.querySelectorAll<HTMLInputElement>('input[aria-label^="Исключить:"]')];
+ await change(creative, 'true');
+ await change(hours, '0');
+ await change(excluded[1], 'true');
+ expect(scoreText()).toEqual(['—', '—']);
+ await waitForPage(page!, () => scoreText()[0] === '0');
+ expect(scoreText()).toEqual(['0', '—']);
+ expect(preview).toHaveBeenCalledTimes(1);
+ expect(preview.mock.calls[0][1]).toMatchObject({ expected_public_revision: 4, expected_revision: 2, criteria: { creative: true }, assignments: [
+  { assignment_id: seed.assignments[0].assignment_id, expected_revision: 5, hours: 0, excluded: false },
+  { assignment_id: seed.assignments[1].assignment_id, expected_revision: 6, excluded: true },
+ ] });
 });
 it('fills only counted executors in the draft and saves later individual edits', async () => {
  const seed = fixture();

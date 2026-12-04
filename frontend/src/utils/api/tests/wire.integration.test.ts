@@ -100,13 +100,20 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
   const publicAfterReview = check("Task", await tasksApi.get(task.task_id));
   expect([publicAfterReview.status, publicAfterReview.revision]).toEqual([publicBeforeReview.status, publicBeforeReview.revision]);
   const accounting = check("AccountingBatch", await kkrApi.batch(task.task_id));
-  check("AccountingBatch", await kkrApi.saveBatch(task.task_id, {
+  const accountingDraft = {
     expected_public_revision: accounting.public_revision, expected_revision: accounting.revision,
     criteria: accounting.criteria, assignments: accounting.assignments.map(row => ({
       assignment_id: row.assignment_id, expected_revision: row.revision,
-      hours: row.hours, evaluation: row.evaluation, excluded: row.excluded,
+      hours: 2, evaluation: row.evaluation, excluded: row.excluded,
+      comment: "Первая строка.\nВторая строка.",
     })),
-  }));
+  };
+  const proposed = check("AccountingPreview", await kkrApi.previewBatch(task.task_id, accountingDraft));
+  expect(await kkrApi.batch(task.task_id)).toEqual(accounting);
+  const recorded = check("AccountingBatch", await kkrApi.saveBatch(task.task_id, accountingDraft));
+  expect(recorded.assignments[0].comment).toBe(accountingDraft.assignments[0].comment);
+  expect(recorded.assignments[0].score).toBeGreaterThan(0);
+  expect(proposed.assignments).toEqual(recorded.assignments.map(({ assignment_id, score }) => ({ assignment_id, score })));
   (await kkrApi.coefficients(season.season_id)).items.forEach(row => check("Coefficient", row));
   (await kkrApi.statistics(season.season_id)).items.forEach(row => check("AccountingStatistic", row));
   check("KkrHistory", await kkrApi.history({ count: 4 }));

@@ -13,14 +13,16 @@ export interface SeasonFormula { rules: FormulaRules; revision: number; can_edit
 export interface FormulaImpact { evaluated: number; changed: number; before: number; after: number; example: number; summary_version: number }
 type FormulaPreview = { rules: FormulaRules; expected_revision: number };
 export interface AccountingStatistic extends Coefficient { task_count: number | null; people_count: number | null; tasks_per_person: number | null; mean_kkr: number | null; mean_person_hours: number | null }
-export interface AccountingRow { assignment_id: string; assignee: UserRef; hours: number | null; evaluation: -1 | 0 | 1 | 1.5 | null; excluded: boolean; effective_completed_at: string | null; revision: number; is_current: boolean }
+export interface AccountingRow { assignment_id: string; assignee: UserRef; hours: number | null; evaluation: -1 | 0 | 1 | 1.5 | null; excluded: boolean; comment: string | null; score: number | null; effective_completed_at: string | null; revision: number; is_current: boolean }
 export interface AccountingBatch { task_id: string; public_revision: number; revision: number; criteria: Criteria; closed_at: string | null; completion_at?: string | null; created_at?: string; season_closed: boolean; assigned_at: string; deadline_at: string | null; historical_entry?: boolean; assignments: AccountingRow[]; capabilities: string[] }
-export interface AccountingSave { expected_public_revision: number; expected_revision: number; criteria: Criteria; reason?: string; template_selection?: TemplateSelection; assignments: { assignment_id: string; expected_revision: number; hours: number | null; evaluation: -1 | 0 | 1 | 1.5 | null; excluded: boolean; effective_completed_at?: string }[] }
+export interface AccountingSave { expected_public_revision: number; expected_revision: number; criteria: Criteria; reason?: string; template_selection?: TemplateSelection; assignments: { assignment_id: string; expected_revision: number; hours: number | null; evaluation: -1 | 0 | 1 | 1.5 | null; excluded: boolean; effective_completed_at?: string; comment?: string | null }[] }
+export interface AccountingPreview { assignments: { assignment_id: string; score: number | null }[] }
 export interface KkrHistory { seasons: { season_id: string; title: string; state: string }[]; rows: { participant_id: string; user: UserRef; group_number: string | null; cells: { season_id: string; rank: number | null; total_score: number | null; decisions: Decision[]; preliminary: boolean }[] }[] }
 export interface KkrControl { control_id: string; task_id: string; title: string; source_kind: string; source_id: string; status: string; responsibles: UserRef[]; missing_count: number; missing_tasks: { task_id: string; title: string; task_key: string | null; missing_assignees: UserRef[] }[] }
 export const kkrApi = {
   batch: (id: string) => request<AccountingBatch>('get', `/tasks/${idPath(id)}/accounting-batch`),
   saveBatch: (id: string, data: AccountingSave) => request<AccountingBatch>('put', `/tasks/${idPath(id)}/accounting-batch`, data),
+  previewBatch: (id: string, data: AccountingSave, signal?: AbortSignal) => request<AccountingPreview>('post', `/tasks/${idPath(id)}/accounting-batch/preview`, data, undefined, signal),
   statistics: (id: string) => request<{ items: AccountingStatistic[]; preliminary: boolean }>('get', `/seasons/${idPath(id)}/statistics`),
   coefficients: (id: string) => request<{ items: Coefficient[] }>('get', `/seasons/${idPath(id)}/coefficients`),
   coefficient: (id: string, data: { source_kind: CoefficientKind; source_id: string; value: number; expected_revision: number; reason?: string; expected_summary_version?: number }) => request<Coefficient>('put', `/seasons/${idPath(id)}/coefficients`, data),

@@ -108,6 +108,144 @@ def test_batch_validates_all_before_write(client,work,superuser):
     assert client.get('/api/tasks/'+task['task_id']+'/accounting-batch',headers=work['member'].headers).status_code==403
 
 
+def test_batch_preview_uses_credited_points_without_writing(client, work, superuser):
+    from sqlalchemy import event
+    from database import engine
+
+    task = work['task']
+    account_path = f"/api/tasks/{task['task_id']}"
+    adder = work['master']
+    added = client.post(account_path + f'/assignees/{adder.user_id}/add', headers=adder.headers,
+                        json={'expected_revision': task['revision']})
+    assert added.status_code == 200, added.text
+    close_task(task)
+    before = batch(client, task, superuser)
+    command = payload(before)
+    command['criteria']['creative'] = True
+    row_id = next(row['assignment_id'] for row in before['assignments'] if row['assignee']['user_id'] == work['member'].user_id)
+    draft = next(row for row in command['assignments'] if row['assignment_id'] == row_id)
+    other, = [row for row in command['assignments'] if row['assignment_id'] != row_id]
+    assert all(row['score'] is None for row in before['assignments'])
+    path = account_path + '/accounting-batch'
+    headers = superuser.headers
+    weights = f"/api/seasons/{task['season_id']}/coefficients"
+    source = next(item for item in client.get(weights, headers=headers).json()['items']
+                  if item['source_kind'] == 'block' and item['title'] == 'IT')
+    change = {'source_kind': 'block', 'source_id': source['source_id'], 'value': 2.5,
+              'expected_revision': source['revision']}
+    assert client.put(weights, headers=headers, json=change).status_code == 200
+
+    assert client.post(path + '/preview', headers=work['member'].headers, json=command).status_code == 403
+    assert client.post(path + '/preview', headers=work['outside'].headers, json=command).status_code == 404
+    stale = {**command, 'assignments': [{**draft, 'expected_revision': draft['expected_revision'] + 1}, other]}
+    assert client.post(path + '/preview', headers=headers, json=stale).status_code == 409
+
+    statements = []
+
+    def trace(_connection, _cursor, statement, _params, _context, _many):
+        statements.append(statement.strip().upper())
+
+    def score_for(row):
+        response = client.post(path + '/preview', headers=headers, json={**command, 'assignments': [row, other]})
+        assert response.status_code == 200, response.text
+        scores = {value['assignment_id']: value['score'] for value in response.json()['assignments']}
+        assert scores[other['assignment_id']] > 0
+        return scores[row_id]
+
+    event.listen(engine, 'before_cursor_execute', trace)
+    try:
+        previewed = score_for(draft)
+        assert previewed > 0
+        assert score_for({**draft, 'evaluation': 0}) == 0
+        assert score_for({**draft, 'evaluation': -1}) == pytest.approx(-previewed)
+        assert score_for({**draft, 'hours': None}) is None
+        assert score_for({**draft, 'hours': -1}) is None
+        assert score_for({**draft, 'effective_completed_at': 'invalid date'}) is None
+        assert score_for({**draft, 'excluded': True}) is None
+    finally:
+        event.remove(engine, 'before_cursor_execute', trace)
+    assert not any(statement.startswith(('BEGIN IMMEDIATE', 'INSERT ', 'UPDATE ', 'DELETE ')) for statement in statements)
+    assert batch(client, task, superuser) == before
+
+    published = client.put(path, headers=headers, json=command)
+    assert published.status_code == 200, published.text
+    published_row = next(row for row in published.json()['assignments'] if row['assignment_id'] == row_id)
+    assert published_row['score'] == pytest.approx(previewed)
+    with db._session() as session:
+        raw = session.query(ContributionORM).filter_by(assignment_id=row_id).one().score
+    assert previewed == pytest.approx(raw * 2.5)
+    summary = db.get_season_summary(task['season_id'], superuser.user_id)
+    credited = next(row.total_score for row in summary.rows if row.user.user_id == work['member'].user_id)
+    assert credited == pytest.approx(previewed)
+
+
+def test_batch_comments_remain_private_and_versioned(client, work, superuser):
+    from database import AssignmentORM
+
+    task = work['task']
+    close_task(task)
+    path = f"/api/tasks/{task['task_id']}/accounting-batch"
+    before = batch(client, task, superuser)
+    row_id = before['assignments'][0]['assignment_id']
+    assert before['assignments'][0]['comment'] is None
+    with db._session() as session:
+        session.get(AssignmentORM, row_id).review_note = 'Прежнее замечание к задаче'
+        session.commit()
+
+    def save(command):
+        result = client.put(path, headers=superuser.headers, json=command)
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    command = payload(before)
+    command['assignments'][0]['excluded'] = True
+    saved = save(command)
+    assert saved['assignments'][0]['score'] is None
+
+    comment = 'Команда проверила исправления.\nВыполнены все пункты.'
+    update = payload(saved)
+    update['assignments'][0].update(excluded=True, comment=comment)
+    commented = save(update)
+    assert commented['assignments'][0]['comment'] == comment
+    assert commented['assignments'][0]['revision'] == saved['assignments'][0]['revision'] + 1
+    assert commented['public_revision'] == saved['public_revision']
+    assert client.put(path, headers=superuser.headers, json=update).status_code == 409
+    with db._session() as session:
+        assert session.get(AssignmentORM, row_id).review_note == 'Прежнее замечание к задаче'
+
+    public = client.get(f"/api/tasks/{task['task_id']}", headers=work['member'].headers)
+    assert public.status_code == 200 and 'accounting_comment' not in public.text and comment not in public.text
+    query = {'target_kind': 'assignment', 'target_id': row_id}
+    assert client.get('/api/history', params=query, headers=work['member'].headers).status_code == 403
+    history = client.get('/api/history', params=query, headers=superuser.headers)
+    assert history.status_code == 200, history.text
+    assert any(change['field'] == 'accounting_comment' and change['after'] == comment
+               for entry in history.json()['items'] for change in entry['changes'])
+
+    old_client = payload(commented)
+    old_client['assignments'][0]['excluded'] = True
+    retained = save(old_client)
+    assert retained['assignments'][0]['comment'] == comment
+    old_client['assignments'][0].update(expected_revision=retained['assignments'][0]['revision'], comment=' \n ')
+    assert save(old_client)['assignments'][0]['comment'] is None
+
+
+def test_batch_comment_migration_is_additive_and_idempotent(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine, text
+    import database
+
+    old_engine = create_engine(f"sqlite:///{tmp_path / 'old.sqlite3'}")
+    monkeypatch.setattr(database, 'engine', old_engine)
+    with old_engine.begin() as conn:
+        conn.execute(text('CREATE TABLE assignments (assignment_id TEXT PRIMARY KEY, review_note TEXT, inputs_revision INTEGER NOT NULL DEFAULT 1)'))
+        conn.execute(text("INSERT INTO assignments VALUES ('assignment-old', 'Прежнее замечание', 7)"))
+    database._ensure_sqlite_assignment_columns()
+    database._ensure_sqlite_assignment_columns()
+    with old_engine.begin() as conn:
+        assert conn.execute(text('SELECT * FROM assignments')).one() == ('assignment-old', 'Прежнее замечание', 7, None)
+    old_engine.dispose()
+
+
 def test_coefficients_scale_raw_once_and_zero(client,work,superuser):
     task=work['task'];close_task(task);value=batch(client,task,superuser)
     assert client.put('/api/tasks/'+task['task_id']+'/accounting-batch',headers=superuser.headers,json=payload(value)).status_code==200

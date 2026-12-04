@@ -146,6 +146,7 @@
 .dialog::backdrop { background: rgb(0 0 0 / .65); }
 /* A modal inside a card stays centred: the tag beats `.card > * { margin-block: 0 }` (PE-07). */
 dialog.dialog { margin: auto; }
+.dialog.kkrDialog { width: min(1240px, calc(100vw - 28px)); }
 .dialogHeader { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; margin-bottom: 20px; }
 .dialogHeader h2 { margin: 0; font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; }
 .dialogBody { display: grid; gap: 16px; min-width: 0; }
