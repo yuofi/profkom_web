@@ -6,11 +6,11 @@
     "audience": "everyone",
     "material_id": "6d7192f2-74cb-4967-9e35-3938e8a0b15c",
     "published_url": "https://profcom-cmc.ru/materials/6d7192f2-74cb-4967-9e35-3938e8a0b15c",
-    "published_source_sha256": "e147d032652c0765c12e5bdae60a604f14c189d048bee6f8f017b5afb5bd6d2f",
+    "published_source_sha256": "b59d75192aecd157e48988c92d8a298246fcfa646fd2506d83ea2caa9fc53e90",
     "published_format": "journal-v1",
-    "published_revision": 8,
+    "published_revision": 10,
     "catalog_section": "general",
-    "revision": 9
+    "revision": 10
   },
   "overview": {
     "title": "Сайт Профкома: руководство участника",
@@ -32,11 +32,11 @@
     "audience": "leadership",
     "material_id": "897ffde7-b9cc-486f-bc99-042401ecaf97",
     "published_url": "https://profcom-cmc.ru/materials/897ffde7-b9cc-486f-bc99-042401ecaf97",
-    "published_source_sha256": "5f89e7e13f924b9e9bfc400aac417825b0857590d0570cface6c62a99f4c1599",
+    "published_source_sha256": "9601784bb073d6c753fe02741ad78e307daa7241e71e5d3a7e51cb73a70c3704",
     "published_format": "journal-v1",
-    "published_revision": 8,
+    "published_revision": 12,
     "catalog_section": "general",
-    "revision": 9
+    "revision": 12
   },
   "authoring": {
     "title": "Как создавать и обновлять гайды",
