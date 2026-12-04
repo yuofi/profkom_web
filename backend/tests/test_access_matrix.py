@@ -238,6 +238,21 @@ def org(client):
     _truncate()
 
 
+def test_subevent_leader_extends_only_own_task_in_open_season(org):
+    task_path = f"/tasks/{org.ids['task_sub']}"
+    inputs_path = task_path + "/assessment-inputs"
+    cap = "extend_task_deadline"
+    assert cap in org.req("GET", task_path, who="resp1")["capabilities"]
+    assert cap not in org.req("GET", task_path, who="head1")["capabilities"]
+    assert cap not in org.req("GET", f"/tasks/{org.ids['task_closed']}", who="resp1")["capabilities"]
+    inputs = org.req("GET", inputs_path, who="resp1")
+    deadline = stamp(6)
+    response = org.req("PATCH", inputs_path, {
+        "expected_revision": inputs["revision"], "deadline_at": deadline, "reason": "Поставка позже",
+    }, "resp1")
+    assert response["deadline_at"] == deadline
+
+
 
 # ───────────────────────────── operations ─────────────────────────────
 class Op:

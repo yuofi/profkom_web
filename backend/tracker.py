@@ -251,6 +251,19 @@ def _facts_for(facts,task):
     return facts if facts is not None and facts.task is task else None
 
 
+def can_extend_deadline(session, task, meta, uid, state, facts=None):
+    """Scoped exception for deadlines on tasks that have yet to be closed."""
+    import access
+
+    return bool(
+        task.deadline_at
+        and public_status(meta.status) not in TERMINAL_STATUSES
+        and access.allowed(uid, "task.deadline.extend", task.scope_kind, task.scope_id,
+                           state=state, rel=facts.relations(uid) if facts else None)
+        and not (facts.control() if facts else is_control_task(session, task.task_id))
+    )
+
+
 def can_work(session,task,uid,facts=None):
     facts=_facts_for(facts,task)
     user=session.get(UserORM,uid)
@@ -314,6 +327,8 @@ def enrich_task(session,task,result,uid,facts=None):
     if uid:
         state=task_state(session,task)
         if readable(uid):
+            if can_extend_deadline(session, task, meta, uid, state, facts):
+                result.capabilities.append("extend_task_deadline")
             result.capabilities += ["change_task_status","start_task","resume_task","submit_task_result"]
             result.allowed_statuses=[status for status in STATUSES if can_change_status(session,task,uid,status,facts)]
             if "completed" not in result.allowed_statuses:result.capabilities.remove("submit_task_result")

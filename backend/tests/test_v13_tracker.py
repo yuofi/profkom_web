@@ -409,8 +409,8 @@ def task_audit(tid):
         return [(json.loads(r.old_values_json), json.loads(r.new_values_json)) for r in s.query(AuditLogORM).filter_by(target_kind="task", target_id=tid).order_by(AuditLogORM.id)]
 
 
-# УВ-5: area leads fill hours, evaluation and criteria; only the chair, deputies and HR master move dates.
-def test_area_lead_fills_inputs_but_moves_no_dates(client, work, superuser):
+# WEBSUPPORT-16: a scoped lead may extend the deadline, other date changes remain restricted.
+def test_area_lead_extends_deadline_without_other_date_rights(client, work, superuser):
     from participation import dt
 
     w = work
@@ -419,6 +419,9 @@ def test_area_lead_fills_inputs_but_moves_no_dates(client, work, superuser):
     url = f"/api/tasks/{tid}/assessment-inputs"
     lead = client.get(url, headers=w["master"].headers).json()
     assert "edit_assessment_inputs" in lead["capabilities"] and "edit_assessment_dates" not in lead["capabilities"]
+    task_url = f"/api/tasks/{tid}"
+    assert "extend_task_deadline" in client.get(task_url, headers=w["master"].headers).json()["capabilities"]
+    assert "extend_task_deadline" not in client.get(task_url, headers=w["member"].headers).json()["capabilities"]
     assert {"edit_assessment_inputs", "edit_assessment_dates"} <= set(client.get(url, headers=superuser.headers).json()["capabilities"])
     r = client.patch(url, headers=w["master"].headers, json=dict(expected_revision=lead["revision"], criteria={"creative": True}, reason="Критерии"))
     assert r.status_code == 200, r.text
@@ -426,6 +429,19 @@ def test_area_lead_fills_inputs_but_moves_no_dates(client, work, superuser):
     moved = (dt(deadline) - timedelta(days=1)).isoformat()
     r = client.patch(url, headers=w["master"].headers, json=dict(expected_revision=rev, deadline_at=moved, reason="Перенос"))
     assert r.status_code == 403, r.text
+    extended = (dt(deadline) + timedelta(hours=5)).isoformat()
+    change = dict(expected_revision=rev, deadline_at=extended, reason="Сдвинулась поставка")
+    assert client.patch(url, headers=w["member"].headers, json=change).status_code == 403
+    assert client.patch(url, headers=w["master"].headers, json={**change, "reason": " "}).status_code == 422
+    assert client.patch(url, headers=w["master"].headers, json={
+        **change, "assigned_at": (dt(lead["assigned_at"]) - timedelta(hours=1)).isoformat(),
+    }).status_code == 403
+    r = client.patch(url, headers=w["master"].headers, json=change)
+    assert r.status_code == 200, r.text
+    assert dt(r.json()["deadline_at"]) == dt(extended)
+    old, new = task_audit(tid)[-1]
+    assert (dt(old["deadline_at"]), dt(new["deadline_at"])) == (dt(deadline), dt(extended))
+    rev, deadline = r.json()["revision"], r.json()["deadline_at"]
     # The same instant in another notation is no move.
     same = dt(deadline).astimezone(timezone(timedelta(hours=3))).isoformat()
     r = client.patch(url, headers=w["master"].headers, json=dict(expected_revision=rev, deadline_at=same, criteria={"creative": True, "unique": True}, reason="Критерии"))
@@ -440,7 +456,12 @@ def test_area_lead_fills_inputs_but_moves_no_dates(client, work, superuser):
 
     # The completion date of an assignment follows the same rule; hours stay with the lead.
     # The assignment's inputs are filled after the author's closure (SE-12).
-    close_by_author(client, tid, w["master"])
+    closed = close_by_author(client, tid, w["master"])
+    assert "extend_task_deadline" not in closed["capabilities"]
+    closed_rev = client.get(url, headers=w["master"].headers).json()["revision"]
+    assert client.patch(url, headers=w["master"].headers, json={
+        **change, "expected_revision": closed_rev,
+    }).status_code == 403
     inputs_url = f"/api/assignments/{aid}/assessment-inputs"
     inputs = client.get(inputs_url, headers=w["master"].headers).json()
     assert "edit_assessment_dates" not in inputs["capabilities"]
