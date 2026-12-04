@@ -876,10 +876,28 @@ it("moves the deadline only through reasoned assessment inputs and tells other m
   await page!.cleanup();read.mockClear();
   await mountTask(makeTask({ capabilities: ["read_task", "comment_task"] }));
   expect(read).not.toHaveBeenCalled();expect(page!.container.textContent).not.toContain("Срок переносят");
-  // An area lead reads assessment inputs but never moves dates: no inputs request for it.
+  // Reading accounting inputs alone does not grant deadline extension.
   await page!.cleanup();const lead = createFixtures("organizer").session;expect(lead.capabilities).not.toContain("view_summary");
   page = await mountWorkspace(<TaskDeadlineParameter task={makeTask({ capabilities: ["read_task", "view_assessment_inputs"] })} now={Date.now()} />, { session: lead });await waitForPage(page);
   expect(read).not.toHaveBeenCalled();expect(page.container.textContent).toContain("Срок переносят председатель");
+  await page!.cleanup();
+  const scopedTask = makeTask({ capabilities: ["read_task", "view_assessment_inputs", "extend_task_deadline"], deadline_at: inputs.deadline_at });
+  read.mockResolvedValue({ ...inputs, task_id: scopedTask.task_id, capabilities: ["edit_assessment_inputs"] });
+  update.mockClear();
+  page = await mountWorkspace(<TaskDeadlineParameter task={scopedTask} now={Date.now()} />, { session: lead });
+  await waitForPage(page);
+  expect(read).toHaveBeenCalledWith(scopedTask.task_id);
+  await click("Продлить срок");
+  const extension = page.container.querySelector("dialog")!;
+  const extensionForm = extension.querySelector("form")!;
+  const deadline = extension.querySelector<HTMLInputElement>('[name="deadline_at"]')!;
+  expect(deadline.min).toBe("2026-11-10T18:00");
+  await change(extension.querySelector<HTMLInputElement>('[name="reason"]')!, "Нужен ещё день");
+  await submit(extensionForm);
+  expect(update).not.toHaveBeenCalled();
+  await change(deadline, "2026-11-11T18:00");
+  await submit(extensionForm);
+  expect(update).toHaveBeenCalledWith(scopedTask.task_id, { expected_revision: 3, deadline_at: "2026-11-11T15:00:00.000Z", reason: "Нужен ещё день" });
 });
 it("in a closed season the deadline hint names only the chair, the deputies and the HR master (F2-01, SE-13)", async () => {
   // The HR deputy reads the inputs of a closed season's task but moves no dates there.

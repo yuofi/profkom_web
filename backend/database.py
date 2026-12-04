@@ -6507,7 +6507,7 @@ class Database:
             if deadline_all_day is not None and deadline_at is None:
                 raise InvalidInput("The all-day setting requires a deadline")
             deadline_at = task_time(deadline_at, all_day=bool(deadline_all_day), end=True)
-            from tracker import metadata
+            from tracker import can_extend_deadline, metadata
             meta = metadata(session, t)
             old_start = meta.starts_at
             old_start_all_day = bool(meta.starts_all_day)
@@ -6521,12 +6521,19 @@ class Database:
                 new_start_all_day = bool(starts_all_day)
                 new_start = planned_start(starts_at, all_day=new_start_all_day, previous=old_start)
             start_changed = (new_start, new_start_all_day) != (old_start, old_start_all_day)
-            self.require_dates_right(user_id, t, season and season.state, (
-                (assigned_at, t.assigned_at), (deadline_at, t.deadline_at),
-            ))
-            if start_changed or (deadline_all_day is not None and deadline_all_day != old_all_day):
-                self.require_task_right(user_id, "task.dates.edit", t, season and season.state,
+            state = season.state if season else "open"
+            self.require_dates_right(user_id, t, state, ((assigned_at, t.assigned_at),))
+            if start_changed:
+                self.require_task_right(user_id, "task.dates.edit", t, state,
                                         "Cannot change task dates", "Cannot change closed season task dates")
+            deadline_changed = deadline_at is not None and (not t.deadline_at or dt(deadline_at) != dt(t.deadline_at))
+            all_day_changed = deadline_all_day is not None and deadline_all_day != old_all_day
+            if deadline_changed or all_day_changed:
+                extending = deadline_changed and t.deadline_at and dt(deadline_at) > dt(t.deadline_at)
+                if not (extending and can_extend_deadline(session, t, meta, user_id, state)):
+                    self.require_task_right(user_id, "task.dates.edit", t, state,
+                                            "Only the chair, deputies, HR master and HR deputy can make this date change",
+                                            "Only the chair, deputies and HR master change task dates in a closed season")
             if (meta.assessment_revision or 1) != expected_revision or (
                 start_supplied and t.revision != expected_public_revision
             ):
@@ -6553,7 +6560,7 @@ class Database:
             if start_changed:
                 meta.starts_at = new_start
                 meta.starts_all_day = new_start_all_day
-            if deadline_at is not None and (not t.deadline_at or dt(deadline_at) != dt(t.deadline_at)):
+            if deadline_changed:
                 t.deadline_at = deadline_at
                 meta.deadline_all_day = bool(deadline_all_day)
             elif deadline_all_day is not None:
