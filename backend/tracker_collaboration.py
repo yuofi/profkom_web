@@ -72,12 +72,15 @@ def comment_mention_refs(comments):
     return {comment_id:[refs[uid] for uid in values if uid in refs] for comment_id,values in by_comment.items()}
 
 
-def has_task_grant(session, task_id, uid):
+WATCHER_GRANT = "watcher"
+
+
+def has_task_grant(session, task_id, uid, *, watcher_only=False):
     from task_queues import active
     if not uid or not active(session,uid):return False
     def check():
         row=session.get(TaskAccessGrantORM,(task_id,uid))
-        if not row or not row.active:return False
+        if not row or not row.active or (watcher_only and row.source != WATCHER_GRANT):return False
         from tracker import is_control_task
         if row.source=="control" or is_control_task(session,task_id):
             from domain_models import KkrControlEpicORM
@@ -90,7 +93,8 @@ def has_task_grant(session, task_id, uid):
                 sid=legacy_name(sid)
             return access.allowed(uid,"queue.create",control.source_kind,sid)
         return True
-    return cached(session,"task.single_grant",(task_id,uid),check,copy_result=False)
+    namespace = "task.watcher_grant" if watcher_only else "task.single_grant"
+    return cached(session,namespace,(task_id,uid),check,copy_result=False)
 
 
 def grant_task_access(session, task_id, user_id, actor_uid, source="mention"):
@@ -294,8 +298,8 @@ def candidates(task_id, uid, *, readers_only=False):
     """Active people for mentions and assignment. can_assign: the person already reads
     the task, or the actor approves access (author/queue owner). Support tickets and
     control epics never share access by a mention, so only their readers are offered.
-    The observer picker requests only existing readers."""
-    from tracker import visible_task,is_control_task
+    The observer picker also offers guests when the caller can invite them."""
+    from tracker import visible_task,is_control_task,can_invite_task_watcher
     from task_queues import active,task_readers,task_queue
     from support import is_support_queue
     with db._session() as session:
@@ -304,10 +308,12 @@ def candidates(task_id, uid, *, readers_only=False):
         readers=task_readers(session,task,[row.user_id for row in rows])
         queue=task_queue(session,task)
         closed=bool(queue and is_support_queue(session,queue)) or is_control_task(session,task.task_id)
-        approver=not closed and is_manager(session,task,uid)
+        approver = (can_invite_task_watcher(session, task, uid, queue) if readers_only
+                    else not closed and is_manager(session,task,uid))
         from database import _user_ref_with_avatar
         from directory import avatar_urls
-        rows=[row for row in rows if not (closed or readers_only) or row.user_id in readers];avatars=avatar_urls(session,rows)
+        restricted = (not approver) if readers_only else closed
+        rows=[row for row in rows if not restricted or row.user_id in readers];avatars=avatar_urls(session,rows)
         return dict(items=[dict(asdict(ref),can_assign=row.user_id in readers or approver) for row in rows
             if (ref:=_user_ref_with_avatar(row,avatars[row.user_id]))],next_cursor=None)
 

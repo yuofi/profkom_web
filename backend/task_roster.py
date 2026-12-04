@@ -54,7 +54,10 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
         if command in {'join','take','assign','watch','add_watcher'}:
             from service_account import refuse
             refuse(session,uid)  # never an assignee or watcher (owner, 2026-11-08)
-        if other_participant and not can_manage_task_roster(session,task,actor) and not (
+        from task_queues import task_queue
+        from tracker import can_invite_task_watcher
+        invites_watcher = command == 'add_watcher' and can_invite_task_watcher(session,task,actor,task_queue(session,task))
+        if other_participant and not invites_watcher and not can_manage_task_roster(session,task,actor) and not (
             command=='remove' and uid==actor and is_assignee_with_roster_access(session,task,actor)
         ):
             raise Forbidden('Changing other participants requires independent task access')
@@ -67,7 +70,6 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
             from task_queues import active
             if not uid or not active(session,uid):raise InvalidInput('Assignee must be active and approved')
             if not db.can_read_task(uid,task,session):
-                from task_queues import task_queue
                 from support import is_support_queue
                 queue=task_queue(session,task)
                 if queue and is_support_queue(session,queue):raise Forbidden('Support access is delegated by support leaders')
@@ -76,11 +78,14 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
                 approve_assignment_access(session,task,uid,actor)
                 # The notification's ACL lookup must see the newly approved grant.
                 session.flush()
+        grant_watcher_access = False
         if command=='add_watcher':
             from task_queues import active
             if not uid or not active(session,uid):raise InvalidInput('Watcher must be active and approved')
             if not db.can_read_task(uid,task,session):
-                raise Forbidden('Watcher must already have access to this task','task_access_approval_required')
+                if not invites_watcher:
+                    raise Forbidden('Watcher must already have access to this task','task_access_approval_required')
+                grant_watcher_access = True
         member=_member(session,task,uid);old_roles=_current_roles(session,task)
         if command=='remove' and (not member or member.role!='assignee'):raise NotFound('Current task assignee not found')
         if command=='unwatch' and (not member or member.role!='watcher'):raise Conflict('User is not a task watcher')
@@ -93,6 +98,8 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
             member=TaskRosterORM(task_id=task_id,user_id=uid,role='left',created_at=now())
             session.add(member)
         stamp=now();old_status=meta.status;session.info['tracker_batch']=True
+        departing_grant = None
+        response = None
         try:
             if command in {'join','take','assign'}:
                 assignment=session.get(AssignmentORM,member.assignment_id) if member.assignment_id else None
@@ -113,8 +120,19 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
                 if assignment:
                     revisions=json.loads(meta.public_revisions_json or '{}');revisions[assignment.assignment_id]=revisions.get(assignment.assignment_id,1)+1;meta.public_revisions_json=json.dumps(revisions)
                     public=json.loads(meta.public_statuses_json or '{}');public[assignment.assignment_id]='closed';meta.public_statuses_json=json.dumps(public)
-            elif command in {'watch','add_watcher'}:member.role='watcher'
-            elif command in {'unwatch','remove_watcher'}:member.role='left'
+            elif command in {'watch','add_watcher'}:
+                member.role='watcher'
+                if grant_watcher_access:
+                    from tracker_collaboration import grant_task_access,WATCHER_GRANT
+                    grant_task_access(session,task_id,uid,actor,source=WATCHER_GRANT)
+                    session.flush()
+            elif command in {'unwatch','remove_watcher'}:
+                member.role='left'
+                from tracker_collaboration import WATCHER_GRANT
+                from tracker_collaboration_models import TaskAccessGrantORM
+                grant=session.get(TaskAccessGrantORM,(task_id,uid))
+                if grant and grant.active and grant.source==WATCHER_GRANT:
+                    departing_grant = grant
             else:raise Conflict('Unknown roster command')
             if command=='take':
                 # One public command: joining never resets an existing private ledger row.
@@ -140,6 +158,14 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
                 dict(task_id=task_id,title=task.title,status="in_progress",task_details=dict(
                     previous_status=old_status,status="in_progress",deadline_at=task.deadline_at)),
                 "task-status:"+task_id+":"+str(task.revision),actor)
+            if departing_grant is not None:
+                # The command acknowledges the new roster even when the actor loses their
+                # own read access. Subsequent requests see the revoked grant.
+                if command == 'unwatch':
+                    session.flush()
+                    response = db.get_task(task_id,actor)
+                departing_grant.active = False
+                departing_grant.revoked_at = stamp
             session.commit()
         finally:session.info.pop('tracker_batch',None)
-        return db.get_task(task_id,actor)
+        return response if response is not None else db.get_task(task_id,actor)

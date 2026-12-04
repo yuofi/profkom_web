@@ -148,9 +148,8 @@ def _task_read(session, task, uid):
     if queue:
         if can_read(session,queue,uid):return True
         from support import is_support_queue
-        if is_support_queue(session,queue):return False
         from tracker_collaboration import has_task_grant
-        return has_task_grant(session,task.task_id,uid)
+        return has_task_grant(session,task.task_id,uid,watcher_only=is_support_queue(session,queue))
     from access import all_queue_reader
     return all_queue_reader(uid) or db.can_view_scope(uid,task.scope_kind,task.scope_id)  # pre-migration in-memory fixtures
 
@@ -207,9 +206,9 @@ def readers_of(session, task, uids):
                 result.add(uid)
             continue
         # Without an active grant row among those read above has_task_grant refuses.
-        if not support and uid in granted:
+        if uid in granted:
             from tracker_collaboration import has_task_grant
-            if has_task_grant(session, task.task_id, uid):
+            if has_task_grant(session, task.task_id, uid, watcher_only=support):
                 result.add(uid)
     return result
 
@@ -300,14 +299,14 @@ def readable_tasks(session, tasks, uid, *, known=None, rows=None):
         if queue:
             if queue.queue_id not in decisions:decisions[queue.queue_id]=_can_read_with(facts,session,queue,uid)
             allowed=decisions[queue.queue_id]
-            if not allowed and not facts.support_queue(queue):
+            if not allowed:
                 if task.task_id not in active_grants and facts.calculation.usable():
                     # The grant rows above were read in this unchanged session: no
                     # active row for this task, which has_task_grant would refuse.
                     allowed=False
                 else:
                     from tracker_collaboration import has_task_grant
-                    allowed=has_task_grant(session,task.task_id,uid)
+                    allowed=has_task_grant(session,task.task_id,uid,watcher_only=facts.support_queue(queue))
         else:
             if global_reader is None:global_reader=facts.all_queue_reader()
             key=(task.scope_kind,task.scope_id)
@@ -405,20 +404,22 @@ def task_readers(session, task, uids):
     queue=task_queue(session,task)
     if not queue:return {uid for uid in ids if task_read(session,task,uid)}
     readers={row[0] for row in session.query(FeedbackORM.user_id).filter(FeedbackORM.task_id==task.task_id)}
-    if is_support_queue(session,queue):
+    support = is_support_queue(session,queue)
+    if support:
         staff={row[0] for row in session.query(SupportStaffORM.user_id).filter(SupportStaffORM.active.is_(True))}
         from service_account import is_service_id
-        return (readers|staff|_leaders(session)|{uid for uid in ids if is_service_id(uid)})&ids
-    readers|=_global_readers(session,ids)
-    if queue.key!="KKR":
-        readers.add(queue.owner_user_id)
-        readers|={row[0] for row in session.query(TaskQueueMemberORM.user_id).filter(TaskQueueMemberORM.queue_id==queue.queue_id,TaskQueueMemberORM.active.is_(True))}
-        if not queue.is_private:
-            readers|=ids if queue.scope_kind=="queue" else _scope_viewers(session,queue.scope_kind,queue.scope_id,ids)
+        readers |= staff | _leaders(session) | {uid for uid in ids if is_service_id(uid)}
+    else:
+        readers|=_global_readers(session,ids)
+        if queue.key!="KKR":
+            readers.add(queue.owner_user_id)
+            readers|={row[0] for row in session.query(TaskQueueMemberORM.user_id).filter(TaskQueueMemberORM.queue_id==queue.queue_id,TaskQueueMemberORM.active.is_(True))}
+            if not queue.is_private:
+                readers|=ids if queue.scope_kind=="queue" else _scope_viewers(session,queue.scope_kind,queue.scope_id,ids)
     from tracker_collaboration_models import TaskAccessGrantORM
     from tracker_collaboration import has_task_grant
     granted={row[0] for row in session.query(TaskAccessGrantORM.user_id).filter(TaskAccessGrantORM.task_id==task.task_id,TaskAccessGrantORM.active.is_(True))}
-    readers|={uid for uid in (granted&ids)-readers if has_task_grant(session,task.task_id,uid)}
+    readers|={uid for uid in (granted&ids)-readers if has_task_grant(session,task.task_id,uid,watcher_only=support)}
     return readers&ids
 
 
