@@ -113,3 +113,35 @@ def test_add_watcher_uses_existing_access_and_leaves_assignees_and_accounting_in
     history = ok(client.get(path+'/history', headers=editor.headers))['items']
     assert sum(row['kind'] == 'roster_changed' for row in history) == 1
     assert accounting(task['task_id']) == before
+
+
+def test_private_queue_reader_invites_guest_to_only_one_task(client, work, make_user):
+    queue = make_queue(client, work, key="INVITE", private=True)
+    owner, reader, guest, other = (work["master"], work["member"], work["outside"], make_user())
+    request_grant(client, queue, reader, owner)
+    task = create_in(client, work, queue, title="Доступная гостю задача", assignees=[])
+    sibling = create_in(client, work, queue, title="Другая задача", assignees=[])
+    path = f'/api/tasks/{task["task_id"]}'
+    reader_view = ok(client.get(path, headers=reader.headers))
+    assert "add_task_watcher" in reader_view["capabilities"]
+    assert "assign_task_participants" not in reader_view["capabilities"]
+    candidates = ok(client.get(path + "/mention-candidates?readers_only=true", headers=reader.headers))
+    assert guest.user_id in {row["user_id"] for row in candidates["items"] if row["can_assign"]}
+    assert client.get(path, headers=guest.headers).status_code == 404
+    invite = f"{path}/watchers/{guest.user_id}/add"
+    command = {"expected_revision": task["revision"]}
+    added = ok(client.post(invite, headers=reader.headers, json=command))
+    guest_view = ok(client.get(f'/api/tasks/{task["task_key"]}', headers=guest.headers))
+    assert not guest_view["queue"]["readable"]
+    assert [row["user_id"] for row in guest_view["watchers"]] == [guest.user_id]
+    assert not guest_view["assignees"]
+    assert "add_task_watcher" not in guest_view["capabilities"]
+    assert client.post(f"{path}/watchers/{other.user_id}/add", headers=guest.headers,
+                       json={"expected_revision": added["revision"]}).status_code == 403
+    assert client.get(f'/api/tasks/{sibling["task_id"]}', headers=guest.headers).status_code == 404
+    assert client.get(f'/api/task-queues/{queue["queue_id"]}', headers=guest.headers).status_code == 403
+    assert client.get("/api/tasks", params={"queue_id": queue["queue_id"]}, headers=guest.headers).status_code == 403
+    repeated = ok(client.post(invite, headers=reader.headers, json={"expected_revision": added["revision"]}))
+    assert repeated["revision"] == added["revision"]
+    ok(client.post(f"{path}/unwatch", headers=guest.headers, json={"expected_revision": added["revision"]}))
+    assert client.get(path, headers=guest.headers).status_code == 404

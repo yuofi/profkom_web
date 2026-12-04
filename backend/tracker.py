@@ -359,8 +359,11 @@ def enrich_task(session,task,result,uid,facts=None):
             if result.status!="cancelled" and can_change_status(session,task,uid,"in_progress",facts) and (not member or member.role!="assignee" or meta.status!="in_progress" or meta.legacy_mixed_statuses) and not new_row and not outsider:result.capabilities.append("take_task")
             if (not member or member.role not in {"assignee","watcher"}) and not outsider:result.capabilities.append("watch_task")
             if member and member.role=="watcher":result.capabilities.append("unwatch_task")
-            if can_manage_task_roster(session,task,uid,facts):
-                result.capabilities += ["add_task_watcher", "remove_task_watcher"]
+            manages_roster = can_manage_task_roster(session,task,uid,facts)
+            if manages_roster or can_invite_task_watcher(session,task,uid,queue,facts):
+                result.capabilities.append("add_task_watcher")
+            if manages_roster:
+                result.capabilities.append("remove_task_watcher")
                 if not closed_ledger and result.status!="cancelled":result.capabilities.append("assign_task_participants")
                 if participants(session,task.task_id):result.capabilities.append("remove_task_assignee")
             if can_edit_public(session,task,uid,facts):
@@ -445,10 +448,13 @@ def _can_edit_public(session,task,uid,facts):
     import access
     if facts.control() if facts else is_control_task(session,task.task_id):return False
     if not (facts.readable(uid) if facts else db.can_read_task(uid,task,session)):return False
-    from task_queues import task_queue
+    from task_queues import task_queue,can_read
     from support import is_support_queue,is_staff
     queue=task_queue(session,task)
     if queue and is_support_queue(session,queue) and not is_staff(session,uid):return False
+    if queue and queue.is_private and not can_read(session,queue,uid):
+        from tracker_collaboration import has_task_grant
+        if has_task_grant(session,task.task_id,uid,watcher_only=True):return False
     state=task_state(session,task)
     if access.allowed(uid,"task.edit",task.scope_kind,task.scope_id,state=state):return True
     if state=="closed" and task.scope_kind!="queue":return False
@@ -457,6 +463,17 @@ def _can_edit_public(session,task,uid,facts):
 
 def can_edit_description(session,task,uid,facts=None):
     return can_edit_public(session,task,uid,facts)
+
+
+def can_invite_task_watcher(session, task, uid, queue, facts=None):
+    """Only readers of the private queue can share one task by adding a watcher."""
+    from support import is_support_queue
+    from task_queues import can_read
+
+    return bool(queue and not queue.deleted_at and queue.key != "KKR"
+                and (queue.is_private or is_support_queue(session,queue))
+                and can_read(session,queue,uid) and task_state(session,task) != "closed"
+                and not (facts.control() if facts else is_control_task(session,task.task_id)))
 
 
 def can_manage_task_roster(session,task,uid,facts=None):
@@ -468,6 +485,7 @@ def can_manage_task_roster(session,task,uid,facts=None):
 
 def _can_manage_task_roster(session,task,uid,facts):
     from task_queues import task_queue,can_read
+    from tracker_collaboration import WATCHER_GRANT
     from tracker_collaboration_models import TaskAccessGrantORM
     if facts.control() if facts else is_control_task(session,task.task_id):
         return False
@@ -476,7 +494,7 @@ def _can_manage_task_roster(session,task,uid,facts):
     queue=task_queue(session,task)
     queue_access=bool(queue and can_read(session,queue,uid))
     grant=orm_get(session,TaskAccessGrantORM,(task.task_id,uid)) if not queue_access else None
-    if grant and grant.active and grant.source=="assignment":
+    if grant and grant.active and grant.source in {"assignment", WATCHER_GRANT}:
         return False
     if can_edit_public(session,task,uid,facts):
         return True

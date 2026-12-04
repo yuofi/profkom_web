@@ -198,9 +198,14 @@ A current reader may self-join or watch. Task editors and current assignees or w
 with independent access may manage the roster. A grant issued by assignment alone
 allows only self-management. Closed seasons retain the existing editor rules, and
 support tickets require queue access for roster management.
-Watchers must already have task access. The add command takes `expected_revision`.
-The watcher picker requests `mention-candidates?readers_only=true`. Adding a watcher
-leaves task access and accounting unchanged. Current assignees and watchers keep their roles.
+The add command takes `expected_revision`. The watcher picker requests
+`mention-candidates?readers_only=true`. In a private queue or WEBSUPPORT, a queue
+reader can invite an active user to one task. The explicit watcher grant opens the
+task and its shared discussion. It leaves the queue, other tasks, accounting and
+internal support data protected. Removing an invited watcher or stopping watching
+revokes this grant. A watcher who can read only the task cannot invite others.
+Outside this exception, the added watcher must already be a task reader. Current
+assignees and watchers keep their roles.
 Removing an assignee converts them to a watcher and preserves accounting. Current
 assignees can do this for themselves (`remove_self_task_assignee`). A watcher
 may unwatch themselves. Rejoin reuses the person's accounting row rather than adding
