@@ -74,6 +74,8 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
                 from tracker_collaboration import is_manager,approve_assignment_access
                 if not is_manager(session,task,actor):raise Forbidden('Сначала согласуйте доступ через призыв','task_access_approval_required')
                 approve_assignment_access(session,task,uid,actor)
+                # The notification's ACL lookup must see the newly approved grant.
+                session.flush()
         if command=='add_watcher':
             from task_queues import active
             if not uid or not active(session,uid):raise InvalidInput('Watcher must be active and approved')

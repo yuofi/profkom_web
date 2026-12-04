@@ -175,6 +175,10 @@ def notification_text(n, p, uid, extra):
     if n.kind == "task_queue_access_decision":
         verb = "Доступ к очереди открыт: " if p.get("status") == "approved" else "В доступе к очереди отказано: "
         return verb + (p.get("title") or "очередь")
+    if n.kind == "task_roster_changed" and p.get("title"):
+        details = p.get("task_details")
+        if isinstance(details, dict) and details.get("participant_id") == uid and details.get("role") == "assignee":
+            return TITLED["task_assignment"] + p["title"]
     if n.kind in TITLED and p.get("title"):
         return TITLED[n.kind] + p["title"]
     if n.kind in {"task_mention", "task_mention_access_request", "task_mention_access_approved"}:
