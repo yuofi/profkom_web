@@ -618,6 +618,43 @@ def test_pending_notification_uses_task_key_after_move(client, enabled, work):
     assert "Статус: Открыта → В работе" in notice["telegram_text"]
 
 
+def test_task_creation_enqueues_one_notice_per_assignee_including_creator(client, enabled, work):
+    author, member = work["master"], work["member"]
+    linked(author.user_id, 810)
+    linked(member.user_id, 811)
+    prefer(author.user_id, tracker=("vk",))
+    prefer(member.user_id, tracker=("vk",))
+    payload = {**work["payload"], "assignees": [{"user_id": u.user_id} for u in (author, member)],
+               "idempotency_key": str(uuid.uuid4())}
+    first = client.post("/api/tasks", headers=author.headers, json=payload)
+    assert first.status_code == 200, first.text
+    repeated = client.post("/api/tasks", headers=author.headers, json=payload)
+    assert repeated.status_code == 200 and repeated.json()["task_id"] == first.json()["task_id"]
+    deliveries = poll(client)
+    assert len(deliveries) == 2 and {item["peer_id"] for item in deliveries} == {810, 811}
+    for item in deliveries:
+        assert item["text"].startswith("Вам назначена задача: ")
+        assert item["text"].endswith(f'{SITE}/tasks/{first.json()["task_key"]}')
+
+
+def test_assignment_with_new_task_access_enqueues_one_notice(client, enabled, work):
+    task, author, outside = work["task"], work["master"], work["outside"]
+    linked(outside.user_id, 812)
+    prefer(outside.user_id, tracker=("vk",))
+    path = f'/api/tasks/{task["task_id"]}'
+    assert client.get(path, headers=outside.headers).status_code == 404
+    command = f"{path}/assignees/{outside.user_id}/add"
+    response = client.post(command, headers=author.headers, json={"expected_revision": task["revision"]})
+    assert response.status_code == 200, response.text
+    repeated = client.post(command, headers=author.headers, json={"expected_revision": response.json()["revision"]})
+    assert repeated.status_code == 200, repeated.text
+    assert client.get(path, headers=outside.headers).status_code == 200
+    [notice] = poll(client)
+    assert notice["peer_id"] == 812
+    assert notice["text"].startswith("Вам назначена задача: ")
+    assert notice["text"].endswith(f'{SITE}/tasks/{task["task_key"]}')
+
+
 # ───────────────────────────── POST /report ─────────────────────────────
 
 def test_sent_stores_the_message_and_the_time(client, enabled, make_user):

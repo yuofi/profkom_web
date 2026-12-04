@@ -5696,25 +5696,12 @@ class Database:
                     new_values_json=json.dumps({"assigned_at": assigned_at, "deadline_at": deadline_at}),
                     created_at=now_str))
 
+            from notifications import task_assigned
             from task_roster import add_initial_assignee
             for a in assignees:
                 uid = a.get("user_id")
                 assignment_id = add_initial_assignee(session, task_id, uid, now_str, hours=a.get("hours", 0.0))
-                session.add(
-                    NotificationORM(
-                        notification_id=str(uuid.uuid4()),
-                        user_id=uid,
-                        kind="task_assignment",
-                        payload_json=json.dumps({
-                            "task_id": task_id,
-                            "assignment_id": assignment_id,
-                            "title": title,
-                            "deadline_at": deadline_at,
-                        }),
-                        is_read=False,
-                        created_at=now_str,
-                    )
-                )
+                task_assigned(session, t, uid, assignment_id)
 
             for uid in set(watcher_user_ids)-{a.get("user_id") for a in assignees}:
                 session.add(TaskRosterORM(task_id=task_id,user_id=uid,role="watcher",created_at=now_str))
@@ -6413,21 +6400,8 @@ class Database:
             if not new_member:
                 new_member=TaskRosterORM(task_id=t.task_id,user_id=new_assignee_user_id,role="assignee",created_at=now_str);session.add(new_member)
             new_member.role="assignee";new_member.assignment_id=new_asgn.assignment_id;new_member.updated_at=now_str
-            session.add(
-                NotificationORM(
-                    notification_id=str(uuid.uuid4()),
-                    user_id=new_assignee_user_id,
-                    kind="task_assignment",
-                    payload_json=json.dumps({
-                        "task_id": t.task_id,
-                        "assignment_id": new_asgn.assignment_id,
-                        "title": t.title,
-                        "deadline_at": t.deadline_at,
-                    }),
-                    is_read=False,
-                    created_at=now_str,
-                )
-            )
+            from notifications import task_assigned
+            task_assigned(session, t, new_assignee_user_id, new_asgn.assignment_id)
             session.add(
                 AuditLogORM(
                     target_kind="assignment",

@@ -95,6 +95,13 @@ def emit_everyone(session, kind, payload, event_key, actor=None):
     return len(ids)
 
 
+def task_assigned(session, task, uid, assignment_id):
+    # An explicit assignee also gets the notice when they created the task.
+    emit(session, [uid], "task_assignment",
+         dict(task_id=task.task_id, assignment_id=assignment_id, title=task.title, deadline_at=task.deadline_at),
+         "task-assignment:" + assignment_id)
+
+
 def report_published(session, report, actor):
     from report_access import reader_candidates
     recipients = recipients_among(session, reader_candidates(session, report),
