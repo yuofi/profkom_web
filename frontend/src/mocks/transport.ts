@@ -485,7 +485,7 @@ export function installMockTransport(
   };
   const taskFiles = (ids: unknown): FileRef[] => ((ids as string[]) ?? []).map(fileId => files.get(fileId)).filter(file => !!file).map(file => ({ file_id: file!.file_id, name: file!.name, mime_type: file!.mime_type, size_bytes: file!.size_bytes }));
   const personalFavorites = new Map<number, Set<string>>([[state.session.user_id, new Set(state.tasks.filter(task => task.is_favorite).map(task => task.task_id))]]);
-  const taskLinks: { link_id: string; source: string; target: string; kind: "related" | "blocks" | "epic" | "milestone" }[] = [];
+  const taskLinks: { link_id: string; source: string; target: string; kind: "related" | "blocks" | "epic" }[] = [];
   const linkHistoryTargets = new Map<string, string>();
   const assignmentGrants = new Map<string, Set<number>>();
   const publicTaskWritable = (task: Task) => task.scope.kind === "queue" || state.seasons.find(season => season.season_id === task.season_id)?.state !== "closed" || state.chair || role === "chair-deputy";
@@ -534,6 +534,9 @@ export function installMockTransport(
       }
       if (task.capabilities.includes("edit_task_description") || task.capabilities.includes("edit_task")) task.capabilities.push("edit_task_checklist");
     }
+    if (task.task_type === "backlog") {
+      task.capabilities = task.capabilities.filter(cap => !["join_task", "start_task", "take_task", "resume_task", "request_task_help", "assign_task_participants", "submit_task_result", "view_assessment_inputs", "edit_assessment_inputs", "review_task", "create_subtask", "change_task_type"].includes(cap));
+    }
   };
   const assignmentStatus = (status: TaskPublicStatus): AssignmentStatus =>
     ({open:"assigned",completed:"submitted",closed:"accepted",in_progress:"in_progress",cancelled:"cancelled"} as const)[status];
@@ -560,7 +563,7 @@ export function installMockTransport(
     result.parent_task_id = parent?.task_id ?? null;result.parent_task_unavailable = !!parentId && !parent;
     result.children = state.tasks.filter(child => child.parent_task_id === task.task_id && readsTask(child))
       .map(child => ({ ...taskRef(child), can_manage_relation: hierarchyEditable(task, child) }));
-    const inverse = { related: "related", blocks: "blocked_by", epic: "epic_member", milestone: "milestone_member" } as const;
+    const inverse = { related: "related", blocks: "blocked_by", epic: "epic_member" } as const;
     result.links = taskLinks.filter(link => link.source === task.task_id || link.target === task.task_id).flatMap(link => {
       const outward = link.source === task.task_id, other = state.tasks.find(item => item.task_id === (outward ? link.target : link.source));
       return other && readsTask(other) ? [{ link_id: link.link_id, kind: outward ? link.kind : inverse[link.kind], task: taskRef(other) }] : [];
@@ -568,6 +571,7 @@ export function installMockTransport(
     // As the server: only the author (or the owner of an authorless queue) closes and reopens.
     const closer = (task.created_by?.user_id ?? state.queues.find(queue => queue.queue_id === task.queue?.queue_id)?.owner?.user_id) === state.session.user_id;
     result.allowed_statuses ??= !result.capabilities.includes("change_task_status") ? [] : closer ? ["open", "in_progress", "completed", "closed", "cancelled"] : ["closed","cancelled"].includes(publicStatus(task.status)) ? [] : ["open", "in_progress", "completed"];
+    if (task.task_type === "backlog") result.allowed_statuses = result.allowed_statuses.filter(status => status !== "in_progress" && status !== "completed");
     if (movable(task)) result.capabilities.push("move_task");
     if (publicStatus(task.status) === "cancelled") {
       result.capabilities = result.capabilities.filter(cap => !["view_assessment_inputs","edit_assessment_inputs","review_task","join_task","take_task"].includes(cap));
@@ -587,11 +591,12 @@ export function installMockTransport(
   };
   const stage2Patch = (data: Body, task?: Task): { value?: Pick<Task, "task_type" | "priority" | "starts_at" | "starts_all_day" | "checklist">; error?: Reply } => {
     const type = "task_type" in data ? data.task_type : task?.task_type ?? "task", priority = "priority" in data ? data.priority : task?.priority ?? "normal";
-    const implicitMilestoneStart = !!task && "task_type" in data && data.task_type === "milestone" && !("starts_at" in data);
-    const starts = implicitMilestoneStart ? null : "starts_at" in data ? data.starts_at : task?.starts_at ?? null;
-    if (!["task", "milestone", "epic"].includes(String(type)) || !["low", "normal", "high", "urgent"].includes(String(priority))) return { error: fail(422, "invalid_input", "Неизвестный тип или приоритет") };
-    if (starts !== null && (typeof starts !== "string" || !Number.isFinite(Date.parse(starts)) || Date.parse(starts) > Date.parse(task?.deadline_at ?? String(data.deadline_at))) || type === "milestone" && starts !== null) return { error: fail(422, "invalid_input", "Проверьте плановую дату начала") };
-    if (task && taskLinks.some(link => link.kind === "epic" || link.kind === "milestone" ? link.source === task.task_id && type !== "task" || link.target === task.task_id && type !== link.kind : false)) return { error: fail(422, "task_type_conflict", "Тип несовместим с существующими связями") };
+    const starts = "starts_at" in data ? data.starts_at : task?.starts_at ?? null;
+    if (!["task", "backlog", "epic"].includes(String(type)) || !["low", "normal", "high", "urgent"].includes(String(priority))) return { error: fail(422, "invalid_input", "Неизвестный тип или приоритет") };
+    if (starts !== null && (typeof starts !== "string" || !Number.isFinite(Date.parse(starts)) || Date.parse(starts) > Date.parse(task?.deadline_at ?? String(data.deadline_at)))) return { error: fail(422, "invalid_input", "Проверьте плановую дату начала") };
+    if (task && ((type === "backlog") !== (task.task_type === "backlog"))) return { error: fail(422, "invalid_input", "Тип «Бэклог» выбирается при создании") };
+    if (type === "backlog" && (data.deadline_at || starts || data.starts_all_day || data.deadline_all_day || data.historical_entry || (data.assignees as unknown[] | undefined)?.length || data.chat_announcement)) return { error: fail(422, "invalid_input", "У бэклога нет плановых дат и исполнителей") };
+    if (task && taskLinks.some(link => link.kind === "epic" && (link.source === task.task_id && type !== "task" || link.target === task.task_id && type !== "epic"))) return { error: fail(422, "task_type_conflict", "Тип несовместим с существующими связями") };
     const checklist = "checklist" in data ? checklistValue(data.checklist, task?.checklist) : { value: task?.checklist ?? [] };if (checklist.error) return { error: checklist.error };
     return { value: { task_type: type as Task["task_type"], priority: priority as Task["priority"], starts_at: starts as string | null, starts_all_day: !!starts && ("starts_at" in data ? data.starts_all_day === true : !!task?.starts_all_day), checklist: checklist.value } };
   };
@@ -635,7 +640,8 @@ export function installMockTransport(
     const current = publicStatus(task.status), next = publicStatus(data.status as AssignmentStatus|TaskPublicStatus);
     const author=task.created_by?.user_id;const owner=state.queues.find(q=>q.queue_id===task.queue?.queue_id)?.owner?.user_id;
     if ([current,next].some(status => status === "closed" || status === "cancelled") && state.session.user_id!==(author??owner)) return denied();
-    if (next === "closed" && task.scope.kind === "block" && !task.season_id) {
+    if (task.task_type === "backlog" && ["in_progress", "completed"].includes(next)) return denied();
+    if (next === "closed" && task.task_type !== "backlog" && task.scope.kind === "block" && !task.season_id) {
       const error = initialSeasonError(task, data.season_id);if (error) return error;
       task.season_id = String(data.season_id);
     } else if ("season_id" in data) return fail(409, "task_season_correction_required", "Используйте исправление сезона");
@@ -1433,7 +1439,7 @@ export function installMockTransport(
         if (url.searchParams.get("unfinished") === "true") tasks = tasks.filter(unfinished);
         if (url.searchParams.get("overdue") === "true") tasks = tasks.filter(t => t.deadline_at !== null && t.deadline_at < (options.now ?? mockNow) && unfinished(t));
         if (url.searchParams.get("assignee_user_id")) tasks = tasks.filter(t => t.assignments.some(a => a.assignee.user_id === Number(url.searchParams.get("assignee_user_id"))));
-        if (url.searchParams.has("task_type") && !["task", "milestone", "epic"].includes(url.searchParams.get("task_type")!)) return fail(422, "invalid_input", "Неизвестный тип задачи");
+        if (url.searchParams.has("task_type") && !["task", "backlog", "epic"].includes(url.searchParams.get("task_type")!)) return fail(422, "invalid_input", "Неизвестный тип задачи");
         if (url.searchParams.has("priority") && !["low", "normal", "high", "urgent"].includes(url.searchParams.get("priority")!)) return fail(422, "invalid_input", "Неизвестный приоритет");
         if (url.searchParams.has("favorite") && !["true", "false"].includes(url.searchParams.get("favorite")!)) return fail(422, "invalid_input", "Проверьте фильтр избранного");
         tasks.forEach(hydrateTask);
@@ -1443,8 +1449,10 @@ export function installMockTransport(
         const from = url.searchParams.get("date_from"), until = url.searchParams.get("date_to");
         if (from && !Number.isFinite(Date.parse(from)) || until && !Number.isFinite(Date.parse(until))) return fail(422, "invalid_input", "Проверьте период");
         if (from) tasks = tasks.filter(task => !!task.deadline_at && Date.parse(task.deadline_at) >= Date.parse(from));
-        const planningStart = (task: Task) => task.task_type === "milestone" || !task.created_at ||
-          task.deadline_at && Date.parse(task.created_at) > Date.parse(task.deadline_at) ? task.deadline_at : task.created_at;
+        const planningStart = (task: Task) => {
+          const starts = task.starts_at ?? task.created_at;
+          return !starts || task.deadline_at && Date.parse(starts) > Date.parse(task.deadline_at) ? task.deadline_at : starts;
+        };
         if (until) tasks = tasks.filter(task => !!planningStart(task) && Date.parse(planningStart(task)!) < Date.parse(until));
         const sort = url.searchParams.get("sort"), direction = url.searchParams.get("order") === "desc" ? -1 : 1;
         const priorities = { low: 0, normal: 1, high: 2, urgent: 3 };
@@ -1455,7 +1463,7 @@ export function installMockTransport(
         const facets = url.searchParams.get("include_facets") === "false" ? {} : taskFacets();
         return [200, { items: tasks.slice(offset, offset + limit).map(visibleTask), total: tasks.length, ...facets, next_cursor: offset + limit < tasks.length ? `mock:${offset + limit}` : null }];
       }
-      const extraTask = extraInputs(data, ["queue_id", "scope", "season_id", "title", "description", "deadline_at", "assignees", "watcher_user_ids", "file_ids", "parent_task_id", "criteria", "task_type", "priority", "starts_at", "starts_all_day", "deadline_all_day", "historical_entry", "checklist", "idempotency_key"]);if (extraTask) return extraTask;
+      const extraTask = extraInputs(data, ["queue_id", "scope", "season_id", "title", "description", "deadline_at", "assignees", "watcher_user_ids", "file_ids", "parent_task_id", "criteria", "task_type", "priority", "starts_at", "starts_all_day", "deadline_all_day", "historical_entry", "checklist", "chat_announcement", "idempotency_key"]);if (extraTask) return extraTask;
       const repeatedTask = repeated(data, "task");if (repeatedTask) return repeatedTask;
       const stage2 = stage2Patch(data);if (stage2.error) return stage2.error;
       const selectedQueue = state.queues.find(q => q.queue_id === data.queue_id);
@@ -1498,13 +1506,17 @@ export function installMockTransport(
           ],
         })),
       };
-      if (!task.deadline_at) return fail(422, "invalid_input", "Для обычной задачи нужен срок");
-      taskInputs.set(task.task_id, {
+      if (task.task_type !== "backlog" && !task.deadline_at) return fail(422, "invalid_input", "Для обычной задачи нужен срок");
+      if (task.task_type !== "backlog") taskInputs.set(task.task_id, {
         task_id: task.task_id,
         assigned_at: mockNow,
+        starts_at: task.starts_at ?? null,
+        starts_all_day: !!task.starts_all_day,
         deadline_at: task.deadline_at,
+        deadline_all_day: !!task.deadline_all_day,
         // As on the server, a criterion the client did not name is false.
         criteria: { ...emptyCriteria(), ...clone(data.criteria ?? {}) } as TaskInputs["criteria"],
+        public_revision: task.revision,
         revision: 1,
         capabilities: inputsCaps(),
       });
@@ -1695,9 +1707,9 @@ export function installMockTransport(
           return [200, visibleTask(task)];
         }
         const requested = String(data.kind) as TaskLinkKind;
-        if (!["related", "blocks", "blocked_by", "epic", "epic_member", "milestone", "milestone_member"].includes(requested)) return fail(422, "invalid_input", "Неизвестный тип связи");
-        let source = task, target = other, kind: "related" | "blocks" | "epic" | "milestone";
-        if (["blocked_by", "epic_member", "milestone_member"].includes(requested)) { source = other;target = task;kind = requested === "blocked_by" ? "blocks" : requested === "epic_member" ? "epic" : "milestone"; }
+        if (!["related", "blocks", "blocked_by", "epic", "epic_member"].includes(requested)) return fail(422, "invalid_input", "Неизвестный тип связи");
+        let source = task, target = other, kind: "related" | "blocks" | "epic";
+        if (["blocked_by", "epic_member"].includes(requested)) { source = other;target = task;kind = requested === "blocked_by" ? "blocks" : "epic"; }
         else kind = requested as typeof kind;
         if (kind === "related" && source.task_id > target.task_id) [source, target] = [target, source];
         const existing = taskLinks.findIndex(link => link.kind === kind && link.source === source.task_id && link.target === target.task_id);
@@ -1706,13 +1718,14 @@ export function installMockTransport(
           return [200, visibleTask(task)];
         }
         if (kind === "blocks" && linksReach(target.task_id, source.task_id, taskLinks[previousIndex]?.link_id)) return fail(422, "invalid_input", "Зависимости образуют цикл");
-        if ((kind === "epic" || kind === "milestone") && ((source.task_type ?? "task") !== "task" || (target.task_type ?? "task") !== kind)) return fail(422, "invalid_input", "Типы задач несовместимы с этой связью");
+        if (kind === "epic" && ((source.task_type ?? "task") !== "task" || (target.task_type ?? "task") !== kind)) return fail(422, "invalid_input", "Типы задач несовместимы с этой связью");
         if (kind === "epic" && taskLinks.some((link, index) => index !== previousIndex && link.kind === "epic" && link.source === source.task_id)) return fail(409, "task_epic_conflict", "У задачи уже есть эпик");
         if (replacing) removePrevious();
         taskLinks.push({ link_id: id("task-link"), source: source.task_id, target: target.task_id, kind });
         task.revision++;other.revision++;rememberLink(task, other, true);rememberLink(other, task, true);return [200, visibleTask(task)];
       }
       if (parts[2] === "take" && method === "post") {
+        if (task.task_type === "backlog") return denied();
         const extra = extraInputs(data, []);if (extra) return extra;
         if (!Number.isInteger(data.expected_revision)) return fail(422, "invalid_input", "Укажите версию задачи");
         if (mismatch(data, task)) return conflict();refreshRoster(task);
@@ -1773,6 +1786,7 @@ export function installMockTransport(
           && !(Number(parts[3]) === state.session.user_id && task.capabilities.includes("remove_self_task_assignee"))) return denied();
         if (mismatch(data, task)) return conflict();refreshRoster(task);
         if (parts[2] === "join") {
+          if (task.task_type === "backlog") return denied();
           if (!task.assignees!.some(p => p.user_id === state.session.user_id)) task.assignees!.push(clone(state.user));
           task.watchers = task.watchers!.filter(p => p.user_id !== state.session.user_id);
           if (!task.assignments.some(a => a.assignee.user_id === state.session.user_id)) {
@@ -1814,7 +1828,7 @@ export function installMockTransport(
         return [201, clone(comment)];
       }
       if (parts[2] === "assessment-inputs") {
-        if (!task.deadline_at || !task.season_id) return denied();
+        if (!task.season_id) return denied();
         if (!task.capabilities.includes("view_assessment_inputs"))
           return denied();
         const inputs = taskInputs.get(task.task_id) ?? {
@@ -1825,14 +1839,32 @@ export function installMockTransport(
         };
         taskInputs.set(task.task_id, inputs);
         if (method === "patch") {
-          if ((data.assigned_at || data.deadline_at) && !inputs.capabilities.includes("edit_assessment_dates"))
+          if ((data.assigned_at || data.deadline_at || "starts_at" in data) && !inputs.capabilities.includes("edit_assessment_dates"))
             return denied();
-          if (mismatch(data, inputs)) return conflict();
-          Object.assign(inputs, data);
+          if (mismatch(data, inputs) || ("starts_at" in data && data.expected_public_revision !== task.revision)) return conflict();
+          if (typeof data.reason !== "string" || !data.reason.trim()) return fail(422, "invalid_input", "Укажите причину");
+          const previousStart = task.starts_at ?? null;
+          const startsAt = "starts_at" in data ? data.starts_at as string | null : previousStart;
+          const startsAllDay = "starts_at" in data ? !!data.starts_all_day : !!task.starts_all_day;
+          const deadlineAt = typeof data.deadline_at === "string" ? data.deadline_at : task.deadline_at;
+          const deadlineAllDay = data.deadline_at ? !!data.deadline_all_day : !!task.deadline_all_day;
+          if (startsAt && deadlineAt && Date.parse(startsAt) > Date.parse(deadlineAt))
+            return fail(422, "task_start_after_deadline", "Начало задачи позже дедлайна");
+          if (startsAt !== previousStart || startsAllDay !== !!task.starts_all_day ||
+              deadlineAt !== task.deadline_at || deadlineAllDay !== !!task.deadline_all_day) task.revision++;
+          task.starts_at = startsAt;
+          task.starts_all_day = startsAllDay;
+          task.deadline_at = deadlineAt;
+          task.deadline_all_day = deadlineAllDay;
+          if (typeof data.assigned_at === "string") inputs.assigned_at = data.assigned_at;
+          if (data.criteria) inputs.criteria = { ...emptyCriteria(), ...clone(data.criteria) };
           inputs.revision++;
-          task.deadline_at = inputs.deadline_at;
-          if (data.deadline_at) task.deadline_all_day = data.deadline_all_day === true;
         }
+        inputs.starts_at = task.starts_at ?? null;
+        inputs.starts_all_day = !!task.starts_all_day;
+        inputs.deadline_at = task.deadline_at;
+        inputs.deadline_all_day = !!task.deadline_all_day;
+        inputs.public_revision = task.revision;
         return [200, clone(inputs)];
       }
       if (method === "get") return [200, visibleTask(task)];
@@ -1854,7 +1886,7 @@ export function installMockTransport(
       }
       const changes: TaskHistoryChange[] = [];
       for (const field of ["task_type", "priority", "starts_at"] as const) {
-        if ((field in data || field === "starts_at" && "task_type" in data && data.task_type === "milestone" && !("starts_at" in data)) && stage2.value![field] !== task[field]) changes.push({ field, label: field === "task_type" ? "Тип задачи" : field === "priority" ? "Приоритет" : "Плановое начало", before: task[field] ?? null, after: stage2.value![field] ?? null });
+        if (field in data && stage2.value![field] !== task[field]) changes.push({ field, label: field === "task_type" ? "Тип задачи" : field === "priority" ? "Приоритет" : "Плановое начало", before: task[field] ?? null, after: stage2.value![field] ?? null });
       }
       if (!!task.starts_all_day !== !!stage2.value?.starts_all_day)
         changes.push({ field: "starts_all_day", label: "Начало на весь день", before: task.starts_all_day ? "Да" : "Нет", after: stage2.value?.starts_all_day ? "Да" : "Нет" });

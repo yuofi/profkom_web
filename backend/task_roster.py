@@ -4,6 +4,7 @@ import uuid
 from database import db,TaskORM,TaskRosterORM,AssignmentORM,UserORM
 from errors import Conflict,NotFound,Forbidden,InvalidInput,revision_conflict,season_closed
 from tracker import visible_task,metadata,ensure_roster,roster,participants,activity,now,can_manage_task_roster,is_assignee_with_roster_access,can_change_status
+from tracker_status import BACKLOG
 
 
 def add_initial_assignee(session, task_id, uid, created_at, hours=0):
@@ -44,6 +45,8 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
         if is_control_task(session,task_id):raise Forbidden("Control epic participants are managed automatically")
         meta=metadata(session,task)
         if task.revision!=expected_revision:raise revision_conflict()
+        if meta.task_type == BACKLOG and command in {"join", "take", "assign"}:
+            raise InvalidInput("Backlogs do not have assignees", "backlog_has_no_assignees")
         if meta.status=="cancelled" and command in {"take","join","assign"}:
             raise Conflict("Reopen the cancelled task before assigning work","task_cancelled")
         other_participant = command in {'remove','assign','add_watcher','remove_watcher'}

@@ -27,14 +27,14 @@ it("owner 2026-11-08, В1 variant Б: every kind of link is a radio card with it
   const group = [...dialog.querySelectorAll("fieldset")].find(item => item.querySelector(":scope > legend")?.textContent === "Тип связи")!;
   expect(dialog.querySelector('select[name="relation_kind"]')).toBeNull();expect(group).toBeDefined();
   const shown = radios(dialog);
-  // An ordinary task: its parent and its own groups, not the members of an epic or a milestone.
-  expect(shown.map(radio => radio.value)).toEqual(["parent", "related", "blocks", "blocked_by", "epic", "milestone"]);
+  // An ordinary task: its parent and its own groups, not the members of an epic.
+  expect(shown.map(radio => radio.value)).toEqual(["parent", "related", "blocks", "blocked_by", "epic"]);
   expect(shown.every(radio => group.contains(radio))).toBe(true);
-  expect(shown.map(radio => byId(radio.getAttribute("aria-labelledby")!))).toEqual(["Родительская задача", "Связана с", "Блокирует", "Зависит от", "Входит в эпик", "Входит в веху"]);
+  expect(shown.map(radio => byId(radio.getAttribute("aria-labelledby")!))).toEqual(["Родительская задача", "Связана с", "Блокирует", "Зависит от", "Входит в эпик"]);
   expect(shown.map(radio => described(radio))).toEqual([
     ["Эта задача станет подзадачей выбранной"], ["Ссылка в обе стороны, ни на что не влияет"],
     ["Выбранная ждёт эту: предупреждение, пока эта не «Закрыта»"], ["Эта ждёт выбранную: предупреждение, пока та не «Закрыта»"],
-    ["Задача войдёт в эпик; эпик у задачи один"], ["Задача относится к контрольной точке плана"],
+    ["Задача войдёт в эпик; эпик у задачи один"],
   ]);
   // The whole card is the radio's label; «Связана с» is chosen first and nothing is unavailable.
   expect(shown.every(radio => radio.closest("label")?.contains(byIdElement(radio.getAttribute("aria-labelledby")!)))).toBe(true);
@@ -89,16 +89,16 @@ it("the cards follow the task's type and the rights behind each kind", async () 
   expect(radios(dialog).map(radio => radio.value)).toEqual(["parent", "related", "blocks", "blocked_by", "epic_member"]);
   expect(described(radios(dialog).at(-1)!)).toEqual(["Выбранная задача войдёт в этот эпик; эпик у задачи один"]);
   await page!.cleanup();
-  dialog = await openDialog(task({ task_type: "milestone" }));
-  expect(radios(dialog).map(radio => radio.value)).toEqual(["parent", "related", "blocks", "blocked_by", "milestone_member"]);
-  expect(described(radios(dialog).at(-1)!)).toEqual(["Выбранная задача будет отнесена к этой вехе"]);
+  dialog = await openDialog(task({ task_type: "backlog" }));
+  expect(radios(dialog).map(radio => radio.value)).toEqual(["parent", "related", "blocks", "blocked_by"]);
+  expect(described(radios(dialog).at(-1)!)).toEqual(["Эта ждёт выбранную: предупреждение, пока та не «Закрыта»"]);
   await page!.cleanup();
   // Without the right to edit links only the parent remains, and it is chosen.
   dialog = await openDialog(task({ capabilities: ["edit_task"] }));
   expect(radios(dialog).map(radio => [radio.value, radio.checked])).toEqual([["parent", true]]);
   await page!.cleanup();
   dialog = await openDialog(task({ capabilities: ["manage_task_links"] }));
-  expect(radios(dialog).map(radio => radio.value)).toEqual(["related", "blocks", "blocked_by", "epic", "milestone"]);
+  expect(radios(dialog).map(radio => radio.value)).toEqual(["related", "blocks", "blocked_by", "epic"]);
 });
 
 it("two cards in a row, one on a phone; the chosen card in the primary colour, the focused one ringed, an unavailable one dimmed", () => {

@@ -491,7 +491,7 @@ class TaskLinkORM(Base):
     link_id = Column(String, primary_key=True)
     source_task_id = Column(String, ForeignKey("tasks.task_id"), nullable=False, index=True)
     target_task_id = Column(String, ForeignKey("tasks.task_id"), nullable=False, index=True)
-    kind = Column(String, nullable=False)  # related | blocks | epic | milestone (member -> group)
+    kind = Column(String, nullable=False)  # related | blocks | epic (member -> group)
     created_by_user_id = Column(Integer, nullable=False)
     created_at = Column(String, nullable=False)
     __table_args__ = (UniqueConstraint("source_task_id", "target_task_id", "kind", name="uq_task_link"),
@@ -2385,10 +2385,11 @@ def _assessment_inputs_dc(a: AssignmentORM, t: TaskORM, uid: int) -> AssessmentI
 
 
 def _recalculate_assignment_contribution(session: Session, a: AssignmentORM, t: TaskORM):
+    from tracker_status import BACKLOG
     meta = session.query(TaskTrackerORM).filter_by(task_id=t.task_id).one_or_none()
-    if t.scope_kind=="queue" or (meta and meta.status=="cancelled"):
+    if t.scope_kind == "queue" or (meta and (meta.status == "cancelled" or meta.task_type == BACKLOG)):
         session.query(ContributionORM).filter_by(assignment_id=a.assignment_id).delete(synchronize_session=False)
-        return  # independent queues and cancelled tasks do not earn task credit
+        return  # independent queues, cancelled tasks and backlogs do not earn task credit
     from domain_models import KkrControlEpicORM
     if session.query(KkrControlEpicORM).filter_by(task_id=t.task_id).first():
         return  # administrative control tickets are never credited as performed work
@@ -5464,9 +5465,12 @@ class Database:
 
     def require_accountable_task(self, session, task):
         from tracker import is_control_task
+        from tracker_status import BACKLOG
         if is_control_task(session, task.task_id):
             raise InvalidInput("Administrative control epics have no accounting inputs", "control_epic_managed")
         meta = session.query(TaskTrackerORM).filter_by(task_id=task.task_id).one_or_none()
+        if meta and meta.task_type == BACKLOG:
+            raise InvalidInput("Backlogs have no accounting inputs", "backlog_not_accountable")
         if meta and meta.status == "cancelled":
             raise Conflict("A cancelled task has no accounting inputs", "task_cancelled")
 
@@ -5546,6 +5550,8 @@ class Database:
         historical_entry: bool = False,
     ) -> TaskPublicDC:
         with self._session() as session:
+            from tracker_status import BACKLOG
+            planning = planning or {}
             from task_queues import default_queue,can_read,validate_parent
             queue=session.get(TaskQueueORM,queue_id) if queue_id else None
             if queue_id and (not queue or queue.deleted_at):raise NotFound("Queue not found")
@@ -5605,6 +5611,11 @@ class Database:
             current = datetime.now(timezone.utc)
             now_str = current.isoformat()
             deadline_at = task_time(deadline_at, all_day=deadline_all_day, end=True)
+            if planning.get("task_type") == BACKLOG and (
+                assignees or deadline_at is not None or deadline_all_day or
+                historical_entry or any((criteria_dict or {}).values())
+            ):
+                raise InvalidInput("Backlogs do not have assignees, deadlines or accounting inputs", "backlog_work_fields")
             assigned_at = now_str
             validation_start = assigned_at
             if historical_entry:
@@ -6454,12 +6465,17 @@ class Database:
                 raise Forbidden("Forbidden: cannot view task assessment inputs")
             crit = CriteriaDC(**criteria_flags(t.criteria_json))
             from tracker import metadata
+            meta = metadata(session, t)
             return TaskInputsDC(
                 task_id=t.task_id,
                 assigned_at=t.assigned_at,
+                starts_at=meta.starts_at,
+                starts_all_day=bool(meta.starts_all_day),
                 deadline_at=t.deadline_at,
+                deadline_all_day=bool(meta.deadline_all_day),
                 criteria=crit,
-                revision=metadata(session,t).assessment_revision or 1,
+                public_revision=t.revision,
+                revision=meta.assessment_revision or 1,
                 capabilities=access.inputs_caps(current_user_id, t.scope_kind, t.scope_id, t.season_id),
             )
 
@@ -6483,6 +6499,11 @@ class Database:
         criteria: Optional[dict] = None,
         user_id: int = 0,
         deadline_all_day: Optional[bool] = None,
+        *,
+        starts_at: Optional[str] = None,
+        starts_all_day: Optional[bool] = None,
+        clear_starts_at: bool = False,
+        expected_public_revision: Optional[int] = None,
     ) -> TaskInputsDC:
         with self._session() as session:
             t = session.get(TaskORM, task_id)
@@ -6492,6 +6513,7 @@ class Database:
             self.require_task_right(user_id, "task.inputs.edit", t, season and season.state,
                                     "Forbidden: cannot edit task assessment inputs",
                                     "Forbidden: only the chair, deputies and HR master can edit assessment inputs in a closed season")
+            self.require_accountable_task(session, t)
             from participation import dt
             from validation import task_time, timestamp
             from task_seasons import period
@@ -6499,21 +6521,47 @@ class Database:
             if deadline_all_day is not None and deadline_at is None:
                 raise InvalidInput("The all-day setting requires a deadline")
             deadline_at = task_time(deadline_at, all_day=bool(deadline_all_day), end=True)
-            self.require_dates_right(user_id, t, season and season.state, ((assigned_at, t.assigned_at), (deadline_at, t.deadline_at)))
             from tracker import metadata
-            meta=metadata(session,t)
-            old_all_day = meta.deadline_all_day
-            if deadline_all_day is not None and deadline_all_day != old_all_day:
+            meta = metadata(session, t)
+            old_start = meta.starts_at
+            old_start_all_day = bool(meta.starts_all_day)
+            old_all_day = bool(meta.deadline_all_day)
+            start_supplied = starts_at is not None or clear_starts_at
+            if starts_all_day is not None and not start_supplied:
+                raise InvalidInput("The all-day setting requires a task start")
+            new_start = old_start
+            new_start_all_day = old_start_all_day
+            if start_supplied:
+                new_start_all_day = bool(starts_all_day)
+                starts_at = task_time(starts_at, all_day=new_start_all_day)
+                if starts_at is None or old_start is None or dt(starts_at) != dt(old_start):
+                    new_start = starts_at
+            start_changed = (new_start, new_start_all_day) != (old_start, old_start_all_day)
+            self.require_dates_right(user_id, t, season and season.state, (
+                (assigned_at, t.assigned_at), (deadline_at, t.deadline_at),
+            ))
+            if start_changed or (deadline_all_day is not None and deadline_all_day != old_all_day):
                 self.require_task_right(user_id, "task.dates.edit", t, season and season.state,
                                         "Cannot change task dates", "Cannot change closed season task dates")
-            if (meta.assessment_revision or 1) != expected_revision:
+            if (meta.assessment_revision or 1) != expected_revision or (
+                start_supplied and t.revision != expected_public_revision
+            ):
                 raise revision_conflict()
             if not reason or not reason.strip():
                 raise InvalidInput("Reason is required")
 
+            # Planned-start-only edits are independent of historical accounting inputs.
+            change_accounting = not start_supplied or any(
+                value is not None for value in (assigned_at, deadline_at, criteria)
+            )
             final_deadline = deadline_at or t.deadline_at
-            if final_deadline is not None:
+            if change_accounting and final_deadline is not None:
                 period(assigned_at or t.assigned_at, final_deadline, season, start_moved=assigned_at is not None and deadline_at is None)
+            if (start_changed or deadline_at is not None) and new_start is not None:
+                if final_deadline is not None and dt(new_start) > dt(final_deadline):
+                    raise InvalidInput("Task start must not be after the deadline", "task_start_after_deadline")
+                if season is not None and dt(new_start) > dt(season.ends_at):
+                    raise InvalidInput("Task start must not be after the season ends", "task_season_dates")
             old_assigned = t.assigned_at
             old_deadline = t.deadline_at
             old_criteria = json.loads(t.criteria_json or "{}")
@@ -6521,6 +6569,9 @@ class Database:
             # The same instant in another notation is kept as stored.
             if assigned_at is not None and dt(assigned_at) != dt(t.assigned_at):
                 t.assigned_at = assigned_at
+            if start_changed:
+                meta.starts_at = new_start
+                meta.starts_all_day = new_start_all_day
             if deadline_at is not None and (not t.deadline_at or dt(deadline_at) != dt(t.deadline_at)):
                 t.deadline_at = deadline_at
                 meta.deadline_all_day = bool(deadline_all_day)
@@ -6530,7 +6581,7 @@ class Database:
                 t.criteria_json = json.dumps(criteria)
 
             meta.assessment_revision=(meta.assessment_revision or 1)+1
-            if t.deadline_at != old_deadline or meta.deadline_all_day != old_all_day:
+            if start_changed or t.deadline_at != old_deadline or meta.deadline_all_day != old_all_day:
                 t.revision += 1
             t.updated_at = datetime.now(timezone.utc).isoformat()
 
@@ -6540,18 +6591,26 @@ class Database:
                     target_id=t.task_id,
                     changed_by_user_id=user_id,
                     reason=reason,
-                    old_values_json=json.dumps({"assigned_at": old_assigned, "deadline_at": old_deadline, "deadline_all_day": old_all_day, "criteria": old_criteria}),
-                    new_values_json=json.dumps({"assigned_at": t.assigned_at, "deadline_at": t.deadline_at, "deadline_all_day": meta.deadline_all_day, "criteria": json.loads(t.criteria_json or "{}")}),
+                    old_values_json=json.dumps({
+                        "assigned_at": old_assigned, "starts_at": old_start, "starts_all_day": old_start_all_day,
+                        "deadline_at": old_deadline, "deadline_all_day": old_all_day, "criteria": old_criteria,
+                    }),
+                    new_values_json=json.dumps({
+                        "assigned_at": t.assigned_at, "starts_at": meta.starts_at, "starts_all_day": meta.starts_all_day,
+                        "deadline_at": t.deadline_at, "deadline_all_day": meta.deadline_all_day,
+                        "criteria": json.loads(t.criteria_json or "{}"),
+                    }),
                     created_at=t.updated_at,
                 )
             )
 
-            assignments = session.query(AssignmentORM).filter(AssignmentORM.task_id == t.task_id).all()
-            for a in assignments:
-                _recalculate_assignment_contribution(session, a, t)
+            if change_accounting:
+                assignments = session.query(AssignmentORM).filter(AssignmentORM.task_id == t.task_id).all()
+                for a in assignments:
+                    _recalculate_assignment_contribution(session, a, t)
 
-            from season_summaries import refresh
-            refresh(session,t.season_id,user_id,reason)
+                from season_summaries import refresh
+                refresh(session, t.season_id, user_id, reason)
             session.commit()
             return self.get_task_assessment_inputs(task_id, user_id)
 

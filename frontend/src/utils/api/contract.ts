@@ -578,7 +578,7 @@ export interface TaskCandidate extends UserRef {
   can_assign: boolean;
 }
 export type TaskPublicStatus = "open" | "in_progress" | "completed" | "closed" | "cancelled";
-export type TaskType = "task" | "milestone" | "epic";
+export type TaskType = "task" | "backlog" | "epic";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export interface TaskChecklistItem { item_id: string; text: string; checked: boolean }
 export interface TaskChecklistInput { item_id?: string; text: string; checked: boolean }
@@ -587,7 +587,7 @@ export interface TrackerTaskRef {
   deadline_at: string | null; starts_at: string | null; task_type: TaskType;
   can_manage_relation?: boolean;
 }
-export type TaskLinkKind = "related" | "blocks" | "blocked_by" | "epic" | "epic_member" | "milestone" | "milestone_member";
+export type TaskLinkKind = "related" | "blocks" | "blocked_by" | "epic" | "epic_member";
 export interface TaskLink { link_id: string; kind: TaskLinkKind; task: TrackerTaskRef; managed?: boolean }
 export interface TaskPlanning {
   task_type: TaskType; priority: TaskPriority; starts_at?: string | null;
@@ -689,11 +689,14 @@ export interface UnresolvedAssignmentPage extends Page<UnresolvedAssignment> {
   total?: number;
 }
 export interface TaskInputs extends Versioned {
-  deadline_all_day?: boolean;
   task_id: string;
   assigned_at: string;
+  starts_at: string | null;
+  starts_all_day: boolean;
   deadline_at: string | null;
+  deadline_all_day: boolean;
   criteria: Criteria;
+  public_revision: number;
 }
 export interface AssessmentInputs extends Versioned {
   workflow_revision?: number | null;

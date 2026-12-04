@@ -18,6 +18,7 @@ from database import (db, engine, SessionLocal, TaskORM, TaskTrackerORM, TaskAct
     SubeventORM, EventORM, ContributionORM, AssignmentORM, LeadershipORM, RoleAssignmentORM, _user_to_ref_dc, _note_user)
 from errors import Forbidden, InvalidInput, NotFound, Conflict, revision_conflict
 from read_context import cached, orm_get, prime_get, reusable
+from tracker_status import BACKLOG
 
 
 def now(): return datetime.now(timezone.utc).isoformat()
@@ -1095,6 +1096,8 @@ def validate_parent(session,task_id,season_id,parent_task_id,uid):
         if current in seen:raise InvalidInput('Task hierarchy cannot contain a cycle')
         seen.add(current)
         meta=session.query(TaskTrackerORM).filter_by(task_id=current).first()
+        if current == parent_task_id and meta and meta.task_type == BACKLOG:
+            raise InvalidInput("Use the backlog checklist to list future tasks", "backlog_has_no_subtasks")
         current=meta.parent_task_id if meta else None
 
 

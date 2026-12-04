@@ -302,6 +302,10 @@ class TaskInputs:
     assigned_at: str
     deadline_at: Optional[str]
     criteria: Criteria
+    starts_at: Optional[str] = None
+    starts_all_day: bool = False
+    deadline_all_day: bool = False
+    public_revision: int = 1
     revision: int = 1
     capabilities: list[str] = field(default_factory=list)
 

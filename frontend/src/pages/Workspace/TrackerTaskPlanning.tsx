@@ -11,9 +11,9 @@ import { taskTypeNames, taskPriorityNames } from "./trackerPlanning";
 import w from "../../components/Workspace/Workspace.module.css";
 import s from "./TrackerTaskStage2.module.css";
 
-export function TaskPlanningFields({ value, onChange, disabled = false }: { value: PlanningDraft; onChange: (value: PlanningDraft) => void; disabled?: boolean }) {
+export function TaskPlanningFields({ value, onChange, disabled = false, creating = false }: { value: PlanningDraft; onChange: (value: PlanningDraft) => void; disabled?: boolean; creating?: boolean }) {
   return <div className={s.planningFields}>
-    <label className={w.field}><span className={s.classificationLabel}><TaskClassificationIcon field="task_type" value={value.task_type} />Тип задачи</span><select name="task_type" value={value.task_type} disabled={disabled} onChange={event => onChange({ ...value, task_type: event.target.value as TaskType })}>{Object.entries(taskTypeNames).map(([key,label]) => <option value={key} key={key}>{label}</option>)}</select></label>
+    <label className={w.field}><span className={s.classificationLabel}><TaskClassificationIcon field="task_type" value={value.task_type} />Тип задачи</span><select name="task_type" value={value.task_type} disabled={disabled || value.task_type === "backlog" && !creating} onChange={event => onChange({ ...value, task_type: event.target.value as TaskType })}>{Object.entries(taskTypeNames).filter(([key]) => creating || (value.task_type === "backlog" ? key === "backlog" : key !== "backlog")).map(([key,label]) => <option value={key} key={key}>{label}</option>)}</select></label>
     <label className={w.field}><span className={s.classificationLabel}><TaskClassificationIcon field="priority" value={value.priority} />Приоритет</span><select name="priority" value={value.priority} disabled={disabled} onChange={event => onChange({ ...value, priority: event.target.value as TaskPriority })}>{Object.entries(taskPriorityNames).map(([key,label]) => <option value={key} key={key}>{label}</option>)}</select></label>
   </div>;
 }
@@ -24,11 +24,11 @@ export function TaskPlanningEditor({ task, onClose, onSend, onSaved }: { task: T
     <ActionForm fields={[]} revision={task.revision} record={`task:${task.task_id}`} externalState={draft} savedExternalState={planningDraft(task)}
       onReplaceWithSaved={() => setDraft(planningDraft(task))} onConflict={refresh} submitLabel="Сохранить параметры" savedDetails={<p>{taskTypeNames[task.task_type ?? "task"]} · {taskPriorityNames[task.priority ?? "normal"]}</p>}
       onSubmit={async (_, expectedRevision) => {
-        const payload = planningPayload(draft);
+        const payload = task.task_type === "backlog" ? { priority: draft.priority } : planningPayload(draft);
         setBusy(true);try { const saved = await save(expectedRevision!, expected => tasksApi.update(task.task_id, { expected_revision: expected, ...payload }));onSaved?.();onClose();return saved; } finally { setBusy(false); }
       }}>
       <TaskPlanningFields value={draft} onChange={setDraft} disabled={busy} />
-      <p className={s.hint}>Эпик объединяет работу по результату, веха — по сроку. Добавляйте задачи к ним через связи.</p>
+      <p className={s.hint}>Эпик объединяет задачи по общему результату.</p>
     </ActionForm>
   </TrackerTaskDialog>;
 }

@@ -9,7 +9,7 @@ let mock: ReturnType<typeof installMockTransport> | undefined;
 afterEach(() => { mock?.restore();mock = undefined; });
 function start(role: Parameters<typeof installMockTransport>[0] = "chair") { mock = installMockTransport(role, { delay: 0 });return mock.state; }
 async function create(title: string, type: TaskType = "task", queueId = mock!.state.queues[0].queue_id) {
-  return tasksApi.create({ queue_id: queueId, season_id: mock!.state.seasons[0].season_id, title, description: richText("Синтетическая задача"), deadline_at: "2026-10-29T12:00:00Z", assignees: [], task_type: type, priority: "normal", starts_at: null, checklist: [] });
+  return tasksApi.create({ queue_id: queueId, season_id: mock!.state.seasons[0].season_id, title, description: richText("Синтетическая задача"), deadline_at: type === "backlog" ? null : "2026-10-29T12:00:00Z", assignees: [], task_type: type, priority: "normal", starts_at: null, checklist: [] });
 }
 it("keeps defaults, metadata/checklist revisions and public diff separate from private inputs", async () => {
   const state = start(), before = structuredClone({ inputs: state.inputs, assessments: state.assessments }), initial = await tasksApi.get(state.tasks[0].task_id);
@@ -27,11 +27,11 @@ it("creates canonical membership links with inverses and idempotent replay, then
   const replay = await tasksApi.addLink(member.task_id, { expected_revision: saved.revision, target_task_id: epic.task_id, kind: "epic" });expect(replay.revision).toBe(saved.revision);expect((await tasksApi.history(member.task_id)).items).toHaveLength(2); // one creation, one link
   await tasksApi.removeLink(epic.task_id, group.links![0].link_id, { expected_revision: group.revision });expect((await tasksApi.get(member.task_id)).links).toEqual([]);expect((await tasksApi.get(epic.task_id)).links).toEqual([]);
 });
-it("rejects second epics and incompatible types while allowing multiple milestones", async () => {
-  start();let member = await create("Исполнение");const epic = await create("Эпик", "epic"), another = await create("Другой эпик", "epic"), first = await create("Веха1", "milestone"), second = await create("Веха2", "milestone");member = await tasksApi.addLink(member.task_id, { expected_revision: member.revision, target_task_id: epic.task_id, kind: "epic" });
+it("rejects second epics and incompatible types while allowing several ordinary links", async () => {
+  start();let member = await create("Исполнение");const epic = await create("Эпик", "epic"), another = await create("Другой эпик", "epic"), first = await create("Макет"), second = await create("Релиз");member = await tasksApi.addLink(member.task_id, { expected_revision: member.revision, target_task_id: epic.task_id, kind: "epic" });
   await expect(tasksApi.addLink(member.task_id, { expected_revision: member.revision, target_task_id: another.task_id, kind: "epic" })).rejects.toMatchObject({ status: 409, code: "task_epic_conflict" });expect((await tasksApi.get(another.task_id)).revision).toBe(another.revision);
-  member = await tasksApi.addLink(member.task_id, { expected_revision: member.revision, target_task_id: first.task_id, kind: "milestone" });member = await tasksApi.addLink(member.task_id, { expected_revision: member.revision, target_task_id: second.task_id, kind: "milestone" });expect(member.links?.filter(link => link.kind === "milestone")).toHaveLength(2);
-  await expect(tasksApi.update(epic.task_id, { expected_revision: (await tasksApi.get(epic.task_id)).revision, task_type: "task" })).rejects.toMatchObject({ status: 422 });await expect(tasksApi.update(member.task_id, { expected_revision: member.revision, task_type: "milestone", starts_at: null })).rejects.toMatchObject({ status: 422 });
+  member = await tasksApi.addLink(member.task_id, { expected_revision: member.revision, target_task_id: first.task_id, kind: "related" });member = await tasksApi.addLink(member.task_id, { expected_revision: member.revision, target_task_id: second.task_id, kind: "related" });expect(member.links?.filter(link => link.kind === "related")).toHaveLength(2);
+  await expect(tasksApi.update(epic.task_id, { expected_revision: (await tasksApi.get(epic.task_id)).revision, task_type: "task" })).rejects.toMatchObject({ status: 422 });await expect(tasksApi.update(member.task_id, { expected_revision: member.revision, task_type: "backlog" })).rejects.toMatchObject({ status: 422 });
 });
 it("rejects dependency cycles, stale commands and foreign checklist IDs without a partial change", async () => {
   start();const a = await create("Первая"), b = await create("Вторая"), first = await tasksApi.addLink(a.task_id, { expected_revision: a.revision, target_task_id: b.task_id, kind: "blocks" });
@@ -51,8 +51,8 @@ it("masks revoked target references in live relationships, children and link his
   const queue = state.queues.find(item => item.queue_id === hiddenQueue.queue_id)!;queue.is_private = true;queue.owner = state.people.find(person => person.user_id !== state.session.user_id)!;
   expect((await tasksApi.get(a.task_id)).links).toEqual([]);expect(JSON.stringify(await tasksApi.history(a.task_id))).not.toContain(b.title);await expect(tasksApi.get(b.task_id)).rejects.toMatchObject({ status: 404 });
 });
-it("rejects removed goals and invalid milestone start without changing the saved task", async () => {
-  start();const source = await create("Проверка строгих полей");await expect(api.patch('/tasks/'+source.task_id, { expected_revision: source.revision, goals: ["Не поддерживается"] })).rejects.toMatchObject({ response: { status: 422 } });await expect(tasksApi.update(source.task_id, { expected_revision: source.revision, task_type: "milestone", starts_at: "2026-10-20T12:00:00Z" })).rejects.toMatchObject({ status: 422 });expect((await tasksApi.get(source.task_id)).revision).toBe(source.revision);
+it("rejects removed goals and backlog planning dates without changing the saved record", async () => {
+  start();const source = await create("Проверка строгих полей", "backlog");await expect(api.patch('/tasks/'+source.task_id, { expected_revision: source.revision, goals: ["Не поддерживается"] })).rejects.toMatchObject({ response: { status: 422 } });await expect(tasksApi.update(source.task_id, { expected_revision: source.revision, starts_at: "2026-10-20T12:00:00Z" })).rejects.toMatchObject({ status: 422 });expect((await tasksApi.get(source.task_id)).revision).toBe(source.revision);
 });
 
 it("uses an exclusive end for planned-period filtering at the midnight boundary", async () => {

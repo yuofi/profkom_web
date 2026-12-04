@@ -804,7 +804,7 @@ it("planning and file dialogs close after a successful save and the card confirm
 });
 it("moves the deadline only through reasoned assessment inputs and tells other managers who moves it", async () => {
   let task = makeTask({ capabilities: ["read_task", "view_assessment_inputs", "edit_task"], deadline_at: "2026-11-10T15:00:00Z" });
-  const inputs = { task_id: task.task_id, assigned_at: "2026-10-20T09:00:00Z", deadline_at: task.deadline_at, criteria: emptyCriteria(), revision: 3, capabilities: ["edit_assessment_inputs", "edit_assessment_dates"] };
+  const inputs = { task_id: task.task_id, assigned_at: "2026-10-20T09:00:00Z", starts_at: null, starts_all_day: false, deadline_at: task.deadline_at, deadline_all_day: false, public_revision: task.revision, criteria: emptyCriteria(), revision: 3, capabilities: ["edit_assessment_inputs", "edit_assessment_dates"] };
   const read = vi.spyOn(tasksApi, "inputs").mockResolvedValue(inputs);
   const update = vi.spyOn(tasksApi, "updateInputs").mockImplementation(async (_id, data) => { task = { ...task, deadline_at: data.deadline_at!, revision: task.revision + 1 };return { ...inputs, deadline_at: data.deadline_at!, revision: 4 }; });
   const edit = vi.spyOn(tasksApi, "update");
@@ -834,7 +834,7 @@ it("in a closed season the deadline hint names only the chair, the deputies and 
   const seasons = hr.seasons.map(season => season.season_id === "season-previous" ? { ...season, state: "closed" as const } : season);
   vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: seasons, next_cursor: null });vi.spyOn(tasksApi, "get").mockResolvedValue(task);
   vi.spyOn(tasksApi, "comments").mockResolvedValue({ items: [], next_cursor: null });vi.spyOn(historyApi, "list").mockResolvedValue({ items: [], next_cursor: null });
-  vi.spyOn(tasksApi, "inputs").mockResolvedValue({ task_id: task.task_id, assigned_at: "2026-07-01T09:00:00Z", deadline_at: task.deadline_at, criteria: emptyCriteria(), revision: 2, capabilities: [] });
+  vi.spyOn(tasksApi, "inputs").mockResolvedValue({ task_id: task.task_id, assigned_at: "2026-07-01T09:00:00Z", starts_at: null, starts_all_day: false, deadline_at: task.deadline_at, deadline_all_day: false, public_revision: task.revision, criteria: emptyCriteria(), revision: 2, capabilities: [] });
   page = await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage />} /></Routes>, { path: `/tasks/${task.task_id}`, session: hr.session });await waitForPage(page);
   const text = page.container.textContent!;
   expect(text).toContain("Срок закрытого сезона переносят председатель, замы и мастер HR");expect(text).not.toContain("его заместитель");expect(text).not.toContain("Перенести срок");
@@ -868,8 +868,8 @@ it("groups the parameters under status and dates, place and people, each label b
   expect(page!.container.querySelector<HTMLDetailsElement>('[aria-label="Параметры задачи"] details')!.open).toBe(true);
   expect(taskSummary()).toBeNull();expect(page!.container.querySelectorAll('[aria-label^="Статус задачи:"]')).toHaveLength(1);
   await page!.cleanup();vi.restoreAllMocks();
-  await mountTask(makeTask({ task_type: "milestone", scope: { kind: "queue", id: "queue-design" } }));
-  expect(parameterGroups().map(group => [...group.querySelectorAll("dt")].map(label => label.textContent))).toEqual([["Дата выдачи, МСК", "Дедлайн, МСК"], ["Очередь", "Сезон"], ["Автор", "Исполнители", "Наблюдатели"]]);
+  await mountTask(makeTask({ task_type: "backlog", deadline_at: null, scope: { kind: "queue", id: "queue-design" } }));
+  expect(parameterGroups().map(group => [...group.querySelectorAll("dt")].map(label => label.textContent))).toEqual([["Дата выдачи, МСК"], ["Очередь", "Сезон"], ["Автор", "Наблюдатели"]]);
 });
 it("people actions stand in one row under the people group and follow the reader's rights (D-03)", async () => {
   const self = people.find(person => person.user_id === createFixtures("chair").session.user_id)!;

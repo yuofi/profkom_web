@@ -21,19 +21,19 @@ async function show(source: Task, field: "task_type" | "priority", iconOnly = fa
 }
 it("opens a portalled radio menu, focuses its current value and supports arrows, Home, End and Escape", async () => {
   const { trigger, rowOpens } = await show(task({ task_type: "epic" }), "task_type", true);
-  await act(async () => trigger.click());await waitForPage(page!);expect(popup()?.closest("table")).toBeNull();expect(popup()?.getAttribute("role")).toBe("menu");expect(options().map(item => item.textContent)).toEqual(["Задача", "Веха", "Эпик"]);expect(document.activeElement).toBe(options()[2]);expect(options()[2].getAttribute("aria-checked")).toBe("true");
+  await act(async () => trigger.click());await waitForPage(page!);expect(popup()?.closest("table")).toBeNull();expect(popup()?.getAttribute("role")).toBe("menu");expect(options().map(item => item.textContent)).toEqual(["Задача", "Эпик"]);expect(document.activeElement).toBe(options()[1]);expect(options()[1].getAttribute("aria-checked")).toBe("true");
   const press = async (key: string) => { await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))); };
-  await press("ArrowUp");expect(document.activeElement).toBe(options()[1]);await press("Home");expect(document.activeElement).toBe(options()[0]);await press("End");expect(document.activeElement).toBe(options()[2]);await press("Escape");expect(popup()).toBeNull();expect(document.activeElement).toBe(trigger);expect(rowOpens()).toBe(0);
+  await press("ArrowUp");expect(document.activeElement).toBe(options()[0]);await press("Home");expect(document.activeElement).toBe(options()[0]);await press("End");expect(document.activeElement).toBe(options()[1]);await press("Escape");expect(popup()).toBeNull();expect(document.activeElement).toBe(trigger);expect(rowOpens()).toBe(0);
 });
 it("opens from the keyboard, preserves Russian priority labels and closes on outside press", async () => {
   const { trigger, rowOpens } = await show(task(), "priority");expect(trigger.textContent).toContain("Средний");
   await act(async () => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true })));await waitForPage(page!);expect(options().map(item => item.textContent)).toEqual(["Низкий", "Средний", "Высокий", "Срочный"]);expect(document.activeElement).toBe(options()[3]);expect(options().map(item => item.querySelector('svg')?.getAttribute('data-value'))).toEqual(["low", "normal", "high", "urgent"]);
   await act(async () => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));expect(popup()).toBeNull();expect(document.activeElement).toBe(trigger);expect(rowOpens()).toBe(0);
 });
-it("changes only type with the current revision, accepts the server-cleared start and records own revision", async () => {
-  const source = task(), saved = { ...source, task_type: "milestone" as const, starts_at: null, revision: source.revision + 1 }, save = vi.spyOn(tasksApi, "update").mockResolvedValue(saved);
+it("changes only type with the current revision, keeps the existing start and records own revision", async () => {
+  const source = task(), saved = { ...source, task_type: "epic" as const, revision: source.revision + 1 }, save = vi.spyOn(tasksApi, "update").mockResolvedValue(saved);
   const { trigger, rowOpens } = await show(source, "task_type");await act(async () => trigger.click());await waitForPage(page!);await act(async () => options()[1].click());await waitForPage(page!);
-  expect(save).toHaveBeenCalledExactlyOnceWith(source.task_id, { expected_revision: source.revision, task_type: "milestone" });expect(page!.client.getQueryData(["tasks", source.task_id])).toEqual(saved);expect(advanceOwn(page!.client, `task:${source.task_id}`, source.revision)).toBe(saved.revision);expect(popup()).toBeNull();expect(rowOpens()).toBe(0);
+  expect(save).toHaveBeenCalledExactlyOnceWith(source.task_id, { expected_revision: source.revision, task_type: "epic" });expect(page!.client.getQueryData(["tasks", source.task_id])).toEqual(saved);expect(advanceOwn(page!.client, `task:${source.task_id}`, source.revision)).toBe(saved.revision);expect(popup()).toBeNull();expect(rowOpens()).toBe(0);
 });
 it("sends only priority, closes selecting the current value without a command, and respects field capabilities", async () => {
   const source = task(), save = vi.spyOn(tasksApi, "update").mockResolvedValue({ ...source, priority: "urgent", revision: source.revision + 1 });const { trigger } = await show(source, "priority");
@@ -41,11 +41,11 @@ it("sends only priority, closes selecting the current value without a command, a
   await page!.cleanup();page = undefined;transport!.restore();transport = undefined;const readonly = await show(task({ capabilities: ["change_task_type"] }), "priority", true);expect(readonly.trigger.disabled).toBe(true);await act(async () => readonly.trigger.click());expect(popup()).toBeNull();
 });
 it("keeps a failed revision conflict visible outside clipped cells and never rebases it as an own change", async () => {
-  const source = task();vi.spyOn(tasksApi, "update").mockRejectedValue(new ApiError("Связи изменились", 409, "task_type_conflict"));const { trigger } = await show(source, "task_type");await act(async () => trigger.click());await waitForPage(page!);await act(async () => options()[2].click());await waitForPage(page!);
+  const source = task();vi.spyOn(tasksApi, "update").mockRejectedValue(new ApiError("Связи изменились", 409, "task_type_conflict"));const { trigger } = await show(source, "task_type");await act(async () => trigger.click());await waitForPage(page!);await act(async () => options()[1].click());await waitForPage(page!);
   const error = document.querySelector('[role="alert"]');expect(error).not.toBeNull();expect(error?.closest("table")).toBeNull();expect(advanceOwn(page!.client, `task:${source.task_id}`, source.revision)).toBe(source.revision);expect(page!.client.getQueryData(["tasks", source.task_id])).toBeUndefined();expect(trigger.getAttribute("aria-label")).toBe("Тип задачи: Задача");
 });
 it("renders distinct reusable decorative icons without introducing interactive controls", async () => {
-  page = await mountWorkspace(<><TaskClassificationIcon field="task_type" value="task" /><TaskClassificationIcon field="task_type" value="milestone" /><TaskClassificationIcon field="task_type" value="epic" onBrand /><TaskClassificationIcon field="priority" value="urgent" /></>);await waitForPage(page);
+  page = await mountWorkspace(<><TaskClassificationIcon field="task_type" value="task" /><TaskClassificationIcon field="task_type" value="backlog" /><TaskClassificationIcon field="task_type" value="epic" onBrand /><TaskClassificationIcon field="priority" value="urgent" /></>);await waitForPage(page);
   expect(page.container.querySelectorAll("svg")).toHaveLength(4);expect(page.container.querySelectorAll("button,a")).toHaveLength(0);expect([...page.container.querySelectorAll("svg")].every(icon => icon.getAttribute("aria-hidden") === "true")).toBe(true);expect(new Set([...page.container.querySelectorAll("svg")].map(icon => icon.innerHTML)).size).toBe(4);
 });
 
@@ -62,7 +62,7 @@ it("never steals focus from another control when a deferred save finishes", asyn
   const source = task(), deferred = deferredTask();vi.spyOn(tasksApi, "update").mockReturnValue(deferred.promise);const { trigger } = await show(source, "task_type");
   await act(async () => trigger.click());await waitForPage(page!);await act(async () => options()[1].click());expect(document.activeElement).toBe(trigger);
   const other = document.createElement("button");other.type = "button";other.textContent = "Другое действие";page!.container.append(other);other.focus();
-  await act(async () => deferred.resolve({ ...source, task_type: "milestone", starts_at: null, revision: source.revision + 1 }));await waitForPage(page!);expect(document.activeElement).toBe(other);
+  await act(async () => deferred.resolve({ ...source, task_type: "epic", revision: source.revision + 1 }));await waitForPage(page!);expect(document.activeElement).toBe(other);
 });
 it("blocks repeated pointer and keyboard activation while the current command is pending", async () => {
   const source = task(), deferred = deferredTask(), save = vi.spyOn(tasksApi, "update").mockReturnValue(deferred.promise);const { trigger, rowOpens } = await show(source, "priority");

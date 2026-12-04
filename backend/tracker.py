@@ -23,7 +23,7 @@ from database import (db, SessionLocal, engine, TaskORM, AssignmentORM, Submissi
 from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict, season_closed
 from read_context import orm_rows, orm_get, cached
 
-from tracker_status import STATUSES, TERMINAL_STATUSES, LABELS, assignment_status_as_public, public_status
+from tracker_status import BACKLOG, BACKLOG_STATUSES, STATUSES, TERMINAL_STATUSES, LABELS, assignment_status_as_public, public_status
 ACTIVE = {"assigned", "in_progress", "help_required", "submitted", "needs_revision"}
 PUBLIC_ACTIVE = {"open", "in_progress", "completed"}
 
@@ -110,8 +110,9 @@ def activity(session, task, kind, actor, description, *, at=None, before=None, a
 
 
 def seed_existing():
-    """Repeatable migration adds numbers only; no assignments, scores or dates are guessed."""
+    """Repeatable public tracker upgrades preserve assignments, scores and dates."""
     from task_queues import migrate_columns
+    from tracker_stage2 import migrate_milestones
     migrate_columns()
     from sqlalchemy import text
     with engine.begin() as connection:
@@ -130,6 +131,7 @@ def seed_existing():
             revisions=json.loads(meta.public_revisions_json or "{}")
             for assignment in _rows(session,AssignmentORM,task_id=task.task_id):revisions.setdefault(assignment.assignment_id,assignment.revision or 1)
             meta.public_revisions_json=json.dumps(revisions)
+        migrate_milestones(session)
         session.commit()
     from task_queues import migrate
     migrate()
@@ -252,7 +254,8 @@ def _facts_for(facts,task):
 def can_work(session,task,uid,facts=None):
     facts=_facts_for(facts,task)
     user=session.get(UserORM,uid)
-    return bool(metadata(session,task).status!="cancelled" and user and not user.banned and user.account_state=="active" and
+    meta = metadata(session,task)
+    return bool(meta.task_type != BACKLOG and meta.status!="cancelled" and user and not user.banned and user.account_state=="active" and
         (facts.readable(uid) if facts else db.can_read_task(uid,task,session)) and
         any(a.assignee_user_id==uid for a in participants(session,task.task_id)))
 
@@ -353,6 +356,12 @@ def enrich_task(session,task,result,uid,facts=None):
                 result.capabilities.append("remove_self_task_assignee")
     if result.status=="cancelled":
         result.capabilities=[cap for cap in result.capabilities if cap not in {"view_assessment_inputs","edit_assessment_inputs","review_task"}]
+    if meta.task_type == BACKLOG:
+        work_caps = {"view_assessment_inputs", "edit_assessment_inputs", "edit_assessment_dates",
+                     "review_task", "join_task", "take_task", "assign_task_participants",
+                     "remove_task_assignee", "remove_self_task_assignee", "create_subtask",
+                     "start_task", "resume_task", "submit_task_result"}
+        result.capabilities = [cap for cap in result.capabilities if cap not in work_caps]
     if facts.control() if facts else is_control_task(session,task.task_id):
         result.capabilities=[cap for cap in result.capabilities if cap not in {"view_assessment_inputs","edit_assessment_inputs","edit_task","edit_task_description","attach_task_file","review_task","join_task","take_task","watch_task","unwatch_task","assign_task_participants","remove_task_watcher","remove_task_assignee","change_task_status","start_task","resume_task","submit_task_result"}]
         result.allowed_statuses=[]
@@ -500,6 +509,8 @@ def can_change_status(session,task,uid,status,facts=None):
     if facts.control() if facts else is_control_task(session,task.task_id):return False
     if not (facts.readable(uid) if facts else db.can_read_task(uid,task,session)):return False
     meta=metadata(session,task)
+    if meta.task_type == BACKLOG and status not in BACKLOG_STATUSES:
+        return False
     current=public_status(meta.status)
     if "cancelled" in {status,current} and task_state(session,task)=="closed":
         return False
@@ -611,13 +622,16 @@ def change_status(task_id,uid,expected_revision,status,*,text="",links=None,file
         task=visible_task(session,task_id,uid);meta=metadata(session,task)
         if task.revision!=expected_revision:raise revision_conflict()
         if is_control_task(session,task_id):raise Conflict("Control epic status is managed automatically","control_epic_managed")
+        backlog = meta.task_type == BACKLOG
+        if backlog and (has_result or status not in BACKLOG_STATUSES):
+            raise InvalidInput("Backlogs do not track work or accept work results", "backlog_work_fields")
         if not can_change_status(session,task,uid,status):raise Forbidden("Only the task author may close or reopen this task","task_close_author_only")
         if season_supplied:
             if status != "closed":
                 raise InvalidInput("A status command may select a season only while closing a block task", "task_season_scope")
             from task_seasons import assign
             assign(session, task, season_id, uid)
-        if status=="closed":
+        if status=="closed" and not backlog:
             from task_seasons import require_season
             require_season(task)
             from domain_models import KkrControlEpicORM
@@ -629,7 +643,7 @@ def change_status(task_id,uid,expected_revision,status,*,text="",links=None,file
             if not legacy_assignment and any(session.get(FileRecordORM,fid).purpose!="submission" for fid in file_ids):raise Forbidden("Invalid result file purpose")
         old=public_status(meta.status);stamp=now()
         if status==old and not meta.legacy_mixed_statuses and not has_result and not message and not season_supplied:return respond(session)
-        update_accounting = old != status and status in TERMINAL_STATUSES and task_state(session, task) != "closed"
+        update_accounting = not backlog and old != status and status in TERMINAL_STATUSES and task_state(session, task) != "closed"
         rows = []
         previous_completion = None
         if update_accounting:
@@ -683,7 +697,7 @@ def change_status(task_id,uid,expected_revision,status,*,text="",links=None,file
             if status == "cancelled":
                 from kkr_control import unlink_work
                 unlink_work(session,task_id)
-        if task.season_id and status=="closed":
+        if task.season_id and status=="closed" and not backlog:
             from kkr_control import link_closed, sync_for_season
             # Reconciled controls only gain this task's link; otherwise the full sync.
             if not link_closed(session,[task.task_id],uid,touched=(task.task_id,)):
@@ -836,13 +850,16 @@ def task_page(uid,*,queue_id=None,season_id=None,scope_kind=None,scope_id=None,m
         if date_from and date_to and _moment(date_from)>=_moment(date_to):raise InvalidInput("Date window must be increasing")
         if date_from:rows=[t for t in rows if t.deadline_at and _moment(t.deadline_at)>=_moment(date_from)]
         def planning_start(item):
-            if item.task_type == "milestone" or not item.created_at:
+            if item.task_type == BACKLOG:
+                return None
+            start = item.starts_at or item.created_at
+            if not start:
                 return item.deadline_at
             if item.deadline_at:
-                return min(item.created_at, item.deadline_at, key=_moment)
-            return item.created_at
+                return min(start, item.deadline_at, key=_moment)
+            return start
         if date_to:rows=[t for t in rows if planning_start(t) and _moment(planning_start(t)) < _moment(date_to)]
-        if unfinished:rows=[t for t in rows if t.status in PUBLIC_ACTIVE]
+        if unfinished:rows=[t for t in rows if t.status in PUBLIC_ACTIVE and t.task_type != BACKLOG]
         if overdue:
             current=datetime.now(timezone.utc)
             rows=[t for t in rows if t.status in PUBLIC_ACTIVE and t.deadline_at and datetime.fromisoformat(t.deadline_at.replace('Z','+00:00'))<current]

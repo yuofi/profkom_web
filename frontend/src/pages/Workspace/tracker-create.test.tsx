@@ -47,6 +47,36 @@ it("sends a whole-day deadline as a Moscow day bound", async () => {
   }));
 });
 
+it("creates a backlog as a checklist without work dates or executors", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const create = vi.spyOn(tasksApi, "create");
+  page = await mountWorkspace(<TaskCreateForm queueId={mock.state.queues[0].queue_id} />);
+  await waitForPage(page, () => !!page!.container.querySelector('button[type="submit"]:not(:disabled)'));
+  const form = page.container.querySelector("form")!;
+  await change(field(page.container, "title"), "Идеи для следующего набора");
+  await change(field(form, "deadline"), "2026-11-11T12:00");
+  await change(field(form, "task_type"), "backlog");
+  expect(form.querySelector('[name="deadline"]')).toBeNull();
+  expect(form.querySelector('[name="users__query"]')).toBeNull();
+  expect(form.textContent).toContain("Список задач");
+  expect(form.textContent).not.toContain("Исполнители");
+  const add = [...form.querySelectorAll("button")].find(button => button.textContent === "+ Добавить пункт")!;
+  await act(async () => add.click());
+  const item = form.querySelector<HTMLInputElement>('[aria-label="Пункт чеклиста 1"]')!;
+  await change(item, "Обновить список тем");
+  await submit(form);
+  await waitForPage(page);
+  expect(create).toHaveBeenCalledOnce();
+  const payload = create.mock.calls[0][0];
+  expect(payload).toMatchObject({
+    task_type: "backlog", deadline_at: null, assignees: [],
+    checklist: [{ text: "Обновить список тем", checked: false }],
+  });
+  expect(payload).not.toHaveProperty("criteria");
+  expect(payload).not.toHaveProperty("historical_entry");
+  expect(payload).not.toHaveProperty("chat_announcement");
+});
+
 async function chooseParent(title: string) {
   const input = page!.container.querySelector<HTMLInputElement>('[role="combobox"][name="parent_task"]')!;
   await act(async () => input.focus());await change(input, title);await waitForPage(page!, () => !!page!.container.querySelector('[role="option"]'));

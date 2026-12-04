@@ -74,6 +74,78 @@ def test_all_day_dates_round_trip_and_switch_back(client, hierarchy, superuser):
     assert datetime.fromisoformat(task["deadline_at"]) == datetime.fromisoformat(f"{day}T17:00:00+03:00")
 
 
+def test_common_start_correction_uses_both_revisions_and_audits_reason(client, hierarchy, superuser):
+    actor = hierarchy["responsible_a"]
+    organizer = hierarchy["organizer_a"]
+    day = (datetime.now(ZoneInfo("Europe/Moscow")) + timedelta(days=1)).date()
+    initial_start = f"{day}T11:00:00+03:00"
+    edited_start = f"{day}T12:00:00+03:00"
+    task = require(client.post("/api/tasks", headers=actor.headers, json={
+        **payload(hierarchy, hierarchy["subs"][0], organizer),
+        "starts_at": initial_start,
+        "deadline_at": f"{day}T18:00:00+03:00",
+    }))
+    url = f"/api/tasks/{task['task_id']}"
+    close_by_author(client, task["task_id"], actor)
+    require(client.put(url + "/accounting-batch", headers=actor.headers, json=batch_payload(batch(client, task, actor))))
+    assignment_id = task["assignments"][0]["assignment_id"]
+    summary_url = f"/api/seasons/{task['season_id']}/summary"
+    initial_summary_version = require(client.get(summary_url, headers=superuser.headers))["version"]
+    with db._session() as session:
+        contribution = session.query(ContributionORM).filter_by(assignment_id=assignment_id).one()
+        stored_score = (contribution.score, contribution.updated_at)
+    inputs = require(client.get(url + "/assessment-inputs", headers=superuser.headers))
+    window = {"date_from": f"{day}T00:00:00+03:00", "date_to": f"{day}T06:00:00+03:00",
+              "sort": "starts", "q": task["task_key"]}
+    assert not require(client.get("/api/tasks", params=window, headers=organizer.headers))["items"]
+    command = {
+        "expected_revision": inputs["revision"],
+        "expected_public_revision": inputs["public_revision"],
+        "starts_at": edited_start,
+        "reason": "Уточнили общее начало работ",
+    }
+
+    def correct(user, **values):
+        return client.patch(url + "/assessment-inputs", headers=user.headers, json={**command, **values})
+
+    assert correct(actor).status_code == 403
+    assert correct(superuser, reason=" ").status_code == 422
+    late = correct(superuser, starts_at=f"{day}T19:00:00+03:00")
+    assert (late.status_code, late.json()["detail"]["code"]) == (422, "task_start_after_deadline")
+    assert correct(superuser, expected_public_revision=inputs["public_revision"] - 1).status_code == 409
+    assert require(client.get(url + "/assessment-inputs", headers=superuser.headers)) == inputs
+
+    edited = require(correct(superuser, starts_all_day=True))
+    new_start = f"{day}T00:00:00+03:00"
+    assert datetime.fromisoformat(edited["starts_at"]) == datetime.fromisoformat(new_start)
+    assert edited["starts_all_day"] is True
+    assert edited["assigned_at"] == inputs["assigned_at"]
+    assert edited["deadline_at"] == inputs["deadline_at"]
+    assert edited["revision"] == inputs["revision"] + 1
+    visible = require(client.get(url, headers=organizer.headers))
+    assert datetime.fromisoformat(visible["starts_at"]) == datetime.fromisoformat(new_start)
+    assert visible["revision"] == edited["public_revision"] == inputs["public_revision"] + 1
+    in_range = require(client.get("/api/tasks", params=window, headers=organizer.headers))["items"]
+    assert [item["task_id"] for item in in_range] == [task["task_id"]]
+    with db._session() as session:
+        contribution = session.query(ContributionORM).filter_by(assignment_id=assignment_id).one()
+        assert (contribution.score, contribution.updated_at) == stored_score
+    assert require(client.get(summary_url, headers=superuser.headers))["version"] == initial_summary_version
+
+    query = {"target_kind": "task", "target_id": task["task_id"]}
+    history = require(client.get("/api/history", params=query, headers=superuser.headers))
+    correction = next(entry for entry in history["items"] if entry["reason"] == command["reason"])
+    changed = next(item for item in correction["changes"] if item["field"] == "starts_at")
+    assert datetime.fromisoformat(changed["before"]) == datetime.fromisoformat(initial_start)
+    assert datetime.fromisoformat(changed["after"]) == datetime.fromisoformat(new_start)
+    reader_history = require(client.get("/api/history", params=query, headers=organizer.headers))
+    assert all(entry["reason"] != command["reason"] for entry in reader_history["items"])
+
+    cleared = require(correct(superuser, starts_at=None, expected_revision=edited["revision"],
+                              expected_public_revision=edited["public_revision"]))
+    assert cleared["starts_at"] is None and not cleared["starts_all_day"]
+
+
 def test_past_task_uses_explicit_issue_and_completion_dates(client, hierarchy, monkeypatch):
     w = hierarchy
     actor = w["responsible_a"]

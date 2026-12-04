@@ -11,7 +11,6 @@ export function TrackerPlanPreview({ task }: { task: Task }) {
   return <div className={s.preview}><small>{task.task_key ?? "Задача"}</small><strong>{task.title}</strong><p className={s.previewMeta}><TaskStatusBadge status={taskStatus(task)} /><span>{taskTypeNames[task.task_type ?? "task"]} · {taskPriorityNames[task.priority ?? "normal"]}</span></p>
     <dl><div><dt>Дата выдачи</dt><dd>{displayTaskDate(task.created_at, true)}</dd></div><div><dt>Дедлайн</dt><dd>{displayTaskDate(task.deadline_at, task.deadline_all_day)}</dd></div></dl>
     {(task.links ?? []).some(link => link.kind === "epic") && <p>Эпик: {(task.links ?? []).filter(link => link.kind === "epic").map(link => `${link.task.task_key} · ${link.task.title}`).join(", ")}</p>}
-    {(task.links ?? []).some(link => link.kind === "milestone") && <p>Вехи: {(task.links ?? []).filter(link => link.kind === "milestone").map(link => link.task.task_key).join(", ")}</p>}
     <TeamChip scope={task.scope} title={task.scope_title} avatarUrl={task.scope_avatar_url} interactive={false} />
     {!!(task.assignees?.length ?? task.assignments.length) && <div className={s.previewPeople}>{(task.assignees ?? task.assignments.map(item => item.assignee)).map((user, index) => <UserChip key={`${user.user_id}-${index}`} user={user} interactive={false} />)}</div>}
   </div>;

@@ -25,17 +25,17 @@ async function list(path: string, respond: (filters: Record<string, unknown>) =>
   transport = installMockTransport("chair", { delay: 0 });const spy = vi.spyOn(tasksApi, "listPage").mockImplementation(filters => Promise.resolve(respond(filters as Record<string, unknown>)));
   page = await mountWorkspace(<Routes><Route path="/tasks" element={<><TrackerListPage /><Location /></>} /><Route path="/tasks/:id" element={<p>Открытая задача</p>} /></Routes>, { path, client });await waitForPage(page);return spy;
 }
-it("uses the Moscow issue day and keeps milestones at their deadline", () => {
+it("uses the shared start date or the Moscow issue day", () => {
   expect(moscowDay("2026-10-04T21:30:00Z")).toBe("2026-10-05");expect(taskPlanning(task())).toMatchObject({ first: "2026-10-06", last: "2026-10-09", hasStart: true });
-  expect(taskPlanning(task({ starts_at: "2026-10-08T12:00:00Z", created_at: "2026-09-01T00:00:00Z" }))).toEqual({ first: "2026-09-01", last: "2026-10-09", hasStart: true });
-  expect(taskPlanning(task({ task_type: "milestone" }))).toEqual({ first: "2026-10-09", last: "2026-10-09", hasStart: false });expect(taskPlanning(task({ created_at: "2026-10-10T00:00:00Z" })).hasStart).toBe(false);
+  expect(taskPlanning(task({ starts_at: "2026-10-08T12:00:00Z", created_at: "2026-09-01T00:00:00Z" }))).toEqual({ first: "2026-10-08", last: "2026-10-09", hasStart: true });
+  expect(taskPlanning(task({ created_at: undefined }))).toEqual({ first: "2026-10-09", last: "2026-10-09", hasStart: false });expect(taskPlanning(task({ created_at: "2026-10-10T00:00:00Z" })).hasStart).toBe(false);
 });
-it("keeps year-round service tickets undated and excludes them from date plans", async () => {
+it("keeps year-round service tickets and backlogs out from date plans", async () => {
   const service = task({ task_id: "service", scope: { kind: "queue", id: "support" }, season_id: null, starts_at: null, deadline_at: null });
   expect(moscowDay(null)).toBe("");
   expect(taskPlanning(service)).toEqual({ first: "", last: "", hasStart: false });
-  const dated = task();
-  vi.spyOn(tasksApi, "listPage").mockResolvedValue({ items: [service, dated], next_cursor: null });
+  const dated = task(), backlog = task({ task_id: "backlog", task_type: "backlog", deadline_at: null });
+  vi.spyOn(tasksApi, "listPage").mockResolvedValue({ items: [service, backlog, dated], next_cursor: null });
   expect(await loadPlanningTasks({}, planningRange("2026-10", "calendar"))).toEqual([dated]);
 });
 it("shows complete Monday-first calendar weeks and a three-month Gantt overview", () => {
@@ -76,14 +76,14 @@ it("PF-02: the star shows the server's answer at once while the list is still re
   // A personal favourite rereads the tracker's lists, not the queues or other sections.
   expect(calls).toBe(2);expect(catalog).toHaveBeenCalledTimes(catalogReads);
 });
-it("marks Moscow today and shows a milestone only on its deadline", async () => {
-  vi.setSystemTime(new Date("2026-10-06T09:00:00Z"));const source = task({ task_type: "milestone" });transport = installMockTransport("chair", { delay: 0 });page = await mountWorkspace(<Routes><Route path="/" element={<TrackerCalendar tasks={[source]} month="2026-10" range={planningRange("2026-10", "calendar")} onMonth={() => {}} />} /></Routes>);await waitForPage(page);
+it("marks Moscow today and shows a task without a start only on its deadline", async () => {
+  vi.setSystemTime(new Date("2026-10-06T09:00:00Z"));const source = task({ created_at: undefined });transport = installMockTransport("chair", { delay: 0 });page = await mountWorkspace(<Routes><Route path="/" element={<TrackerCalendar tasks={[source]} month="2026-10" range={planningRange("2026-10", "calendar")} onMonth={() => {}} />} /></Routes>);await waitForPage(page);
   expect(page.container.querySelector('[aria-current="date"]')?.getAttribute("dateTime")).toBe("2026-10-06");expect(page.container.querySelectorAll('a[href="/tasks/'+source.task_key+'"]').length).toBe(1);expect(page.container.querySelector('a')?.getAttribute("aria-label")).toContain("Дедлайн");
 });
-it("renders a milestone, an epic and visible dependency arrows, and opens the selected task", async () => {
-  const source = task({ task_type: "epic" }), target = task({ task_id: "milestone", task_key: "ITWEB-18", title: "Проверочная веха", task_type: "milestone", starts_at: null });source.links = [{ link_id: "edge", kind: "blocks", task: { task_id: target.task_id, task_key: target.task_key!, title: target.title, task_type: "milestone", status: "open", starts_at: null, deadline_at: target.deadline_at } }];transport = installMockTransport("chair", { delay: 0 });
+it("renders a deadline marker, an epic and visible dependency arrows, and opens the selected task", async () => {
+  const source = task({ task_type: "epic" }), target = task({ task_id: "deadline", task_key: "ITWEB-18", title: "Проверка дедлайна", task_type: "task", starts_at: null, created_at: undefined });source.links = [{ link_id: "edge", kind: "blocks", task: { task_id: target.task_id, task_key: target.task_key!, title: target.title, task_type: "task", status: "open", starts_at: null, deadline_at: target.deadline_at } }];transport = installMockTransport("chair", { delay: 0 });
   page = await mountWorkspace(<Routes><Route path="/" element={<TrackerGantt tasks={[source, target]} range={planningRange("2026-10", "gantt")} month="2026-10" onMonth={() => {}} zoom="week" onZoom={() => {}} />} /><Route path="/tasks/:id" element={<p>Открытая задача</p>} /></Routes>);await waitForPage(page);
-  expect(page.container.querySelector('[data-type="epic"]')).not.toBeNull();const milestone = page.container.querySelector<HTMLAnchorElement>('a[data-type="milestone"]')!;expect(milestone.textContent).toContain("◆");expect(milestone.getAttribute("aria-label")).toContain("Веха, срок");expect(page.container.querySelector('svg>path[marker-end]')).not.toBeNull();await act(async () => milestone.click());expect(page.container.textContent).toContain("Открытая задача");
+  expect(page.container.querySelector('[data-type="epic"]')).not.toBeNull();const marker = page.container.querySelector<HTMLAnchorElement>('a[data-type="task"]')!;expect(marker.textContent).toContain("◆");expect(marker.getAttribute("aria-label")).toContain("Дедлайн");expect(page.container.querySelector('svg>path[marker-end]')).not.toBeNull();await act(async () => marker.click());expect(page.container.textContent).toContain("Открытая задача");
 });
 it("hides cached task rows immediately when a personal action discovers lost access", async () => {
   let denied = false;const source = task();vi.spyOn(tasksApi, "setFavorite").mockImplementation(async () => { denied = true;throw new ApiError("Доступ закрыт", 403); });await list("/tasks", async () => { if (denied) throw new ApiError("Доступ закрыт", 403);return { items: [source], next_cursor: null, scopes: [], assignees: [] }; });

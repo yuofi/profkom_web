@@ -276,9 +276,11 @@ def test_filtered_dates_types_priorities_favorites_sort_and_bound_cursor(client,
     window = {'date_from': (now + timedelta(hours=1)).isoformat(), 'date_to': (now + timedelta(days=1, hours=1)).isoformat(),
               'task_type': 'epic', 'queue_id': a['queue']['queue_id']}
     response = client.get('/api/tasks', headers=headers, params=window);assert response.status_code == 200
-    assert {t['task_id'] for t in response.json()['items']} == {a['task_id'], b['task_id']}
-    issued = client.get('/api/tasks', headers=headers, params={**window, 'sort': 'starts'}).json()
-    assert [t['task_id'] for t in issued['items']] == [a['task_id'], b['task_id']]
+    assert [t['task_id'] for t in response.json()['items']] == [a['task_id']]
+    ordered = client.get('/api/tasks', headers=headers, params={
+        **window, 'date_to': (now + timedelta(days=2, hours=1)).isoformat(), 'sort': 'starts',
+    }).json()
+    assert [t['task_id'] for t in ordered['items']] == [a['task_id'], b['task_id']]
     assert client.get('/api/tasks', headers=headers, params={'priority': 'urgent'}).json()['total'] == 1
     assert client.get('/api/tasks', headers=headers, params={'date_from': end.isoformat(), 'date_to': now.isoformat()}).status_code == 422
     assert client.get('/api/tasks', headers=headers, params={'date_from': 'invalid'}).status_code == 422
@@ -294,21 +296,16 @@ def test_dependency_does_not_block_any_public_status_or_fabricate_credit(client,
     assert private() == before
 
 
-def test_epic_membership_is_single_milestones_multiple_and_inverse_group_views(client, work):
+def test_epic_membership_is_single_and_has_inverse_group_views(client, work):
     task = current(client, work);epic = second(client, work, task_type='epic', title='Эпик')
-    milestone_a = second(client, work, task_type='milestone', title='Веха А')
-    milestone_b = second(client, work, task_type='milestone', title='Веха Б')
     other_epic = second(client, work, task_type='epic', title='Другой эпик')
     before = private()
-    for target, kind in ((epic, 'epic'), (milestone_a, 'milestone'), (milestone_b, 'milestone')):
-        response = link(client, task, work['master'], target, kind)
-        assert response.status_code == 200, response.text
-        task = response.json()
-    assert [item['kind'] for item in task['links']].count('epic') == 1
-    assert [item['kind'] for item in task['links']].count('milestone') == 2
-    assert {item['task']['task_type'] for item in task['links']} == {'epic', 'milestone'}
+    response = link(client, task, work['master'], epic, 'epic')
+    assert response.status_code == 200, response.text
+    task = response.json()
+    assert [item['kind'] for item in task['links']] == ['epic']
+    assert task['links'][0]['task']['task_type'] == 'epic'
     e = current(client, work, task_id=epic['task_id']);assert e['links'][0]['kind'] == 'epic_member'
-    m = current(client, work, task_id=milestone_a['task_id']);assert m['links'][0]['kind'] == 'milestone_member'
     stable = snapshot();r = link(client, task, work['master'], other_epic, 'epic')
     assert r.status_code == 409 and r.json()['detail']['code'] == 'task_epic_conflict'
     assert snapshot() == stable and private() == before
@@ -317,15 +314,67 @@ def test_epic_membership_is_single_milestones_multiple_and_inverse_group_views(c
     assert snapshot() == stable
 
 
-@pytest.mark.parametrize('source_type,target_type,kind', [('task', 'task', 'epic'),
-    ('epic', 'epic', 'epic'), ('milestone', 'epic', 'epic'), ('task', 'epic', 'milestone')])
+def test_old_milestones_are_migrated_to_tasks_and_related_links_on_startup(client, work):
+    from tracker import activity, seed_existing
+
+    milestone = second(client, work, title='Старая веха')
+    ordinary = current(client, work)
+    duplicate = second(client, work, title='Уже связанная задача')
+    epic = second(client, work, task_type='epic')
+    assert link(client, ordinary, work['master'], epic, 'epic').status_code == 200
+    response = link(client, duplicate, work['master'], milestone)
+    assert response.status_code == 200
+    retained_link = response.json()['links'][0]['link_id']
+    with db._session() as session:
+        session.query(TaskTrackerORM).filter_by(task_id=milestone['task_id']).one().task_type = 'milestone'
+        for link_id, source in [('old-milestone-link', ordinary), ('old-duplicate-link', duplicate)]:
+            session.add(TaskLinkORM(
+                link_id=link_id, source_task_id=source['task_id'],
+                target_task_id=milestone['task_id'], kind='milestone',
+                created_by_user_id=work['master'].user_id,
+                created_at='2026-11-01T10:00:00+00:00',
+            ))
+        activity(session, session.get(TaskORM, milestone['task_id']), "task_link_added", work['master'].user_id,
+                 "Добавлена связь задач", changes=[dict(
+                     field="links", label="Связи задач", before=[], after=[f"milestone_member:{ordinary['task_id']}"]
+                 )])
+        session.commit()
+    before_private = private()
+    before_history = snapshot((TaskActivityORM,))
+    seed_existing()
+    migrated = current(client, work, task_id=milestone['task_id'])
+    assert migrated['task_type'] == 'task'
+    assert migrated['deadline_at'] == milestone['deadline_at']
+    assert migrated['assignees'] == milestone['assignees']
+    assert {(item['link_id'], item['kind']) for item in migrated['links']} == {
+        ('old-milestone-link', 'related'), (retained_link, 'related'),
+    }
+    ordinary = current(client, work)
+    assert {item['kind'] for item in ordinary['links']} == {'related', 'epic'}
+    history = client.get(f"/api/tasks/{milestone['task_id']}/history", headers=work['master'].headers)
+    assert history.status_code == 200
+    assert any(change['after'] == [f"Связана с: {ordinary['task_key']}"]
+               for event in history.json()['items'] for change in event['changes'] if change['field'] == 'links')
+    assert private() == before_private and snapshot((TaskActivityORM,)) == before_history
+    before_repeat = snapshot()
+    seed_existing()
+    assert snapshot() == before_repeat
+
+
+@pytest.mark.parametrize('source_type,target_type,kind', [
+    ('task', 'task', 'epic'), ('epic', 'epic', 'epic'),
+    ('backlog', 'epic', 'epic'), ('task', 'epic', 'milestone'),
+])
 def test_invalid_group_types_do_not_mutate_tasks_links_or_accounting(client, work, source_type, target_type, kind):
-    source = second(client, work, task_type=source_type);target = second(client, work, task_type=target_type)
+    source = second(client, work, task_type=source_type, **(
+        {'assignees': [], 'deadline_at': None} if source_type == 'backlog' else {}
+    ))
+    target = second(client, work, task_type=target_type)
     before = snapshot();assert link(client, source, work['master'], target, kind).status_code == 422
     assert snapshot() == before
 
 
-def test_type_change_cannot_break_grouping_or_create_milestone_interval(client, work):
+def test_type_change_cannot_break_grouping_or_convert_to_backlog(client, work):
     task = current(client, work);epic = second(client, work, task_type='epic')
     response = link(client, task, work['master'], epic, 'epic');assert response.status_code == 200
     task = response.json();epic = current(client, work, task_id=epic['task_id']);before = snapshot()
@@ -337,10 +386,61 @@ def test_type_change_cannot_break_grouping_or_create_milestone_interval(client, 
     task = response.json();start = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
     response = update(client, task, work['master'], starts_at=start);assert response.status_code == 200
     task = response.json();before = snapshot()
-    response = update(client, task, work['master'], task_type='milestone')
-    assert response.status_code == 200 and response.json()['task_type'] == 'milestone' and response.json()['starts_at'] is None
+    response = update(client, task, work['master'], task_type='backlog')
+    assert response.status_code == 422 and response.json()['detail']['code'] == 'task_type_conflict'
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("seasonless", [False, True])
+def test_backlog_keeps_checklist_without_work_accounting_or_conversion(client, work, seasonless):
+    actor = work['master']
+    before = private()
+    season_id = None if seasonless else work['season']['season_id']
+    backlog = second(client, work, task_type='backlog', season_id=season_id, assignees=[], deadline_at=None,
+                     checklist=[{'text': 'Обсудить на следующей встрече'}])
+    assert backlog['task_type'] == 'backlog' and backlog['starts_at'] is None
+    assert backlog['assignments'] == backlog['assignees'] == []
+    assert backlog['deadline_at'] is None
+    assert not {'take_task', 'join_task', 'assign_task_participants', 'review_task',
+                'view_assessment_inputs', 'edit_assessment_inputs', 'change_task_type',
+                'create_subtask'} & set(backlog['capabilities'])
+    response = client.post('/api/tasks', headers=actor.headers, json={
+        **work['payload'], 'parent_task_id': backlog['task_id'], 'season_id': season_id,
+    })
+    assert response.status_code == 422 and response.json()['detail']['code'] == 'backlog_has_no_subtasks'
+    path = f"/api/tasks/{backlog['task_id']}"
+    item = backlog['checklist'][0]['item_id']
+    response = client.post(f'{path}/checklist/{item}/toggle', headers=actor.headers,
+                           json={'expected_revision': backlog['revision'], 'checked': True})
+    assert response.status_code == 200
+    backlog = response.json()
+    assert backlog['checklist'][0]['checked']
+    revision = {'expected_revision': backlog['revision']}
+    for action in ('join', 'take', f"assignees/{work['member'].user_id}/add"):
+        assert client.post(f'{path}/{action}', headers=actor.headers, json=revision).status_code == 422
+    assert client.post(f'{path}/status', headers=actor.headers, json={**revision, 'status': 'in_progress'}).status_code == 422
+    assert update(client, backlog, actor, task_type='task').status_code == 422
+    assert update(client, backlog, actor, starts_at=work['payload']['deadline_at']).status_code == 422
+    response = client.post(f'{path}/status', headers=actor.headers, json={**revision, 'status': 'closed'})
+    assert response.status_code == 200, response.text
+    with db._session() as session:
+        assert not session.query(TaskLinkORM).filter_by(target_task_id=backlog['task_id']).first()
+    for route in ('assessment-inputs', 'accounting-batch'):
+        response = client.get(f'{path}/{route}', headers=actor.headers)
+        assert response.status_code == 422 and response.json()['detail']['code'] == 'backlog_not_accountable'
+    assert private() == before
+
+
+@pytest.mark.parametrize('field', ['assignees', 'deadline_at', 'starts_at', 'historical_entry'])
+def test_backlog_creation_rejects_work_fields_atomically(client, work, field):
+    payload = {**work['payload'], 'task_type': 'backlog', 'assignees': [], 'deadline_at': None}
+    payload[field] = (
+        work['payload'][field] if field in ('assignees', 'deadline_at') else
+        work['payload']['deadline_at'] if field == 'starts_at' else True
+    )
     before = snapshot()
-    assert update(client, response.json(), work['master'], starts_at=start).status_code == 422
+    response = client.post('/api/tasks', headers=work['master'].headers, json=payload)
+    assert response.status_code == 422 and response.json()['detail']['code'] == 'backlog_work_fields'
     assert snapshot() == before
 
 

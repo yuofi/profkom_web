@@ -6,6 +6,7 @@ from database import (db, _active_session, SeasonORM, BlockORM, EventORM, Subeve
     LeadershipORM, RoleAssignmentORM, UserORM, TaskORM, TaskTrackerORM, TaskQueueORM)
 from domain_models import BlockMetaORM
 from event_workspace_models import EventWorkspaceMetaORM
+from tracker_status import BACKLOG, public_status
 
 _RUNNING='kkr_control_reconciling'
 _MARKER='kkr_control_needed'
@@ -89,19 +90,21 @@ def install_hooks():
         for obj in (*session.new,*session.deleted):
             if isinstance(obj,TaskORM) and obj in session.new:continue
             if isinstance(obj,TaskTrackerORM):
-                from tracker_status import public_status
-                if public_status(obj.status)!='closed':continue
+                if obj.task_type == BACKLOG or public_status(obj.status)!='closed':continue
             if type(obj) in _RELEVANT and not _material_role(obj):changed.append(obj)
         for obj in session.dirty:
             if isinstance(obj,TaskTrackerORM):
-                from tracker_status import public_status
-                if public_status(obj.status)!='closed':continue
+                if obj.task_type == BACKLOG or public_status(obj.status)!='closed':continue
                 # A task's closing only adds its link to the control epic (at commit).
                 if inspect(obj).attrs['status'].history.has_changes():closed.append(obj.task_id)
                 continue
             fields=_RELEVANT.get(type(obj))
             moved=[name for name in fields if inspect(obj).attrs[name].history.has_changes()] if fields else []
             if not moved or _material_role(obj):continue
+            if isinstance(obj, TaskORM) and session.query(TaskTrackerORM.task_id).filter_by(
+                task_id=obj.task_id, task_type=BACKLOG
+            ).first():
+                continue
             # Titles only reach the season summary's source names; controls keep theirs.
             if isinstance(obj,(EventORM,SubeventORM)) and moved==['title']:titles=True;continue
             changed.append(obj)

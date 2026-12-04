@@ -12,12 +12,46 @@ from sqlalchemy import or_
 from database import db, TaskORM, TaskTrackerORM, TaskChecklistORM, TaskLinkORM, TaskFavoriteORM
 from errors import Forbidden, InvalidInput, NotFound, Conflict, revision_conflict
 from read_context import orm_rows, prime_rows, cached
+from tracker_status import BACKLOG
 
-TYPES = ("task", "milestone", "epic")
+TYPES = ("task", BACKLOG, "epic")
 PRIORITIES = ("low", "normal", "high", "urgent")
 PRIORITY_ORDER = {name: index for index, name in enumerate(PRIORITIES)}
 FIELDS = {"task_type", "priority", "starts_at", "starts_all_day", "checklist"}
 LABELS = {"task_type": "Тип задачи", "priority": "Приоритет", "starts_at": "Плановое начало", "checklist": "Чеклист"}
+
+
+def migrate_milestones(session):
+    """Keep existing task IDs and turn milestone membership into ordinary links."""
+    milestones = session.query(TaskTrackerORM).filter_by(task_type="milestone").all()
+    links = (
+        session.query(TaskLinkORM).filter_by(kind="milestone")
+        .order_by(TaskLinkORM.created_at, TaskLinkORM.link_id).all()
+    )
+    if not milestones and not links:
+        return
+    affected = {meta.task_id for meta in milestones}
+    for meta in milestones:
+        meta.task_type = "task"
+    if links:
+        pairs = {
+            tuple(sorted((source, target)))
+            for source, target in session.query(
+                TaskLinkORM.source_task_id, TaskLinkORM.target_task_id
+            ).filter_by(kind="related")
+        }
+        for link in links:
+            pair = tuple(sorted((link.source_task_id, link.target_task_id)))
+            affected.update(pair)
+            if pair in pairs:
+                session.delete(link)
+            else:
+                link.source_task_id, link.target_task_id = pair
+                link.kind = "related"
+                pairs.add(pair)
+    session.query(TaskORM).filter(TaskORM.task_id.in_(affected)).update(
+        {TaskORM.revision: TaskORM.revision + 1}, synchronize_session=False
+    )
 
 
 def _moment(value):
@@ -77,17 +111,21 @@ def apply_fields(session, task, values, uid=None, *, initial=False):
     meta = metadata(session, task)
     if "starts_all_day" in values and "starts_at" not in values:
         raise InvalidInput("The all-day setting requires a planned start field")
-    planned_type = values.get("task_type", meta.task_type or "task")
-    if planned_type == "milestone" and values.get("starts_at", meta.starts_at) is not None:
-        raise InvalidInput("A milestone is a deadline point and cannot have a planned start")
+    current_type = meta.task_type or "task"
+    planned_type = values.get("task_type", current_type)
+    if not initial and planned_type != current_type and BACKLOG in {planned_type, current_type}:
+        raise InvalidInput("Backlogs are a separate task type", "task_type_conflict")
+    if planned_type == BACKLOG and (values.get("starts_at", meta.starts_at) is not None or values.get("starts_all_day")):
+        raise InvalidInput("Backlogs do not have planned work dates", "backlog_work_fields")
     if "task_type" in values and not initial:
-        for link in session.query(TaskLinkORM).filter(or_(TaskLinkORM.source_task_id == task.task_id, TaskLinkORM.target_task_id == task.task_id)):
-            if link.kind not in {"epic", "milestone"}:
-                continue
+        for link in session.query(TaskLinkORM).filter(
+            TaskLinkORM.kind == "epic",
+            or_(TaskLinkORM.source_task_id == task.task_id, TaskLinkORM.target_task_id == task.task_id),
+        ):
             source_type = planned_type if link.source_task_id == task.task_id else metadata(session, session.get(TaskORM, link.source_task_id)).task_type
             target_type = planned_type if link.target_task_id == task.task_id else metadata(session, session.get(TaskORM, link.target_task_id)).task_type
             if source_type != "task" or target_type != link.kind:
-                raise InvalidInput("Remove incompatible epic or milestone links before changing task type", "task_type_conflict")
+                raise InvalidInput("Remove incompatible epic links before changing task type", "task_type_conflict")
     changes = []
     for name in ("task_type", "priority", "starts_at"):
         if name not in values:
@@ -147,11 +185,6 @@ def patch(task_id, uid, expected_revision, values):
                 raise Forbidden("Cannot edit task planning")
             if "checklist" in extras and not can_edit_description(session, task, uid):
                 raise Forbidden("Cannot edit task checklist")
-            # Classification and planning belong to task editors, not readers.
-            # A milestone is a point: clearing its interval is an inseparable
-            # effect of that type command, not a general planned-date permission.
-            if extras.get("task_type") == "milestone" and "starts_at" not in extras:
-                extras["starts_at"] = None
             if classic:
                 # The response is built once below; the intermediate DTOs were discarded.
                 db.patch_task(task_id, expected_revision, classic.get("title"), classic.get("description"), uid,
@@ -201,7 +234,7 @@ def enrich(session, task, result, uid, facts=None):
         other = link.target_task_id if outgoing else link.source_task_id
         ref = task_ref(session, other, uid)
         if ref:
-            kind = link.kind if outgoing or link.kind == "related" else {"blocks":"blocked_by", "epic":"epic_member", "milestone":"milestone_member"}[link.kind]
+            kind = link.kind if outgoing or link.kind == "related" else {"blocks":"blocked_by", "epic":"epic_member"}[link.kind]
             result.links.append(dict(link_id=link.link_id, kind=kind, task=ref,managed=(facts.control() if facts else is_control_task(session,task.task_id)) or is_control_task(session,other)))
     result.children = []
     def hierarchy_ref(ref):
@@ -222,7 +255,9 @@ def enrich(session, task, result, uid, facts=None):
         if can_assign(session, task, uid, facts):
             result.capabilities.append("assign_season")
         if can_edit_public(session, task, uid, facts):
-            result.capabilities += ["edit_task_metadata", "add_task_links", "manage_task_links", "change_task_type", "change_task_priority"]
+            result.capabilities += ["edit_task_metadata", "add_task_links", "manage_task_links", "change_task_priority"]
+            if result.task_type != BACKLOG:
+                result.capabilities.append("change_task_type")
         elif _reader_can_add_link(session, task, uid, facts):
             result.capabilities.append("add_task_links")
         if can_edit_description(session, task, uid, facts):
@@ -304,14 +339,14 @@ def set_favorite(task_id, uid, favorite):
 def _canonical(source, target, kind):
     if source == target:
         raise InvalidInput("A task cannot link to itself")
-    if kind not in {"related", "blocks", "blocked_by", "epic", "epic_member", "milestone", "milestone_member"}:
+    if kind not in {"related", "blocks", "blocked_by", "epic", "epic_member"}:
         raise InvalidInput("Unsupported task relation")
     if kind == "related":
         source, target = sorted((source, target))
     elif kind == "blocked_by":
         source, target, kind = target, source, "blocks"
-    elif kind in {"epic_member", "milestone_member"}:
-        source, target, kind = target, source, kind.removesuffix("_member")
+    elif kind == "epic_member":
+        source, target, kind = target, source, "epic"
     return source, target, kind
 
 
@@ -357,7 +392,7 @@ def _relation_activity(session, link, actor, removed=False):
     from tracker import activity
     for task_id, other_id in ((link.source_task_id, link.target_task_id), (link.target_task_id, link.source_task_id)):
         task = session.get(TaskORM, task_id)
-        kind = link.kind if task_id == link.source_task_id or link.kind == "related" else {"blocks":"blocked_by", "epic":"epic_member", "milestone":"milestone_member"}[link.kind]
+        kind = link.kind if task_id == link.source_task_id or link.kind == "related" else {"blocks":"blocked_by", "epic":"epic_member"}[link.kind]
         value = kind + ":" + other_id
         task.revision += 1
         activity(session, task, "task_link_removed" if removed else "task_link_added", actor,
@@ -397,12 +432,12 @@ def _insert_link(session, task, target, uid, kind, *, replacing_hierarchy=False)
     source_id, target_id, kind = _canonical(task.task_id, target.task_id, kind)
     if session.query(TaskLinkORM).filter_by(source_task_id=source_id, target_task_id=target_id, kind=kind).first():
         return
-    if kind in {"epic", "milestone"}:
+    if kind == "epic":
         source_type = metadata(session, session.get(TaskORM, source_id)).task_type or "task"
         target_type = metadata(session, session.get(TaskORM, target_id)).task_type or "task"
-        if source_type != "task" or target_type != kind:
-            raise InvalidInput("Epic and milestone membership requires a task and the corresponding group type")
-        if kind == "epic" and session.query(TaskLinkORM).filter_by(source_task_id=source_id, kind="epic").first():
+        if source_type != "task" or target_type != "epic":
+            raise InvalidInput("Epic membership requires a task and an epic")
+        if session.query(TaskLinkORM).filter_by(source_task_id=source_id, kind="epic").first():
             raise Conflict("A task may belong to only one epic", "task_epic_conflict")
     if kind == "blocks":
         _check_dependency_cycle(session, source_id, target_id)
@@ -499,7 +534,7 @@ def public_link_change(session, values, uid):
     if not isinstance(values, list):
         return []
     names = {"child": "Подзадача", "related": "Связана с", "blocks": "Блокирует", "blocked_by": "Зависит от",
-        "epic":"Эпик", "epic_member":"Задача эпика", "milestone":"Веха", "milestone_member":"Задача вехи"}
+        "epic":"Эпик", "epic_member":"Задача эпика", "milestone":"Связана с", "milestone_member":"Связана с"}
     result = []
     for value in values:
         kind, _, task_id = str(value).partition(":")

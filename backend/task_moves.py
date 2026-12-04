@@ -5,7 +5,7 @@ from database import (AssignmentORM, SeasonORM, TaskQueueORM, TaskQueueAddressOR
 from errors import Conflict, Forbidden, NotFound, revision_conflict
 from task_queues import can_read, queue_bindings, queue_ref, task_queue
 from tracker import activity, can_edit_public, metadata, task_state, visible_task
-from tracker_status import public_status
+from tracker_status import BACKLOG, public_status
 
 
 def can_move(session, task, uid, facts=None):
@@ -38,11 +38,13 @@ def _validate_destination(session, task, queue, binding):
     available, season_id = _season_for_destination(session,task,queue,binding)
     if not available:
         raise Conflict("The queue cannot take this task in its current season", "queue_move_unavailable")
-    if public_status(metadata(session,task).status) == "closed" and queue.scope_kind == "block" and not season_id:
+    meta = metadata(session, task)
+    if (meta.task_type != BACKLOG and public_status(meta.status) == "closed"
+            and queue.scope_kind == "block" and not season_id):
         raise Conflict("A closed block task must have a season", "task_season_required")
     if season_id != task.season_id:
         validate_season_deadline(task, session.get(SeasonORM, season_id))
-        validate_linked_season(session,task,metadata(session,task),season_id,ignore_controls=True)
+        validate_linked_season(session,task,meta,season_id,ignore_controls=True)
     return season_id
 
 
@@ -105,7 +107,9 @@ def move(task_id, uid, queue_id, expected_revision):
             changes.append(dict(field="season_id",label="Сезон",before=previous_season,after=season_id))
         activity(session,task,"task_moved",uid,"Задача перенесена в другую очередь",changes=changes)
         session.flush()
-        if previous_scope != (task.scope_kind,task.scope_id) or previous_season != season_id:
+        if meta.task_type != BACKLOG and (
+            previous_scope != (task.scope_kind,task.scope_id) or previous_season != season_id
+        ):
             unlink_work(session,task_id)
             for row in session.query(AssignmentORM).filter_by(task_id=task_id):
                 _recalculate_assignment_contribution(session,row,task)

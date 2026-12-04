@@ -132,9 +132,19 @@ it("keeps authorized date editing separate from the atomic shared accounting inp
   page=await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TaskPage/>}/></Routes>,{role:"chair",path:`/tasks/${task.task_id}?assignment_id=${task.assignments[0].assignment_id}`});
   await waitForPage(page,()=>!!page!.container.querySelector('dialog'));
   const details=[...page.container.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Изменить даты задачи')!;
-  await act(async()=>{details.open=true;details.dispatchEvent(new Event('toggle'));});await waitForPage(page,()=>!!details.querySelector('input[name="deadline"]'));
-  const editor=field(details,'deadline').closest('form')!;await change(field(editor,'deadline'),'2026-10-26T18:00');await change(field(editor,'reason'),'Уточнение дат');await submit(editor);await waitForPage(page);
-  expect((await tasksApi.inputs(task.task_id)).deadline_at).toBe('2026-10-26T15:00:00.000Z');
+  await act(async () => { details.open = true; details.dispatchEvent(new Event("toggle")); });
+  await waitForPage(page, () => !!details.querySelector('input[name="starts_at"]'));
+  const editor = field(details, "starts_at").closest("form")!;
+  await change(field(editor, "starts_at"), "2026-10-25T10:00");
+  await change(field(editor, "deadline_at"), "2026-10-26T18:00");
+  await change(field(editor, "reason"), "Уточнение дат");
+  await submit(editor);
+  await waitForPage(page);
+  expect(await tasksApi.inputs(task.task_id)).toMatchObject({
+    starts_at: "2026-10-25T07:00:00.000Z",
+    deadline_at: "2026-10-26T15:00:00.000Z",
+  });
+  expect((await tasksApi.get(task.task_id)).starts_at).toBe("2026-10-25T07:00:00.000Z");
 });
 
 it("creates, edits, publishes and deletes a material through available routes", async () => {
