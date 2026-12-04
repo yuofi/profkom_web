@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Task, TaskInputs } from '../../utils/api/contract';
-import { kkrApi, type AccountingBatch } from '../../utils/api/kkr.api';
+import { kkrApi, type AccountingBatch, type AccountingSave } from '../../utils/api/kkr.api';
 import { userMessage } from '../../utils/api/messages';
 import { can } from '../../utils/session';
+import { useDebouncedValue } from '../../utils/hooks/useDebouncedValue';
 import { displayTaskDate, taskDateChanged, taskDateDraft, toTaskDateUtc } from '../../utils/dates';
 import { profileFeaturesApi, type KkrTemplate, type TemplateSelection } from '../../utils/api/profileFeatures.api';
 import { ApiError, normalizeApiError } from '../../utils/api/request';
@@ -28,6 +29,22 @@ export function UnifiedKkrEditor({task,onClose}: {task:Task;onClose?:()=>void}) 
   if (!can(task,'view_assessment_inputs')) return <Empty>Учёт ККР доступен уполномоченным руководителям.</Empty>;
   return <QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>{query.data&&<BatchEditor task={task} saved={query.data} onClose={onClose} target={task.scope.kind==='queue'?{kind:'chair',id:null}:{kind:task.scope.kind,id:task.scope.id}}/>}</QueryState>;
 }
+function accountingCommand(batch: AccountingBatch, baseline: AccountingBatch): AccountingSave {
+  return {
+    expected_public_revision: baseline.public_revision,
+    expected_revision: baseline.revision,
+    criteria: batch.criteria,
+    assignments: batch.assignments.map(row => ({
+      assignment_id: row.assignment_id,
+      expected_revision: row.revision,
+      hours: row.hours,
+      evaluation: row.evaluation,
+      excluded: row.excluded,
+      ...(batch.historical_entry && row.effective_completed_at ? { effective_completed_at: row.effective_completed_at } : {}),
+    })),
+  };
+}
+
 function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatch;target:TemplateTarget;onClose?:()=>void}) {
   const { task_id:taskId, season_id:seasonId } = task;
   const formId=useId(),leave=useGuardedAction(),message=useRef<HTMLDivElement>(null);
@@ -39,13 +56,39 @@ function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatc
   const editable=can(saved,'edit_assessment_inputs');const dirty=JSON.stringify(draft)!==JSON.stringify(baseline)||!!reason||!!template;
   const stale=saved.revision!==baseline.revision||saved.public_revision!==baseline.public_revision||saved.assignments.some(row=>baseline.assignments.find(old=>old.assignment_id===row.assignment_id)?.revision!==row.revision);
   if(stale&&!dirty&&!busy){setDraft(saved);setBaseline(saved);}
+  const command = accountingCommand(draft, baseline);
+  const scoreSignature = JSON.stringify(command);
+  const scoresChanged = scoreSignature !== JSON.stringify(accountingCommand(baseline, baseline));
+  const previewSignature = editable && !stale && scoresChanged ? scoreSignature : '';
+  const settledSignature = useDebouncedValue(previewSignature);
+  const showPreview = !!previewSignature && settledSignature === previewSignature;
+  const preview = useQuery({
+    queryKey: ['accounting-batch', taskId, 'preview', settledSignature],
+    queryFn: ({ signal }) => kkrApi.previewBatch(taskId, command, signal),
+    enabled: showPreview,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+  const scoreRows = scoresChanged ? (showPreview && !preview.isError ? preview.data?.assignments ?? [] : []) : draft.assignments;
+  const scores = new Map(scoreRows.map(row => [row.assignment_id, row.score]));
   const save=async(withoutTemplate=false)=>{
     if(busy||!editable||stale)return false;
     const applied=withoutTemplate?null:template;
     if(withoutTemplate)setTemplate(null);
     setError('');setNotice('');setRefusal('');setBusy(true);
     try {
-      const value=await kkrApi.saveBatch(taskId,{expected_public_revision:baseline.public_revision,expected_revision:baseline.revision,criteria:draft.criteria,reason:reason||undefined,...(applied?{template_selection:applied}:{}),assignments:draft.assignments.map(row=>({assignment_id:row.assignment_id,expected_revision:row.revision,hours:row.hours,evaluation:row.evaluation,excluded:row.excluded,...(draft.historical_entry && row.effective_completed_at ? {effective_completed_at:row.effective_completed_at} : {})}))});
+      const originalComments = new Map(baseline.assignments.map(row => [row.assignment_id, row.comment]));
+      const comments = new Map(draft.assignments.map(row => [row.assignment_id, row.comment]));
+      const value = await kkrApi.saveBatch(taskId, {
+        ...command,
+        reason: reason || undefined,
+        ...(applied ? { template_selection: applied } : {}),
+        assignments: command.assignments.map(row => {
+          const comment = comments.get(row.assignment_id);
+          return comment === originalComments.get(row.assignment_id) ? row : { ...row, comment: comment || null };
+        }),
+      });
       setDraft(value);setBaseline(value);setReason('');setTemplate(null);client.setQueryData(['accounting-batch',taskId],value);
       await Promise.all([client.invalidateQueries({queryKey:['summary']}),client.invalidateQueries({queryKey:['assessments']}),client.invalidateQueries({queryKey:['season-statistics']}),client.invalidateQueries({queryKey:['kkr-control']}),client.invalidateQueries({queryKey:['kkr-history']})]);
       setNotice('ККР сохранён');return true;
@@ -75,8 +118,9 @@ function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatc
     {stale&&<p className={w.warning}>Данные изменились. <button type="button" className={w.button} onClick={()=>{setDraft(saved);setBaseline(saved);setReason('');}}>Загрузить сохранённые</button></p>}
     {editable&&offered.length>0&&<label className={`${w.field} ${s.templateField}`}>Применить шаблон<select aria-label="Шаблон ККР" value={template?.template_id??''} disabled={busy||stale} onChange={event=>{const chosen=offered.find(item=>item.template_id===event.target.value);if(!chosen){setTemplate(null);return;}setBusy(true);setRefusal('');void apply(chosen).catch(e=>setError(userMessage(e))).finally(()=>setBusy(false));}}><option value="">Выберите шаблон</option>{offered.map(item=><option key={item.template_id} value={item.template_id}>{item.values.title}</option>)}</select></label>}
     <CriteriaGroup seasonId={seasonId} legend="Общие признаки задачи" disabled={!editable||busy||stale} checked={key=>draft.criteria[key]} onChange={(key,on)=>setDraft(value=>({...value,criteria:{...value.criteria,[key]:on}}))}/>
-    <KkrExecutors rows={draft.assignments} historical={saved.historical_entry ? {min:saved.assigned_at,max:saved.closed_at ?? new Date().toISOString()} : undefined} disabled={!editable||busy||stale} onPatch={patch}
+    <KkrExecutors rows={draft.assignments} scores={scores} historical={saved.historical_entry ? {min:saved.assigned_at,max:saved.closed_at ?? new Date().toISOString()} : undefined} disabled={!editable||busy||stale} onPatch={patch}
       onFill={editable ? (hours,evaluation)=>setDraft(value=>({...value,assignments:value.assignments.map(row=>row.excluded ? row : {...row,hours,evaluation})})) : undefined} />
+    {showPreview && preview.isError && <p className={w.error} role="status">Не удалось показать расчёт ККР. <button type="button" className={w.button} onClick={() => void preview.refetch()}>Повторить расчёт</button></p>}
     {saved.season_closed&&editable&&<label className={w.field}>Причина исправления<textarea required value={reason} disabled={busy} onChange={event=>setReason(event.target.value)}/></label>}
     {(notice||error)&&<div ref={message} className={u.messages}>
       {notice&&<p role="status">{notice}</p>}

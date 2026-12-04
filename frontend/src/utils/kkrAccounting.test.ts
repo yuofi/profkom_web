@@ -5,7 +5,7 @@ import { accountingSummary, formatHours, parseHours } from "./kkrAccounting";
 
 const row = (hours: number | null, evaluation: AccountingRow["evaluation"], excluded = false, index = 0): AccountingRow => ({
   assignment_id: `a${index}`, assignee: { user_id: index, display_name: `Исполнитель ${index}`, avatar_url: null },
-  hours, evaluation, excluded, effective_completed_at: null, revision: 1, is_current: true,
+  hours, evaluation, excluded, comment: null, score: null, effective_completed_at: null, revision: 1, is_current: true,
 });
 const batch = (rows: AccountingRow[], criteria = emptyCriteria()): AccountingBatch => ({
   task_id: "task", public_revision: 1, revision: 1, criteria, closed_at: null, season_closed: false,

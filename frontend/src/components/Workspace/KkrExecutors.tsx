@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { AccountingRow } from "../../utils/api/kkr.api";
 import { formatHours, parseHours } from "../../utils/kkrAccounting";
+import { metricValue } from "../../pages/Workspace/seasonAnalyticsView";
 import { moscowInput, toUtc } from "../../utils/dates";
 import { UserChip } from "./UserChip";
 import k from "./KkrExecutors.module.css";
@@ -9,6 +10,7 @@ import w from "./Workspace.module.css";
 type Evaluation = Exclude<AccountingRow["evaluation"], null>;
 interface Props {
   rows: AccountingRow[];
+  scores: ReadonlyMap<string, number | null>;
   disabled: boolean;
   historical?: { min: string; max: string };
   onPatch: (id: string, values: Partial<AccountingRow>) => void;
@@ -22,12 +24,10 @@ const evaluations: { value: Evaluation; label: string; done: boolean }[] = [
 ];
 
 /**
- * The executors of the KKR window (owner A2, variant Д): the hours in a field with «ч» inside it, the
- * evaluation four buttons seen at once with «не выполнено» and «зачтено» under them, «Исключить» a
- * checkbox. On a laptop one line per person under a header; on a phone the person and «Исключить»,
- * then the hours and the four buttons across the width.
+ * One row per executor under the shared headers. A narrow window stacks the editable fields.
+ * The score belongs to the displayed draft and is supplied by the accounting API.
  */
-export function KkrExecutors({ rows, disabled, historical, onPatch, onFill }: Props) {
+export function KkrExecutors({ rows, scores, disabled, historical, onPatch, onFill }: Props) {
   const [hoursRevision, setHoursRevision] = useState(0);
   return <div className={k.executors}>
     {onFill && rows.length > 1 && <FillExecutors count={rows.filter(row => !row.excluded).length} disabled={disabled} onFill={(hours, evaluation) => {
@@ -35,8 +35,8 @@ export function KkrExecutors({ rows, disabled, historical, onPatch, onFill }: Pr
       // Replace any unfinished hours text, even when the new number matches the old value.
       setHoursRevision(revision => revision + 1);
     }} />}
-    <div className={k.head} aria-hidden="true"><span>Исполнитель</span><span>Часы</span><span>Оценка</span><span>Учёт</span></div>
-    <ul aria-label="Исполнители">{rows.map(row => <Executor key={row.assignment_id} row={row} disabled={disabled} historical={historical} onPatch={onPatch} hoursRevision={row.excluded ? 0 : hoursRevision} />)}</ul>
+    <div className={k.head} aria-hidden="true"><span>Исполнитель</span><span>Часы</span><span>Оценка</span><span>Комментарий</span><span>Учёт</span><span>ККР</span></div>
+    <ul aria-label="Исполнители">{rows.map(row => <Executor key={row.assignment_id} row={row} score={scores.get(row.assignment_id) ?? null} disabled={disabled} historical={historical} onPatch={onPatch} hoursRevision={row.excluded ? 0 : hoursRevision} />)}</ul>
   </div>;
 }
 
@@ -73,7 +73,7 @@ function FillExecutors({ count, disabled, onFill }: { count: number; disabled: b
   </section>;
 }
 
-function Executor({ row, disabled, historical, onPatch, hoursRevision }: Omit<Props, "rows" | "onFill"> & { row: AccountingRow; hoursRevision: number }) {
+function Executor({ row, score, disabled, historical, onPatch, hoursRevision }: Omit<Props, "rows" | "scores" | "onFill"> & { row: AccountingRow; score: number | null; hoursRevision: number }) {
   const name = row.assignee.display_name, off = disabled || row.excluded;
   const patch = (values: Partial<AccountingRow>) => onPatch(row.assignment_id, values);
   return <li className={k.row} data-excluded={row.excluded || undefined}>
@@ -86,10 +86,21 @@ function Executor({ row, disabled, historical, onPatch, hoursRevision }: Omit<Pr
       <EvaluationInput label={`Оценка: ${name}`} value={row.evaluation} required={!row.excluded} disabled={off} onChange={evaluation => patch({ evaluation })} />
       <div className={k.caption} aria-hidden="true"><span>не выполнено</span><span>зачтено</span></div>
     </div>
+    <label className={k.comment}>
+      <span className={k.mobileLabel}>Комментарий</span>
+      <span className={k.commentBox} data-comment={row.comment ?? ""}>
+        <textarea rows={1} aria-label={`Комментарий: ${name}`} value={row.comment ?? ""} readOnly={disabled}
+          onChange={event => patch({ comment: event.target.value })} />
+      </span>
+    </label>
     <label className={k.exclude}>
       <input type="checkbox" aria-label={`Исключить: ${name}`} disabled={disabled} checked={row.excluded} onChange={event => patch({ excluded: event.target.checked })} />
       Исключить
     </label>
+    <div className={k.score}>
+      <span className={k.mobileLabel} aria-hidden="true">ККР</span>
+      <output aria-label={`ККР: ${name}`}>{metricValue(score === 0 ? 0 : score)}</output>
+    </div>
     {historical && !row.excluded && (row.evaluation === 1 || row.evaluation === 1.5) && <label className={`${w.field} ${k.completion}`}>
       Фактическое завершение, МСК
       <input type="datetime-local" aria-label={`Фактическое завершение: ${name}`} disabled={off} required
@@ -121,14 +132,14 @@ function hoursText(value: string) {
 function HoursInput({ value, onChange, label, disabled, required }: { value: number | null; onChange: (value: number | null) => void; label: string; disabled: boolean; required: boolean }) {
   const [text, setText] = useState(() => formatHours(value)), [seen, setSeen] = useState(value), input = useRef<HTMLInputElement>(null);
   // A value from outside (a template, the saved values) replaces the text unless the text already reads as it.
-  if (value !== seen) { setSeen(value); if (parseHours(text) !== value) setText(formatHours(value)); }
+  if (value !== seen) { setSeen(value); if ((parseHours(text) ?? null) !== value) setText(formatHours(value)); }
   // A lone comma is not a number: the form does not send the previous hours under it.
   useEffect(() => { input.current?.setCustomValidity(parseHours(text) === undefined ? "Укажите часы числом, например 2,5" : ""); }, [text]);
   return <input ref={input} type="text" inputMode="decimal" autoComplete="off" placeholder="0" aria-label={label} disabled={disabled} required={required} value={text}
     onChange={event => {
       const next = hoursText(event.target.value), parsed = parseHours(next);
       setText(next);
-      if (parsed !== undefined) onChange(parsed);
+      onChange(parsed ?? null);
     }}
     onBlur={() => { if (parseHours(text) !== undefined) setText(formatHours(value)); }} />;
 }

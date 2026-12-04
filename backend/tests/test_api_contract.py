@@ -57,6 +57,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('POST', '/api/events/{event_id}/reopen'),
     ('GET', '/api/tasks/{task_id}/accounting-batch'),
     ('PUT', '/api/tasks/{task_id}/accounting-batch'),
+    ('POST', '/api/tasks/{task_id}/accounting-batch/preview'),
     ('GET', '/api/seasons/{season_id}/coefficients'),
     ('PUT', '/api/seasons/{season_id}/coefficients'),
     ('GET', '/api/seasons/{season_id}/kkr-formula'),
