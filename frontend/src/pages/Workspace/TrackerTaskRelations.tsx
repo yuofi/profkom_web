@@ -15,16 +15,15 @@ import { TrackerParentSelector } from "./TrackerParentSelector";
 import { TaskStatusBadge } from "./TaskStatusBadge";
 import s from "./TrackerTaskStage2.module.css";
 import w from "../../components/Workspace/Workspace.module.css";
-const relationNames: Record<TaskLinkKind,string> = { related:"Связана с", blocks:"Блокирует", blocked_by:"Зависит от", epic:"Входит в эпик", epic_member:"Задачи эпика", milestone:"Входит в вехи", milestone_member:"Задачи вехи" };
+const relationNames: Record<TaskLinkKind,string> = { related:"Связана с", blocks:"Блокирует", blocked_by:"Зависит от", epic:"Входит в эпик", epic_member:"Задачи эпика" };
 type LinkChoice=TaskLinkKind|"parent";
-const kindChoices: Record<LinkChoice,string> = { parent:"Родительская задача", related:"Связана с", blocks:"Блокирует", blocked_by:"Зависит от", epic:"Входит в эпик", epic_member:"Добавить задачу в эпик", milestone:"Входит в веху", milestone_member:"Добавить задачу в веху" };
+const kindChoices: Record<LinkChoice,string> = { parent:"Родительская задача", related:"Связана с", blocks:"Блокирует", blocked_by:"Зависит от", epic:"Входит в эпик", epic_member:"Добавить задачу в эпик" };
 /** One line per kind, as the server treats it (tracker_stage2.py): a dependency only warns, until the task
  *  waited for is «Закрыта», and never stops a status change. */
 const kindHelp: Record<LinkChoice,string> = {
   parent:"Эта задача станет подзадачей выбранной", related:"Ссылка в обе стороны, ни на что не влияет",
   blocks:"Выбранная ждёт эту: предупреждение, пока эта не «Закрыта»", blocked_by:"Эта ждёт выбранную: предупреждение, пока та не «Закрыта»",
   epic:"Задача войдёт в эпик; эпик у задачи один", epic_member:"Выбранная задача войдёт в этот эпик; эпик у задачи один",
-  milestone:"Задача относится к контрольной точке плана", milestone_member:"Выбранная задача будет отнесена к этой вехе",
 };
 function TaskReference({ task }: {task:TrackerTaskRef}) {return <Link className={s.taskLink} to={getTaskRoute(task)}><strong>{task.task_key}</strong><span>{task.title}</span><TaskStatusBadge status={task.status} className={s.taskStatus}/></Link>;}
 const canAddTaskLink = (task: Task) => can(task, "add_task_links") || can(task, "manage_task_links");
@@ -42,11 +41,9 @@ function replacementKinds(task: Task, selected: SelectedRelation): LinkChoice[] 
     (selected.relation !== "link" || selected.linkId !== link.link_id));
   return (Object.keys(kindChoices) as LinkChoice[]).filter(kind => {
     if (kind === current) return false;
-    if (kind === "parent") return can(task, "edit_task") && !task.parent_task_id && !task.parent_task_unavailable;
+    if (kind === "parent") return can(task, "edit_task") && targetType !== "backlog" && !task.parent_task_id && !task.parent_task_unavailable;
     if (kind === "epic") return taskType === "task" && targetType === "epic" && !hasEpic;
-    if (kind === "milestone") return taskType === "task" && targetType === "milestone";
     if (kind === "epic_member") return taskType === "epic" && targetType === "task";
-    if (kind === "milestone_member") return taskType === "milestone" && targetType === "task";
     return true;
   });
 }
@@ -139,16 +136,16 @@ function RelationEditor({task,action,onClose}:{task:Task;action:RelationAction;o
 function LinkEditor({task,onClose,onSend}:{task:Task;onClose:()=>void;onSend?:()=>void}) {
   const [kind,setKind]=useState<LinkChoice>("related"),[target,setTarget]=useState(""),[busy,setBusy]=useState(false);const {refresh}=useWorkspaceActions(),save=useTaskFormCommand(task.task_id,onSend),reasonId=useId();
   const type=task.task_type??"task",allowed=canAddTaskLink(task),hasEpic=task.links?.some(link=>link.kind==="epic");
-  const choices=(Object.keys(kindChoices)as LinkChoice[]).filter(key=>key==="parent"?can(task,"edit_task"):allowed&&(key==="epic"||key==="milestone"?type==="task":key==="epic_member"?type==="epic":key==="milestone_member"?type==="milestone":true));
+  const choices=(Object.keys(kindChoices)as LinkChoice[]).filter(key=>key==="parent"?can(task,"edit_task"):allowed&&(key==="epic"?type==="task":key==="epic_member"?type==="epic":true));
   // A held dialog (useDialogHold) whose rights are gone keeps the chosen kind and target in sight.
-  const actualKind=choices.includes(kind)?kind:choices[0]??kind,targetType:TaskType|undefined=actualKind==="epic"?"epic":actualKind==="milestone"?"milestone":["epic_member","milestone_member"].includes(actualKind)?"task":undefined;
+  const actualKind=choices.includes(kind)?kind:choices[0]??kind,targetType:TaskType|undefined=actualKind==="epic"?"epic":actualKind==="epic_member"?"task":undefined;
   const acrossSeasons = actualKind === "related" && task.queue?.key === "WEBSUPPORT";
   // A chosen epic dims «Входит в эпик» with the reason below; a held dialog without rights dims the kind it keeps.
   const epicTaken=!!hasEpic&&type==="task",unavailable:Partial<Record<LinkChoice,string>>=!choices.length?{[actualKind]:""}:epicTaken?{epic:reasonId}:{};
   return <TrackerTaskDialog title="Добавить связь" onClose={onClose} busy={busy}><ActionForm fields={[]} revision={task.revision} record={`task:${task.task_id}`} externalState={{kind:actualKind,target}} savedExternalState={{kind:choices.includes("related")?"related":choices[0],target:""}} onReplaceWithSaved={()=>{setKind(choices.includes("related")?"related":choices[0]);setTarget("");}} onConflict={refresh} submitLabel="Добавить связь"
     onSubmit={async(_,expectedRevision)=>{if(!target)throw Error("Выберите доступную задачу для связи");setBusy(true);try{const saved=await save(expectedRevision!,expected=>actualKind==="parent"?tasksApi.update(task.task_id,{expected_revision:expected,parent_task_id:target}):tasksApi.addLink(task.task_id,{expected_revision:expected,target_task_id:target,kind:actualKind}));onClose();return saved;}finally{setBusy(false);}}}>
     <KindCards choices={choices.length?choices:[actualKind]} value={actualKind} unavailable={unavailable} disabled={busy} onChange={value=>{setKind(value);setTarget("");}}/>
-    <TrackerParentSelector key={`${actualKind}:${targetType??"any"}`} value={target} onChange={setTarget} taskId={task.task_id} seasonId={acrossSeasons ? undefined : task.season_id} taskType={targetType} label="Связанная задача" disabled={busy}/>
+    <TrackerParentSelector key={`${actualKind}:${targetType??"any"}`} value={target} onChange={setTarget} taskId={task.task_id} seasonId={acrossSeasons ? undefined : task.season_id} taskType={targetType} excludeBacklog={actualKind === "parent"} label="Связанная задача" disabled={busy}/>
     {epicTaken&&<p id={reasonId} className={s.hint}>У задачи уже выбран эпик. Чтобы заменить его, сначала удалите прежнюю связь.</p>}
   </ActionForm></TrackerTaskDialog>;
 }

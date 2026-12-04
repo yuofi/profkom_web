@@ -114,7 +114,8 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const interval = window.setInterval(() => setNow(Date.now()), 60000);return () => window.clearInterval(interval); }, []);
   const reviewNotes = [...new Set(task.assignments.map(assignment => assignment.review_note?.trim()).filter((note): note is string => !!note))];
-  const hasAccounting = taskStatus(task)==="closed" && can(task,"view_assessment_inputs");
+  const backlog = task.task_type === "backlog";
+  const hasAccounting = !backlog && taskStatus(task)==="closed" && can(task,"view_assessment_inputs");
   const savedEditor = () => { setCopied("");setSaved("Изменения сохранены"); };
   return <>
     <BrandedHeader className={s.header}>
@@ -148,21 +149,21 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
         <TrackerTaskChecklist task={task} />
         <TrackerTaskRelations task={task} onEditParent={() => setEditor("parent")} editing={linking} onEditingChange={setLinking} />
         {assignmentId && !task.assignments.some(item => item.assignment_id === assignmentId) && <Empty>Назначение больше недоступно.</Empty>}
-        {taskStatus(task) === "cancelled" ? <p className={s.accountingNotice}>Задача отменена и исключена из ККР.</p> :
-          assignmentId && !hasAccounting && task.assignments.some(item => item.assignment_id === assignmentId) && <p role="status" className={s.accountingNotice}>{taskStatus(task) === "closed" ? "Учёт работы по этой задаче вам недоступен." : "Оценка исполнителя станет доступна после закрытия задачи."}</p>}
+        {!backlog && (taskStatus(task) === "cancelled" ? <p className={s.accountingNotice}>Задача отменена и исключена из ККР.</p> :
+          assignmentId && !hasAccounting && task.assignments.some(item => item.assignment_id === assignmentId) && <p role="status" className={s.accountingNotice}>{taskStatus(task) === "closed" ? "Учёт работы по этой задаче вам недоступен." : "Оценка исполнителя станет доступна после закрытия задачи."}</p>)}
         {hasAccounting && <TaskAccountingSection task={task} onOpen={()=>setKkrOpen(true)} />}
         <TaskMentionApprovals task={task} />
         <TaskActivity task={task} />
         {task.queue?.key === "WEBSUPPORT" && <SupportTaskPanel task={task} />}
       </div>
       <aside className={s.sidebar} aria-label="Параметры задачи">
-        {!parametersOpen && <TaskSummary task={task} now={now} onClosed={()=>setKkrOpen(true)} onShowPeople={() => { focusParameters.current = true;setParametersOpen(true); }} />}
+        {!backlog && !parametersOpen && <TaskSummary task={task} now={now} onClosed={()=>setKkrOpen(true)} onShowPeople={() => { focusParameters.current = true;setParametersOpen(true); }} />}
         <details className={s.parameters} open={parametersOpen} onToggle={event => setParametersOpen(event.currentTarget.open)}><summary ref={parametersSummary}>Параметры</summary>{can(task,"edit_task_metadata") && <button type="button" className={`${s.iconButton} ${s.parametersEdit}`} aria-label="Изменить параметры" title="Изменить параметры" onClick={() => setEditor("planning")}><Glyph name="edit" /></button>}<div className={s.groups}>
-          <ParameterGroup title="Статус и сроки">
+          <ParameterGroup title={backlog ? "Бэклог" : "Статус и сроки"}>
             <div className={s.chipRow} role="group" aria-label="Статус, тип и приоритет"><TaskStatusMenu task={task} onClosed={()=>setKkrOpen(true)} /><TaskClassificationMenu task={task} field="task_type" /><TaskClassificationMenu task={task} field="priority" /></div>
             <dl>
               <div><dt>Дата выдачи, МСК</dt><dd>{displayTaskDate(task.created_at, true)}</dd></div>
-              <TaskDeadlineParameter task={task} now={now} onSaved={savedEditor} />
+              {!backlog && <TaskDeadlineParameter task={task} now={now} onSaved={savedEditor} />}
             </dl>
           </ParameterGroup>
           <ParameterGroup title="Где"><dl>
@@ -234,7 +235,8 @@ function TaskPeopleParameters({ task }: { task: Task }) {
     catch (failure) { setError(userMessage(failure)); } finally { setBusy(false); }
   };
   const [picker, setPicker] = useState<"assignee" | "watcher" | null>(null), assignHint = useId();
-  const joinable = !selfAssigned && can(task, "join_task"), assignable = can(task, "assign_task_participants");
+  const backlog = task.task_type === "backlog";
+  const joinable = !backlog && !selfAssigned && can(task, "join_task"), assignable = !backlog && can(task, "assign_task_participants");
   const canAddWatcher = can(task, "add_task_watcher");
   const assignOpen = picker === "assignee" && assignable, watcherOpen = picker === "watcher" && canAddWatcher;
   const candidates = useQuery({
@@ -254,12 +256,12 @@ function TaskPeopleParameters({ task }: { task: Task }) {
   return <>
     <dl>
       <div className={task.created_by ? s.chipPair : undefined}><dt>Автор</dt><dd>{task.created_by ? <PersonChip user={task.created_by} /> : <span className={w.muted}>Не указан</span>}</dd></div>
-      <div className={assignees.length ? s.chipPair : undefined}><dt>Исполнители</dt><dd className={s.people}>{assignees.length ? assignees.map((person, index) => {
+      {!backlog && <div className={assignees.length ? s.chipPair : undefined}><dt>Исполнители</dt><dd className={s.people}>{assignees.length ? assignees.map((person, index) => {
         const assignment = task.assignments.find(item => item.assignee.user_id === person.user_id);
         const self = person.user_id !== null && person.user_id === session?.user_id;
         const canRemove = person.user_id !== null && (can(task, "remove_task_assignee") || self && can(task, "remove_self_task_assignee"));
         return <div key={person.user_id ?? `anonymous-${index}`} className={s.rosterPerson}><PersonChip user={person} />{canRemove && <button type="button" className={s.removePerson} disabled={busy} title={self ? "Стать наблюдателем" : "Перевести в наблюдатели"} aria-label={`Убрать исполнителя: ${person.display_name}`} onClick={() => { void act(revision => tasksApi.removeAssignee(task.task_id, person.user_id!, revision)); }}>×</button>}{assignment?.assignee_unavailable_reason && <small className={s.unavailable}>{assignment.assignee_unavailable_reason === "archived" ? "В архиве" : "Вышел из команды"}</small>}</div>;
-      }) : <span className={w.muted}>Не назначены</span>}</dd></div>
+      }) : <span className={w.muted}>Не назначены</span>}</dd></div>}
       <div className={watchers.length ? s.chipPair : undefined}><dt>Наблюдатели</dt><dd className={s.people}>{watchers.length ? watchers.map((person, index) => {
         const canStop = person.user_id !== null && person.user_id === session?.user_id && unwatchable;
         const canRemove = person.user_id !== null && can(task, "remove_task_watcher");

@@ -351,11 +351,11 @@ def correct(season_id, expected_version, reason, changes, uid):
             ):
                 raise InvalidInput("Changes must be nonempty and unique")
             # Validate the whole command, including object/season ownership, before mutation.
-            from main import TaskInputsPatchIn, AssignmentInputsPatchIn, MeritPatchIn
+            from main import SummaryTaskInputsPatchIn, AssignmentInputsPatchIn, MeritPatchIn
             from tracker import metadata as tracker_metadata
 
             schemas = {
-                "task_inputs": TaskInputsPatchIn,
+                "task_inputs": SummaryTaskInputsPatchIn,
                 "assessment_inputs": AssignmentInputsPatchIn,
                 "merit": MeritPatchIn,
             }

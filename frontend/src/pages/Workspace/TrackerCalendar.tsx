@@ -12,7 +12,7 @@ import s from "./TrackerPlanning.module.css";
 export function TrackerCalendar({ tasks, range, month, onMonth }: { tasks: Task[]; range: PlanningRange; month: string; onMonth: (month: string) => void }) {
   const today = moscowDay(), plans = tasks.map(task => ({ task, ...taskPlanning(task) }));
   return <section className={s.calendar} aria-label="Календарь задач"><TrackerPlanningNavigation month={month} onMonth={onMonth} />
-    <p className={s.caption}>Плановые сроки задач. Вехи и задачи без начала показаны только в день дедлайна.</p>
+    <p className={s.caption}>Плановые сроки задач. Задачи без начала показаны только в день дедлайна.</p>
     <div className={s.calendarScroll} tabIndex={0} role="region" aria-label="Сетка календаря задач"><div className={s.weekdays} aria-hidden="true">{["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map(day => <span key={day}>{day}</span>)}</div>
       <div className={s.calendarGrid}>{range.days.map(day => {
         const items = plans.filter(plan => plan.first && plan.first <= day && plan.last >= day), label = dayTitle.format(dayMillis(day));
@@ -28,5 +28,5 @@ export function TrackerCalendar({ tasks, range, month, onMonth }: { tasks: Task[
   </section>;
 }
 function CalendarTask({ task, kind }: { task: Task; kind: string }) {
-  return <HoverCard content={() => <TrackerPlanPreview task={task} />}>{({ describedBy, close }) => <Link className={s.calendarTask} data-status={taskStatus(task)} style={toneStyle(statusTones[taskStatus(task)])} data-type={task.task_type ?? "task"} to={getTaskRoute(task)} aria-describedby={describedBy} aria-label={`${task.task_key ?? "Задача"} · ${task.title} · ${kind} · ${statusNames[taskStatus(task)]}`} onClick={close}><small>{task.task_key} · {task.task_type === "milestone" ? "Веха" : kind}</small><span>{task.title}</span></Link>}</HoverCard>;
+  return <HoverCard content={() => <TrackerPlanPreview task={task} />}>{({ describedBy, close }) => <Link className={s.calendarTask} data-status={taskStatus(task)} style={toneStyle(statusTones[taskStatus(task)])} data-type={task.task_type ?? "task"} to={getTaskRoute(task)} aria-describedby={describedBy} aria-label={`${task.task_key ?? "Задача"} · ${task.title} · ${kind} · ${statusNames[taskStatus(task)]}`} onClick={close}><small>{task.task_key} · {kind}</small><span>{task.title}</span></Link>}</HoverCard>;
 }

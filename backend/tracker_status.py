@@ -1,7 +1,9 @@
 """Public tracker vocabulary; private assignment outcomes keep their own states."""
 
+BACKLOG = "backlog"
 STATUSES = ("open", "in_progress", "completed", "closed", "cancelled")
 TERMINAL_STATUSES = {"closed", "cancelled"}
+BACKLOG_STATUSES = {"open", *TERMINAL_STATUSES}
 LABELS = {"open": "Открыта", "in_progress": "В работе", "completed": "Выполнена", "closed": "Закрыта", "cancelled": "Отменена"}
 ALIASES = {
     "assigned": "open", "help_required": "in_progress", "needs_revision": "in_progress",

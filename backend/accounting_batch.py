@@ -14,6 +14,7 @@ from registration import audit, now
 import access
 from participation import dt
 from task_completion import completion_at
+from tracker_status import BACKLOG
 
 # The batch names exactly the criteria of database.KKR_CRITERIA_TABLE, no fewer and no more.
 
@@ -21,11 +22,13 @@ from task_completion import completion_at
 def _load(session, task_id, uid, write=False):
     task=session.get(TaskORM,task_id)
     if not task or not db.can_read_task(uid,task,session):raise NotFound('Task not found')
+    meta=session.query(TaskTrackerORM).filter_by(task_id=task_id).first()
+    if meta and meta.task_type == BACKLOG:
+        raise InvalidInput("Backlogs have no accounting inputs", "backlog_not_accountable")
     from task_seasons import require_season
     require_season(task)
     season=session.get(SeasonORM,task.season_id)
     if not season or task.scope_kind=='queue':raise InvalidInput('Bind the queue to an accounting scope first','accounting_scope_required')
-    meta=session.query(TaskTrackerORM).filter_by(task_id=task_id).first()
     from tracker import public_status
     if meta and public_status(meta.status)=="cancelled":raise Conflict('A cancelled task cannot be assessed','task_cancelled')
     if not meta or public_status(meta.status)!='closed':raise Conflict('Close the task before filling accounting','task_not_closed')

@@ -81,20 +81,13 @@ def test_ordinary_reader_checkmarks_work_but_classification_stays_editor_only(cl
     assert {change['field'] for event in changed for change in event['changes']}=={'checklist'}
 
 
-def test_quick_milestone_type_atomically_clears_start_without_granting_date_edit(client, work, reader_case):
-    task, actor = reader_case;before = private();start = task['starts_at']
-    response = patch(client, task, work['master'], task_type='milestone')
-    assert response.status_code == 200, response.text
-    saved = response.json();assert saved['task_type'] == 'milestone' and saved['starts_at'] is None
-    assert saved['revision'] == task['revision'] + 1 and saved['deadline_at'] == task['deadline_at']
-    assert private() == before
-    history = client.get('/api/tasks/' + task['task_id'] + '/history', headers=actor.headers).json()['items']
-    event = next(event for event in reversed(history) if event['actor'] and event['actor']['user_id'] == work['master'].user_id)
-    assert event['changes'] == [dict(field='task_type', label='Тип задачи', before='task', after='milestone'),
-        dict(field='starts_at', label='Плановое начало', before=start, after=None)]
+def test_quick_type_change_cannot_turn_existing_work_into_a_backlog(client, work, reader_case):
+    task, actor = reader_case
     before = snapshot()
-    assert patch(client, saved, actor, starts_at=start).status_code == 403
-    assert patch(client, saved, actor, starts_at=None).status_code == 403
+    response = patch(client, task, work['master'], task_type='backlog')
+    assert response.status_code == 422 and response.json()['detail']['code'] == 'task_type_conflict'
+    assert patch(client, task, actor, starts_at=task['starts_at']).status_code == 403
+    assert patch(client, task, actor, starts_at=None).status_code == 403
     assert snapshot() == before
 
 
@@ -170,8 +163,8 @@ def test_reader_type_change_preserves_grouping_constraints_and_uses_actionable_c
     response = client.post('/api/tasks/' + task['task_id'] + '/links', headers=work['master'].headers,
         json={'expected_revision': task['revision'], 'target_task_id': epic['task_id'], 'kind': 'epic'})
     assert response.status_code == 200;task = response.json();before = snapshot()
-    assert patch(client,task,actor,task_type='milestone').status_code==403
-    response = patch(client, task, work['master'], task_type='milestone')
+    assert patch(client,task,actor,task_type='backlog').status_code==403
+    response = patch(client, task, work['master'], task_type='backlog')
     assert response.status_code == 422 and response.json()['detail']['code'] == 'task_type_conflict'
     assert snapshot() == before
 

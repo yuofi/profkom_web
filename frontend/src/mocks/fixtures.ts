@@ -457,8 +457,12 @@ export function createFixtures(role: MockRole = "organizer") {
   const inputs: TaskInputs = {
     task_id: "task-1",
     assigned_at: "2026-10-18T09:00:00Z",
+    starts_at: tasks[0].starts_at ?? null,
+    starts_all_day: !!tasks[0].starts_all_day,
     deadline_at: tasks[0].deadline_at,
+    deadline_all_day: !!tasks[0].deadline_all_day,
     criteria: emptyCriteria(),
+    public_revision: tasks[0].revision,
     revision: 1,
     capabilities: eventManager ? inputsCaps : [],
   };

@@ -48,7 +48,7 @@ export function TaskStatusMenu({ task, onChanged, onClosed }: { task: Task; onCh
   const choose = async (next: TaskPublicStatus) => {
     if (busy || !transitions.includes(next)) return;
     setOpen(false);trigger.current?.focus();setError("");
-    if (next === "closed" && task.scope.kind === "block" && !task.season_id) { setChoosingSeason(true);return; }
+    if (next === "closed" && task.task_type !== "backlog" && task.scope.kind === "block" && !task.season_id) { setChoosingSeason(true);return; }
     setBusy(true);
     try {
       const saved = await run(expected => tasksApi.changeStatus(task.task_id, { expected_revision: expected, status: next }));
@@ -68,7 +68,7 @@ export function TaskStatusMenu({ task, onChanged, onClosed }: { task: Task; onCh
   }}>
     {!transitions.length && !busy ? <span className={`${s.chip} ${s.static}`} style={toneStyle(statusTones[state])} role="img" aria-label={`Статус задачи: ${statusNames[state]}. ${lockedHint}`} title={lockedHint}><span className={s.dot} /><ChipLabel state={state} /></span> : <>
       <button ref={trigger} type="button" className={s.chip} style={toneStyle(statusTones[state])} aria-label={`Статус задачи: ${statusNames[state]}`} aria-haspopup="menu" aria-expanded={open} aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => { if (!busy) setOpen(!open); }}><span className={s.dot} /><ChipLabel state={state} /><Glyph name="expand_more" /></button>
-      {open && <div ref={menu} role="menu" tabIndex={-1} aria-label="Выбор статуса задачи" className={`${s.menu} ${alignEnd ? s.menuEnd : ""}`}><p className={s.menuNote}>Общий статус задачи</p>{Object.entries(statusNames).map(([key, label]) => <button type="button" role="menuitem" className={s.option} key={key} disabled={!transitions.includes(key as TaskPublicStatus)} aria-current={key === state ? "true" : undefined} onClick={() => { void choose(key as TaskPublicStatus); }}><span className={s.menuDot} style={toneStyle(statusTones[key as TaskPublicStatus])} />{label}{key === state && <Glyph name="check" />}</button>)}</div>}
+      {open && <div ref={menu} role="menu" tabIndex={-1} aria-label="Выбор статуса задачи" className={`${s.menu} ${alignEnd ? s.menuEnd : ""}`}><p className={s.menuNote}>Общий статус задачи</p>{Object.entries(statusNames).filter(([key]) => task.task_type !== "backlog" || key !== "in_progress" && key !== "completed").map(([key, label]) => <button type="button" role="menuitem" className={s.option} key={key} disabled={!transitions.includes(key as TaskPublicStatus)} aria-current={key === state ? "true" : undefined} onClick={() => { void choose(key as TaskPublicStatus); }}><span className={s.menuDot} style={toneStyle(statusTones[key as TaskPublicStatus])} />{label}{key === state && <Glyph name="check" />}</button>)}</div>}
     </>}
     {error && <p role="alert" className={w.error}>{error}</p>}
     {choosingSeason && <UnsavedChangesScope><TrackerTaskDialog title="Сезон перед закрытием задачи" onClose={closeSeason}><TaskInitialSeasonEditor task={task} closeTask onSending={hold.hold} onSaved={saved => { closeSeason();onChanged?.();onClosed?.(saved); }} /></TrackerTaskDialog></UnsavedChangesScope>}

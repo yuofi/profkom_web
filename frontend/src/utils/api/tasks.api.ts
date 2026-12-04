@@ -97,7 +97,8 @@ export const tasksApi = {
   updateInputs: (
     id: string,
     data: Revision &
-      Partial<Omit<TaskInputs, "task_id" | "capabilities" | "revision">> & {
+      Partial<Omit<TaskInputs, "task_id" | "capabilities" | "revision" | "public_revision">> & {
+        expected_public_revision?: number;
         reason: string;
       },
   ) =>

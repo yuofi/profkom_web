@@ -2,7 +2,7 @@ import type { Task, TaskListPageResponse } from "../../utils/api/contract";
 import { tasksApi } from "../../utils/api/tasks.api";
 import { ApiError } from "../../utils/api/request";
 
-export const taskTypeNames: Record<string, string> = { task: "Задача", milestone: "Веха", epic: "Эпик" };
+export const taskTypeNames: Record<string, string> = { task: "Задача", backlog: "Бэклог", epic: "Эпик" };
 export const taskPriorityNames: Record<string, string> = { low: "Низкий", normal: "Средний", high: "Высокий", urgent: "Срочный" };
 const dayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit" });
 export const dayTitle = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "long", year: "numeric" });
@@ -35,9 +35,8 @@ export function planningRange(month: string, view: "calendar" | "gantt", zoom: "
   return { first, last, days: Array.from({ length: count }, (_, index) => addDays(first, index)) };
 }
 export function taskPlanning(task: Task) {
-  const deadline = moscowDay(task.deadline_at), starts = task.created_at ? moscowDay(task.created_at) : "";
-  // A task starts on its issue day. A milestone marks only its deadline.
-  const hasStart = task.task_type !== "milestone" && !!starts && !!deadline && starts <= deadline;
+  const deadline = moscowDay(task.deadline_at), starts = moscowDay(task.starts_at ?? task.created_at ?? null);
+  const hasStart = !!starts && !!deadline && starts <= deadline;
   return { first: hasStart ? starts : deadline, last: deadline, hasStart };
 }
 export async function loadPlanningTasks(filters: object, range: PlanningRange, signal?: AbortSignal) {
@@ -55,5 +54,5 @@ export async function loadPlanningTasks(filters: object, range: PlanningRange, s
       seen.add(cursor);
     }
   } while (cursor);
-  return [...items.values()].filter(task => !!task.deadline_at);
+  return [...items.values()].filter(task => task.task_type !== "backlog" && !!task.deadline_at);
 }

@@ -11,6 +11,7 @@ import { mountWorkspace, change, submit, waitForPage } from '../../test/workspac
 import { createFixtures } from '../../mocks/fixtures';
 import { installMockTransport } from '../../mocks/transport';
 import { kkrApi, type AccountingBatch } from '../../utils/api/kkr.api';
+import { tasksApi } from '../../utils/api/tasks.api';
 import { ApiError } from '../../utils/api/request';
 import { UnifiedKkrEditor } from './UnifiedKkrEditor';
 import { profileFeaturesApi, type KkrTemplate } from '../../utils/api/profileFeatures.api';
@@ -40,6 +41,31 @@ const groups=()=>[...page!.container.querySelectorAll<HTMLElement>('[role="radio
 const chosen=(group=groups()[0])=>group.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value??'';
 async function rate(group:HTMLElement,value:string){const radio=group.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)!;await act(async()=>radio.click());}
 async function fill(){for(const group of groups())await rate(group,'1');}
+it('corrects the common task start with its reason and leaves the deadline input unchanged', async () => {
+ const initial = {...createFixtures('chair').inputs, starts_at: '2026-10-19T07:00:00Z', public_revision:4, revision:2};
+ vi.spyOn(tasksApi,'inputs').mockResolvedValue(initial);
+ const update=vi.spyOn(tasksApi,'updateInputs').mockResolvedValue({
+  ...initial, starts_at:'2026-10-19T06:00:00.000Z', public_revision:5, revision:3,
+ });
+ const data=fixture();
+ await mount({...data, capabilities:[...data.capabilities,'edit_assessment_dates']});
+ await act(async()=>page!.container.querySelector('summary')!.click());
+ await waitForPage(page!,()=>!!page!.container.querySelector('input[name="starts_at"]'));
+ const start=page!.container.querySelector<HTMLInputElement>('input[name="starts_at"]')!;
+ const form=start.closest('form')!;
+ const reason=form.querySelector<HTMLInputElement>('input[name="reason"]')!;
+ expect(start.value).toBe('2026-10-19T10:00');
+ await change(start,'2026-10-19T09:00');
+ await submit(form);
+ expect(update).not.toHaveBeenCalled();
+ await change(reason,'Уточнили общее начало работ');
+ await submit(form);
+ await waitForPage(page!,()=>!!update.mock.calls.length);
+ expect(update).toHaveBeenCalledExactlyOnceWith(initial.task_id, {
+  expected_revision:2, expected_public_revision:4,
+  starts_at:'2026-10-19T06:00:00.000Z', starts_all_day:false, reason:'Уточнили общее начало работ',
+ });
+});
 it('saves shared criteria and every assignee atomically with their own captured revisions, accepting zero',async()=>{
  const saved=await mount();const save=vi.spyOn(kkrApi,'saveBatch').mockImplementation(async(_id,data)=>({...saved,criteria:data.criteria,assignments:saved.assignments.map((row,i)=>({...row,...data.assignments[i],revision:row.revision+1}))}));
  await fill();const first=page!.container.querySelector<HTMLInputElement>('input[aria-label^="Часы:"]')!;await change(first,'0');await rate(groups()[0],'0');

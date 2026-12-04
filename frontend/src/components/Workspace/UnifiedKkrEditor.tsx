@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Task } from '../../utils/api/contract';
+import type { Task, TaskInputs } from '../../utils/api/contract';
 import { kkrApi, type AccountingBatch } from '../../utils/api/kkr.api';
 import { userMessage } from '../../utils/api/messages';
 import { can } from '../../utils/session';
-import { displayTaskDate } from '../../utils/dates';
+import { displayTaskDate, moscowInput, toTaskDateUtc } from '../../utils/dates';
 import { profileFeaturesApi, type KkrTemplate, type TemplateSelection } from '../../utils/api/profileFeatures.api';
 import { ApiError, normalizeApiError } from '../../utils/api/request';
 import { tasksApi } from '../../utils/api/tasks.api';
-import { moscowInput, toUtc } from '../../utils/dates';
+import { TaskDateField } from '../../pages/Workspace/TaskDateField';
 import { CriteriaGroup } from './CriteriaGroup';
 import { ActionForm } from './ActionForm';
 import { templateRefused, useFittingTemplates, type TemplateTarget } from '../../utils/kkrTemplates';
@@ -91,7 +91,75 @@ function BatchEditor({taskId,seasonId,saved,target,onClose}:{taskId:string;seaso
 }
 
 function AccountingDates({taskId}:{taskId:string}) {
-  const [open,setOpen]=useState(false);const client=useQueryClient();
+  const [open,setOpen]=useState(false);
   const query=useQuery({queryKey:['assessments','task',taskId],queryFn:()=>tasksApi.inputs(taskId),enabled:open});
-  return <details onToggle={event=>setOpen(event.currentTarget.open)}><summary>Изменить даты задачи</summary>{open&&<QueryState loading={query.isLoading} error={query.error}>{query.data&&<ActionForm revision={query.data.revision} record={`task-inputs:${taskId}`} onConflict={()=>void query.refetch()} fields={[{name:'deadline',label:'Дедлайн, МСК',type:'datetime-local',value:query.data.deadline_at?moscowInput(query.data.deadline_at):''},{name:'reason',label:'Причина изменения дат',required:true}]} onSubmit={async(values,revision)=>{const saved=await tasksApi.updateInputs(taskId,{expected_revision:revision!,...(text(values,'deadline')&&text(values,'deadline')!==(query.data!.deadline_at?moscowInput(query.data!.deadline_at):'')?{deadline_at:toUtc(text(values,'deadline'))}:{}),reason:text(values,'reason')});client.setQueryData(['assessments','task',taskId],saved);await Promise.all([client.invalidateQueries({queryKey:['accounting-batch',taskId]}),client.invalidateQueries({queryKey:['tasks']})]);return saved;}}/>}</QueryState>}</details>;
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>Изменить даты задачи</summary>
+    {open&&<QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>
+      {query.data&&<AccountingDateForm inputs={query.data} refresh={()=>query.refetch()}/>}
+    </QueryState>}
+  </details>;
+}
+
+const dateDraft = (value: string | null, allDay: boolean) => ({
+  value: value ? moscowInput(value).slice(0, allDay ? 10 : 16) : "",
+  allDay: !!value && allDay,
+});
+const dateChanged = (draft: ReturnType<typeof dateDraft>, saved: ReturnType<typeof dateDraft>) =>
+  draft.value !== saved.value || (!!draft.value && draft.allDay !== saved.allDay);
+const dateRevision = (inputs: TaskInputs) => `${inputs.revision}:${inputs.public_revision}`;
+
+function AccountingDateForm({ inputs, refresh }: { inputs: TaskInputs; refresh: () => Promise<unknown> }) {
+  const client = useQueryClient();
+  const initial = {
+    start: dateDraft(inputs.starts_at, inputs.starts_all_day),
+    deadline: dateDraft(inputs.deadline_at, inputs.deadline_all_day),
+  };
+  const [draft, setDraft] = useState(initial);
+  const startChanged = dateChanged(draft.start, initial.start);
+  const deadlineChanged = !!draft.deadline.value && dateChanged(draft.deadline, initial.deadline);
+
+  return <ActionForm
+    revisionKey={dateRevision(inputs)}
+    onConflict={refresh}
+    externalState={draft}
+    savedExternalState={initial}
+    onReplaceWithSaved={() => setDraft(initial)}
+    resetFieldsOnSuccess={["reason"]}
+    submitDisabled={!startChanged && !deadlineChanged}
+    fields={[{ name: "reason", label: "Причина изменения дат", required: true }]}
+    beforeFields={form => <>
+      <TaskDateField name="starts_at" label="Начало задачи, МСК" {...draft.start} disabled={form.isSubmitting}
+        onChange={(value, allDay) => setDraft(previous => ({ ...previous, start: { value, allDay } }))} />
+      <TaskDateField name="deadline_at" label="Дедлайн, МСК" {...draft.deadline} min={inputs.assigned_at}
+        onChange={(value, allDay) => setDraft(previous => ({ ...previous, deadline: { value, allDay } }))}
+        end required={!!inputs.deadline_at} disabled={form.isSubmitting} />
+    </>}
+    onSubmit={async (values, _, revisionKey) => {
+      const [expectedRevision, expectedPublicRevision] = revisionKey!.split(":").map(Number);
+      const saved = await tasksApi.updateInputs(inputs.task_id, {
+        expected_revision: expectedRevision,
+        ...(startChanged ? {
+          expected_public_revision: expectedPublicRevision,
+          starts_at: toTaskDateUtc(draft.start.value, draft.start.allDay),
+          starts_all_day: !!draft.start.value && draft.start.allDay,
+        } : {}),
+        ...(deadlineChanged ? {
+          deadline_at: toTaskDateUtc(draft.deadline.value, draft.deadline.allDay, true),
+          deadline_all_day: draft.deadline.allDay,
+        } : {}),
+        reason: text(values, "reason"),
+      });
+      client.setQueryData(["assessments", "task", inputs.task_id], saved);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["accounting-batch", inputs.task_id] }),
+        client.invalidateQueries({ queryKey: ["tasks"] }),
+        client.invalidateQueries({ queryKey: ["history", "task", inputs.task_id] }),
+        client.invalidateQueries({ queryKey: ["kkr-history"] }),
+        client.invalidateQueries({ queryKey: ["calendar"] }),
+        client.invalidateQueries({ queryKey: ["summary"] }),
+      ]);
+      return { revisionKey: dateRevision(saved) };
+    }}
+  />;
 }

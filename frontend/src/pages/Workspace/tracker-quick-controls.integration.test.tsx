@@ -43,7 +43,7 @@ it("keeps type/priority editing with the author and gives a non-author reader ch
   expect(initial.capabilities).toEqual(expect.arrayContaining(["change_task_type", "change_task_priority", "toggle_task_checklist"]));expect(initial.capabilities).toContain("edit_task_metadata");
   page = await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage />} /></Routes>, { path: `/tasks/${task.task_id}`, session });await waitForPage(page);
   await choose("Приоритет: Средний", "Выбор: приоритет", "Срочный");let saved = await api(() => tasksApi.get(task.task_id));expect(saved.priority).toBe("urgent");expect(saved.revision).toBe(initial.revision + 1);
-  await choose("Тип задачи: Задача", "Выбор: тип задачи", "Веха");saved = await api(() => tasksApi.get(task.task_id));expect(saved.task_type).toBe("milestone");expect(saved.starts_at).toBeNull();expect(saved.revision).toBe(initial.revision + 2);
+  await choose("Тип задачи: Задача", "Выбор: тип задачи", "Эпик");saved = await api(() => tasksApi.get(task.task_id));expect(saved.task_type).toBe("epic");expect(saved.starts_at).toBe(initial.starts_at);expect(saved.revision).toBe(initial.revision + 2);
   await page.cleanup();page=undefined;session=await liveLogin(reader.email);const readable=await tasksApi.get(task.task_id);
   expect(readable.capabilities).not.toContain("change_task_type");expect(readable.capabilities).not.toContain("change_task_priority");expect(readable.capabilities).not.toContain("edit_task_metadata");
   page=await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage/>}/></Routes>,{path:`/tasks/${task.task_id}`,session});await waitForPage(page);
@@ -56,7 +56,7 @@ it("keeps type/priority editing with the author and gives a non-author reader ch
   await expect(api(() => tasksApi.update(task.task_id, { expected_revision: revision, task_type: "task", checklist: [{ item_id: saved.checklist![0].item_id, text: "Подмена", checked: false }] }))).rejects.toMatchObject({ status: 403 });
   expect((await api(() => tasksApi.get(task.task_id))).revision).toBe(revision);expect((await api(() => tasksApi.get(task.task_id))).priority).toBe("urgent");
   await expect(api(() => tasksApi.inputs(task.task_id))).rejects.toMatchObject({ status: 403 });
-  const events = historyBefore.items.flatMap(event => event.changes ?? []);expect(events.some(change => change.field === "task_type")).toBe(true);expect(events.some(change => change.field === "starts_at" && change.after === null)).toBe(true);expect(events.some(change => change.field === "checklist")).toBe(true);expect(events.some(change => ["hours", "evaluation", "effective_completed_at"].includes(change.field))).toBe(false);
+  const events = historyBefore.items.flatMap(event => event.changes ?? []);expect(events.some(change => change.field === "task_type")).toBe(true);expect(events.some(change => change.field === "starts_at")).toBe(false);expect(events.some(change => change.field === "checklist")).toBe(true);expect(events.some(change => ["hours", "evaluation", "effective_completed_at"].includes(change.field))).toBe(false);
 });
 it("rejects quick actions after queue access is revoked, without changing task or checklist", async () => {
   const { owner, reader, queue, task } = await seed();await liveLogin(reader.email);const known = await tasksApi.get(task.task_id);expect(known.capabilities).toContain("toggle_task_checklist");

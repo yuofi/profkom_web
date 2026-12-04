@@ -652,6 +652,9 @@ class TaskChecklistIn(Command):
 from task_chat import Intent as ChatAnnouncementIntent
 
 
+TaskType = Literal["task", "backlog", "epic"]
+
+
 class TaskCreateIn(Command):
     queue_id: Optional[str] = None
     parent_task_id: Optional[str] = None
@@ -666,7 +669,7 @@ class TaskCreateIn(Command):
     assignees: list[TaskAssigneeIn] = []
     watcher_user_ids: list[int] = []
     file_ids: list[str] = []
-    task_type: Literal["task", "milestone", "epic"] = "task"
+    task_type: TaskType = "task"
     priority: Literal["low", "normal", "high", "urgent"] = "normal"
     starts_at: Optional[str] = None
     starts_all_day: bool = Field(default=False, strict=True)
@@ -714,14 +717,14 @@ class TaskPatchIn(Command):
     title: Optional[str] = None
     description: Optional[Union[RichTextSchema, str]] = None
     file_ids: Optional[list[str]] = None
-    task_type: Optional[Literal["task", "milestone", "epic"]] = None
+    task_type: Optional[TaskType] = None
     priority: Optional[Literal["low", "normal", "high", "urgent"]] = None
     starts_at: Optional[str] = None
     starts_all_day: Optional[bool] = Field(default=None, strict=True)
     checklist: Optional[list[TaskChecklistIn]] = Field(default=None, max_length=200)
 
 
-TaskRelationKind = Literal["related", "blocks", "blocked_by", "epic", "epic_member", "milestone", "milestone_member"]
+TaskRelationKind = Literal["related", "blocks", "blocked_by", "epic", "epic_member"]
 
 
 class TaskLinkIn(Command):
@@ -847,7 +850,7 @@ class TaskPublicOut(BaseModel):
     updated_at: Optional[str] = None
     scope_title: str = ""
     scope_avatar_url: Optional[str] = None
-    task_type: str = "task"
+    task_type: TaskType = "task"
     priority: str = "normal"
     starts_at: Optional[str] = None
     starts_all_day: bool = False
@@ -937,7 +940,7 @@ class ReassignAssignmentOut(BaseModel):
 from profile_features import TemplateSelection
 
 
-class TaskInputsPatchIn(Command):
+class SummaryTaskInputsPatchIn(Command):
     expected_revision: int
     reason: str
     assigned_at: Optional[str] = None
@@ -946,11 +949,21 @@ class TaskInputsPatchIn(Command):
     criteria: Optional[CriteriaSchema] = None
 
 
+class TaskInputsPatchIn(SummaryTaskInputsPatchIn):
+    expected_public_revision: Optional[int] = Field(default=None, ge=1)
+    starts_at: Optional[str] = None
+    starts_all_day: Optional[bool] = Field(default=None, strict=True)
+
+
 class TaskInputsOut(BaseModel):
     task_id: str
     assigned_at: str
+    starts_at: Optional[str]
+    starts_all_day: bool
     deadline_at: Optional[str]
+    deadline_all_day: bool
     criteria: CriteriaSchema
+    public_revision: int
     revision: int = 1
     capabilities: list[str] = []
 
@@ -2362,8 +2375,12 @@ def _to_task_inputs_out(t) -> TaskInputsOut:
     return TaskInputsOut(
         task_id=t.task_id,
         assigned_at=t.assigned_at,
+        starts_at=t.starts_at,
+        starts_all_day=t.starts_all_day,
         deadline_at=t.deadline_at,
+        deadline_all_day=t.deadline_all_day,
         criteria=CriteriaSchema(**vars(t.criteria)),
+        public_revision=t.public_revision,
         revision=t.revision,
         capabilities=t.capabilities,
     )
@@ -3048,6 +3065,9 @@ def revoke_task_queue_member(queue_id: str,user_id: int,payload: TaskQueueDecisi
 
 @router.post("/tasks", response_model=TaskPublicOut)
 def create_task(payload: TaskCreateIn, cur: User = Depends(get_current_user)):
+    from tracker_status import BACKLOG
+    if payload.task_type == BACKLOG and payload.chat_announcement and payload.chat_announcement.enabled:
+        raise InvalidInput("Backlogs cannot announce work assignments", "backlog_work_fields")
     desc_body = _to_rich_text_body(payload.description)
     scope_kind = (payload.scope or {}).get("kind", "")
     scope_id = (payload.scope or {}).get("id", "")
@@ -3101,7 +3121,7 @@ def list_tasks(
     unfinished: bool = False,
     overdue: bool = False,
     assignee_user_id: Optional[int] = None,
-    task_type: Optional[Literal["task", "milestone", "epic"]] = None,
+    task_type: Optional[TaskType] = None,
     priority: Optional[Literal["low", "normal", "high", "urgent"]] = None,
     favorite: bool = False,
     date_from: Optional[str] = None,
@@ -3407,6 +3427,10 @@ def patch_task_assessment_inputs(task_id: str, payload: TaskInputsPatchIn, cur: 
         expected_revision=payload.expected_revision,
         reason=payload.reason,
         assigned_at=payload.assigned_at,
+        starts_at=payload.starts_at,
+        starts_all_day=payload.starts_all_day,
+        clear_starts_at="starts_at" in payload.model_fields_set and payload.starts_at is None,
+        expected_public_revision=payload.expected_public_revision,
         deadline_at=payload.deadline_at,
         deadline_all_day=payload.deadline_all_day,
         criteria=crit,

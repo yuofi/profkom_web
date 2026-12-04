@@ -72,6 +72,7 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
   const [assignees, setAssignees] = useState<string[]>([]), [watch, setWatch] = useState(false), [parentId, setParentId] = useState(parentTask?.task_id ?? "");
   const [planning,setPlanning] = useState(() => planningDraft()), [checklist,setChecklist] = useState<ChecklistDraft[]>([]);
   const [files, setFiles] = useState<FileRef[]>([]), [uploading, setUploading] = useState(false), [saving, setSaving] = useState(false), [attempted, setAttempted] = useState(false);
+  const backlog = planning.task_type === "backlog";
   const selectedQueue = queues.find(item => item.queue_id === (queueId || initialQueueId));
   // The catalogue is intentionally light. Only the selected editor reads the
   // authoritative queue/candidate projection; missing/empty is never all contacts.
@@ -82,8 +83,8 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
   const creationScope = queue?.scope ?? fallback?.scope;
   const [chatChoice, setChatChoice] = useState<{ place: string; bindingRevision: number } | null>(null);
   const chatPlace = selectedQueue ? `queue:${selectedQueue.queue_id}` : `${creationScope?.kind}:${creationScope?.id}`;
-  const chatEnabled = chatChoice?.place === chatPlace;
-  const chatContext = useQuery({ queryKey: ["tasks", "chat-context", chatPlace, [...assignees].sort()], queryFn: () => taskChatApi.context(selectedQueue?.queue_id, creationScope, assignees.map(Number)), enabled: queueReady || !!fallback });
+  const chatEnabled = !backlog && chatChoice?.place === chatPlace;
+  const chatContext = useQuery({ queryKey: ["tasks", "chat-context", chatPlace, [...assignees].sort()], queryFn: () => taskChatApi.context(selectedQueue?.queue_id, creationScope, assignees.map(Number)), enabled: !backlog && (queueReady || !!fallback) });
   // Queue availability is authoritative; block work may begin without a season.
   const creationNotice = queue ? queueCreationNotice(queue) : null;
   const previousSeason = useRef<string | undefined>(undefined), sent = useRef<RequestKey["current"]>(null);
@@ -98,7 +99,7 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
   const candidateContext = queueReady ? queueDetails.data : fallback;
   const assignablePeople = selectedQueue ? queueReady && queue?.scope && can(queue, "assign_task_others") ? queue.assignable_users ?? [] : null : fallback?.assignable_users ?? null;
   const mayBackdate = selectedQueue ? queueReady && can(queue, "record_historical_task") : !!fallback?.can_record_historical_task;
-  const backdating = pastDeadline && mayBackdate && planning.task_type !== "milestone";
+  const backdating = !backlog && pastDeadline && mayBackdate;
   const [candidateBaseline, setCandidateBaseline] = useState(candidateContext);
   if (candidateContext !== candidateBaseline) {
     setCandidateBaseline(candidateContext);
@@ -125,8 +126,8 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
   const external = { queueId, title, body, deadline, deadlineAllDay, pastDeadline, season, assignees, watch, parentId, files, planning, checklist: checklistPayload(checklist), chatChoice };
   const [initial] = useState(external);
   return <>
-    <BrandedHeader className={s.header}><TrackerHomeLink className={s.brandLabel} /><nav aria-label="Путь новой задачи"><Link to={returnRoute}>{queue?.name ?? fallback?.title ?? "Очереди"}</Link><span>›</span><span>Новая задача</span></nav><div className={s.titleRow}><h1 className={`${w.title} ${s.headerTitle}`}><input name="title" aria-label="Название задачи" value={title} onChange={event => setTitle(event.target.value)} placeholder="Название задачи" aria-invalid={attempted && !title.trim()} disabled={saving} /></h1><Link className={`${w.button} ${s.headerCancel}`} to={returnRoute}>Отмена</Link></div></BrandedHeader>
-    <ActionForm fields={[]} submitLabel="Создать задачу" externalState={external} savedExternalState={initial} externalBusy={uploading || saving || queuePending || eventScope && !fallback && context.isFetching}
+    <BrandedHeader className={s.header}><TrackerHomeLink className={s.brandLabel} /><nav aria-label="Путь новой задачи"><Link to={returnRoute}>{queue?.name ?? fallback?.title ?? "Очереди"}</Link><span>›</span><span>{backlog ? "Новый бэклог" : "Новая задача"}</span></nav><div className={s.titleRow}><h1 className={`${w.title} ${s.headerTitle}`}><input name="title" aria-label="Название задачи" value={title} onChange={event => setTitle(event.target.value)} placeholder="Название задачи" aria-invalid={attempted && !title.trim()} disabled={saving} /></h1><Link className={`${w.button} ${s.headerCancel}`} to={returnRoute}>Отмена</Link></div></BrandedHeader>
+    <ActionForm fields={[]} submitLabel={backlog ? "Создать бэклог" : "Создать задачу"} externalState={external} savedExternalState={initial} externalBusy={uploading || saving || queuePending || eventScope && !fallback && context.isFetching}
       disabled={!queue && !fallback || !!selectedQueue && !queueReady || saving} allowExitSave={false}
       onSubmit={async () => {
         setAttempted(true);
@@ -134,7 +135,7 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
         if (selectedQueue && (!queueReady || queuePending)) throw Error("Дождитесь проверки доступа к выбранной очереди");
         if (creationNotice) throw Error(creationNotice);
         if (!title.trim()) throw Error("Введите название задачи");
-        const deadlineAt = toTaskDateUtc(deadline, deadlineAllDay, true), planned = planningPayload(planning);
+        const deadlineAt = backlog ? null : toTaskDateUtc(deadline, deadlineAllDay, true), planned = planningPayload(planning);
         if (backdating && (!deadlineAt || Date.parse(deadlineAt) >= Date.now())) throw Error("Укажите прошедший дедлайн");
         if (checklist.some(item => !item.text.trim())) throw Error("Заполните каждый пункт чеклиста");
         const selectedSeason = seasons.find(item => item.season_id === seasonId);
@@ -147,7 +148,7 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
         try {
           setDeadlineError("");
           const payload = { ...(queue ? { queue_id: queue.queue_id } : { scope: fallback!.scope }), season_id: seasonId || null, title: title.trim(), description: richText(body), deadline_at: deadlineAt, ...(deadlineAt && deadlineAllDay ? { deadline_all_day: true } : {}),
-            ...(backdating ? { historical_entry: true } : {}), ...planned, checklist: checklistPayload(checklist), criteria: emptyCriteria(), assignees: assignees.map(user => ({ user_id: Number(user), hours: 0 })), watcher_user_ids: watch ? [session.user_id] : [], parent_task_id: parentId || null, file_ids: files.map(file => file.file_id), ...(chatEnabled ? { chat_announcement: { enabled: true, binding_revision: chatChoice.bindingRevision } } : {}) };
+            ...(backdating ? { historical_entry: true } : {}), ...planned, checklist: checklistPayload(checklist), ...(backlog ? { assignees: [] } : { criteria: emptyCriteria(), assignees: assignees.map(user => ({ user_id: Number(user), hours: 0 })) }), watcher_user_ids: watch ? [session.user_id] : [], parent_task_id: parentId || null, file_ids: files.map(file => file.file_id), ...(chatEnabled ? { chat_announcement: { enabled: true, binding_revision: chatChoice.bindingRevision } } : {}) };
           // A repeat after a lost answer returns the same task instead of a second one (GL-07).
           const created = await perform(() => tasksApi.create({ ...payload, idempotency_key: requestKey(sent, payload) }));
           sent.current = null;
@@ -162,15 +163,21 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
       <div className={s.workspace}>
         <section className={s.main} aria-label="Описание новой задачи">
           <MarkdownEditor value={body} onChange={setBody} name="description" label="Описание задачи" rows={16} context="task" disabled={saving} draft={false} />
-          <section className={s.files}><h2>Чеклист</h2><ChecklistDraftFields items={checklist} onChange={setChecklist} disabled={saving} /></section>
+          <section className={s.files}><h2>{backlog ? "Список задач" : "Чеклист"}</h2><ChecklistDraftFields items={checklist} onChange={setChecklist} disabled={saving} /></section>
           <section className={s.files}><h2>Вложения</h2><fieldset className={s.pickerFields} disabled={saving}><AttachmentPicker owner_kind="task" purpose="attachment" files={files} onChange={setFiles} onBusyChange={setUploading} /></fieldset></section>
         </section>
         <aside className={s.parameters} aria-label="Параметры новой задачи"><h2>Параметры</h2>
-          <TaskPlanningFields value={planning} onChange={setPlanning} disabled={saving} />
+          <TaskPlanningFields value={planning} disabled={saving} creating onChange={value => {
+            setPlanning(value);
+            if (value.task_type === "backlog") {
+              setAssignees([]);setDeadline("");setDeadlineAllDay(false);setDeadlineError("");setPastDeadline(false);setChatChoice(null);
+            }
+          }} />
           {queue ? <><label className={`${w.field} ${s.field}`}>Очередь<select name="queue" value={queue?.queue_id ?? queueId} disabled={saving} aria-describedby={creationNotice ? "task-queue-notice" : undefined} onChange={event => { setQueueId(event.target.value);setAssignees([]);setChatChoice(null); }}>{queues.map(item => <option key={item.queue_id} value={item.queue_id}>{queueOptionLabel(item)}</option>)}</select></label>{creationNotice && <p id="task-queue-notice" role="status" className={w.warning}>{creationNotice}</p>}</> : <div className={s.field}><span>Очередь</span><strong>Очередь команды по умолчанию</strong><small className={w.muted}>Задача появится в очереди этой команды.</small></div>}
-          {eventScope ? <div className={s.field}><span>Сезон</span><span className={s.fixedValue}><Glyph name="calendar_month" />{!fallback && context.isLoading ? "Загрузка…" : seasons.find(item => item.season_id === seasonId)?.title ?? "Не определён"}</span><small className={w.muted}>Определяется мероприятием.</small>{context.error && <QueryState loading={false} error={context.error}>{null}</QueryState>}</div> : <label className={`${w.field} ${s.field}`}>Сезон<select name="season" value={chosenSeason} onChange={event => setSeason(event.target.value)} disabled={saving} required={!optionalSeason}>{optionalSeason && <option value="">Укажу позже</option>}{seasonChoices.map(item => <option key={item.season_id} value={item.season_id}>{item.title}</option>)}</select>{optionalSeason && !seasonId && <small className={w.muted}>Сезон потребуется перед закрытием задачи.</small>}</label>}
+          {eventScope ? <div className={s.field}><span>Сезон</span><span className={s.fixedValue}><Glyph name="calendar_month" />{!fallback && context.isLoading ? "Загрузка…" : seasons.find(item => item.season_id === seasonId)?.title ?? "Не определён"}</span><small className={w.muted}>Определяется мероприятием.</small>{context.error && <QueryState loading={false} error={context.error}>{null}</QueryState>}</div> : <label className={`${w.field} ${s.field}`}>Сезон<select name="season" value={chosenSeason} onChange={event => setSeason(event.target.value)} disabled={saving} required={!optionalSeason}>{optionalSeason && <option value="">Укажу позже</option>}{seasonChoices.map(item => <option key={item.season_id} value={item.season_id}>{item.title}</option>)}</select>{optionalSeason && !seasonId && !backlog && <small className={w.muted}>Сезон потребуется перед закрытием задачи.</small>}</label>}
+          {!backlog && <>
           <div className={s.field}>
-            {mayBackdate && planning.task_type !== "milestone" && <label className={w.checkField}>
+            {mayBackdate && <label className={w.checkField}>
               <input type="checkbox" checked={backdating} onChange={event => setPastDeadline(event.target.checked)} disabled={saving} />
               Указать прошедший дедлайн
             </label>}
@@ -189,6 +196,7 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
             </QueryState>
           </section>
           <TaskChatToggle context={chatContext.error ? undefined : chatContext.data} loading={chatContext.isFetching || chatContext.isPending} error={!!chatContext.error} retry={() => void chatContext.refetch()} enabled={chatEnabled} onChange={value => setChatChoice(value && chatContext.data?.binding ? { place: chatPlace, bindingRevision: chatContext.data.binding.revision } : null)} title={title} teamTitle={queue?.name ?? fallback?.title ?? "Команда"} assignees={(assignablePeople ?? selfChoice).filter(person => assignees.includes(String(person.user_id)))} disabled={saving} />
+          </>}
           <section className={s.people}><h3 id={watchersLabel}>Наблюдатели</h3>{service ? <small className={w.muted}>Сервисный аккаунт не может быть наблюдателем.</small> : <PeopleChoices people={[self]} value={watch && session ? [String(session.user_id)] : []} onChange={value => setWatch(value.length > 0)} name="watchers" labelledBy={watchersLabel} disabled={saving || selfAssigned} />}{selfAssigned && <small className={w.muted}>Исполнитель уже получает уведомления.</small>}</section>
           <TrackerParentSelector value={parentId} onChange={setParentId} seasonId={seasonId || null} disabled={(!seasonId && !optionalSeason) || saving} />
         </aside>

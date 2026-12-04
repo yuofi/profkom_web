@@ -5,7 +5,7 @@ import { criteriaLabels } from "../../utils/kkrCriteria";
 
 const seasonStates: Record<string, string> = { planned: "Запланирован", open: "Открыт", summarizing: "Подведение итогов", closed: "Закрыт" };
 const roleNames: Record<string, string> = { chair: "Председатель", deputy_chair: "Заместитель председателя", master: "Мастер", deputy_master: "Заместитель мастера", event_leader: "Главорг", deputy_event_leader: "Заместитель главорга", subevent_leader: "Ответственный", deputy_subevent_leader: "Заместитель ответственного", organizer: "Организатор", member: "Участник блока" };
-const codeNames: Record<string, Record<string, string>> = { status: statusNames, state: seasonStates, role: roleNames, task_type: taskTypeNames, priority: taskPriorityNames };
+const codeNames: Record<string, Record<string, string>> = { status: statusNames, state: seasonStates, role: roleNames, task_type: { ...taskTypeNames, milestone: "Веха" }, priority: taskPriorityNames };
 /** Keys inside recorded objects: KKR criteria and the inputs of each recipient. */
 export const historyKeyNames: Record<string, string> = { ...criteriaLabels, hours: "Часы", evaluation: "Оценка", completed_at: "Дата выполнения", effective_completed_at: "Расчётная дата выполнения", participant_id: "Участник" };
 

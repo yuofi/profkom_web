@@ -7,13 +7,14 @@ evaluations, effective work dates, contributions or approved accounting snapshot
 
 ## Planning
 
-`TaskTracker` has additive fields `task_type` (`task`, `milestone`, `epic`), `priority`
+`TaskTracker` has additive fields `task_type` (`task`, `backlog`, `epic`), `priority`
 (`low`, `normal`, `high`, `urgent`) and nullable `starts_at`. Existing rows receive
 `task` / `normal` / null without invented history, dates or changed task IDs/revisions.
 There is no `goals` field or separate goal directory.
 
-The editor uses the issue day (the Moscow date of creation) and the deadline.
-A milestone marks its deadline only. An epic has its own deadline. Member
+Planning uses the shared start date or the Moscow issue day if no start was set,
+and the deadline. A backlog holds future checklist items without assignees, planned
+dates or KKR. Its type is set at creation. An epic has its own deadline. Member
 status, dates and scores do not automatically change the epic or its accounting.
 
 A whole-day deadline uses 23:59:59 Moscow time. The API retains the timestamp
@@ -49,19 +50,18 @@ POST `/api/tasks/{id}/links` accepts `expected_revision`, `target_task_id` and `
 - `epic` / `epic_member`: an ordinary task belongs to an epic; the inverse adds a member
   from the epic page. At most one epic per ordinary task, enforced atomically and by a
   partial unique index.
-- `milestone` / `milestone_member`: an ordinary task belongs to a milestone; multiple
-  milestones are allowed, with the corresponding inverse view at each milestone.
+Existing milestone records become ordinary tasks. Their links become symmetric
+`related` links, with one relation per task pair.
 
 The «Добавить связь» dialog (TrackerTaskRelations) shows every kind the task may add as
 a radio card with a one-line explanation (owner 2026-11-08, В1): the parent with
-`edit_task`, the kinds above with `add_task_links`; `epic`/`milestone` for an ordinary
-task, `epic_member` on an epic, `milestone_member` on a milestone. While the task already
+`edit_task`, the kinds above with `add_task_links`; `epic` for an ordinary task
+and `epic_member` on an epic. While the task already
 has an epic, «Входит в эпик» stays dimmed and the dialog says why; the server still
 answers 409 `task_epic_conflict`.
 
 Membership is separate from the existing traditional parent link. Existing parent
-relations are not rewritten when a task type changes. Source members of epic/milestone
-relations must have type `task`, targets the corresponding group type. A type edit that
+relations are not rewritten when a task type changes. Source members of epic relations must have type `task`, targets are epics. A type edit that
 would invalidate a stored membership is rejected until that relation is removed; this
 check includes hidden relations without exposing their IDs or titles.
 
@@ -122,8 +122,8 @@ priority, description, planning or checklist-text editing. The separate strict
 checkmark actions below remain available to every current reader. Mixed PATCHes
 validate every field atomically and do not grant private accounting rights.
 
-A type-only change to `milestone` still clears its planned start in the same public
-revision/history. Existing grouping constraints and `task_type_conflict` remain.
+The backlog type is fixed at creation. Existing epic grouping constraints and
+`task_type_conflict` remain.
 Managed KKR controls cannot be manually classified, linked, unlinked or selected
 as a product parent/epic; their ordinary-work relations are server-maintained.
 

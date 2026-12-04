@@ -23,7 +23,7 @@ it.each([false, true])("lets an unassigned reader toggle the checklist but prote
   expect(initial.capabilities).toContain("toggle_task_checklist");expect(initial.capabilities).not.toContain("change_task_type");expect(initial.capabilities).not.toContain("change_task_priority");
   expect(initial.capabilities).not.toEqual(expect.arrayContaining(["edit_task_metadata", "edit_task_checklist"]));
   await expect(tasksApi.update(task.task_id, { expected_revision: initial.revision, priority: "urgent" })).rejects.toMatchObject({ status: 403 });
-  await expect(tasksApi.update(task.task_id, { expected_revision: initial.revision, task_type: "milestone" })).rejects.toMatchObject({ status: 403 });
+  await expect(tasksApi.update(task.task_id, { expected_revision: initial.revision, task_type: "epic" })).rejects.toMatchObject({ status: 403 });
   expect(await tasksApi.get(task.task_id)).toEqual(initial);
   const toggled = await tasksApi.toggleChecklist(task.task_id, "quick-first", { expected_revision: initial.revision, checked: true });
   expect(toggled.checklist).toEqual([{ item_id: "quick-first", text: "Первый пункт", checked: true }, { item_id: "quick-second", text: "Второй пункт", checked: false }]);
@@ -40,7 +40,7 @@ it("rejects protected mixed patches atomically and retains old field permissions
     await expect(tasksApi.update(task.task_id, { expected_revision: before.revision, priority: "urgent", ...extra })).rejects.toMatchObject({ status: 403 });
     expect(await tasksApi.get(task.task_id)).toEqual(before);
   }
-  await expect(tasksApi.update(task.task_id, { expected_revision: before.revision, task_type: "milestone", starts_at: null })).rejects.toMatchObject({ status: 403 });
+  await expect(tasksApi.update(task.task_id, { expected_revision: before.revision, task_type: "epic", starts_at: null })).rejects.toMatchObject({ status: 403 });
   expect(await tasksApi.get(task.task_id)).toEqual(before);expect(privateData()).toEqual(beforePrivate);expect((await tasksApi.history(task.task_id)).items).toEqual([]);
 });
 
@@ -59,15 +59,15 @@ it("makes per-item toggles idempotent, checks stale versions first and rejects f
   expect((await tasksApi.get(task.task_id)).checklist).toEqual(changed.checklist);expect((await tasksApi.get("foreign-task")).checklist![0].checked).toBe(false);
 });
 
-it("keeps one-epic and multi-milestone constraints on an authorized editor's classification", async () => {
+it("keeps epic constraints and ordinary links on an authorized editor's classification", async () => {
   mock = installMockTransport("chair", { delay: 0 });const state = mock.state;
-  const make = async (title: string, task_type: "task" | "epic" | "milestone") => tasksApi.create({ queue_id: state.queues[0].queue_id, season_id: state.seasons[0].season_id, title, task_type, priority: "normal", description: richText(""), deadline_at: "2026-10-29T12:00:00Z", assignees: [] });
-  let task = await make("Работа", "task");const epic = await make("Результат", "epic"), mile1 = await make("Первая веха", "milestone"), mile2 = await make("Вторая веха", "milestone");
+  const make = async (title: string, task_type: "task" | "epic") => tasksApi.create({ queue_id: state.queues[0].queue_id, season_id: state.seasons[0].season_id, title, task_type, priority: "normal", description: richText(""), deadline_at: "2026-10-29T12:00:00Z", assignees: [] });
+  let task = await make("Работа", "task");const epic = await make("Результат", "epic"), related1 = await make("Проверить макет", "task"), related2 = await make("Подготовить релиз", "task");
   task = await tasksApi.addLink(task.task_id, { expected_revision: task.revision, target_task_id: epic.task_id, kind: "epic" });
-  task = await tasksApi.addLink(task.task_id, { expected_revision: task.revision, target_task_id: mile1.task_id, kind: "milestone" });
-  task = await tasksApi.addLink(task.task_id, { expected_revision: task.revision, target_task_id: mile2.task_id, kind: "milestone" });
+  task = await tasksApi.addLink(task.task_id, { expected_revision: task.revision, target_task_id: related1.task_id, kind: "related" });
+  task = await tasksApi.addLink(task.task_id, { expected_revision: task.revision, target_task_id: related2.task_id, kind: "related" });
   const before = await tasksApi.get(task.task_id);
   await expect(tasksApi.update(task.task_id, { expected_revision: before.revision, task_type: "epic", priority: "urgent" })).rejects.toMatchObject({ status: 422, code: "task_type_conflict" });
-  expect(await tasksApi.get(task.task_id)).toEqual(before);expect(before.links?.filter(link => link.kind === "milestone")).toHaveLength(2);
+  expect(await tasksApi.get(task.task_id)).toEqual(before);expect(before.links?.filter(link => link.kind === "related")).toHaveLength(2);
   const repeated = await tasksApi.update(task.task_id, { expected_revision: before.revision, priority: "normal" });expect(repeated.revision).toBe(before.revision);
 });
