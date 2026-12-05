@@ -25,6 +25,7 @@ from membership import legacy_name, meta_for
 from models import User
 from season_analytics import FACTS_KEY
 from season_coefficients import weighted_score
+from service_account import visible
 from task_queues import public_task_key, readable_tasks
 from tracker_status import BACKLOG
 
@@ -178,7 +179,6 @@ def _refs(session, participants):
             uid = int(value)
             if uid < 2**63:
                 identifiers[person] = uid
-    from service_account import visible
     users = session.query(UserORM).options(joinedload(UserORM.contact)).filter(
         UserORM.user_id.in_(identifiers.values()), visible()).all()
     avatars = avatar_urls(session, users)
@@ -207,19 +207,22 @@ def summary(block_id, season_id, user_id):
         # Task scope and merit scope normally hold the legacy name. A stable-id alias
         # is unsafe if it is also the stored name of another block.
         live_scopes = {name} | (scopes - ambiguous)
-        membership = {
-            person: "activist" if role == "member" else "junior"
-            for person, role in session.query(MembershipORM.participant_id, MembershipORM.category).filter_by(
-                block_id=stable_id, left_at=None
-            ) if role in ("member", "junior")
-        }
+        active_memberships = session.query(MembershipORM.participant_id, MembershipORM.category).filter_by(
+            block_id=stable_id, left_at=None
+        )
+        membership = {person: "activist" if role == "member" else "junior"
+                      for person, role in active_memberships if role in ("member", "junior")}
+        activists = active_memberships.join(UserORM, UserORM.user_id == MembershipORM.user_id).filter(
+            MembershipORM.category == "member", UserORM.account_state == "active", UserORM.banned.is_(False), visible(),
+        )
         tasks, assignments = _scoped_tasks(session, season_id, live_scopes, user_id)
         raw = _block_ledger(session, season_id, live_scopes, ambiguous)
         if season.state == "closed":
             credits = _frozen_credits(session, season_id, stable_id, scopes, ambiguous, raw, assignments)
         else:
             credits = _live_credits(session, raw, assignments)
-        by_person, by_task = defaultdict(list), defaultdict(list)
+        by_person = defaultdict(list, {person: [] for person, _ in activists})
+        by_task = defaultdict(list)
         for credit in credits:
             by_person[credit.participant_id].append(credit)
             if credit.task_id is not None:

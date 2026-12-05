@@ -139,11 +139,11 @@ export function BlockPage() {
   // An old address by name (/blocks/Медиа) moves to the block's id, so every link and request below uses the id.
   if (b && id !== b.block_id) return <Navigate replace to={getBlockRoute(b.block_id)} />;
   const described = !!b?.description.body.trim();
+  const canOpenSettings = !!b && !b.archived_at
+    && (can(b, "rename_block") || can(b, "start_block_deletion"));
   // The block's own actions stand in one row under its name, as on a subevent page (D-05).
   const nav = b && (
     <div className={`${s.row} ${m.blockNav}`} role="group" aria-label="Действия блока">
-      {!b.archived_at && (can(b, "rename_block") || can(b, "edit_block") || can(b, "start_block_deletion")) && <BlockSettingsAction block={b} />}
-      {can(b, "manage_chat") && <TaskChatSettingsAction scope={{ kind: "block", id: b.block_id }} />}
       {canViewTracker && (
         <RouteLink
           to={`/tasks?scope_kind=block&scope_id=${encodeURIComponent(id)}`}
@@ -152,6 +152,7 @@ export function BlockPage() {
         </RouteLink>
       )}
       {can(b, "view_block_kkr") && <RouteLink to={getBlockKkrRoute(b.block_id)}>ККР блока</RouteLink>}
+      {can(b, "manage_chat") && <TaskChatSettingsAction scope={{ kind: "block", id: b.block_id }} />}
       {can(b, "create_volunteer_merit") && <RouteLink to={`/merits?source_kind=block_volunteer&scope_id=${encodeURIComponent(id)}`}>Учесть волонтёрскую работу</RouteLink>}
       {b.guide_material_id && can(b, "read_guide") ? (
         <RouteLink
@@ -213,9 +214,7 @@ export function BlockPage() {
         {b && (
           <div className={s.stack}>
             <BlockDeletionStatus block={b} />
-            {/* The description, with its form a click away; a block without one and without the
-                right to write it has no card at all (D-05). */}
-            {(described || can(b, "edit_block")) && (
+            {(described || can(b, "edit_block") || canOpenSettings) && (
               <Card title="О блоке" className={m.about}>
                 {described && <Markdown content={b.description} />}
                 {can(b, "edit_block") && (
@@ -253,6 +252,7 @@ export function BlockPage() {
                     />
                   </details>
                 )}
+                {canOpenSettings && <div className={s.row}><BlockSettingsAction block={b} /></div>}
               </Card>
             )}
             {/* The master with the deputies and the block's HR read together (D-05). */}

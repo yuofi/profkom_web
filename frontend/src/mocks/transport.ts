@@ -2446,6 +2446,9 @@ export function installMockTransport(
             entry.total_score += score;
           }
         }
+        for (const member of block.members) {
+          if (member.block_category === "member") person(member.user);
+        }
         const result: BlockKkr = { block_id: block.block_id, season_id: seasonId, people: [...people.values()], tasks };
         return [200, clone(result)];
       }
