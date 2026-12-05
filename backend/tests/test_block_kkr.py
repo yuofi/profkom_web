@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from database import AssignmentORM, ContributionORM, SeasonORM, TaskTrackerORM, db
+from database import AssignmentORM, ContributionORM, SeasonORM, TaskTrackerORM, UserORM, db
 from domain_models import MembershipORM, SeasonCoefficientORM, SummaryVersionORM
 from models import Block
 from test_block_hr_access import volunteer
@@ -135,6 +135,45 @@ def test_block_kkr_distinguishes_missing_closed_snapshot(client, work):
     response = block_summary(client, work, work["master"])
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "block_kkr_snapshot_missing"
+
+
+@pytest.mark.parametrize("closed", (False, True))
+def test_block_kkr_lists_current_activists_without_credits(client, work, superuser, make_user, closed):
+    activist, junior, former, blocked = (make_user() for _ in range(4))
+    block_id = work["block"]["block_id"]
+    sid = work["season"]["season_id"]
+    with db._session() as session:
+        for person, category, left_at in (
+            (activist, "member", None), (junior, "junior", None),
+            (former, "member", "2026-01-01T00:00:00Z"), (blocked, "member", None),
+        ):
+            session.add(MembershipORM(membership_id=f"roster-{person.user_id}", user_id=person.user_id,
+                                      participant_id=f"participant-{person.user_id}", block_id=block_id,
+                                      category=category, left_at=left_at))
+        session.get(UserORM, blocked.user_id).banned = True
+        session.query(MembershipORM).filter_by(block_id=block_id, user_id=work["member"].user_id).one().category = "junior"
+        session.commit()
+
+    if closed:
+        assess(client, work["task"], work["master"], evaluation=0)
+        with db._session() as session:
+            revision = session.get(SeasonORM, sid).revision
+        begun = ok(client.post(f"/api/seasons/{sid}/begin-summary", headers=superuser.headers,
+                               json={"expected_revision": revision}))
+        ok(client.post(f"/api/seasons/{sid}/close", headers=superuser.headers,
+                       json={"expected_revision": begun["revision"]}))
+
+    result = ok(block_summary(client, work, work["master"]))
+    people = {row["user"]["user_id"]: row for row in result["people"]}
+    expected = {activist.user_id, work["member"].user_id} if closed else {activist.user_id}
+    assert set(people) == expected
+    no_credits = people[activist.user_id]
+    assert no_credits["category"] == "activist"
+    assert all(no_credits[key] == 0 for key in ("task_count", "hours", "task_score", "volunteer_score", "total_score"))
+    assert [row["task_id"] for row in result["tasks"]] == ([work["task"]["task_id"]] if closed else [])
+    if closed:
+        assert people[work["member"].user_id]["category"] == "junior"
+        assert people[work["member"].user_id]["task_count"] == 1
 
 
 def test_block_kkr_policy_resolves_block_ids_before_authorizing_names(client, work, superuser, make_user):

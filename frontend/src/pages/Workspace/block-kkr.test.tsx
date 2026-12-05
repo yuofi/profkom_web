@@ -25,7 +25,7 @@ const routes = <Routes>
 const label = (name: string) => [...page!.container.querySelectorAll('a')].find(link => link.textContent?.trim() === name)!;
 const open = async (target: HTMLAnchorElement) => { await act(async () => target.click()); await waitForPage(page!); };
 
-it("opens KKR next to the block tracker and shows only recorded work, including zero, in both season views", async () => {
+it("shows activists without scores alongside recorded work and keeps the tasks view filtered", async () => {
   mock = installMockTransport("leader", { delay: 0 });
   const { state } = mock;
   const season = state.seasons.find(item => item.is_current)!;
@@ -33,6 +33,10 @@ it("opens KKR next to the block tracker and shows only recorded work, including 
   const task = state.tasks[0];
   const assignment = task.assignments[0];
   const accounting = state.assessments.find(item => item.assignment_id === assignment.assignment_id)!;
+  const block = state.blocks[0];
+  const inactive = state.people.find(person => person.user_id !== assignment.assignee.user_id)!;
+  block.members = block.members.filter(member => member.user.user_id !== inactive.user_id);
+  block.members.push({ ...block.members[0], user: inactive, block_category: "member" });
   Object.assign(task, { title: "Проверить структуру отчёта", scope: { kind: "block", id: state.blocks[0].block_id }, season_id: season.season_id, status: "closed" });
   Object.assign(accounting, { hours: 2, evaluation: 0, workflow_status: "not_completed" });
   state.tasks.push({ ...task, task_id: "unenvaluated-task", task_key: "TASK-111", title: "Ожидает учёта", assignments: [{ ...assignment, assignment_id: "unfilled-assignment" }] });
@@ -44,9 +48,12 @@ it("opens KKR next to the block tracker and shows only recorded work, including 
   await open(label("ККР блока"));
   expect(page.container.querySelector("select")?.value).toBe(season.season_id);
   expect(load).toHaveBeenLastCalledWith(state.blocks[0].block_id, season.season_id);
-  const row = page.container.querySelector('table[aria-label="ККР по людям"] tbody tr')!;
-  expect(row.querySelector("th")?.textContent).toContain(assignment.assignee.display_name);
+  const personRow = (name: string) => [...page!.container.querySelectorAll('table[aria-label="ККР по людям"] tbody tr')]
+    .find(row => row.querySelector("th")?.textContent?.includes(name))!;
+  const row = personRow(assignment.assignee.display_name);
   expect([...row.querySelectorAll("td")].map(cell => cell.textContent)).toEqual(["1", "2", "0", "0", "0"]);
+  expect([...personRow(inactive.display_name).querySelectorAll("td")].map(cell => cell.textContent))
+    .toEqual(["0", "0", "0", "0", "0"]);
   await open(label("По задачам"));
   expect(page.container.textContent).toContain(task.title);
   expect(page.container.textContent).not.toContain("Ожидает учёта");
