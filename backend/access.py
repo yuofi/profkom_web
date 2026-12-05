@@ -156,6 +156,7 @@ POLICY = {
     "block.rename": TACHKI,
     "block.remove_member": TACHKI | {HR_MASTER,HR_DEPUTY} | BLOCK_LEADS,  # A-ROL-2
     "block.member_category": BLOCK_LEADS,
+    "block.kkr.view": BLOCK_LEADS,
     "block.override_roster": {SERVICE_ACCOUNT},
     "block.manage_leader": TACHKI,
     "block.hr.assign": TACHKI | {HR_MASTER},
@@ -885,6 +886,7 @@ BLOCK_CAPS = {
     "create_volunteer_merit": "merit.create.block_volunteer",
     "remove_member": "block.remove_member",
     "edit_member_category": "block.member_category",
+    "view_block_kkr": "block.kkr.view",
     "override_roster": "block.override_roster",
     "manage_leaders": "block.manage_leader",
     "assign_block_hr": "block.hr.assign",

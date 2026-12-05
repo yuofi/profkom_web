@@ -11,10 +11,13 @@ import { meritJournalMock } from "./meritJournal";
 import { blockLifecycleMock } from "./blockLifecycle";
 import { registrationFieldsSchema } from "../utils/contactFields";
 import { criteriaFactors } from "../utils/kkrCriteria";
+import type { BlockKkr, BlockKkrPerson } from "../utils/api/kkr.api";
 import {
   emptyCriteria,
   richText,
   type AssignmentStatus,
+  type Block,
+  type UserRef,
   type TaskPublicStatus,
   type Event,
   type Subevent,
@@ -71,6 +74,10 @@ const dataOf = (config: AxiosRequestConfig): Body =>
     ? (JSON.parse(config.data) as Body)
     : ((config.data ?? {}) as Body);
 const clone = <T>(value: T): T => structuredClone(value);
+/** Synthetic points for the demo accounting UI. */
+const demoScore = (hours: number | null, evaluation: number | null, excluded = false) =>
+  excluded || hours === null || !Number.isFinite(hours) || hours < 0 || evaluation === null ? null : Math.round(hours * evaluation * 100) / 100;
+
 /** As on the server: a command accepts exactly its own fields besides expected_revision. */
 const extraInputs = (data: Body, accepted: string[]): Reply | undefined => {
   const extra = Object.keys(data).filter((key) => key !== "expected_revision" && !accepted.includes(key));
@@ -1616,9 +1623,6 @@ export function installMockTransport(
         const closed = state.seasons.find(season => season.season_id === task.season_id)?.state === "closed";
         const completedAt = workCompletedAt(task);
         const preview = method === "post" && parts[3] === "preview";
-        // Demo points use the same synthetic calculation as its report fixtures.
-        const score = (hours: number | null, evaluation: number | null, excluded: boolean) =>
-          excluded || hours === null || !Number.isFinite(hours) || hours < 0 || evaluation === null ? null : Math.round(hours * evaluation * 100) / 100;
         if (method === "put" || preview) {
           if (!inputs.capabilities.includes("edit_assessment_inputs")) return denied();
           if (data.expected_public_revision !== task.revision || data.expected_revision !== inputs.revision) return conflict();
@@ -1627,9 +1631,9 @@ export function installMockTransport(
           for (const value of given) {
             const row = assessments.find(item => item.assignment.assignment_id === value.assignment_id);
             if (!row || value.expected_revision !== row.inputs.revision) return conflict();
-            if (!preview && !value.excluded && score(value.hours, value.evaluation, false) === null) return fail(422,"missing_assessment","Заполните часы и оценки");
+            if (!preview && !value.excluded && demoScore(value.hours, value.evaluation) === null) return fail(422,"missing_assessment","Заполните часы и оценки");
           }
-          if (preview) return [200, { assignments: given.map(value => ({ assignment_id: value.assignment_id, score: score(value.hours, value.evaluation, value.excluded) })) }];
+          if (preview) return [200, { assignments: given.map(value => ({ assignment_id: value.assignment_id, score: demoScore(value.hours, value.evaluation, value.excluded) })) }];
           if (closed && !data.reason) return fail(422,"invalid_input","Укажите причину исправления");
           const refused = profileFeatures.checkTemplate(data.template_selection);
           if (refused) return refused;
@@ -1652,7 +1656,7 @@ export function installMockTransport(
         return [200, { task_id: task.task_id, public_revision: task.revision, revision: inputs.revision, criteria: clone(inputs.criteria), closed_at: task.closed_at ?? null, season_closed: closed, assigned_at: inputs.assigned_at, created_at: task.created_at, deadline_at: task.deadline_at, completion_at: completedAt, capabilities: clone(inputs.capabilities), assignments: assessments.map(({ assignment, inputs: row }) => ({
           assignment_id: assignment.assignment_id, assignee: clone(assignment.assignee), hours: row.hours, evaluation: row.evaluation, excluded: row.workflow_status === "cancelled",
           comment: accountingComments.get(assignment.assignment_id) ?? null,
-          score: score(row.hours, row.evaluation, row.workflow_status === "cancelled"),
+          score: demoScore(row.hours, row.evaluation, row.workflow_status === "cancelled"),
           effective_completed_at: row.effective_completed_at, revision: row.revision, is_current: true,
         })) }];
       }
@@ -2386,6 +2390,7 @@ export function installMockTransport(
       return [200, materialView(material)];
     }
     const lifecycleReply = blockLifecycle.handle(path, method, data);if (lifecycleReply) return lifecycleReply;
+    const canReadBlockKkr = (block: Block) => state.session.service_account || block.master?.user.user_id === state.session.user_id || !!block.master?.deputy_user_ids.includes(state.session.user_id);
     if (path === "/blocks") return [200, clone(state.blocks.filter(block => url.searchParams.get("include_archived") === "true" || !block.archived_at).map(blockLifecycle.decorate))];
     if (parts[0] === "blocks" && parts[2] === "hr" && method === "put") {
       const block = state.blocks.find(item => item.block_id === parts[1]);
@@ -2400,10 +2405,55 @@ export function installMockTransport(
     if (parts[0] === "blocks") {
       const block = state.blocks.find((b) => b.block_id === parts[1]);
       if (!block) return fail(404, "not_found", "Блок не найден");
+      if (parts[2] === "kkr" && method === "get") {
+        if (!canReadBlockKkr(block)) return denied();
+        const seasonId = url.searchParams.get("season_id");
+        if (!seasonId || !state.seasons.some(season => season.season_id === seasonId)) return fail(404, "not_found", "Сезон не найден");
+        const people = new Map<number | null, BlockKkrPerson>();
+        const person = (user: UserRef) => {
+          const existing = people.get(user.user_id);
+          if (existing) return existing;
+          const category = block.members.find(member => member.user.user_id === user.user_id)?.block_category;
+          const entry: BlockKkrPerson = { user, category: category === "member" ? "activist" : category ?? null, task_count: 0, hours: 0, task_score: 0, volunteer_score: 0, total_score: 0 };
+          people.set(user.user_id, entry);
+          return entry;
+        };
+        const tasks = state.tasks.filter(task => task.scope.kind === "block" && task.scope.id === block.block_id && task.season_id === seasonId
+          && task.task_type !== "backlog" && publicStatus(task.status) === "closed" && readsTask(task)).flatMap(task => {
+          const counted = new Set<number | null>();
+          const assignments = task.assignments.flatMap(assignment => {
+            const row = state.assessments.find(item => item.assignment_id === assignment.assignment_id);
+            if (!row || !["accepted", "not_completed"].includes(row.workflow_status ?? assignment.status)) return [];
+            const score = demoScore(row.hours, row.evaluation);
+            if (score === null) return [];
+            const entry = person(assignment.assignee);
+            if (!counted.has(entry.user.user_id)) entry.task_count++;
+            counted.add(entry.user.user_id);
+            entry.hours = (entry.hours ?? 0) + (row.hours ?? 0);
+            entry.task_score += score;
+            entry.total_score += score;
+            return [{ assignee: entry.user, hours: row.hours, evaluation: row.evaluation, score }];
+          });
+          return assignments.length ? [{ task_id: task.task_id, task_key: task.task_key ?? null, title: task.title, assignments, total_score: assignments.reduce((sum, item) => sum + item.score, 0) }] : [];
+        });
+        for (const merit of state.merits.filter(item => item.season_id === seasonId && item.source_kind === "block_volunteer" && item.scope?.id === block.block_id)) {
+          for (const recipient of merit.recipients) {
+            const user = state.people.find(item => item.user_id === recipient.user_id);
+            const score = demoScore(recipient.hours, recipient.evaluation);
+            if (!user || score === null) continue;
+            const entry = person(user);
+            entry.volunteer_score += score;
+            entry.total_score += score;
+          }
+        }
+        const result: BlockKkr = { block_id: block.block_id, season_id: seasonId, people: [...people.values()], tasks };
+        return [200, clone(result)];
+      }
       // Like GET /blocks/{id}: the guide link opens only for a reader of the guide (GL-10).
       if (method === "get") {
         const card = { ...clone(block), capabilities: state.materials.some(material => material.material_id === block.guide_material_id) ? [...new Set([...block.capabilities, "read_guide"])] : clone(block.capabilities) };
         if (state.session.service_account && !block.archived_at) card.capabilities.push("override_roster");
+        if (canReadBlockKkr(block)) card.capabilities = [...new Set([...card.capabilities, "view_block_kkr"])];
         if (!block.archived_at && (state.session.service_account || block.master?.user.user_id === state.session.user_id || block.master?.deputy_user_ids.includes(state.session.user_id))) card.capabilities.push("edit_member_category");
         return [200, card.master ? { ...card, master: withDeputies({ leaders: [card.master] }, url).leaders[0] } : card];
       }

@@ -3,7 +3,7 @@ import { BlockAvatarPicker } from "../../components/Workspace/BlockAvatarPicker"
 import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useParams } from "react-router-dom";
-import { getBlockRoute } from "../../utils/routes";
+import { getBlockKkrRoute, getBlockRoute } from "../../utils/routes";
 import {
   Page,
   Card,
@@ -151,6 +151,7 @@ export function BlockPage() {
           Задачи блока
         </RouteLink>
       )}
+      {can(b, "view_block_kkr") && <RouteLink to={getBlockKkrRoute(b.block_id)}>ККР блока</RouteLink>}
       {can(b, "create_volunteer_merit") && <RouteLink to={`/merits?source_kind=block_volunteer&scope_id=${encodeURIComponent(id)}`}>Учесть волонтёрскую работу</RouteLink>}
       {b.guide_material_id && can(b, "read_guide") ? (
         <RouteLink

@@ -90,7 +90,15 @@ def snapshot_facts(session, season_id):
     merits = session.query(MeritORM).filter_by(season_id=season_id).all()
     anonymous = {row.user_id: row.anonymous_participant_id for row in session.query(AccountArchiveORM) if row.purged_at}
     participant_ids = {row.assignee_user_id: anonymous.get(row.assignee_user_id) or "participant-" + str(row.assignee_user_id) for row in assignments}
-    return _facts(session, tasks, assignments, contributions, merits, participant_ids, _block_maps(session)[0])
+    facts = _facts(session, tasks, assignments, contributions, merits, participant_ids, _block_maps(session)[0])
+    by_assignment = {row.assignment_id: row for row in assignments}
+    facts["block_assessments"] = {
+        credit.contribution_id: dict(assignment_id=assignment.assignment_id, hours=assignment.hours,
+                                     evaluation=assignment.evaluation)
+        for credit in contributions if credit.source_kind == "block_task" and credit.score is not None
+        if (assignment := by_assignment.get(credit.assignment_id)) is not None
+    }
+    return facts
 
 
 def _season(row):

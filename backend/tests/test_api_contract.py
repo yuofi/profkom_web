@@ -156,6 +156,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('GET', '/api/blocks'),
     ('GET', '/api/blocks/catalog'),
     ('GET', '/api/blocks/{block_id}'),
+    ('GET', '/api/blocks/{block_id}/kkr'),
     ('GET', '/api/calendar'),
     ('GET', '/api/contacts'),
     ('GET', '/api/contacts/archive'),

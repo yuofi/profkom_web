@@ -71,6 +71,7 @@ const BlockPage = lazy(() =>
   import("./pages/Workspace/MembershipPages").then((m) => ({
     default: m.BlockPage,
   })));
+const BlockKkrPage = lazy(() => import("./pages/Workspace/BlockKkrPage").then(m => ({ default: m.BlockKkrPage })));
 const BlockRequestsPage = lazy(() =>
   import("./pages/Workspace/MembershipPages").then((m) => ({
     default: m.BlockRequestsPage,
@@ -260,6 +261,7 @@ const router = createBrowserRouter(createRoutesFromElements(
                       element={<BlockRequestsPage />}
                     />
                     <Route path="blocks/:id" element={<BlockPage />} />
+                    <Route path="blocks/:id/kkr" element={<BlockKkrPage />} />
                     <Route
                       path="registrations"
                       element={<LegacyAdminRedirect tab="registrations" />}

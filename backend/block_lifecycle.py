@@ -155,7 +155,7 @@ def add_card_fields(session, meta, uid, card, request=None):
     card["deletion_request"] = request_view(session, meta, uid, request)
     caps = set(card["capabilities"])
     if meta.archived_at:
-        caps &= {"view_tasks", "view_unresolved_assignments", "view_assessment_inputs", "read_guide"}
+        caps &= {"view_tasks", "view_unresolved_assignments", "view_assessment_inputs", "read_guide", "view_block_kkr"}
     else:
         if access.allowed(uid, "block.rename"): caps.add("rename_block")
         if human_leader(session, uid) and (not card["deletion_request"] or card["deletion_request"]["state"] not in OPEN_STATES):

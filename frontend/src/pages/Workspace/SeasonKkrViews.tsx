@@ -48,7 +48,7 @@ function CoefficientInput({row,seasonId,summary,closed,open,onOpen,onClose}:{row
       const saved=await kkrApi.coefficient(seasonId,{source_kind:row.source_kind,source_id:row.source_id,value:Number(selected.value),expected_revision:adopt?row.revision:selected.revision,...(closed?{reason:reason.trim(),expected_summary_version:adopt?summary!.version:selected.summaryVersion}:{})});
       client.setQueryData<Awaited<ReturnType<typeof kkrApi.statistics>>>(['season-statistics',seasonId],old=>old?{...old,items:old.items.map(item=>item.source_kind===saved.source_kind&&item.source_id===saved.source_id?{...item,...saved}:item)}:old);
       setDraft(null);setReason('');setConflict(false);onClose();
-      await Promise.all([refresh(),client.invalidateQueries({queryKey:['kkr-history']}),client.invalidateQueries({queryKey:['masterBonuses',seasonId]})]);return true;
+      await Promise.all([refresh(),client.invalidateQueries({queryKey:['kkr-history']}),client.invalidateQueries({queryKey:['masterBonuses',seasonId]}),client.invalidateQueries({queryKey:['block-kkr']})]);return true;
     }catch(e){setError(userMessage(e));if(normalizeApiError(e).code==='revision_conflict'){setConflict(true);await refresh();}return false;}
     finally{saving.current=false;setBusy(false);}
   };
