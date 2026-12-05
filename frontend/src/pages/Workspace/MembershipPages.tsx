@@ -2,7 +2,7 @@ import { UserChip } from "../../components/Workspace/UserChip";
 import { BlockAvatarPicker } from "../../components/Workspace/BlockAvatarPicker";
 import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Navigate, useParams } from "react-router-dom";
+import { Navigate, useLocation, useParams } from "react-router-dom";
 import { getBlockKkrRoute, getBlockRoute } from "../../utils/routes";
 import {
   Page,
@@ -36,7 +36,6 @@ import { DeputiesForm, Leaders } from "./EventLeaders";
 import { OrganizationTree } from "./OrganizationTree";
 import { BlockHr } from "./BlockHr";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
-import { TaskChatSettingsAction } from "./TaskChatSettings";
 import { BlockSettingsAction, BlockDeletionStatus, CreateBlockAction } from "./BlockSettings";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { userMessage } from "../../utils/api/messages";
@@ -99,6 +98,7 @@ export function BlocksPage() {
 }
 export function BlockPage() {
   const { id = "" } = useParams();
+  const { search, hash } = useLocation();
   const { session } = useSession();
   const { perform, refresh } = useWorkspaceActions();
   const [leadership, setLeadership] = useState(false);
@@ -137,10 +137,10 @@ export function BlockPage() {
     enabled: !!b && !b.archived_at && !!session && !session.service_account && !alreadyInBlock && !pending,
   });
   // An old address by name (/blocks/Медиа) moves to the block's id, so every link and request below uses the id.
-  if (b && id !== b.block_id) return <Navigate replace to={getBlockRoute(b.block_id)} />;
+  if (b && id !== b.block_id) return <Navigate replace to={{ pathname: getBlockRoute(b.block_id), search, hash }} />;
   const described = !!b?.description.body.trim();
   const canOpenSettings = !!b && !b.archived_at
-    && (can(b, "rename_block") || can(b, "start_block_deletion"));
+    && (can(b, "rename_block") || can(b, "edit_block") || can(b, "start_block_deletion") || can(b, "manage_chat"));
   // The block's own actions stand in one row under its name, as on a subevent page (D-05).
   const nav = b && (
     <div className={`${s.row} ${m.blockNav}`} role="group" aria-label="Действия блока">
@@ -152,7 +152,7 @@ export function BlockPage() {
         </RouteLink>
       )}
       {can(b, "view_block_kkr") && <RouteLink to={getBlockKkrRoute(b.block_id)}>ККР блока</RouteLink>}
-      {can(b, "manage_chat") && <TaskChatSettingsAction scope={{ kind: "block", id: b.block_id }} />}
+      {canOpenSettings && <BlockSettingsAction key={b.block_id} block={b} />}
       {can(b, "create_volunteer_merit") && <RouteLink to={`/merits?source_kind=block_volunteer&scope_id=${encodeURIComponent(id)}`}>Учесть волонтёрскую работу</RouteLink>}
       {b.guide_material_id && can(b, "read_guide") ? (
         <RouteLink
@@ -214,7 +214,7 @@ export function BlockPage() {
         {b && (
           <div className={s.stack}>
             <BlockDeletionStatus block={b} />
-            {(described || can(b, "edit_block") || canOpenSettings) && (
+            {(described || can(b, "edit_block")) && (
               <Card title="О блоке" className={m.about}>
                 {described && <Markdown content={b.description} />}
                 {can(b, "edit_block") && (
@@ -252,7 +252,6 @@ export function BlockPage() {
                     />
                   </details>
                 )}
-                {canOpenSettings && <div className={s.row}><BlockSettingsAction block={b} /></div>}
               </Card>
             )}
             {/* The master with the deputies and the block's HR read together (D-05). */}

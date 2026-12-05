@@ -72,11 +72,13 @@ test("task chat switch fits the current form, scopes mentions and preserves the 
   expect(external).toEqual([]);
 });
 
-test("block chat settings issue a code, observe confirmation and confirm unlink", async ({ page, baseURL, external }, info) => {
+for (const role of ["leader", "chair"] as const) test(`block settings give ${role} the chat connection controls in one dialog`, async ({ page, baseURL, external }, info) => {
   const browserErrors: string[] = [];
   page.on("pageerror", error => browserErrors.push(error.message));
   page.on("console", entry => { if (entry.type() === "error") browserErrors.push(entry.text()); });
-  const fixture = createFixtures("chair"), block = { ...fixture.blocks[0], capabilities: ["manage_chat"] };
+  const fixture = createFixtures(role), block = { ...fixture.blocks[0], capabilities: ["view_tasks", "manage_chat",
+    ...(role === "leader" ? ["view_block_kkr"] : ["rename_block", "start_block_deletion"])] };
+  if (role === "leader") expect(block.master?.user.user_id).toBe(fixture.session.user_id);
   if (block.master) block.master = { ...block.master, deputies: fixture.people.filter(person => block.master!.deputy_user_ids.includes(person.user_id!)) };
   const scope = { kind: "block" as const, id: block.block_id };
   const binding = { binding_id: "settings-binding", revision: 1, provider: "vk" as const, bot_identity: 900001, peer_id: 2000000001, title: "IT · команда", state: "linked" as const, confirmed_at: "2026-11-10T10:00:00Z", observed_at: "2026-11-10T10:00:00Z" };
@@ -103,11 +105,32 @@ test("block chat settings issue a code, observe confirmation and confirm unlink"
     };
     return route.fulfill({ json: data[requestPath] ?? empty });
   });
-  await page.goto(`/blocks/${block.block_id}`);
-  await expect(page.getByRole("heading", { name: block.name, exact: true })).toBeVisible().catch(error => { throw Error(`${error}\n${browserErrors.join("\n")}`); });
-  await page.getByRole("button", { name: "Настройки чата" }).click();
-  const dialog = page.getByRole("dialog", { name: "Чат команды в VK" });
+  const blockRoute = `/blocks/${block.block_id}`;
+  await page.goto(blockRoute);
+  const title = page.getByRole("heading", { name: block.name, exact: true });
+  await expect(title).toBeVisible().catch(error => { throw Error(`${error}\n${browserErrors.join("\n")}`); });
+  const header = page.locator("header").filter({ has: title });
+  const settingsButton = page.getByRole("button", { name: "Настройки блока", exact: true });
+  await expect(settingsButton).toHaveCount(1);
+  await expect(header.getByRole("button", { name: "Настройки блока", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Настройки чата", exact: true })).toHaveCount(0);
+  if (role === "leader") {
+    const actions = header.getByRole("group", { name: "Действия блока" });
+    const tasks = actions.getByRole("link", { name: "Задачи блока", exact: true });
+    const kkr = actions.getByRole("link", { name: "ККР блока", exact: true });
+    await expect(tasks).toBeVisible();
+    await expect(kkr).toBeVisible();
+    const [tasksBox, kkrBox] = await Promise.all([tasks.boundingBox(), kkr.boundingBox()]);
+    expect(Math.abs(tasksBox!.y - kkrBox!.y)).toBeLessThan(2);
+    expect(kkrBox!.x).toBeGreaterThan(tasksBox!.x);
+  }
+  await settingsButton.click();
+  const dialog = page.getByRole("dialog", { name: "Настройки блока" });
   await expect(dialog).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(dialog.getByText("Чат команды в VK", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Название блока" })).toHaveCount(role === "chair" ? 1 : 0);
+  await expect(dialog.getByRole("button", { name: "Запросить удаление блока", exact: true })).toHaveCount(role === "chair" ? 1 : 0);
   await dialog.getByRole("button", { name: "Получить код подключения", exact: true }).click();
   await expect(dialog.getByRole("textbox", { name: "Команда подключения чата" })).toHaveValue("/site_bind ABCDE-FGHJK");
   expect(issued).toBe(1);
@@ -123,6 +146,11 @@ test("block chat settings issue a code, observe confirmation and confirm unlink"
   await dialog.getByRole("button", { name: "Отключить чат", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Чат не подключён" })).toBeVisible();
   expect(deleted).toBe(1);
+  await page.goto(`${blockRoute}?chat=settings`);
+  await expect(dialog.getByText("Чат команды в VK", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Закрыть окно", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${blockRoute}$`));
   expect(browserErrors).toEqual([]);
   expect(external).toEqual([]);
 });

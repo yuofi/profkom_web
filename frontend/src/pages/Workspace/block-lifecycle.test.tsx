@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { createFixtures } from "../../mocks/fixtures";
 import { installMockTransport } from "../../mocks/transport";
 import { mountWorkspace, waitForPage, change, field, submit } from "../../test/workspace";
 import { blockLifecycleApi } from "../../utils/api/blockLifecycle.api";
 import { membershipApi } from "../../utils/api/membership.api";
+import { taskChatApi } from "../../utils/api/taskChat.api";
 import type { Block } from "../../utils/api/contract";
 import { BlockSettingsAction, BlockDeletionStatus, CreateBlockAction } from "./BlockSettings";
 import { BlocksPage } from "./MembershipPages";
@@ -36,9 +37,33 @@ it("renames with the current block revision and retains the existing avatar pick
   await change(field(page.container, "name"), "P2B");await submit(page.container.querySelector("form")!);await waitForPage(page);
   expect(update).toHaveBeenCalledExactlyOnceWith(original.block_id, { expected_revision: 11, name: "P2B" });
 });
-it("masters keep avatar editing but receive neither rename nor deletion controls", async () => {
-  page = await mountWorkspace(<BlockSettingsAction block={block(["edit_block"])} />);await click("Настройки блока");
+it("keeps avatar editing without granting chat, rename, or deletion to an editor", async () => {
+  const loadChat = vi.spyOn(taskChatApi, "settings");
+  page = await mountWorkspace(<BlockSettingsAction block={block(["edit_block"])} />, { path: "/?chat=settings" });
+  expect(page.container.querySelector("dialog")).toBeNull();
+  await click("Настройки блока");
   expect(page.container.querySelector('[aria-label="Изменить аватар блока"]')).not.toBeNull();expect(page.container.querySelector('[name="name"]')).toBeNull();expect(page.container.textContent).not.toContain("Запросить удаление блока");
+  expect(page.container.textContent).not.toContain("Чат команды в VK");
+  expect(loadChat).not.toHaveBeenCalled();
+});
+it("opens the block settings from an existing chat link and clears only its query parameter on close", async () => {
+  const managed = block(["manage_chat"]);
+  const loadChat = vi.spyOn(taskChatApi, "settings").mockResolvedValue({
+    scope: { kind: "block", id: managed.block_id }, revision: 1, binding: null, capabilities: [],
+  });
+  function SettingsFromLink() {
+    const { search } = useLocation();
+    return <><output>{search}</output><BlockSettingsAction block={managed} /></>;
+  }
+  page = await mountWorkspace(<SettingsFromLink />, { path: "/?chat=settings&keep=1" });
+  await waitForPage(page);
+  const dialog = page.container.querySelector("dialog")!;
+  expect(dialog.querySelector("h2")?.textContent).toBe("Настройки блока");
+  expect(dialog.textContent).toContain("Чат команды в VK");
+  expect(loadChat).toHaveBeenCalledExactlyOnceWith({ kind: "block", id: managed.block_id });
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Закрыть окно"]')!.click());
+  expect(page.container.querySelector("dialog")).toBeNull();
+  expect(page.container.querySelector("output")?.textContent).toBe("?keep=1");
 });
 it("requires explicit first confirmation and uses the block revision, never a direct DELETE", async () => {
   const original = block(), start = vi.spyOn(blockLifecycleApi, "startDeletion").mockResolvedValue({ ...original, revision: 12, deletion_request: request() });
