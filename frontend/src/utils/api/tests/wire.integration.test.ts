@@ -114,6 +114,12 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
   expect(recorded.assignments[0].comment).toBe(accountingDraft.assignments[0].comment);
   expect(recorded.assignments[0].score).toBeGreaterThan(0);
   expect(proposed.assignments).toEqual(recorded.assignments.map(({ assignment_id, score }) => ({ assignment_id, score })));
+  const blockKkr = check("BlockKkr", await kkrApi.block(blocks.find(block => block.is_hr)!.block_id, season.season_id));
+  expect(blockKkr.tasks.find(item => item.task_id === task.task_id)?.assignments).toEqual([
+    { assignee: task.assignments[0].assignee, hours: 2, evaluation: 1, score: recorded.assignments[0].score },
+  ]);
+  expect(blockKkr.people.find(item => item.user.user_id === chair.user_id)?.task_score).toBe(recorded.assignments[0].score);
+
   (await kkrApi.coefficients(season.season_id)).items.forEach(row => check("Coefficient", row));
   (await kkrApi.statistics(season.season_id)).items.forEach(row => check("AccountingStatistic", row));
   check("KkrHistory", await kkrApi.history({ count: 4 }));

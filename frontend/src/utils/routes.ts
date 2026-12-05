@@ -90,6 +90,7 @@ export function getTaskQueueRoute(queue: string | { queue_id: string; key?: stri
 }
 export const getBlockRoute = (id: string) =>
   `/blocks/${encodeURIComponent(id)}`;
+export const getBlockKkrRoute = (id: string) => `${getBlockRoute(id)}/kkr`;
 export const getReportRoute = (id: string) =>
   `/reports/${encodeURIComponent(id)}`;
 export const getMaterialRoute = (id: string) =>

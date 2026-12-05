@@ -87,7 +87,7 @@ function FormulaForm({ seasonId, saved }: { seasonId: string; saved: SeasonFormu
         expected_summary_version: impact.summary_version, reason: reason.trim() });
       client.setQueryData(["season-kkr-formula", seasonId], formula);
       setReason("");setImpact(null);
-      await Promise.all(["summary", "assessments", "season-statistics", "analytics", "kkr-history", "masterBonuses"].map(key =>
+      await Promise.all(["summary", "assessments", "season-statistics", "analytics", "kkr-history", "masterBonuses", "block-kkr"].map(key =>
         client.invalidateQueries({ queryKey: [key] })));
       return true;
     } catch (failure) {
