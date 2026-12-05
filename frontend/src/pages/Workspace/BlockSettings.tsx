@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { BlockAvatarPicker } from "../../components/Workspace/BlockAvatarPicker";
 import { text } from "../../components/Workspace/formValues";
@@ -15,6 +15,7 @@ import { getBlockRoute } from "../../utils/routes";
 import { can } from "../../utils/session";
 import { useDeadlineRefresh } from "../../utils/hooks/useDeadlineRefresh";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
+import { TaskChatSettings } from "./TaskChatSettings";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
 import s from "./BlockSettings.module.css";
 import w from "../../components/Workspace/Workspace.module.css";
@@ -43,17 +44,33 @@ export function CreateBlockAction() {
 
 export function BlockSettingsAction({ block }: { block: Block }) {
   const [open, setOpen] = useState(false), { run, refresh } = useBlockCommands(block.block_id);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const canManageChat = can(block, "manage_chat");
+  const linkedToChat = canManageChat && params.get("chat") === "settings";
   const deletionActive = ["pending", "scheduled"].includes(block.deletion_request?.state ?? "");
+  const close = () => {
+    setOpen(false);
+    if (linkedToChat) {
+      const next = new URLSearchParams(params);
+      next.delete("chat");
+      setParams(next, { replace: true });
+    }
+  };
   return <>
     <button type="button" className={w.button} onClick={() => setOpen(true)}><Glyph name="edit" />Настройки блока</button>
-    {open && <UnsavedChangesScope><TrackerTaskDialog title="Настройки блока" onClose={() => setOpen(false)}><div className={s.stack}>
+    {(open || linkedToChat) && <UnsavedChangesScope><TrackerTaskDialog title="Настройки блока" onClose={close} busy={canManageChat && chatBusy}><div className={s.stack}>
+      {canManageChat && <section className={s.section}>
+        <h3>Чат команды в VK</h3>
+        <TaskChatSettings scope={{ kind: "block", id: block.block_id }} onBusyChange={setChatBusy} />
+      </section>}
       <section className={s.section}><h3>Название</h3>{can(block, "rename_block") ? <ActionForm revision={block.revision} record={`block:${block.block_id}`} onConflict={refresh} submitLabel="Сохранить название" changeRequired={["name"]} fields={[{ name: "name", label: "Название блока", value: block.name, required: true }]} onSubmit={async (values, revision) => {
         const name = text(values, "name").trim();if (!name) throw Error("Введите название блока");
         return run(() => membershipApi.updateBlock(block.block_id, { expected_revision: revision!, name }));
       }} /> : <p>{block.name}</p>}</section>
       <section className={s.section}><h3>Аватар</h3><div className={s.avatar}><BlockAvatarPicker block={block} /><p className={s.note}>{can(block, "edit_block") ? "Нажмите на карандаш, чтобы загрузить или заменить аватар блока." : "Изменить аватар может мастер блока или руководство Профкома."}</p></div></section>
       {can(block, "start_block_deletion") && !deletionActive && <section className={s.section}><h3>Удаление блока</h3><p className={s.note}>Нужны подтверждения двух разных действующих руководителей: председателя или его заместителей. После второго подтверждения начнётся ожидание 72 часа; до его окончания удаление можно отменить.</p>
-        <ActionForm fields={[]} revision={block.revision} record={`block:${block.block_id}`} onConflict={refresh} variant="danger" submitLabel="Запросить удаление блока" confirm={{ label: "Подтвердить запрос", text: "Ваш запрос станет первым подтверждением. Блок продолжит работать до второго подтверждения и завершения 72 часов ожидания. Старые задачи и ККР сохранятся." }} onSubmit={async (_, revision) => { const saved = await run(() => blockLifecycleApi.startDeletion(block.block_id, { expected_revision: revision! }));setOpen(false);return saved; }} />
+        <ActionForm fields={[]} revision={block.revision} record={`block:${block.block_id}`} onConflict={refresh} variant="danger" submitLabel="Запросить удаление блока" confirm={{ label: "Подтвердить запрос", text: "Ваш запрос станет первым подтверждением. Блок продолжит работать до второго подтверждения и завершения 72 часов ожидания. Старые задачи и ККР сохранятся." }} onSubmit={async (_, revision) => { const saved = await run(() => blockLifecycleApi.startDeletion(block.block_id, { expected_revision: revision! }));close();return saved; }} />
       </section>}
       {deletionActive && <p className={s.note}>Запрос на удаление уже открыт. Подтверждения и срок ожидания показаны на странице блока.</p>}
     </div></TrackerTaskDialog></UnsavedChangesScope>}

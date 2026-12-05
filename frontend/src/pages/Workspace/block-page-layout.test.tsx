@@ -32,8 +32,9 @@ it("puts the block's actions in one row under its name, the avatar and «Все 
   expect(nav().closest("header > div")).toBe(header.firstElementChild);
   expect(nav().previousElementSibling?.tagName).toBe("H1");
   expect(texts(nav(), "a")).toEqual(["Задачи блока", "Учесть волонтёрскую работу", "Гайд блока", "Сообщество блока"]);
-  expect(button(header, "Настройки блока")).toBeUndefined();
-  expect(button(card("О блоке")!, "Настройки блока")).toBeDefined();
+  expect(button(nav(), "Настройки блока")).toBeDefined();
+  expect(button(nav(), "Настройки чата")).toBeUndefined();
+  expect(button(card("О блоке")!, "Настройки блока")).toBeUndefined();
   // The chair is not in this block: the application is the last action of the row.
   expect(nav().lastElementChild?.tagName).toBe("FORM");expect(button(nav(), "Подать заявку в блок")).toBeDefined();
   expect(texts(header.querySelector('[class*="blockHeaderActions"]')!, "a")).toEqual(["Все блоки"]);
