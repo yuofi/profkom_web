@@ -68,6 +68,8 @@ export interface Session {
   /** The service (root) account for debugging (SERVICE_ACCOUNT.md): never offered as an assignee,
    *  watcher or any other person, and its refusals are explained. An older server leaves it out. */
   service_account?: boolean;
+  /** First working session after the account's registration is approved. */
+  site_tour_pending?: boolean;
 }
 /** The state of the VK link through HereBot: only `ok` meets the requirement. */
 export type BotLinkState = "none" | "ok" | "messages_denied" | "token_missing" | "token_invalid";

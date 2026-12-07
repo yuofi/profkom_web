@@ -170,6 +170,37 @@ export function installMockTransport(
     [state.inputs.task_id, state.inputs],
   ]);
   const legacyMaterialIds = new Map(state.materials.map((material, index) => [index + 1, material.material_id]));
+  const materialWriteCapabilities = ["edit_material", "publish_material", "delete_material", "edit_html_material", "edit_audience"];
+  const materialChair = () => state.chair || role === "chair-deputy" || state.session.service_account;
+  const leadsTeam = (leader: Block["master"]) =>
+    leader?.user.user_id === state.session.user_id || !!leader?.deputy_user_ids.includes(state.session.user_id);
+  const readsLeadershipMaterials = () => materialChair() ||
+    state.blocks.some(block => !block.archived_at && leadsTeam(block.master)) ||
+    state.events.some(event => event.leaders.some(leadsTeam)) ||
+    state.subevents.some(subevent => subevent.leaders.some(leadsTeam));
+  const materialOwner = (material: Material) => state.blocks.find(block => block.block_id === material.owner_block_id);
+  const materialCapabilities = (material: Material) => {
+    const assigned = material.editor_user_ids?.includes(state.session.user_id);
+    const guide = material.kind === "guide" && !!material.owner_block_id;
+    const owner = materialOwner(material);
+    const leadsOwner = !!owner && !owner.archived_at && leadsTeam(owner.master);
+    if (material.audience === "leadership" && !readsLeadershipMaterials() ||
+        guide && !materialChair() && !leadsOwner && !assigned) {
+      return material.capabilities.filter(capability => !materialWriteCapabilities.includes(capability));
+    }
+    if (leadsOwner || assigned) {
+      return [...new Set([...material.capabilities, "edit_material", "publish_material", "delete_material", ...(guide ? ["edit_audience"] : [])])];
+    }
+    return material.capabilities;
+  };
+  const readsMaterial = (material: Material) => {
+    if (materialCapabilities(material).includes("edit_material")) return true;
+    if (!material.published_content) return !!materialChair();
+    if (material.audience === "leadership") return readsLeadershipMaterials();
+    if (material.kind !== "guide" || !material.owner_block_id || material.audience === "everyone") return true;
+    const owner = materialOwner(material);
+    return !!(materialChair() || owner?.members.some(member => member.user.user_id === state.session.user_id));
+  };
   const snapshot = (r: Report): ReportVersion => ({
     report_id: r.report_id,
     version: r.published_version!,
@@ -697,6 +728,10 @@ export function installMockTransport(
       return fail(503, "unavailable", "Сервис временно недоступен");
     if (options.scenario === "conflict" && method !== "get") return conflict();
     if (path === "/session") return [200, clone(state.session)];
+    if (path === "/session/site-tour/acknowledge" && method === "post") {
+      state.session.site_tour_pending = false;
+      return [204];
+    }
     if (path.startsWith("/auth/browser/")) return [204];
     if (path.startsWith("/auth/"))
       return [
@@ -2314,25 +2349,25 @@ export function installMockTransport(
     }
     // As on the server: editors get the stored text, readers no draft.
     const materialView = (m: Material) => {
-      const result = clone(m);
-      if (m.capabilities.includes("edit_material"))
+      const result = clone({ ...m, capabilities: materialCapabilities(m) });
+      if (result.capabilities.includes("edit_material"))
         result.source_content = clone(m.draft_content ?? m.published_content ?? richText(""));
-      else delete result.draft_content;
+      else {
+        delete result.draft_content;
+        delete result.source_content;
+      }
       return result;
     };
     if (parts[0] === "materials" && parts[1] === "legacy-guides") {
       const material = state.materials.find(item => item.material_id === legacyMaterialIds.get(Number(parts[2])));
-      if (method !== "get" || !material || (!material.published_content && !material.capabilities.includes("edit_material"))) return fail(404, "not_found", "Гайд недоступен");
+      if (method !== "get" || !material || !readsMaterial(material)) return fail(404, "not_found", "Гайд недоступен");
       return [200, { guide_id: Number(parts[2]), material_id: material.material_id, revision: material.revision }];
     }
     if (path === "/materials") {
       if (method === "get")
         return list(
           state.materials
-            .filter(
-              (m) =>
-                m.published_content || m.capabilities.includes("edit_material"),
-            )
+            .filter(readsMaterial)
             .map(materialView),
         );
       if (!state.session.capabilities.includes("create_material"))
@@ -2367,14 +2402,11 @@ export function installMockTransport(
     }
     if (parts[0] === "materials") {
       const material = state.materials.find((m) => m.material_id === parts[1]);
-      if (!material) return fail(404, "not_found", "Материал недоступен");
-      if (method === "get")
-        return material.published_content ||
-          material.capabilities.includes("edit_material")
-          ? [200, materialView(material)]
-          : denied();
+      if (!material || !readsMaterial(material)) return fail(404, "not_found", "Материал недоступен");
+      if (method === "get") return [200, materialView(material)];
+      const capabilities = materialCapabilities(material);
       if (method === "delete") {
-        if (!material.capabilities.includes("delete_material")) return denied();
+        if (!capabilities.includes("delete_material")) return denied();
         if (data.expected_revision === undefined) return fail(422, "invalid_input", "expected_revision is required");
         if (mismatch(data, material)) return conflict();
         state.materials = state.materials.filter((m) => m !== material);
@@ -2382,7 +2414,7 @@ export function installMockTransport(
         state.deletedMaterials.push(material);  // reversible, as on the server
         return [200, {}];
       }
-      if (!material.capabilities.includes("edit_material")) return denied();
+      if (!capabilities.includes("edit_material")) return denied();
       if (mismatch(data, material)) return conflict();
       if (parts[2] === "editors")
         return [
@@ -2480,7 +2512,10 @@ export function installMockTransport(
       }
       // Like GET /blocks/{id}: the guide link opens only for a reader of the guide (GL-10).
       if (method === "get") {
-        const card = { ...clone(block), capabilities: state.materials.some(material => material.material_id === block.guide_material_id) ? [...new Set([...block.capabilities, "read_guide"])] : clone(block.capabilities) };
+        const card = clone(block);
+        const guide = state.materials.find(material => material.material_id === block.guide_material_id);
+        card.capabilities = card.capabilities.filter(capability => capability !== "read_guide");
+        if (guide && readsMaterial(guide)) card.capabilities.push("read_guide");
         if (state.session.service_account && !block.archived_at) card.capabilities.push("override_roster");
         if (canReadBlockKkr(block)) card.capabilities = [...new Set([...card.capabilities, "view_block_kkr"])];
         if (!block.archived_at && (state.session.service_account || block.master?.user.user_id === state.session.user_id || block.master?.deputy_user_ids.includes(state.session.user_id))) card.capabilities.push("edit_member_category");

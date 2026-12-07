@@ -17,6 +17,7 @@ import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
 import { GUIDES_SECTION_LABEL } from "../../components/Workspace/sections";
+import { canUseSiteTour, PARTICIPANT_GUIDE_MATERIAL_ID, requestSiteTour } from "../../components/Workspace/siteTourLaunch";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { canRetainData, normalizeApiError } from "../../utils/api/request";
 import type { Material } from "../../utils/api/contract";
@@ -63,7 +64,7 @@ export function MaterialsPage() {
       actions={can(session, "create_material") && <RouteLink to={getMaterialCreateRoute()}><Glyph name="add" />Создать материал</RouteLink>}
     >
       <div className={s.stack}>
-        <div className={s.filters}>
+        <div className={s.filters} data-site-tour-anchor="guide-filters">
           <label className={s.field}>
             Поиск
             <input value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -199,6 +200,11 @@ export function MaterialPage() {
       : <BrandedHeader className={u.header}><div><SectionHomeLink to="/materials" label={GUIDES_SECTION_LABEL} /><div className={u.titleRow}><h1 className={s.title}>{m?.title ?? (missing ? "Материал недоступен" : "Материал")}</h1>{manageable && <button type="button" className={u.pencil} aria-label="Редактировать материал" title="Редактировать материал" onClick={() => setEditing(true)}><Glyph name="edit" /></button>}</div>{m?.description && <p className={s.description}>{m.description}</p>}{manageable && m && <p className={s.description}>{m.published_content ? m.published_at ? `Опубликовано ${displayDate(m.published_at)}` : "Опубликовано" : "Не опубликовано"}{m.draft_content ? " · есть неопубликованный черновик" : ""}</p>}</div></BrandedHeader>}
     {missing ? <div role="alert"><Empty>Материал не найден или доступ к нему закрыт.</Empty></div> : <QueryState loading={query.isLoading} error={query.error} keepDataOnError={!!m} retry={() => { void query.refetch(); }}>
       {m && <>
+        {canUseSiteTour(session) && m.material_id === PARTICIPANT_GUIDE_MATERIAL_ID && m.published_content && (
+          <div className={s.row}>
+            <button type="button" className={`${s.button} ${s.primary}`} onClick={requestSiteTour}>Интерактивный гайд</button>
+          </div>
+        )}
         <Reading className={u.reading}>
           {m.placeholder && m.community_url && <a className={s.linkButton} href={m.community_url} target="_blank" rel="noopener noreferrer">Сообщество блока</a>}
           {m.published_content ? <Suspense fallback={loading}><MaterialContent content={m.published_content} materialId={m.material_id} title={m.title} description={m.description} /></Suspense> : <Empty>Материал ещё готовится. Опубликованный текст появится здесь.</Empty>}
