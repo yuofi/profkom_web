@@ -1084,6 +1084,7 @@ export interface ArchivedAccount {
 }
 export interface TaskCreate {
   chat_announcement?: { enabled: boolean; binding_revision: number; audience?: ChatAudienceSelection } | null;
+  initial_link?: { source_task_id: string; expected_revision: number; kind: TaskLinkKind };
   task_type?: TaskType;
   priority?: TaskPriority;
   starts_at?: string | null;

@@ -1,6 +1,7 @@
 """Planning and collaboration remain public, favorites personal, accounting unchanged."""
 from datetime import datetime, timedelta, timezone
 import json
+from uuid import uuid4
 import pytest
 from database import (db, TaskORM, TaskTrackerORM, TaskChecklistORM, TaskLinkORM,
     TaskFavoriteORM, TaskActivityORM, AssignmentORM, ContributionORM, SeasonORM)
@@ -39,6 +40,36 @@ def second(client, work, **values):
 def link(client, task, actor, target, kind='related'):
     return client.post('/api/tasks/' + task['task_id'] + '/links', headers=actor.headers,
         json=dict(expected_revision=task['revision'], target_task_id=target['task_id'], kind=kind))
+
+
+def test_create_linked_task_is_atomic_and_safe_to_retry(client, work):
+    source = current(client, work)
+    headers = work['master'].headers
+    initial = dict(source_task_id=source['task_id'], expected_revision=source['revision'], kind='blocks')
+    payload = {**work['payload'], 'title': 'Зависимая задача', 'idempotency_key': str(uuid4()), 'initial_link': initial}
+    before = snapshot()
+    stale = client.post('/api/tasks', headers=headers,
+        json={**payload, 'initial_link': {**initial, 'expected_revision': source['revision'] + 1}})
+    assert stale.status_code == 409, stale.text
+    missing = client.post('/api/tasks', headers=headers,
+        json={**payload, 'initial_link': {**initial, 'source_task_id': 'missing-task'}})
+    assert missing.status_code == 404, missing.text
+    assert snapshot() == before
+
+    created = client.post('/api/tasks', headers=headers, json=payload)
+    assert created.status_code == 200, created.text
+    task = created.json()
+    [incoming] = task['links']
+    [outgoing] = current(client, work)['links']
+    assert incoming['kind'] == 'blocked_by' and incoming['task']['task_id'] == source['task_id']
+    assert outgoing['kind'] == 'blocks' and outgoing['task']['task_id'] == task['task_id']
+    assert incoming['link_id'] == outgoing['link_id']
+
+    saved = snapshot()
+    replay = client.post('/api/tasks', headers=headers,
+        json={**payload, 'initial_link': {**initial, 'expected_revision': current(client, work)['revision']}})
+    assert replay.status_code == 200 and replay.json()['task_id'] == task['task_id']
+    assert snapshot() == saved
 
 
 def test_default_projection_creation_planning_checklist_and_existing_accounting(client, work):

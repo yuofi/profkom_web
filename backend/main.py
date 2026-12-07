@@ -654,6 +654,11 @@ from task_chat import Intent as ChatAnnouncementIntent
 
 TaskType = Literal["task", "backlog", "epic"]
 
+class InitialTaskLinkIn(Command):
+    source_task_id: str = Field(min_length=1, max_length=128)
+    expected_revision: int = Field(ge=1)
+    kind: Literal["related", "blocks", "blocked_by", "epic", "epic_member"]
+
 
 class TaskCreateIn(Command):
     queue_id: Optional[str] = None
@@ -675,6 +680,7 @@ class TaskCreateIn(Command):
     starts_all_day: bool = Field(default=False, strict=True)
     checklist: list[TaskChecklistIn] = Field(default_factory=list, max_length=200)
     chat_announcement: Optional[ChatAnnouncementIntent] = None
+    initial_link: InitialTaskLinkIn | None = None
     # GL-07: a UUID; a repeat with the same key returns the first task, other data is 409.
     idempotency_key: Optional[str] = None
 
@@ -3087,30 +3093,35 @@ def create_task(payload: TaskCreateIn, cur: User = Depends(get_current_user)):
     request_hash = request_keys.digest(payload)
     with db.atomic(), db._session() as session:
         first = request_keys.previous(session, database_module.TaskORM, "created_by_user_id", cur.user_id, payload.idempotency_key, request_hash)
-        first_id = first.task_id if first else None
-    if first_id:
-        return get_task(first_id, cur)
-    t = db.create_task(
-        season_id=payload.season_id,
-        scope_kind=scope_kind,
-        scope_id=scope_id,
-        title=payload.title,
-        description=desc_body,
-        deadline_at=payload.deadline_at,
-        criteria_dict=crit_dict,
-        assignees=assignees,
-        created_by_user_id=cur.user_id,queue_id=payload.queue_id,parent_task_id=payload.parent_task_id,
-        watcher_user_ids=payload.watcher_user_ids,file_ids=payload.file_ids,
-        deadline_all_day=payload.deadline_all_day,historical_entry=payload.historical_entry,
-        planning=dict(task_type=payload.task_type,priority=payload.priority,
-            starts_at=payload.starts_at,starts_all_day=payload.starts_all_day,
-            checklist=[item.model_dump() for item in payload.checklist]),
-    )
-    with db.atomic(), db._session() as session:
+        if first:
+            return get_task(first.task_id, cur)
+        t = db.create_task(
+            season_id=payload.season_id,
+            scope_kind=scope_kind,
+            scope_id=scope_id,
+            title=payload.title,
+            description=desc_body,
+            deadline_at=payload.deadline_at,
+            criteria_dict=crit_dict,
+            assignees=assignees,
+            created_by_user_id=cur.user_id,queue_id=payload.queue_id,parent_task_id=payload.parent_task_id,
+            watcher_user_ids=payload.watcher_user_ids,file_ids=payload.file_ids,
+            deadline_all_day=payload.deadline_all_day,historical_entry=payload.historical_entry,
+            planning=dict(task_type=payload.task_type,priority=payload.priority,
+                starts_at=payload.starts_at,starts_all_day=payload.starts_all_day,
+                checklist=[item.model_dump() for item in payload.checklist]),
+        )
+        if payload.initial_link:
+            from tracker_stage2 import add_link
+            link = payload.initial_link
+            add_link(link.source_task_id, cur.user_id, link.expected_revision, t.task_id, link.kind,
+                     build_response=False)
+            t = db.get_task(t.task_id, cur.user_id)
         request_keys.remember(session, session.get(database_module.TaskORM, t.task_id), payload.idempotency_key, request_hash)
         announcement = None
         if payload.chat_announcement and payload.chat_announcement.enabled:
-            announcement = task_chat.enqueue(session, t.task_id, cur.user_id, payload.chat_announcement, [a.user_id for a in payload.assignees])
+            announcement = task_chat.enqueue(session, t.task_id, cur.user_id, payload.chat_announcement,
+                                             [a.user_id for a in payload.assignees])
     result = _to_task_public_out(t)
     result.chat_announcement = announcement
     return result

@@ -211,6 +211,7 @@ export function MarkdownEditor({
           ]}><EditorIcon name="bullets" /></FormattingMenu>
           {<EditorTool label={"Чеклист"} disabled={disabled} onClick={() => prefixLines(() => "- [ ] ")}>{"☑"}</EditorTool>}
           {<EditorTool label={"Цитата"} disabled={disabled} onClick={() => prefixLines(() => "> ")}>{"❞"}</EditorTool>}
+          <EditorTool label="Сворачиваемый блок" disabled={disabled} onClick={() => insert("\n\n:::cut Подробнее\n\n", "\n\n:::\n\n", "Содержимое блока")}><Glyph name="expand_more" /></EditorTool>
           {<EditorTool label={"Ссылка"} disabled={disabled} onClick={() => insert("[", "](https://example.com)")} hint={"Ссылка · Cmd/Ctrl+K"}><EditorIcon name="link" /></EditorTool>}
           {<EditorTool label={onImageFiles ? "Вставить изображение" : "Изображение"} disabled={disabled} onClick={() => {
             if (onImageFiles) imageInput.current?.click();

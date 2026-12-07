@@ -10,6 +10,7 @@ import { apiUrl } from "../../utils/api";
 import s from "./Workspace.module.css";
 import md from "./MarkdownContent.module.css";
 import { journalMarkdown } from "./journalMarkdown";
+import { disclosurePlugins } from "./markdownDisclosure";
 // Formulas, highlighting and galleries load only for a document that uses them.
 const MarkdownCode = lazy(() => import("./MarkdownCode").then(module => ({ default: module.MarkdownCode })));
 const MarkdownCodeBlock = lazy(() => import("./MarkdownCode").then(module => ({ default: module.MarkdownCodeBlock })));
@@ -172,7 +173,7 @@ export function MarkdownContent({ body, onChecklistToggle, checklistDisabled = f
   return (
     <div className={`${s.markdown} ${md.content}`}><MarkdownStateContext.Provider value={{ body, onMark: onChecklistToggle, busy: marksBusy, pending: checklistPending, mentionUsers, renderFence, renderFileImage, materialFiles, anchorPrefix, sectionAnchors, materialFileIds }}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks, ...(sectionAnchors ? [[journalMarkdown, { source: body }] as [typeof journalMarkdown, { source: string }]] : []), ...(renderFence ? [remarkFenceMetadata] : []), ...(math ? [math.remarkMath] : []), [remarkChecklistPositions, { source: body }]]}
+        remarkPlugins={[remarkGfm, remarkBreaks, ...(sectionAnchors ? [[journalMarkdown, { source: body }] as [typeof journalMarkdown, { source: string }]] : []), ...(renderFence ? [remarkFenceMetadata] : []), ...(math ? [math.remarkMath] : []), [remarkChecklistPositions, { source: body }], ...disclosurePlugins(body)]}
         rehypePlugins={math ? [[math.rehypeKatex, { trust: false, strict: "error", maxExpand: 1000, maxSize: 20, macros: {} }]] : []}
         skipHtml
         // Files of a material are API addresses, checked on every request (decision 23).

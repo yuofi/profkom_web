@@ -166,7 +166,8 @@ export function ActionForm({
   submitTitle?: string;
   onSubmit: (values: Values, expectedRevision?: number, expectedRevisionKey?: string) => Promise<void | { revision: number } | { version: number } | { revisionKey: string }>;
   successMessage?: string;
-  children?: ReactNode;
+  /** A custom layout may place the submit and its feedback in the same part of the form. */
+  children?: ReactNode | ((footer: ReactNode) => ReactNode);
   disabled?: boolean;
   /** Work in the draft can continue while its submit action waits for a prerequisite. */
   submitDisabled?: boolean;
@@ -456,6 +457,83 @@ export function ActionForm({
     setExternalBaseline(JSON.stringify(savedExternalState ?? externalState));
     setExpectedRevision(revision); setExpectedRevisionKey(revisionKey); setFailure(null); setMessage("");
   };
+  const footer = <>
+    {pendingRemoval.length > 0 && (
+      <div role="alert" className={s.warning}>
+        <p>Будут сняты: {pendingRemoval.join(", ")}.</p>
+        <button ref={answer} type="button" className={s.button} onClick={() => {
+          confirmedRemoval.current = JSON.stringify(pendingRemoval);
+          void form.submitForm();
+        }}>
+          Снять и сохранить
+        </button>
+      </div>
+    )}
+    {confirm && awaitingCommand && (
+      <div role="alert" className={s.warning}>
+        <p>{question}</p>
+        <div className={s.row}>
+          <button ref={answer} type="button" className={s.button} onClick={() => {
+            confirmedCommand.current = pendingCommand;
+            void form.submitForm();
+          }}>
+            {confirm.label}
+          </button>
+          <button type="button" className={s.button} onClick={() => setPendingCommand(null)}>
+            Отмена
+          </button>
+        </div>
+      </div>
+    )}
+    {failure && (
+      <div className={s.error} role="alert">
+        {refused.length ? `Проверьте поля: ${refused.join(", ")}.` : userMessage(failure)}
+        {stale && onConflict && (
+          <p>
+            <button type="button" className={s.button} onClick={async () => {
+              setRefreshing(true);
+              try { await onConflict(); setFailure(null); setRefused([]); }
+              catch (error) { setFailure(normalizeApiError(error)); }
+              finally { setRefreshing(false); }
+            }}>
+              Обновить данные
+            </button>
+          </p>
+        )}
+        {failureActions?.(failure, form)}
+      </div>
+    )}
+    {failure && <ErrorDetail error={failure} />}
+    {changedRevision && (
+      <div role="status" className={s.details}>
+        <p>Запись изменилась на сервере. Ваш ввод сохранён. Сверьте актуальные значения перед сохранением.</p>
+        <details><summary>Актуальные сохранённые значения</summary>
+          <dl>{fields.filter((f) => f.value !== undefined && visible(f, initialValues)).map((f) => <div key={f.name}><dt>{f.label}</dt><dd>{Array.isArray(f.value) ? f.value.map((value) => f.options?.find((o) => o.value === value)?.label ?? value).join(", ") : shownValue(f, f.value ?? "")}</dd></div>)}</dl>
+          {savedDetails}
+        </details>
+        <button type="button" className={s.button} onClick={() => { setExpectedRevision(revision); setExpectedRevisionKey(revisionKey); setFailure(null); setMessage(""); }}>Сохранить мой ввод с обновлённой версией</button>
+        <button type="button" className={s.button} onClick={replaceWithSaved}>Заменить мой ввод сохранёнными значениями</button>
+      </div>
+    )}
+    {message && (
+      <p role="status" className={s.success}>
+        {message}
+      </p>
+    )}
+    <div className={steps ? s.formStepActions : actions ? s.row : undefined}>
+      {steps && <button type="button" className={s.button} disabled={step === 0} onClick={() => goToStep(step - 1)}>Назад</button>}
+      <button
+        className={`${s.button} ${variant === "primary" ? s.primary : variant === "danger" ? s.danger : ""}`}
+        type="submit"
+        aria-label={form.isSubmitting ? undefined : submitTitle}
+        title={submitTitle}
+        disabled={form.isSubmitting || refreshing || disabled || submitDisabled || (lastStep && (unchanged || pendingRemoval.length > 0 || awaitingCommand || (versioned && (changedRevision || stale))))}
+      >
+        {form.isSubmitting ? "Сохраняем…" : !lastStep ? "Продолжить →" : submitLabel}
+      </button>
+      {actions}
+    </div>
+  </>;
   return (
     <form ref={formElement} className={s.form} onSubmit={event => {
       if (submitDisabled) { event.preventDefault();return; }
@@ -619,82 +697,7 @@ export function ActionForm({
               </div>
             );
           })}
-        {children}
-        {pendingRemoval.length > 0 && (
-          <div role="alert" className={s.warning}>
-            <p>Будут сняты: {pendingRemoval.join(", ")}.</p>
-            <button ref={answer} type="button" className={s.button} onClick={() => {
-              confirmedRemoval.current = JSON.stringify(pendingRemoval);
-              void form.submitForm();
-            }}>
-              Снять и сохранить
-            </button>
-          </div>
-        )}
-        {confirm && awaitingCommand && (
-          <div role="alert" className={s.warning}>
-            <p>{question}</p>
-            <div className={s.row}>
-              <button ref={answer} type="button" className={s.button} onClick={() => {
-                confirmedCommand.current = pendingCommand;
-                void form.submitForm();
-              }}>
-                {confirm.label}
-              </button>
-              <button type="button" className={s.button} onClick={() => setPendingCommand(null)}>
-                Отмена
-              </button>
-            </div>
-          </div>
-        )}
-        {failure && (
-          <div className={s.error} role="alert">
-            {refused.length ? `Проверьте поля: ${refused.join(", ")}.` : userMessage(failure)}
-            {stale && onConflict && (
-              <p>
-                <button type="button" className={s.button} onClick={async () => {
-                  setRefreshing(true);
-                  try { await onConflict(); setFailure(null); setRefused([]); }
-                  catch (error) { setFailure(normalizeApiError(error)); }
-                  finally { setRefreshing(false); }
-                }}>
-                  Обновить данные
-                </button>
-              </p>
-            )}
-            {failureActions?.(failure, form)}
-          </div>
-        )}
-        {failure && <ErrorDetail error={failure} />}
-        {changedRevision && (
-          <div role="status" className={s.details}>
-            <p>Запись изменилась на сервере. Ваш ввод сохранён. Сверьте актуальные значения перед сохранением.</p>
-            <details><summary>Актуальные сохранённые значения</summary>
-              <dl>{fields.filter((f) => f.value !== undefined && visible(f, initialValues)).map((f) => <div key={f.name}><dt>{f.label}</dt><dd>{Array.isArray(f.value) ? f.value.map((value) => f.options?.find((o) => o.value === value)?.label ?? value).join(", ") : shownValue(f, f.value ?? "")}</dd></div>)}</dl>
-              {savedDetails}
-            </details>
-            <button type="button" className={s.button} onClick={() => { setExpectedRevision(revision); setExpectedRevisionKey(revisionKey); setFailure(null); setMessage(""); }}>Сохранить мой ввод с обновлённой версией</button>
-            <button type="button" className={s.button} onClick={replaceWithSaved}>Заменить мой ввод сохранёнными значениями</button>
-          </div>
-        )}
-        {message && (
-          <p role="status" className={s.success}>
-            {message}
-          </p>
-        )}
-        <div className={steps ? s.formStepActions : actions ? s.row : undefined}>
-          {steps && <button type="button" className={s.button} disabled={step === 0} onClick={() => goToStep(step - 1)}>Назад</button>}
-          <button
-            className={`${s.button} ${variant === "primary" ? s.primary : variant === "danger" ? s.danger : ""}`}
-            type="submit"
-            aria-label={form.isSubmitting ? undefined : submitTitle}
-            title={submitTitle}
-            disabled={form.isSubmitting || refreshing || disabled || submitDisabled || (lastStep && (unchanged || pendingRemoval.length > 0 || awaitingCommand || (versioned && (changedRevision || stale))))}
-          >
-            {form.isSubmitting ? "Сохраняем…" : !lastStep ? "Продолжить →" : submitLabel}
-          </button>
-          {actions}
-        </div>
+        {typeof children === "function" ? children(footer) : <>{children}{footer}</>}
       </fieldset>
     </form>
   );

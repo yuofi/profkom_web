@@ -49,17 +49,29 @@ test("task chat switch fits the current form, scopes mentions and preserves the 
   await expect(card).toContainText("Подготовить страницу мероприятия");
   await card.screenshot({ path: info.outputPath("task-chat-all.png") });
   const assignee = people.find(person => person.user_id !== fixture.session.user_id)!;
+  const watcher = people.find(person => person.user_id !== assignee.user_id && person.user_id !== fixture.session.user_id)!;
   await page.locator('input[role="combobox"][name="users__query"]').fill(assignee.display_name);
   await page.getByRole("option", { name: new RegExp(assignee.display_name) }).click();
   await expect(card).toContainText(`Упомянем: ${assignee.display_name}`);
   await expect(card).not.toContainText("Упомянем всех участников чата");
   await page.getByRole("heading", { name: "Параметры", exact: true }).click();
+  await page.getByRole("combobox", { name: "Наблюдатели" }).fill(watcher.display_name);
+  await page.getByRole("option", { name: watcher.display_name }).click();
+  const submit = page.getByRole("button", { name: "Создать задачу", exact: true });
+  const precedingSection = info.project.name === "desktop"
+    ? page.getByRole("heading", { name: "Вложения", exact: true }).locator("..")
+    : page.getByRole("complementary", { name: "Параметры новой задачи" });
+  const [beforeBox, submitBox] = await Promise.all([precedingSection.boundingBox(), submit.boundingBox()]);
+  const gap = submitBox!.y - beforeBox!.y - beforeBox!.height;
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThan(56);
   await page.screenshot({ path: info.outputPath("task-chat-form.png"), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-  await page.getByRole("button", { name: "Создать задачу", exact: true }).click();
+  await submit.click();
   await expect.poll(() => submitted.length).toBe(1);
   expect(submitted[0].chat_announcement).toEqual({ enabled: true, binding_revision: binding.revision });
   expect(submitted[0].assignees).toEqual([{ user_id: assignee.user_id, hours: 0 }]);
+  expect(submitted[0].watcher_user_ids).toEqual([watcher.user_id]);
   expect(typeof submitted[0].idempotency_key).toBe("string");
   await expect(page.getByRole("textbox", { name: "Название задачи" })).toHaveValue("Подготовить страницу мероприятия");
   await page.locator('select[name="queue"]').selectOption(otherQueue.queue_id);

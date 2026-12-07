@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createFixtures, people } from "../../mocks/fixtures";
 import { mountWorkspace, waitForPage, settle, change, submit, commentAction } from "../../test/workspace";
 import { tasksApi } from "../../utils/api/tasks.api";
+import { filesApi } from "../../utils/api/files.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { emptyCriteria, richText, type Task, type Comment, type FileRef } from "../../utils/api/contract";
 import { TrackerTaskPage } from "./TrackerTaskDetail";
@@ -70,6 +71,50 @@ async function mountTask(task: Task, comments: Comment[] = [], search = "") {
   page = await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage />} /></Routes>, { path: `/tasks/${task.task_id}${search}` });
   await waitForPage(page);return page;
 }
+it("confirms a reminder and reuses the request key if the response is lost", async () => {
+  const task = makeTask({ capabilities: ["read_task", "remind_task_assignees"] });
+  const remind = vi.spyOn(tasksApi, "remindAssignees")
+    .mockRejectedValueOnce(new Error("Ответ потерялся"))
+    .mockResolvedValueOnce({ recipient_count: 1 });
+  await mountTask(task);
+  await click("Напомнить исполнителям");
+  expect(remind).not.toHaveBeenCalled();
+  const form = document.querySelector<HTMLFormElement>("dialog form")!;
+  await submit(form);
+  await waitForPage(page!);
+  expect(form.querySelector('[role="alert"]')).not.toBeNull();
+  await submit(form);
+  await waitForPage(page!);
+  expect(remind).toHaveBeenCalledTimes(2);
+  expect(remind.mock.calls[0]).toEqual(remind.mock.calls[1]);
+  expect(page!.container.textContent).toContain("Напоминание отправлено");
+});
+
+it("drops an image while editing a task and keeps its previously attached files", async () => {
+  const original: FileRef = { file_id: "existing", name: "План.txt", mime_type: "text/plain", size_bytes: 5 };
+  const photo: FileRef = { file_id: "new-image", name: "Фото.png", mime_type: "image/png", size_bytes: 32 };
+  const task = makeTask({ description: richText(""), capabilities: ["read_task", "edit_task_description"], attachments: [original] });
+  const upload = vi.spyOn(filesApi, "upload").mockResolvedValue(photo);
+  const saved = { ...task, revision: task.revision + 1, attachments: [original, photo], description: richText("\n\n![Фото.png](file:new-image)\n\n") };
+  const update = vi.spyOn(tasksApi, "update").mockImplementation(async () => {
+    vi.mocked(tasksApi.get).mockResolvedValue(saved);
+    return saved;
+  });
+  await mountTask(task);
+  await click("Редактировать");
+  const form = document.querySelector<HTMLFormElement>("dialog form")!;
+  const drop = new Event("drop", { bubbles: true, cancelable: true });
+  const blob = new File(["png"], photo.name, { type: photo.mime_type });
+  Object.defineProperty(drop, "dataTransfer", { value: { files: [blob], types: ["Files"] } });
+  await act(async () => { form.querySelector("textarea")!.dispatchEvent(drop); });
+  expect(drop.defaultPrevented).toBe(true);
+  expect(upload).toHaveBeenCalledWith(blob, { owner_kind: "task", owner_id: task.task_id, purpose: "attachment" }, undefined, expect.any(AbortSignal));
+  await submit(form);
+  await waitForPage(page!, () => !!page!.container.querySelector('img[src="/api/files/new-image/content"]'));
+  expect(update).toHaveBeenCalledWith(task.task_id, {
+    expected_revision: task.revision, description: saved.description, file_ids: [original.file_id, photo.file_id],
+  });
+});
 it.each(["without accounting rights", "without a bound season"])("lets an author %s change the date on the task card", async (scenario) => {
   const noSeason = scenario === "without a bound season";
   const task = makeTask({ task_key: "TASK-123", status: "closed", starts_at: "2026-10-19T07:00:00Z",

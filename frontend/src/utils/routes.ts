@@ -71,11 +71,12 @@ export const isTaskPagePath = (pathname: string) => {
   const address = trackerAddress(pathname);
   return address !== null && !isTaskQueueKey(address);
 };
-export const getTaskCreateRoute = ({ queueId, scope, parentTaskId }: { queueId?: string; scope?: { kind: "block" | "subevent" | "event" | "chair"; id: string }; parentTaskId?: string } = {}) => {
+export const getTaskCreateRoute = ({ queueId, scope, parentTaskId, relatedTaskId }: { queueId?: string; scope?: { kind: "block" | "subevent" | "event" | "chair"; id: string }; parentTaskId?: string; relatedTaskId?: string } = {}) => {
   const query = new URLSearchParams();
   if (queueId) query.set("queue_id", queueId);
   if (scope) { query.set("scope_kind", scope.kind);query.set("scope_id", scope.id); }
   if (parentTaskId) query.set("parent_task_id", parentTaskId);
+  if (relatedTaskId) query.set("related_task_id", relatedTaskId);
   return `/tasks/new${query.size ? `?${query}` : ""}`;
 };
 export const getBroadcastsRoute = () => "/broadcasts";

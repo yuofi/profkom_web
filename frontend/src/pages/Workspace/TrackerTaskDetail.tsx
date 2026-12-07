@@ -19,8 +19,8 @@ import { EntityPicker } from "../../components/Workspace/EntityPicker";
 import { taskCollaborationApi } from "../../utils/api/taskCollaboration.api";
 import { TaskMentionPicker, TaskMentionApprovals } from "./TrackerTaskMentions";
 import { newCommentMentionDraft, changeCommentMentionBody, addCommentMention, keepCommentMentions, commentMentionUsers, quoteComment } from "./commentMentionDraft";
-import { removeCommentImages, useCommentImageUploads } from "./commentImages";
-import { CommentMarkdown } from "./CommentMarkdown";
+import { inlineImageIds, isInlineImage, removeInlineImages, useTaskImageUploads } from "./taskInlineImages";
+import { TaskInlineImageStatus, TaskMarkdownWithImages } from "./TaskMarkdownWithImages";
 import { MarkdownContent } from "../../components/Workspace/MarkdownContent";
 import { MarkdownEditor, type MarkdownEditorHandle } from "../../components/Workspace/MarkdownEditor";
 import { Empty, Glyph, QueryState } from "../../components/Workspace/WorkspaceUI";
@@ -42,6 +42,7 @@ import { readTaskAddress } from "../../utils/routePrefetch";
 import { requestKey, type RequestKey } from "../../utils/clientId";
 import { markDescription, useDialogHold, useTaskCommand, useTaskFormCommand } from "./taskCommands";
 import { TaskStatusMenu } from "./TaskStatusMenu";
+import { TaskReminder } from "./TaskReminder";
 import { TrackerCommentMenu, type CommentMenuAction } from "./TrackerCommentMenu";
 import { taskStatus } from "./trackerStatus";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
@@ -118,6 +119,8 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
   const backlog = task.task_type === "backlog";
   const hasAccounting = !backlog && taskStatus(task)==="closed" && can(task,"view_assessment_inputs");
   const canChangeStartHere = can(task, "edit_own_task_start") && (!hasAccounting || !task.season_id || task.scope.kind === "queue");
+  const descriptionImageIds = inlineImageIds(task.description.body);
+  const descriptionFiles = (task.attachments ?? []).filter(file => !isInlineImage(file) || !descriptionImageIds.has(file.file_id));
   const savedEditor = () => { setCopied("");setSaved("Изменения сохранены"); };
   return <>
     <BrandedHeader className={s.header}>
@@ -137,17 +140,18 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
     </BrandedHeader>
     <div className={s.workspace}>
       <div className={s.main}>
+        {can(task, "remind_task_assignees") && <TaskReminder taskId={task.task_id} />}
         {task.chat_announcement && <TaskChatDelivery task={task} />}
         {reviewNotes.length > 0 && <section className={s.reviewNote} aria-label="Комментарий руководителя"><h2>Комментарий руководителя</h2>{reviewNotes.map(note => <MarkdownContent key={note} body={note} />)}</section>}
         {task.legacy_mixed_statuses && <p className={w.warning}>У этой задачи сохранены разные исторические результаты исполнителей. Они остаются в учёте; общий статус не заменяет прежние решения.</p>}
         <section className={s.description} aria-label="Описание задачи">
           <div className={s.sectionHeading}><div className={s.headingTitle}><h2>Описание</h2><span role="status" className={s.savingNote}>{checklistPending.length ? "Сохраняем отметку…" : ""}</span></div>{descriptionEditable && <button type="button" className={s.subtleButton} disabled={!!checklistPending.length} onClick={() => setEditor("description")}><Glyph name="edit" />Редактировать</button>}</div>
-          {task.description.body ? <MarkdownContent body={task.description.body} onChecklistToggle={can(task,"toggle_task_checklist") ? (offset, checked) => { void toggleDescription(offset, checked); } : undefined} checklistDisabled={editor === "description"} checklistPending={checklistPending} /> : <p className={w.muted}>Описание пока не добавлено.</p>}
+          {task.description.body ? <TaskMarkdownWithImages body={task.description.body} files={task.attachments ?? []} onChecklistToggle={can(task,"toggle_task_checklist") ? (offset, checked) => { void toggleDescription(offset, checked); } : undefined} checklistDisabled={editor === "description"} checklistPending={checklistPending} /> : <p className={w.muted}>Описание пока не добавлено.</p>}
           {checklistError && <p role="alert" className={w.error}>{checklistError} <button type="button" className={s.subtleButton} onClick={() => { void refresh(); }}>Обновить описание</button></p>}
+          {task.queue?.key === "WEBSUPPORT" && <SupportReportDetails taskId={task.task_id} />}
           <div className={s.inlineActions}>{can(task, "attach_task_file") && <button type="button" className={s.subtleButton} onClick={() => setEditor("files")}><Glyph name="attach_file" />Прикрепить файлы</button>}
             {(can(task, "add_task_links") || can(task, "manage_task_links") || can(task, "edit_task")) && <button type="button" className={s.subtleButton} onClick={() => setLinking(true)}><Glyph name="add" />Связь с задачей</button>}</div>
-          {(task.attachments?.length ?? 0) > 0 && <div className={s.descriptionFiles}><Attachments files={task.attachments ?? []} /></div>}
-          {task.queue?.key === "WEBSUPPORT" && <SupportReportDetails taskId={task.task_id} />}
+          {descriptionFiles.length > 0 && <div className={s.descriptionFiles}><Attachments files={descriptionFiles} /></div>}
         </section>
         <TrackerTaskChecklist task={task} />
         <TrackerTaskRelations task={task} onEditParent={() => setEditor("parent")} editing={linking} onEditingChange={setLinking} />
@@ -188,15 +192,27 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
 
 function DescriptionEditor({ task, onClose, onSend, onSaved }: { task: Task; onClose: () => void; onSend?: () => void; onSaved?: () => void }) {
   const [body, setBody] = useState(task.description.body);const [busy, setBusy] = useState(false);const { refresh } = useWorkspaceActions();const save = useTaskFormCommand(task.task_id, onSend);
+  const images = useTaskImageUploads(task.task_id, body);
+  const savedFiles = task.attachments ?? [];
+  const files = [...savedFiles, ...images.files];
   // The save waits in the card's command queue (TR-01): right after a checkmark it sends the
   // next own revision; a foreign change still answers 409 here and keeps the draft. A title
   // once sent stays in the form even if an earlier answer then took edit_task away.
   const [titleSent, setTitleSent] = useState(false), titled = can(task, "edit_task") || titleSent;
   return <TrackerTaskDialog title="Редактировать задачу" onClose={onClose} busy={busy}><ActionForm fields={titled ? [{ name: "title", label: "Название задачи", value: task.title, required: true }] : []} revision={task.revision} record={`task:${task.task_id}`} onConflict={refresh}
-    externalState={body} savedExternalState={task.description.body} onReplaceWithSaved={() => setBody(task.description.body)}
-    savedDetails={<div><p>Сохранённое название: {task.title}</p><MarkdownContent body={task.description.body} /></div>} submitLabel="Сохранить описание"
-    onSubmit={async (values, expectedRevision) => { setBusy(true);setTitleSent(titled);try { const saved = await save(expectedRevision!, expected => tasksApi.update(task.task_id, { expected_revision: expected, ...(titled ? { title: text(values, "title") } : {}), description: richText(body) }));onSaved?.();onClose();return saved; } finally { setBusy(false); } }}>
-      <MarkdownEditor value={body} onChange={setBody} label="Описание задачи в Markdown" name="body" rows={12} context="task" disabled={busy} />
+    externalState={images.body} savedExternalState={task.description.body} onReplaceWithSaved={() => { images.reset(); setBody(task.description.body); }}
+    savedDetails={<div><p>Сохранённое название: {task.title}</p><TaskMarkdownWithImages body={task.description.body} files={savedFiles} /></div>}
+    submitDisabled={images.pending.length > 0} submitLabel="Сохранить описание"
+    onSubmit={async (values, expectedRevision) => { setBusy(true);setTitleSent(titled);try { const saved = await save(expectedRevision!, expected => tasksApi.update(task.task_id, {
+      expected_revision: expected,
+      ...(titled ? { title: text(values, "title") } : {}),
+      description: richText(images.body),
+      ...(images.files.length ? { file_ids: files.map(file => file.file_id) } : {}),
+    }));onSaved?.();onClose();return saved; } finally { setBusy(false); } }}>
+      <MarkdownEditor value={images.body} onChange={setBody} label="Описание задачи в Markdown" name="body" rows={12} context="task" disabled={busy} draft={false}
+        onImageFiles={(input, insert) => images.add(input, 100 - files.length - images.pending.length, insert)}
+        renderPreview={() => <TaskMarkdownWithImages body={images.body} files={files} pending={images.pending} />} />
+      <TaskInlineImageStatus images={images} onRemove={id => { const removed = images.remove(id); setBody(current => removeInlineImages(current, removed)); }} />
     </ActionForm></TrackerTaskDialog>;
 }
 function ParentTaskEditor({ task, onClose, onSend, onSaved }: { task: Task; onClose: () => void; onSend?: () => void; onSaved?: () => void }) {
@@ -341,7 +357,7 @@ function CommentComposer({ task, comment, onSaved, editorRef }: { task: Task; co
   const [draft,setDraft]=useState(()=>newCommentMentionDraft(comment?.content.body??""));const mentions=draft.pending.flatMap(item=>item.user.user_id===null?[]:[item.user.user_id]);const mentionedUsers=commentMentionUsers(draft,comment?.mentioned_users);const { perform } = useWorkspaceActions();
   const [files,setFiles]=useState<FileRef[]>(comment?.attachments??[]),[uploading,setUploading]=useState(false),[saving,setSaving]=useState(false),[filesOpen,setFilesOpen]=useState(false);
   const attachmentButton=useRef<HTMLButtonElement>(null),sent=useRef<RequestKey["current"]>(null),hint=useId();
-  const images = useCommentImageUploads(task.task_id, draft.body);
+  const images = useTaskImageUploads(task.task_id, draft.body, "comment");
   const { body, pending } = images;
   const allFiles = [...files, ...images.files];
   const imageUploading = pending.some(upload => upload.state === "loading");
@@ -350,11 +366,11 @@ function CommentComposer({ task, comment, onSaved, editorRef }: { task: Task; co
   const removeFile = (fileId: string) => {
     const ids = images.remove(fileId);
     setFiles(current => current.filter(file => file.file_id !== fileId));
-    setDraft(current => changeCommentMentionBody(current, removeCommentImages(current.body, ids)));
+    setDraft(current => changeCommentMentionBody(current, removeInlineImages(current.body, ids)));
   };
   const changeAttachments = (next: FileRef[]) => {
     const removed = files.filter(file => !next.some(item => item.file_id === file.file_id)).map(file => file.file_id);
-    if (removed.length) setDraft(current => changeCommentMentionBody(current, removeCommentImages(current.body, removed)));
+    if (removed.length) setDraft(current => changeCommentMentionBody(current, removeInlineImages(current.body, removed)));
     setFiles(next);
   };
   return <ActionForm fields={[]} externalState={{body,mentions,files:allFiles}} savedExternalState={{body:comment?.content.body??"",mentions:[],files:comment?.attachments??[]}} externalBusy={uploading} submitDisabled={imageUploading || imageFailed} allowExitSave={false} resetOnSuccess={!comment} submitLabel={comment ? "Сохранить комментарий" : "Добавить комментарий"} successMessage={comment?"Комментарий сохранён":"Комментарий добавлен"}
@@ -370,15 +386,10 @@ function CommentComposer({ task, comment, onSaved, editorRef }: { task: Task; co
     }}>
     <MarkdownEditor ref={editorRef} value={body} onChange={changeBody} label={comment ? "Редактирование комментария" : "Новый комментарий"} name="body" rows={7} context="comment" variant="comment" draft={false} placeholder="Добавьте комментарий…" mentionUsers={mentionedUsers} disabled={saving || uploading} describedBy={hint}
       onImageFiles={(input, insert) => images.add(input, 100 - allFiles.length - pending.length, insert)}
-      renderPreview={() => body.trim() ? <CommentMarkdown body={body} mentionUsers={mentionedUsers} files={allFiles} pending={pending} /> : <p className={w.muted}>Здесь появится отформатированный текст.</p>}
+      renderPreview={() => body.trim() ? <TaskMarkdownWithImages body={body} mentionUsers={mentionedUsers} files={allFiles} pending={pending} /> : <p className={w.muted}>Здесь появится отформатированный текст.</p>}
       footer={<><button ref={attachmentButton} type="button" className={s.commentAttachment} disabled={uploading||saving} onClick={()=>setFilesOpen(!filesOpen)} aria-label="Прикрепить файлы к комментарию" aria-haspopup="dialog" aria-expanded={filesOpen}><Glyph name="attach_file"/><span>Прикрепить файлы{files.length?` · ${files.length}`:""}</span></button><TaskMentionPicker taskId={task.task_id} value={mentions} readersOnly={task.queue?.key==="WEBSUPPORT"||task.queue?.key==="KKR"} onChange={ids=>setDraft(draft=>keepCommentMentions(draft,ids))} onMentionUser={user=>setDraft(draft=>addCommentMention(draft,user))} /></>}/>
     <p className={s.commentImageHint} id={hint}>Вставьте картинку из буфера или перетащите её в поле.</p>
-    {images.notice && <p className={w.error} role="status">{images.notice}</p>}
-    {!!pending.length && <ul className={s.commentUploads} aria-label="Загрузка картинок">{pending.map(upload => upload.state !== "ready" && <li key={upload.id}>
-      <span role={upload.state === "failed" ? "alert" : "status"}>{upload.file.name} · {upload.state === "failed" ? upload.error : "Загружается…"}</span>
-      {upload.state === "failed" && <button className={s.subtleButton} type="button" onClick={() => { void images.retry(upload.id, upload.file); }}>Повторить</button>}
-      <button className={s.subtleButton} type="button" onClick={() => removeFile(upload.id)}>Убрать</button>
-    </li>)}</ul>}
+    <TaskInlineImageStatus images={images} onRemove={removeFile} />
     {allFiles.length>0&&<section className={s.commentDraftFiles} aria-label="Файлы в черновике комментария"><Attachments files={allFiles}/><div className={w.row}>{allFiles.map(file=><button type="button" key={file.file_id} className={s.subtleButton} disabled={uploading||saving} aria-label={`Убрать файл из комментария: ${file.name}`} onClick={()=>removeFile(file.file_id)}>× {file.name}</button>)}</div></section>}
     <AnchoredPopover open={filesOpen} anchorRef={attachmentButton} label="Файлы комментария" onRequestClose={()=>setFilesOpen(false)} busy={uploading||saving} width={440}>
       <p className={w.muted}>Файлы добавятся вместе с комментарием. После загрузки можно закрыть это окно и продолжить писать.</p>
@@ -436,7 +447,7 @@ function CommentItemContent({ task, comment, onReply }: { task: Task; comment: C
         {reply && <button type="button" className={`${s.iconButton} ${s.commentReply}`} aria-label="Ответить" title="Ответить" onClick={reply} disabled={deleting}><Glyph name="reply" /></button>}
         <TrackerCommentMenu actions={actions} disabled={deleting||marks.pending.length>0}/>
       </div>}</header>
-    {editing&&editable?<CommentComposer task={task} comment={comment} onSaved={()=>setEditing(false)}/>:<><CommentMarkdown body={comment.content.body} files={comment.attachments ?? []} mentionUsers={comment.mentioned_users??[]} onChecklistToggle={can(comment,"toggle_comment_checklist")?(offset,checked)=>{void marks.toggle(offset,checked);}:undefined} checklistDisabled={deleting||asking||marks.pending.length>0} checklistPending={marks.pending}/>{comment.attachments?.length>0&&<section aria-label="Вложения комментария"><Attachments files={comment.attachments}/></section>}</>}
+    {editing&&editable?<CommentComposer task={task} comment={comment} onSaved={()=>setEditing(false)}/>:<><TaskMarkdownWithImages body={comment.content.body} files={comment.attachments ?? []} mentionUsers={comment.mentioned_users??[]} onChecklistToggle={can(comment,"toggle_comment_checklist")?(offset,checked)=>{void marks.toggle(offset,checked);}:undefined} checklistDisabled={deleting||asking||marks.pending.length>0} checklistPending={marks.pending}/>{comment.attachments?.length>0&&<section aria-label="Вложения комментария"><Attachments files={comment.attachments}/></section>}</>}
     {error&&<p role="alert" className={w.error}>{error}</p>}
   </article>;
 }

@@ -29,6 +29,8 @@ def digest(payload, *context) -> str:
         if not getattr(payload, field, False):
             excluded.add(field)
     fields = dict.fromkeys(excluded, True)
+    if hasattr(payload, "initial_link"):
+        fields["initial_link"] = {"expected_revision"} if payload.initial_link else True
     if intent and intent.enabled:
         # A roster token is a write precondition. A refreshed snapshot must not
         # turn a retry after a lost response into a second task and announcement.
