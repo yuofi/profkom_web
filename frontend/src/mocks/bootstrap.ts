@@ -2,9 +2,10 @@ import { isDemoMode } from "../utils/demoData";
 
 export async function startDevelopmentMocks(): Promise<void> {
   if (!import.meta.env.DEV || !isDemoMode) return;
-  const [{ installMockTransport }, { mockRoles }] = await Promise.all([
+  const [{ installMockTransport }, { mockRoles }, { demoParticipantGuides }] = await Promise.all([
     import("./transport"),
     import("./fixtures"),
+    import("./demoParticipantGuide"),
   ]);
   const selected =
     sessionStorage.getItem("profkom-demo-role") ??
@@ -19,5 +20,9 @@ export async function startDevelopmentMocks(): Promise<void> {
     ) ?? "normal";
   const selectedBot = sessionStorage.getItem("profkom-demo-bot");
   const bot = (["ok", "none", "denied", "blocked", "off"] as const).find((b) => b === selectedBot);
-  installMockTransport(role, { scenario, bot });
+  const mock = installMockTransport(role, { scenario, bot });
+  if (scenario !== "empty") mock.state.materials.push(...demoParticipantGuides);
+  if (new URLSearchParams(location.search).get("demoTour") === "new") {
+    mock.state.session.site_tour_pending = true;
+  }
 }

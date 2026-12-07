@@ -13,6 +13,7 @@ import { getTaskRoute, isTaskPagePath } from "../../utils/routes";
 import { createClientId } from "../../utils/clientId";
 import { FeedbackDialogContext, FeedbackSideMenuContext } from "./feedbackDialog";
 import { FileButton } from "./FileButton";
+import { SiteTourLauncher } from "./SiteTour";
 import s from "./Workspace.module.css";
 import l from "./WorkspaceLayout.module.css";
 import f from "./FeedbackButton.module.css";
@@ -80,7 +81,12 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const tucked = useTuckedOnScroll();
   const [sideMenu, setSideMenu] = useState<HTMLElement | null>(null), atStart = useStartCorner(isTaskPagePath(location.pathname), sideMenu);
-  return <><FeedbackSideMenuContext.Provider value={setSideMenu}><FeedbackDialogContext.Provider value={start}>{children}</FeedbackDialogContext.Provider></FeedbackSideMenuContext.Provider><button type="button" className={`${f.trigger} ${tucked ? f.tucked : ""} ${atStart ? f.start : ""}`} aria-label="Сообщить об ошибке или предложить улучшение" title="Сообщить об ошибке или предложить улучшение" onClick={start}><BugIcon /></button>{open && <FeedbackForm diagnostics={diagnostics} onClose={() => setOpen(false)} />}</>;
+  const triggerClass = `${f.trigger} ${tucked ? f.tucked : ""} ${atStart ? f.start : ""}`;
+  return <><FeedbackSideMenuContext.Provider value={setSideMenu}><FeedbackDialogContext.Provider value={start}>{children}</FeedbackDialogContext.Provider></FeedbackSideMenuContext.Provider>
+    <SiteTourLauncher className={`${triggerClass} ${f.tourTrigger}`} paused={open} />
+    <button type="button" className={triggerClass} aria-label="Сообщить об ошибке или предложить улучшение" title="Сообщить об ошибке или предложить улучшение" onClick={start}><BugIcon /></button>
+    {open && <FeedbackForm diagnostics={diagnostics} onClose={() => setOpen(false)} />}
+  </>;
 }
 type FieldErrors = Partial<Record<"title" | "body" | "contact" | "screenshot", string>>;
 const SCREENSHOT_LIMIT = 2 * 1024 * 1024;
