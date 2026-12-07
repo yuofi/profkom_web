@@ -66,7 +66,6 @@ export function TrackerTaskRelations({task,onEditParent,editing:openedOutside,on
   return <section id="task-relations" className={s.section} aria-label="Связанные задачи">
     <div className={s.heading}><h2>Связанные задачи</h2><div className={s.headingActions}>
       {task.queue && can(task,"create_subtask") && <Link className={s.subtle} to={getTaskCreateRoute({queueId:task.queue.queue_id,parentTaskId:task.task_id})}>+ Создать подзадачу</Link>}
-      {canAdd && <Link className={s.subtle} to={getTaskCreateRoute({ relatedTaskId: task.task_id })}>+ Создать связанную задачу</Link>}
       {(canAdd||parentEditable)&&<button type="button" className={s.subtle} onClick={()=>setEditing(true)} aria-label="Добавить связь">+ Добавить связь</button>}
     </div></div>
     {!!blocked.length&&<p className={s.notice}>Есть незавершённые зависимости: {blocked.map(link=>link.task.task_key).join(", ")}. Рабочий статус можно менять независимо.</p>}

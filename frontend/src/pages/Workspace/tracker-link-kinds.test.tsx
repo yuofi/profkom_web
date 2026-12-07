@@ -23,7 +23,13 @@ const byIdElement = (id: string) => document.getElementById(id);
 const described = (radio: HTMLInputElement) => radio.getAttribute("aria-describedby")!.split(" ").map(byId);
 
 it("owner 2026-11-08, В1 variant Б: every kind of link is a radio card with its explanation in one group", async () => {
-  const dialog = await openDialog(task());
+  const source = task();
+  const dialog = await openDialog(source);
+  const create = [...page!.container.querySelectorAll<HTMLAnchorElement>('a[href*="related_task_id="]')];
+  expect(create).toHaveLength(1);
+  expect(dialog.contains(create[0])).toBe(true);
+  expect(create[0].textContent).toBe("Создать новую задачу");
+  expect(create[0].getAttribute("href")).toBe(`/tasks/new?related_task_id=${source.task_id}`);
   const group = [...dialog.querySelectorAll("fieldset")].find(item => item.querySelector(":scope > legend")?.textContent === "Тип связи")!;
   expect(dialog.querySelector('select[name="relation_kind"]')).toBeNull();expect(group).toBeDefined();
   const shown = radios(dialog);
@@ -96,6 +102,7 @@ it("the cards follow the task's type and the rights behind each kind", async () 
   // Without the right to edit links only the parent remains, and it is chosen.
   dialog = await openDialog(task({ capabilities: ["edit_task"] }));
   expect(radios(dialog).map(radio => [radio.value, radio.checked])).toEqual([["parent", true]]);
+  expect(dialog.querySelector('a[href*="related_task_id="]')).toBeNull();
   await page!.cleanup();
   dialog = await openDialog(task({ capabilities: ["manage_task_links"] }));
   expect(radios(dialog).map(radio => radio.value)).toEqual(["related", "blocks", "blocked_by", "epic"]);
