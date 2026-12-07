@@ -230,7 +230,7 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
             <span>Связь с <Link to={getTaskRoute(sourceTask)}>{sourceTask.task_key ?? sourceTask.title}{sourceTask.task_key ? ` · ${sourceTask.title}` : ""}</Link></span>
           </div>}
           <div className={w.stack}>
-            <MarkdownEditor value={images.body} onChange={setBody} name="description" label="Описание задачи" rows={16} context="task" disabled={saving} draft={false}
+            <MarkdownEditor value={images.body} onChange={setBody} name="description" label="Описание задачи" rows={16} context="task" orderedLists disabled={saving} draft={false}
               onImageFiles={(input, insert) => images.add(input, 100 - allFiles.length - images.pending.length, insert)}
               renderPreview={() => <TaskMarkdownWithImages body={images.body} files={allFiles} pending={images.pending} />} />
             <TaskInlineImageStatus images={images} onRemove={id => { const removed = images.remove(id); setBody(current => removeInlineImages(current, removed)); }} />
