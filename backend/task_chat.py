@@ -12,20 +12,23 @@ import re
 import secrets
 import uuid
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import case, exists, or_
+from sqlalchemy import case, exists, func, or_
 
 import access
 from auth import get_current_user
 from bot_models import BotLinkORM, BotStatusORM
 from database import db, TaskORM, TaskTrackerORM, TaskQueueORM, UserORM, EventORM, SeasonORM, TaskRosterORM
 from domain_models import (BlockMetaORM, ScopeChatBindingORM as Binding, ScopeChatCodeORM as Code,
-                          ScopeChatAttemptORM as Attempt, TaskChatAnnouncementORM as Job, TaskChatPartORM as Part)
+                          ScopeChatAttemptORM as Attempt, ScopeChatAudienceORM as Audience,
+                          TaskChatAnnouncementORM as Job, TaskChatPartORM as Part)
 from errors import Conflict, DomainError, Forbidden, InvalidInput, NotFound, TooManyRequests, revision_conflict
 from settings import settings
+import task_chat_audience as audiences
 
 FEATURE = "chat_announcements_v1"
 LEASE_SECONDS = 90
@@ -35,7 +38,8 @@ SHA = r"^[0-9a-f]{64}$"
 ERRORS = frozenset({"vk_unavailable", "vk_timeout", "chat_unavailable", "bot_removed", "bot_not_admin",
     "not_in_chat", "recipient_missing", "missing_vk", "permission_denied", "binding_changed", "task_unavailable",
     "expired", "rate_limited", "send_failed", "payload_changed", "chat_too_large", "bot_offline", "paused",
-    "author_not_admin", "members_unavailable", "send_denied", "recipient_not_in_chat", "membership_changed"})
+    "author_not_admin", "members_unavailable", "send_denied", "recipient_not_in_chat", "membership_changed",
+    "vk_delivery_unconfirmed"})
 
 
 def now(): return datetime.now(timezone.utc)
@@ -58,6 +62,7 @@ class Expected(Command):
 class Intent(Command):
     enabled: bool = False
     binding_revision: int | None = Field(default=None, ge=1)
+    audience: audiences.Selection | None = None
 
     @model_validator(mode="after")
     def enabled_revision(self):
@@ -112,6 +117,7 @@ class Observation(Command):
     title: str = Field(min_length=1, max_length=200)
     state: Literal["linked", "unavailable"]
     observed_at: datetime
+    roster: list[audiences.RosterMember] | None = Field(default=None, max_length=audiences.MAX_MEMBERS)
 
 
 def scope(session, kind, ident):
@@ -152,7 +158,9 @@ def settings_view(session, uid, ref, acl_id):
     if archived: return dict(scope=ref,revision=row.revision if row else 0,binding=binding_view(row),capabilities=[])
     if not user.is_service: caps.append("link_chat")
     if row and row.state != "unlinked": caps.append("unlink_chat")
-    return dict(scope=ref, revision=row.revision if row else 0, binding=binding_view(row), capabilities=caps)
+    policy = session.get(Audience, row.binding_id) if row and row.state == "linked" and ref["kind"] == "block" else None
+    return dict(scope=ref, revision=row.revision if row else 0, binding=binding_view(row), capabilities=caps,
+                audience=audiences.projection(session, row, policy, [], now()) if policy else None)
 
 
 def issue_code(session, uid, ref, acl_id, revision, at):
@@ -223,6 +231,9 @@ def confirm(session, payload, at):
 
 
 def cancel_binding(session, binding, at):
+    audience = session.get(Audience, binding.binding_id)
+    if audience:
+        audience.roster_json = audience.roster_at = None
     for job in session.query(Job).filter(Job.binding_id == binding.binding_id, Job.state.in_(("pending", "sending", "failed", "partial"))):
         job.state, job.error_code, job.revision = "cancelled", "binding_changed", job.revision+1
 
@@ -232,7 +243,7 @@ def bot_state(session, at):
     status = session.get(BotStatusORM, 1)
     hb = json.loads(status.heartbeat_json or "{}") if status else {}
     enabled = bool(settings.BOT_API_TOKEN_SHA256) and FEATURE in hb.get("features", [])
-    return enabled, bool(enabled and online(status, hb, at) and not status.paused)
+    return enabled, bool(enabled and online(status, hb, at) and not status.paused), audiences.FEATURE in hb.get("features", [])
 
 
 def identities(session, ids):
@@ -242,10 +253,10 @@ def identities(session, ids):
     return found, sorted(set(ids)-found.keys())
 
 
-def context(session, uid, queue_id=None, kind=None, ident=None, ids=(), at=None):
+def context(session, uid, queue_id=None, kind=None, ident=None, ids=(), at=None, include_audience=False):
     from task_queues import can_read
     at = at or now()
-    reason, ref, binding, manage, queue = None, None, None, False, None
+    reason, ref, binding, manage, queue, row = None, None, None, False, None, None
     if queue_id:
         queue = session.get(TaskQueueORM, queue_id)
         if not queue or queue.deleted_at or not can_read(session, queue, uid): raise NotFound("Queue not found")
@@ -266,7 +277,7 @@ def context(session, uid, queue_id=None, kind=None, ident=None, ids=(), at=None)
         binding = binding_view(row)
         if binding is None: reason = reason or "no_chat"
         elif row.state != "linked": reason = reason or "chat_unavailable"
-    enabled, online = bot_state(session, at)
+    enabled, online, supports_audience = bot_state(session, at)
     if not enabled: reason = reason or "bot_unavailable"
     actor = session.get(UserORM, uid)
     if actor and not actor.is_service and session.get(BotLinkORM, uid) is None:
@@ -276,10 +287,19 @@ def context(session, uid, queue_id=None, kind=None, ident=None, ids=(), at=None)
             readable = can_read(session, queue, candidate) if queue else access.allowed(candidate, "task.view", ref["kind"], acl)
             if not readable or (candidate != uid and not db.is_member_or_leader_in_scope(candidate, ref["kind"], acl)):
                 raise InvalidInput("Recipient is outside the selected task scope", "invalid_assignee")
-    _, missing = identities(session, ids) if manage else ({}, [])
-    if missing: reason = reason or "missing_vk"
+    found, missing = identities(session, ids) if manage else ({}, [])
+    audience = None
+    if not reason and manage and row:
+        policy = session.get(Audience, row.binding_id)
+        constrained = bool(audiences.excluded_ids(policy))
+        if supports_audience and (include_audience or constrained):
+            audience = audiences.projection(session, row, policy, [found[i] for i in sorted(found)], at)
+        if constrained and audience is None:
+            reason = "chat_audience_unavailable"
+    if missing and not (include_audience and audience): reason = reason or "missing_vk"
     return dict(scope=ref, binding=binding, available=reason is None, reason=reason,
-                can_manage=manage, bot_online=online, recipient_mode="assignees" if ids else "all", missing_vk_user_ids=missing)
+                can_manage=manage, bot_online=online, recipient_mode="assignees" if ids else "all",
+                missing_vk_user_ids=missing, audience=audience if include_audience else None)
 
 
 def enqueue(session, task_id, uid, intent, assignee_ids, at=None):
@@ -288,10 +308,20 @@ def enqueue(session, task_id, uid, intent, assignee_ids, at=None):
     at = at or now()
     task = session.get(TaskORM, task_id)
     tracker = session.query(TaskTrackerORM).filter_by(task_id=task_id).one()
-    ctx = context(session, uid, queue_id=tracker.queue_id, ids=assignee_ids, at=at)
+    ctx = context(session, uid, queue_id=tracker.queue_id, ids=assignee_ids, at=at, include_audience=True)
     if not ctx["available"]: raise Conflict("Chat announcement is not available", ctx["reason"])
     if ctx["binding"]["revision"] != intent.binding_revision: raise revision_conflict()
     selected, missing = identities(session, assignee_ids)
+    assignments = sorted(set(assignee_ids))
+    assignment_vk_ids = [selected[i] for i in sorted(selected)]
+    mode, recipients, assignment_snapshot = "assignees" if assignments else "all", assignment_vk_ids, None
+    audience = ctx["audience"]
+    if intent.audience or (audience and audience["excluded_vk_ids"]):
+        if audience is None:
+            raise Conflict("The bot has not supplied a current chat roster", "chat_audience_unavailable")
+        mode, recipients, assignment_snapshot = audiences.resolve(audience, intent.audience, assignment_vk_ids, bool(assignments), missing)
+    elif missing:
+        raise Conflict("Some assignees have no confirmed VK identity", "missing_vk")
     author = session.get(BotLinkORM, uid)
     ref, acl = scope(session, task.scope_kind, task.scope_id)
     scope_title = acl if ref["kind"] == "block" else session.get(EventORM, acl).title
@@ -299,16 +329,25 @@ def enqueue(session, task_id, uid, intent, assignee_ids, at=None):
     task_key = public_task_key(tracker.task_number, queue.key if queue else None, tracker.queue_number)
     task_url = settings.public_site_url() + "/tasks/" + (task_key or task_id)
     message = "Новая задача: " + safe_text(task.title, 500) + "\n" + safe_text(scope_title, 200)
-    if task.deadline_at: message += "\nСрок: " + safe_text(task.deadline_at, 80)
+    if task.deadline_at:
+        from participation import dt
+
+        deadline = dt(task.deadline_at).astimezone(ZoneInfo("Europe/Moscow"))
+        suffix = deadline.strftime("%d.%m.%Y, до конца дня") if tracker.deadline_all_day else deadline.strftime("%d.%m.%Y в %H:%M")
+        message += f"\nСрок: {suffix} МСК"
     message += "\n" + task_url
     payload = dict(task_id=task_id, binding_id=ctx["binding"]["binding_id"], binding_revision=intent.binding_revision,
-        bot_identity=ctx["binding"]["bot_identity"], peer_id=ctx["binding"]["peer_id"], mode="assignees" if assignee_ids else "all",
-        recipient_vk_ids=[selected[i] for i in sorted(set(assignee_ids))], initiator_vk_id=author.vk_user_id if author else None,
+        bot_identity=ctx["binding"]["bot_identity"], peer_id=ctx["binding"]["peer_id"], mode=mode,
+        recipient_vk_ids=recipients, initiator_vk_id=author.vk_user_id if author else None,
         text=message[:2000], task_url=task_url)
+    if assignment_snapshot is not None:
+        payload["assignment_vk_ids"] = assignment_snapshot
+    if mode in ("selected", "none") and assignment_snapshot is None:
+        assignments = []
     raw = encode(payload)
     job = Job(announcement_id=uuid.uuid4().hex, task_id=task_id, binding_id=payload["binding_id"], binding_revision=intent.binding_revision,
         created_by_user_id=uid, created_at=stamp(at), expires_at=stamp(at+JOB_TTL), state="pending", revision=1,
-        payload_json=raw, payload_hash=digest(raw), recipient_user_ids_json=encode(sorted(set(assignee_ids))), attempts=0, fence=0)
+        payload_json=raw, payload_hash=digest(raw), recipient_user_ids_json=encode(assignments), attempts=0, fence=0)
     session.add(job)
     session.flush()
     return summary(session, job, uid)
@@ -343,12 +382,13 @@ def invalid_reason(session, job, at):
     if not author or (not author.is_service and (not author_link or author_link.vk_user_id != payload["initiator_vk_id"])):
         return "missing_vk"
     if (binding.bot_identity, binding.peer_id) != (payload["bot_identity"], payload["peer_id"]): return "binding_changed"
-    ids = json.loads(job.recipient_user_ids_json)
-    actual = {r.user_id for r in session.query(TaskRosterORM).filter_by(task_id=task.task_id, role="assignee")}
-    if set(ids) != actual: return "payload_changed"
-    current, missing = identities(session, ids)
-    if missing or [current[i] for i in ids] != payload["recipient_vk_ids"]: return "missing_vk"
-    if any(not task_read(session, task, uid) for uid in ids): return "permission_denied"
+    if payload["mode"] in ("all", "assignees") or "assignment_vk_ids" in payload:
+        ids = json.loads(job.recipient_user_ids_json)
+        actual = {r.user_id for r in session.query(TaskRosterORM).filter_by(task_id=task.task_id, role="assignee")}
+        if set(ids) != actual: return "payload_changed"
+        current, missing = identities(session, ids)
+        if missing or [current[i] for i in ids] != payload.get("assignment_vk_ids", payload["recipient_vk_ids"]): return "missing_vk"
+        if any(not task_read(session, task, uid) for uid in ids): return "permission_denied"
     season = session.get(SeasonORM, task.season_id) if task.season_id else None
     if task.scope_kind == "block":
         if season and season.state not in ("planned", "open", "summarizing"): return "task_unavailable"
@@ -367,7 +407,12 @@ def summary(session, job, uid):
         # without writing during GET; later report maintenance persists it.
         sent = session.query(Part.part_number).filter_by(announcement_id=job.announcement_id, state="sent").first()
         state, error_code = ("partial" if sent is not None else "cancelled"), "expired"
-    if not expired and state in ("failed", "partial") and not invalid_reason(session, job, now()):
+    unconfirmed = error_code == "vk_delivery_unconfirmed" or (
+        job.parts_total and error_code in {"vk_timeout", "vk_unavailable"} and job.attempts >= 5
+    )
+    if unconfirmed:
+        error_code = "vk_delivery_unconfirmed"
+    if not expired and not unconfirmed and state in ("failed", "partial") and not invalid_reason(session, job, now()):
         task = session.get(TaskORM, job.task_id)
         ref, acl = scope(session, task.scope_kind, task.scope_id)
         if permitted(uid, ref, acl): caps.append("retry_chat_announcement")
@@ -382,13 +427,15 @@ def task_summary(task_id, uid):
         return summary(session, session.query(Job).filter_by(task_id=task_id).first(), uid)
 
 
-def due_work(limit, at):
+def due_work(limit, at, include_audiences=False):
     with db._session() as session:
         rows = session.query(Job).filter(Job.state.in_(("pending", "sending")), Job.expires_at > stamp(at),
             or_(Job.retry_at.is_(None), Job.retry_at <= stamp(at)),
-            or_(Job.lease_expires_at.is_(None), Job.lease_expires_at <= stamp(at))).order_by(Job.created_at, Job.announcement_id).limit(50).all()
+            or_(Job.lease_expires_at.is_(None), Job.lease_expires_at <= stamp(at)))
+        if not include_audiences:
+            rows = rows.filter(func.json_extract(Job.payload_json, "$.mode").in_(("all", "assignees")))
         result = []
-        for job in rows:
+        for job in rows.order_by(Job.created_at, Job.announcement_id).limit(50):
             if invalid_reason(session, job, at) is None:
                 result.append({**json.loads(job.payload_json), "job_id":job.announcement_id, "payload_hash":job.payload_hash,
                                "expires_at":job.expires_at, "retry_generation":job.retry_generation})
@@ -501,6 +548,19 @@ def apply_observations(session, observations, at):
         if seen.tzinfo is None or seen > at+timedelta(seconds=120): continue
         if row.observed_at and stamp(seen) <= row.observed_at: continue
         row.title, row.state, row.observed_at = safe_text(observation.title, 200), observation.state, stamp(seen)
+        if "roster" not in observation.model_fields_set and row.state == "linked":
+            continue
+        policy = session.get(Audience, row.binding_id)
+        if row.state == "linked" and observation.roster is not None:
+            if policy is None:
+                policy = Audience(binding_id=row.binding_id, revision=0, excluded_json="[]")
+                session.add(policy)
+                session.flush()
+            members = {member.vk_id: safe_text(member.name, 100) or "Участник VK" for member in observation.roster}
+            policy.roster_json = encode([dict(vk_id=vk_id, name=name) for vk_id, name in sorted(members.items())])
+            policy.roster_at = stamp(seen)
+        elif policy:
+            policy.roster_json = policy.roster_at = None
 
 
 def sweep(session, at):
@@ -523,6 +583,8 @@ def clean(session, at):
     # Called on existing hourly report retention, never on a GET.
     session.query(Code).filter(Code.created_at < stamp(at-timedelta(days=1))).delete(synchronize_session=False)
     session.query(Attempt).filter(Attempt.created_at < stamp(at-CODE_TTL)).delete(synchronize_session=False)
+    session.query(Audience).filter(Audience.roster_at <= stamp(at-audiences.ROSTER_TTL)).update(
+        {Audience.roster_at: None, Audience.roster_json: None}, synchronize_session=False)
     has_sent_part = exists().where(Part.announcement_id == Job.announcement_id, Part.state == "sent").correlate(Job)
     session.query(Job).filter(Job.state.in_(("pending", "sending")), Job.expires_at <= stamp(at)).update(
         {Job.state: case((has_sent_part, "partial"), else_="cancelled"), Job.error_code: "expired",
@@ -541,6 +603,30 @@ def register_routes(router):
         with db._session() as session:
             ref, acl = scope(session, kind, scope_id)
             return issue_code(session, cur.user_id, ref, acl, payload.expected_revision, now())
+
+    @router.patch("/scopes/block/{scope_id}/chat/exclusions")
+    def save_exclusions(scope_id: str, payload: audiences.Exclusions, cur=Depends(get_current_user)):
+        from block_lifecycle import require_active
+        from registration import audit
+
+        with db._session() as session:
+            ref, acl = scope(session, "block", scope_id)
+            if not permitted(cur.user_id, ref, acl):
+                raise Forbidden("Scope chat management permission required")
+            require_active(session, ref["id"])
+            binding = binding_for(session, ref)
+            if not binding or binding.revision != payload.binding_revision:
+                raise revision_conflict()
+            policy = session.get(Audience, binding.binding_id)
+            if binding.state != "linked" or policy is None:
+                raise Conflict("The bot has not supplied a current chat roster", "chat_audience_unavailable")
+            previous_revision = policy.revision
+            old_count, new_count = audiences.save_exclusions(policy, payload, now())
+            if policy.revision != previous_revision:
+                audit(session, "chat_binding", binding.binding_id, cur.user_id, "chat_exclusions_changed",
+                      {"revision": previous_revision, "excluded_count": old_count},
+                      {"revision": policy.revision, "excluded_count": new_count})
+            return settings_view(session, cur.user_id, ref, acl)
 
     @router.delete("/scopes/{kind}/{scope_id}/chat")
     def unlink(kind: Literal["block", "event"], scope_id: str, payload: Expected, cur=Depends(get_current_user)):
@@ -562,12 +648,13 @@ def register_routes(router):
 
     @router.get("/tasks/chat-context")
     def get_context(queue_id: str | None = None, scope_kind: str | None = None, scope_id: str | None = None,
-                    assignee_user_ids: str = Query("", max_length=3000), cur=Depends(get_current_user)):
+                    assignee_user_ids: str = Query("", max_length=3000), include_audience: bool = False,
+                    cur=Depends(get_current_user)):
         if assignee_user_ids and not re.fullmatch(r"[0-9]+(,[0-9]+){0,199}", assignee_user_ids):
             raise InvalidInput("Expected comma-separated numeric account IDs")
         ids = sorted({int(value) for value in assignee_user_ids.split(",") if value})
         with db._session() as session:
-            return context(session, cur.user_id, queue_id, scope_kind, scope_id, ids)
+            return context(session, cur.user_id, queue_id, scope_kind, scope_id, ids, include_audience=include_audience)
 
     @router.post("/tasks/{task_id}/chat-announcement/retry")
     def retry(task_id: str, payload: Expected, cur=Depends(get_current_user)):
@@ -604,7 +691,7 @@ def register_service_routes(router):
         with db._session() as session:
             rows = session.query(Binding).filter(Binding.state != "unlinked", Binding.binding_id > cursor).order_by(Binding.binding_id).limit(limit+1).all()
             return dict(items=[dict(binding_id=r.binding_id, revision=r.revision, bot_identity=r.bot_identity, peer_id=r.peer_id) for r in rows[:limit]],
-                        next_cursor=rows[limit-1].binding_id if len(rows)>limit else None)
+                        next_cursor=rows[limit-1].binding_id if len(rows)>limit else None, audiences=True)
 
     @router.post("/chat-announcements/{job_id}/claim")
     def claim_route(job_id: str, payload: Claim):
@@ -615,7 +702,7 @@ def register_service_routes(router):
         with db._session() as session: return authorize(session, job_id, payload, now())
 
 
-RETENTION_TABLES = {Binding.__tablename__, Code.__tablename__, Attempt.__tablename__, Job.__tablename__, Part.__tablename__}
+RETENTION_TABLES = {Binding.__tablename__, Code.__tablename__, Attempt.__tablename__, Audience.__tablename__, Job.__tablename__, Part.__tablename__}
 
 
 def anonymize(session, uid, old_pid, new_pid):
@@ -623,17 +710,30 @@ def anonymize(session, uid, old_pid, new_pid):
     link = session.get(BotLinkORM, uid)
     if link:
         session.query(Attempt).filter_by(vk_user_id=link.vk_user_id).delete(synchronize_session=False)
+        for policy in session.query(Audience):
+            excluded = audiences.excluded_ids(policy)
+            if link.vk_user_id in excluded:
+                excluded.remove(link.vk_user_id)
+                policy.excluded_json, policy.revision = encode(excluded), policy.revision + 1
+            if policy.roster_json:
+                roster = json.loads(policy.roster_json)
+                visible = [member for member in roster if member["vk_id"] != link.vk_user_id]
+                if len(visible) != len(roster):
+                    policy.roster_json = encode(visible)
     session.query(Code).filter_by(user_id=uid).delete(synchronize_session=False)
     session.query(Binding).filter_by(confirmed_by_user_id=uid).update({Binding.confirmed_by_user_id:None}, synchronize_session=False)
     for job in session.query(Job):
         ids = json.loads(job.recipient_user_ids_json)
         payload = json.loads(job.payload_json)
         owned = job.created_by_user_id == uid
-        if uid not in ids and not owned: continue
+        mentioned = link and link.vk_user_id in payload["recipient_vk_ids"]
+        if uid not in ids and not owned and not mentioned: continue
         if uid in ids:
             index = ids.index(uid)
             ids.pop(index)
-            payload["recipient_vk_ids"].pop(index)
+            payload.get("assignment_vk_ids", payload["recipient_vk_ids"]).pop(index)
+        if mentioned and link.vk_user_id in payload["recipient_vk_ids"]:
+            payload["recipient_vk_ids"].remove(link.vk_user_id)
         if owned:
             job.created_by_user_id = 0
             payload["initiator_vk_id"] = None

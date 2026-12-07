@@ -40,6 +40,13 @@ class FeedbackORM(Base):
     attempts = Column(Integer, nullable=False, default=0)
 
 
+class FeedbackImageORM(Base):
+    __tablename__ = "feedback_images"
+    report_id = Column(String, ForeignKey("feedback_reports.report_id", ondelete="CASCADE"), primary_key=True)
+    position = Column(Integer, primary_key=True)
+    image = Column(Text, nullable=False)
+
+
 class SupportNoteORM(Base):
     __tablename__ = "support_notes"
     note_id = Column(String, primary_key=True)

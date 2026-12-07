@@ -8,6 +8,8 @@ import { getBlockRoute, getEventRoute } from "../../utils/routes";
 import { can } from "../../utils/session";
 import { userMessage } from "../../utils/api/messages";
 import { Glyph } from "../../components/Workspace/WorkspaceUI";
+import { TaskChatAudience } from "./TaskChatAudience";
+import { audienceMembers, audienceProblem, audienceSize, type ChatAudienceChoice } from "./chatAudience";
 import s from "./TaskChat.module.css";
 import w from "../../components/Workspace/Workspace.module.css";
 
@@ -25,26 +27,38 @@ const reasons: Record<string, string> = {
   expired: "Срок отправки этого сообщения истёк.",
   chat_too_large: "В чате слишком много участников для одной рассылки.",
   chat_unavailable: "Боту недоступен чат. Проверьте его права в настройках.",
+  chat_audience_unavailable: "Бот ещё не обновил состав беседы. Проверьте чат позже или создайте задачу без сообщения.",
 };
-export function TaskChatToggle({ context, loading, error, retry, enabled, onChange, title, teamTitle, assignees, disabled = false }: {
+export function TaskChatToggle({ context, loading, error, retry, enabled, onChange, title, teamTitle, assignees, selection, onSelect, audienceRequired, disabled = false }: {
   context?: TaskChatContext; loading: boolean; error: boolean; retry: () => void; enabled: boolean; onChange: (enabled: boolean) => void;
   title: string; teamTitle: string; assignees: UserRef[]; disabled?: boolean;
+  selection?: ChatAudienceChoice; onSelect?: (selection: ChatAudienceChoice) => void; audienceRequired?: boolean;
 }) {
   const ready = !!context?.available && !!context.binding && !loading && !error;
   const selected = context?.recipient_mode === "assignees";
   const names = assignees.map(person => person.display_name).join(", ");
   const recipients = selected ? `Упомянем: ${names || "выбранных исполнителей"}.` : "Упомянем всех участников чата.";
   const settingsRoute = context?.can_manage && context.scope && (context.scope.kind === "block" ? getBlockRoute(context.scope.id) : context.scope.kind === "event" ? getEventRoute(context.scope.id) : null);
-  const reason = context?.missing_vk_user_ids.length ? reasons.missing_vk : context?.reason ? reasons[context.reason] ?? "Рассылка для этой задачи сейчас недоступна." : "К этой команде ещё не привязан чат.";
+  const reason = context?.reason ? reasons[context.reason] ?? "Рассылка для этой задачи сейчас недоступна." : "К этой команде ещё не привязан чат.";
+  const audience = context?.audience;
+  const mode = selection?.mode ?? context?.recipient_mode ?? "all";
+  const problem = context && audienceProblem(context, selection);
+  const mentions = audience ? audienceMembers(audience, mode, selection?.vk_ids) : [];
+  let previewRecipients = selected ? names || "Выбранные исполнители" : "Все участники чата";
+  if (audience) previewRecipients = mode === "none" ? "Без упоминаний" : problem || (mentions.length <= 6
+    ? mentions.map(person => person.name).join(", ") : `Упомянем ${audienceSize(mentions.length)}`);
+  else if (audienceRequired || selection) previewRecipients = reasons.chat_audience_unavailable;
   return <section className={s.card} aria-label="Рассылка в чат VK">
     <label className={s.toggle}><span>Уведомить чат VK</span><input className={s.switch} type="checkbox" role="switch" checked={enabled} disabled={disabled || !enabled && !ready} onChange={event => onChange(event.target.checked)} /></label>
     {loading ? <p className={s.note} role="status">Проверяем чат…</p> : error ? <><p className={s.note}>Не удалось проверить чат. Задачу можно создать без рассылки.</p><button className={s.link} type="button" onClick={retry}>Проверить чат</button></> : <>
       <p className={s.chat}>{context?.binding?.title || "Чат не подключён"}</p>
       {!ready ? <><p className={s.note}>{reason}</p>{settingsRoute && <Link className={s.link} to={`${settingsRoute}?chat=settings`}>Настроить чат</Link>}</> : enabled ? <>
-        <p>{recipients}</p><p className={s.note}>Сообщение появится в общем чате после создания задачи.</p>
+        {audience && onSelect ? <TaskChatAudience key={audience.token} context={context} audience={audience} selection={selection} onSelect={onSelect} disabled={disabled} /> :
+          audienceRequired || selection ? <p className={w.warning} role="status">{reasons.chat_audience_unavailable}</p> : <p>{recipients}</p>}
+        <p className={s.note}>Сообщение появится в общем чате после создания задачи.</p>
         {!context.bot_online && <p role="status" className={s.note}>Бот временно не в сети. Сообщение подождёт его возвращения.</p>}
         <details className={s.preview}><summary>Предпросмотр сообщения</summary><div className={s.message}>
-          <span>Новая задача · {teamTitle}</span><strong>{title.trim() || "Название задачи"}</strong><span>{selected ? names || "Выбранные исполнители" : "Все участники чата"}</span><span className={s.link}>Открыть задачу →</span>
+          <span>Новая задача · {teamTitle}</span><strong>{title.trim() || "Название задачи"}</strong><span>{previewRecipients}</span><span className={s.link}>Открыть задачу →</span>
         </div><p className={s.note}>Описание и вложения останутся на сайте.</p></details>
       </> : <p className={s.note}>Создадим задачу без сообщения в чате.</p>}
     </>}

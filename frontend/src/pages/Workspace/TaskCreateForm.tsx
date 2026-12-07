@@ -16,6 +16,7 @@ import { tasksApi } from "../../utils/api/tasks.api";
 import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import { taskChatApi } from "../../utils/api/taskChat.api";
 import { TaskChatToggle } from "./TaskChatAnnouncement";
+import { audienceProblem, type ChatAudienceChoice } from "./chatAudience";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { eventsApi } from "../../utils/api/events.api";
 import { richText, emptyCriteria, type FileRef, type FirstTaskContext, type ScopeRef, type Season, type Task, type TaskQueue, type UserRef } from "../../utils/api/contract";
@@ -81,10 +82,10 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
   const queueReady = !!selectedQueue && queueDetails.data?.queue_id === selectedQueue.queue_id && queueDetails.data.access === "granted" && can(queueDetails.data, "create_task") && !queueDetails.error;
   const queuePending = !!selectedQueue && queueDetails.isFetching;
   const creationScope = queue?.scope ?? fallback?.scope;
-  const [chatChoice, setChatChoice] = useState<{ place: string; bindingRevision: number } | null>(null);
+  const [chatChoice, setChatChoice] = useState<{ place: string; bindingRevision: number; audienceRequired: boolean; audience?: ChatAudienceChoice } | null>(null);
   const chatPlace = selectedQueue ? `queue:${selectedQueue.queue_id}` : `${creationScope?.kind}:${creationScope?.id}`;
   const chatEnabled = !backlog && chatChoice?.place === chatPlace;
-  const chatContext = useQuery({ queryKey: ["tasks", "chat-context", chatPlace, [...assignees].sort()], queryFn: () => taskChatApi.context(selectedQueue?.queue_id, creationScope, assignees.map(Number)), enabled: !backlog && (queueReady || !!fallback) });
+  const chatContext = useQuery({ queryKey: ["tasks", "chat-context", chatPlace, [...assignees].sort()], queryFn: () => taskChatApi.context(selectedQueue?.queue_id, creationScope, assignees.map(Number), true), enabled: !backlog && (queueReady || !!fallback) });
   // Queue availability is authoritative; block work may begin without a season.
   const creationNotice = queue ? queueCreationNotice(queue) : null;
   const previousSeason = useRef<string | undefined>(undefined), sent = useRef<RequestKey["current"]>(null);
@@ -144,19 +145,35 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
         if (!session) throw Error("Войдите в аккаунт");
         if (chatEnabled && (chatContext.isFetching || chatContext.error || !chatContext.data?.available || !chatContext.data.binding)) throw Error("Проверьте доступность чата или выключите рассылку, чтобы создать задачу без сообщения.");
         if (chatEnabled && chatChoice.bindingRevision !== chatContext.data?.binding?.revision) throw Error("Привязка чата изменилась. Выключите и снова включите рассылку после проверки нового чата.");
+        const chatView = chatEnabled ? chatContext.data : undefined;
+        const audience = chatView?.audience;
+        if (chatEnabled && chatChoice.audienceRequired && !audience) throw Error("Список участников недоступен. Проверьте чат или выключите рассылку.");
+        const selection = chatEnabled ? chatChoice.audience : undefined;
+        const issue = chatView && audienceProblem(chatView, selection);
+        if (issue) throw Error(issue);
+        const audienceRequest = audience && chatView ? {
+          mode: selection?.mode ?? chatView.recipient_mode, token: audience.token,
+          ...(selection?.vk_ids ? { vk_ids: selection.vk_ids } : {}),
+        } : undefined;
+        const announcement = chatEnabled ? { enabled: true, binding_revision: chatChoice.bindingRevision, audience: audienceRequest } : undefined;
         setSaving(true);
         try {
           setDeadlineError("");
           const payload = { ...(queue ? { queue_id: queue.queue_id } : { scope: fallback!.scope }), season_id: seasonId || null, title: title.trim(), description: richText(body), deadline_at: deadlineAt, ...(deadlineAt && deadlineAllDay ? { deadline_all_day: true } : {}),
-            ...(backdating ? { historical_entry: true } : {}), ...planned, checklist: checklistPayload(checklist), ...(backlog ? { assignees: [] } : { criteria: emptyCriteria(), assignees: assignees.map(user => ({ user_id: Number(user), hours: 0 })) }), watcher_user_ids: watch ? [session.user_id] : [], parent_task_id: parentId || null, file_ids: files.map(file => file.file_id), ...(chatEnabled ? { chat_announcement: { enabled: true, binding_revision: chatChoice.bindingRevision } } : {}) };
+            ...(backdating ? { historical_entry: true } : {}), ...planned, checklist: checklistPayload(checklist), ...(backlog ? { assignees: [] } : { criteria: emptyCriteria(), assignees: assignees.map(user => ({ user_id: Number(user), hours: 0 })) }), watcher_user_ids: watch ? [session.user_id] : [], parent_task_id: parentId || null, file_ids: files.map(file => file.file_id), ...(announcement ? { chat_announcement: announcement } : {}) };
           // A repeat after a lost answer returns the same task instead of a second one (GL-07).
-          const created = await perform(() => tasksApi.create({ ...payload, idempotency_key: requestKey(sent, payload) }));
+          const keyPayload = announcement && audienceRequest ? {
+            ...payload, chat_announcement: { ...announcement, audience: { ...audienceRequest, token: undefined } },
+          } : payload;
+          const created = await perform(() => tasksApi.create({ ...payload, idempotency_key: requestKey(sent, keyPayload) }));
           sent.current = null;
           // «Назад» from the new task skips the spent form (GL-32).
           navigate(getTaskRoute(created), { replace: true });
         } catch (failure) {
           // The server owns the range; its answer is shown at the deadline itself.
-          if (!["deadline_out_of_range", "season_ended"].includes(normalizeApiError(failure).code)) throw failure;
+          const failureCode = normalizeApiError(failure).code;
+          if (["chat_audience_changed", "chat_audience_unavailable"].includes(failureCode)) void chatContext.refetch();
+          if (!["deadline_out_of_range", "season_ended"].includes(failureCode)) throw failure;
           setDeadlineError(userMessage(failure));throw Error("Исправьте дедлайн задачи");
         } finally { setSaving(false); }
       }}>
@@ -195,7 +212,10 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
                 : <SelfChoice service={service} self={self} value={assignees} onChange={chooseAssignees} labelledBy={assigneesLabel} disabled={saving} />}
             </QueryState>
           </section>
-          <TaskChatToggle context={chatContext.error ? undefined : chatContext.data} loading={chatContext.isFetching || chatContext.isPending} error={!!chatContext.error} retry={() => void chatContext.refetch()} enabled={chatEnabled} onChange={value => setChatChoice(value && chatContext.data?.binding ? { place: chatPlace, bindingRevision: chatContext.data.binding.revision } : null)} title={title} teamTitle={queue?.name ?? fallback?.title ?? "Команда"} assignees={(assignablePeople ?? selfChoice).filter(person => assignees.includes(String(person.user_id)))} disabled={saving} />
+          <TaskChatToggle context={chatContext.error ? undefined : chatContext.data} loading={chatContext.isFetching || chatContext.isPending} error={!!chatContext.error} retry={() => void chatContext.refetch()} enabled={chatEnabled}
+            onChange={value => setChatChoice(value && chatContext.data?.binding ? { place: chatPlace, bindingRevision: chatContext.data.binding.revision, audienceRequired: !!chatContext.data.audience } : null)}
+            selection={chatChoice?.audience} audienceRequired={chatChoice?.audienceRequired} onSelect={audience => setChatChoice(current => current ? { ...current, audience } : null)}
+            title={title} teamTitle={queue?.name ?? fallback?.title ?? "Команда"} assignees={(assignablePeople ?? selfChoice).filter(person => assignees.includes(String(person.user_id)))} disabled={saving} />
           </>}
           <section className={s.people}><h3 id={watchersLabel}>Наблюдатели</h3>{service ? <small className={w.muted}>Сервисный аккаунт не может быть наблюдателем.</small> : <PeopleChoices people={[self]} value={watch && session ? [String(session.user_id)] : []} onChange={value => setWatch(value.length > 0)} name="watchers" labelledBy={watchersLabel} disabled={saving || selfAssigned} />}{selfAssigned && <small className={w.muted}>Исполнитель уже получает уведомления.</small>}</section>
           <TrackerParentSelector value={parentId} onChange={setParentId} seasonId={seasonId || null} disabled={(!seasonId && !optionalSeason) || saving} />

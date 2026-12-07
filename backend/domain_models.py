@@ -274,6 +274,15 @@ class ScopeChatBindingORM(Base):
     __table_args__ = (UniqueConstraint("scope_kind", "scope_id", name="uq_scope_chat_binding"),)
 
 
+class ScopeChatAudienceORM(Base):
+    __tablename__ = "scope_chat_audiences"
+    binding_id = Column(String, ForeignKey("scope_chat_bindings.binding_id", ondelete="CASCADE"), primary_key=True)
+    revision = Column(Integer, nullable=False, default=0)
+    excluded_json = Column(Text, nullable=False, default="[]")
+    roster_json = Column(Text, nullable=True)
+    roster_at = Column(String, nullable=True, index=True)
+
+
 class ScopeChatCodeORM(Base):
     __tablename__ = "scope_chat_codes"
     code_hash = Column(String, primary_key=True)

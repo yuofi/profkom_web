@@ -51,7 +51,7 @@ def test_awards_repeat_have_immutable_snapshot_and_revoke_history(client, superu
         assert session.query(ContributionORM).count() == 0
 
 
-def test_block_master_awards_only_own_team_including_self_not_deputy(client, superuser, make_user):
+def test_award_author_grants_across_teams_but_other_managers_cannot(client, superuser, make_user):
     master, member, outsider, deputy = [make_user() for _ in range(4)]
     db.create_block(Block(name="Owned", master="", arr_of_human=[member.user_id]))
     block = db.set_block_leader("Owned", master.user_id)
@@ -59,9 +59,12 @@ def test_block_master_awards_only_own_team_including_self_not_deputy(client, sup
     leader = card["master"]
     ok(request(client, superuser, "put", f"/role-assignments/{leader['role_assignment_id']}/deputies", {"expected_revision": leader["revision"], "user_ids": [deputy.user_id]}))
     award = ok(request(client, master, "post", "/achievements", dict(title="Своей команде", scope_kind="block", scope_id=card["block_id"])))
-    for person in [master, member]:
+    for person in [master, member, outsider]:
         ok(request(client, master, "post", f"/achievements/{award['achievement_id']}/grant", dict(expected_revision=1, user_id=person.user_id)))
-    assert request(client, master, "post", f"/achievements/{award['achievement_id']}/grant", dict(expected_revision=1, user_id=outsider.user_id)).status_code == 422
+    path = f"/achievements?recipient_user_id={outsider.user_id}"
+    assert "grant_achievement" in ok(request(client, master, "get", path))["items"][0]["capabilities"]
+    assert "grant_achievement" not in ok(request(client, superuser, "get", path))["items"][0]["capabilities"]
+    assert request(client, superuser, "post", f"/achievements/{award['achievement_id']}/grant", dict(expected_revision=1, user_id=outsider.user_id)).status_code == 403
     assert request(client, deputy, "post", f"/achievements/{award['achievement_id']}/grant", dict(expected_revision=1, user_id=member.user_id)).status_code == 403
     assert request(client, master, "post", "/achievements", dict(title="Нельзя глобально", scope_kind="global")).status_code == 403
     assert request(client, outsider, "post", "/achievements", dict(title="Нельзя самому", scope_kind="global")).status_code == 403

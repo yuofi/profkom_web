@@ -44,6 +44,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
 
     ('GET', '/api/scopes/{kind}/{scope_id}/chat'),
     ('POST', '/api/scopes/{kind}/{scope_id}/chat/link-code'),
+    ('PATCH', '/api/scopes/block/{scope_id}/chat/exclusions'),
     ('DELETE', '/api/scopes/{kind}/{scope_id}/chat'),
     ('GET', '/api/tasks/chat-context'),
     ('POST', '/api/tasks/{task_id}/chat-announcement/retry'),

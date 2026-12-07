@@ -11,7 +11,7 @@ import { membershipApi } from "../../utils/api/membership.api";
 import { supportApi } from "../../utils/api/support.api";
 import type { BlockRequest, Contribution } from "../../utils/api/contract";
 import { SeasonBlockerLink } from "../../components/Workspace/SeasonBlockerLink";
-import { SupportTaskPanel } from "../../components/Workspace/SupportTaskPanel";
+import { SupportReportDetails } from "../../components/Workspace/SupportTaskPanel";
 import { ProfileAchievements } from "../../components/Workspace/ProfileAchievements";
 import { MeritsPage } from "./MeritPages";
 import { EventCreatePage, EventPage, SubeventCreatePage, SubeventPage } from "./EventPages";
@@ -179,7 +179,7 @@ it("does not reload an opened support screenshot on a timer (PF-22)", async () =
   vi.spyOn(supportApi, "task").mockResolvedValue({ task_id: "task-1", can_triage: true, diagnostics: {}, diagnostics_expired: false, has_screenshot: true, notes: [] } as unknown as Awaited<ReturnType<typeof supportApi.task>>);
   const screenshot = vi.spyOn(supportApi, "screenshot").mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   Object.assign(URL, { createObjectURL: () => "blob:screenshot", revokeObjectURL: () => {} });
-  page = await mountWorkspace(<SupportTaskPanel task={mock.state.tasks[0]} />, { client: productionClient() });
+  page = await mountWorkspace(<SupportReportDetails taskId={mock.state.tasks[0].task_id} />, { client: productionClient() });
   await waitForPage(page);
   vi.useFakeTimers();
   await act(async () => button("Открыть приложенное изображение")!.click());

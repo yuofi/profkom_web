@@ -61,13 +61,13 @@ assert str(_TMP_DB) in database_module.DATABASE_URL, (
 
 TABLES = (
     "block_deletion_requests",
-    "task_chat_parts", "task_chat_announcements", "scope_chat_attempts", "scope_chat_codes", "scope_chat_bindings",
+    "task_chat_parts", "task_chat_announcements", "scope_chat_attempts", "scope_chat_codes", "scope_chat_audiences", "scope_chat_bindings",
     "service_login_state", "service_login_throttle",
     "broadcast_recipients", "broadcast_batches", "broadcasts",
     "bot_commands", "bot_link_codes", "bot_links", "bot_errors", "bot_status",
     "task_mention_requests", "task_access_grants", "kkr_control_epics", "season_coefficients", "season_kkr_formulas",
     "history_redactions",
-    "support_notes", "feedback_reports", "feedback_rate_limits", "support_staff", "support_config",
+    "support_notes", "feedback_images", "feedback_reports", "feedback_rate_limits", "support_staff", "support_config",
     "kkr_template_uses", "kkr_templates",
     "notification_delivery_events", "notification_preferences", "profile_editor_versions",
     "achievement_events", "achievement_grants", "achievement_definitions",

@@ -28,7 +28,12 @@ def digest(payload, *context) -> str:
     for field in ("starts_all_day", "deadline_all_day", "historical_entry"):
         if not getattr(payload, field, False):
             excluded.add(field)
-    body = payload.model_dump_json(exclude=excluded)
+    fields = dict.fromkeys(excluded, True)
+    if intent and intent.enabled:
+        # A roster token is a write precondition. A refreshed snapshot must not
+        # turn a retry after a lost response into a second task and announcement.
+        fields["chat_announcement"] = {"audience": {"token"}} if intent.audience else {"audience"}
+    body = payload.model_dump_json(exclude=fields)
     return hashlib.sha256("\n".join([*map(str, context), body]).encode()).hexdigest()
 
 

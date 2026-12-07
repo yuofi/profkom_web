@@ -102,6 +102,27 @@ def test_atomic_outbox_idempotency_and_read_only_feature_negotiation(client, lin
     with db._session() as session: assert session.query(TaskORM).count()==before
 
 
+@pytest.mark.parametrize("all_day,suffix", [(False, " в 00:35 МСК"), (True, ", до конца дня МСК")])
+def test_announcement_formats_deadline_in_moscow_time(client, linked, all_day, suffix):
+    minute = (chat.now() + timedelta(days=1)).replace(hour=21, minute=35, second=0, microsecond=0)
+    expected_date = (minute + timedelta(hours=3)).strftime("%d.%m.%Y")
+    task(client, linked, deadline_at=minute.isoformat(), deadline_all_day=all_day)
+    assert f"Срок: {expected_date}{suffix}" in work_job(client)["text"]
+
+
+def test_unconfirmed_delivery_has_no_repeat_command(client, linked):
+    created, _ = task(client, linked)
+    job = work_job(client)
+    authorization, _ = authorize(client, job, lease(client, job))
+    result = report_part(client, job, authorization, status="failed", error_code="vk_delivery_unconfirmed")
+    assert result.status_code == 200
+    path = f"/api/tasks/{created['task_id']}"
+    projected = client.get(path, headers=linked["master"].headers).json()["chat_announcement"]
+    assert projected["error_code"] == "vk_delivery_unconfirmed" and not projected["capabilities"]
+    assert client.post(path+"/chat-announcement/retry", headers=linked["master"].headers,
+                       json={"expected_revision": projected["revision"]}).status_code == 403
+
+
 def test_lease_fences_manifest_and_sent_recovery(client, linked):
     task(client,linked);desc=work_job(client);worker=str(uuid.uuid4());claim=lease(client,desc,worker)
     assert lease(client,desc,worker)==claim
@@ -241,7 +262,8 @@ def test_primary_lead_only_service_cannot_issue_but_can_revoke(client,linked,mak
     assert client.request("DELETE",linked["path"],headers=headers,json={"expected_revision":1}).status_code==200
 
 
-def test_startup_adds_chat_tables_twice_preserving_legacy_rows(linked,tmp_path):
+@pytest.mark.parametrize("existing_chat", [False, True])
+def test_startup_adds_chat_tables_twice_preserving_legacy_rows(client, linked, tmp_path, existing_chat):
     """Rehearse a real SQLite backup of the synthetic schema without the additive tables."""
     import os
     import sqlite3
@@ -249,19 +271,25 @@ def test_startup_adds_chat_tables_twice_preserving_legacy_rows(linked,tmp_path):
     import sys
     from pathlib import Path
     import database
+    tables=("task_chat_parts","task_chat_announcements","scope_chat_attempts","scope_chat_codes","scope_chat_audiences","scope_chat_bindings")
+    keep = ("users", "tasks", "task_tracker", "task_queues", "block_metadata")
+    if existing_chat:
+        task(client, linked)
+        keep += tuple(name for name in tables if name != "scope_chat_audiences")
+        tables = ("scope_chat_audiences",)
     target=tmp_path/"legacy.db"
     with sqlite3.connect(database.engine.url.database) as source, sqlite3.connect(target) as destination:
         source.backup(destination)
-    tables=("task_chat_parts","task_chat_announcements","scope_chat_attempts","scope_chat_codes","scope_chat_bindings")
     with sqlite3.connect(target) as conn:
         for table in tables: conn.execute('DROP TABLE '+table)
-        preserved={name:conn.execute('SELECT * FROM '+name+' ORDER BY 1').fetchall() for name in ("users","tasks","task_tracker","task_queues","block_metadata")}
+        preserved={name:conn.execute('SELECT * FROM '+name+' ORDER BY 1').fetchall() for name in keep}
     env={**os.environ,"DATABASE_PATH":str(target)}
     for _ in range(2):
         result=subprocess.run([sys.executable,"-c","import database"],cwd=Path(__file__).resolve().parents[1],env=env,capture_output=True,text=True,timeout=40)
         assert result.returncode==0,result.stderr
         with sqlite3.connect(target) as conn:
             assert conn.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+            assert conn.execute("PRAGMA foreign_key_check").fetchall()==[]
             assert all(conn.execute('SELECT count(*) FROM '+table).fetchone()[0]==0 for table in tables)
             assert preserved=={name:conn.execute('SELECT * FROM '+name+' ORDER BY 1').fetchall() for name in preserved}
 
@@ -271,7 +299,9 @@ def test_optional_intent_preserves_pre_feature_idempotency_digest(client,linked)
     import request_keys
     payload={**linked["payload"],"idempotency_key":str(uuid.uuid4())}
     model=TaskCreateIn(**payload)
-    legacy_hash=hashlib.sha256(model.model_dump_json(exclude={"idempotency_key","chat_announcement"}).encode()).hexdigest()
+    # The legacy model also lacked the defaulted date flags added after this contract.
+    absent = {"idempotency_key", "chat_announcement", "starts_all_day", "deadline_all_day", "historical_entry"}
+    legacy_hash=hashlib.sha256(model.model_dump_json(exclude=absent).encode()).hexdigest()
     assert request_keys.digest(model)==legacy_hash
     disabled=TaskCreateIn(**{**payload,"chat_announcement":{"enabled":False}})
     assert request_keys.digest(disabled)==legacy_hash
@@ -440,3 +470,123 @@ def test_hourly_expiry_keeps_partial_beyond_rotating_sweep_budget(client,linked)
     # Repeat maintenance does not reopen/reset a terminal job or increment its revision.
     with db.atomic(), db._session() as session:chat.clean(session,at+timedelta(minutes=1))
     with db._session() as session:assert session.get(Job,last_id).revision==persisted_revision
+
+
+@pytest.fixture
+def roster(client, linked):
+    """Report only a synthetic chat roster, using the bot's real report envelope."""
+    with db._session() as session:
+        status = session.get(BotStatusORM, 1)
+        heartbeat = json.loads(status.heartbeat_json)
+        heartbeat["features"].append(chat.audiences.FEATURE)
+        status.heartbeat_json = json.dumps(heartbeat)
+        session.commit()
+    members = [{"vk_id": vk_id, "name": f"Участник {vk_id}"} for vk_id in [901, 902, 903]]
+    identity = linked["binding"]
+    payload = dict(binding_id=identity["binding_id"], binding_revision=identity["revision"], bot_identity=777,
+                   peer_id=2000000001, state="linked", title="Синтетический IT", roster=members)
+    response = client.post(PREFIX+"/report", headers=BOT, json=body(hb=None, chat_observations=[
+        {**payload, "observed_at": chat.stamp(chat.now())}]))
+    assert response.status_code == 200, response.text
+    return payload
+
+
+def audience_context(client, linked, *, assignments=()):
+    params = {"queue_id": linked["task"]["queue"]["queue_id"], "include_audience": "true"}
+    if assignments:
+        params["assignee_user_ids"] = ",".join(map(str, assignments))
+    response = client.get("/api/tasks/chat-context", headers=linked["master"].headers, params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_exclusions_permissions_revision_and_per_message_override(client, linked, roster):
+    master = linked["master"].headers
+    path = linked["path"] + "/exclusions"
+    rule = dict(binding_revision=1, expected_revision=0, excluded_vk_ids=[902])
+    read = client.get(linked["path"], headers=master).json()["audience"]
+    assert {member["vk_id"] for member in read["members"]} == {901, 902, 903}
+    stranger = client.get("/api/tasks/chat-context", headers=linked["member"].headers, params={
+        "queue_id": linked["task"]["queue"]["queue_id"], "include_audience": True})
+    assert stranger.status_code == 200 and stranger.json()["audience"] is None
+    assert client.patch(path, headers=linked["member"].headers, json=rule).status_code == 403
+    assert client.patch(path, headers=master, json={**rule, "excluded_vk_ids": [999]}).status_code == 422
+    saved = client.patch(path, headers=master, json=rule)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["audience"]["excluded_vk_ids"] == [902]
+    assert client.patch(path, headers=master, json=rule).status_code == 409
+
+    ctx = audience_context(client, linked)
+    assert ctx["audience"]["excluded_vk_ids"] == [902]
+    def use(mode, **kwargs):
+        return dict(enabled=True, binding_revision=1, audience={"mode": mode, "token": ctx["audience"]["token"], **kwargs})
+    task(client, linked, assignees=[], chat_announcement=use("all"))
+    created, sent = task(client, linked, assignees=[], chat_announcement=use("selected", vk_ids=[902, 903]))
+    task(client, linked, assignees=[], chat_announcement=use("none"))
+    assert not chat.due_work(50, chat.now())  # A v1-only worker cannot claim these descriptors.
+    jobs = chat.due_work(50, chat.now(), include_audiences=True)
+    by_task = {job["task_id"]: (job["mode"], job["recipient_vk_ids"]) for job in jobs}
+    assert by_task[created["task_id"]] == ("selected", [902, 903])
+    assert sorted(by_task.values()) == [("none", []), ("selected", [901, 903]), ("selected", [902, 903])]
+    assert client.get(linked["path"], headers=master).json()["audience"]["excluded_vk_ids"] == [902]
+
+    # The token is a write precondition. A retry of the same accepted intent still returns
+    # the original task after a roster/configuration refresh.
+    assert client.patch(path, headers=master, json={**rule, "expected_revision": 1, "excluded_vk_ids": [903]}).status_code == 200
+    updated = audience_context(client, linked)["audience"]
+    assert updated["token"] != ctx["audience"]["token"]
+    retry = {**sent, "chat_announcement": use("selected", vk_ids=[902, 903], token=updated["token"])}
+    response = client.post("/api/tasks", headers=master, json=retry)
+    assert response.status_code == 200 and response.json()["task_id"] == created["task_id"]
+    assert len(chat.due_work(50, chat.now(), include_audiences=True)) == 3
+
+
+def test_audience_rejects_stale_and_outside_recipients_and_stale_roster_never_tags_all(client, linked, roster):
+    master = linked["master"].headers
+    path = linked["path"] + "/exclusions"
+    policy = dict(binding_revision=1, expected_revision=0, excluded_vk_ids=[902])
+    assert client.patch(path, headers=master, json=policy).status_code == 200
+    ctx = audience_context(client, linked)
+    base = {**linked["payload"], "assignees": [], "chat_announcement": dict(enabled=True, binding_revision=1)}
+    with db._session() as session:
+        before = session.query(TaskORM).count()
+    for token, ids, expected in [
+        ("f"*64, [901], "chat_audience_changed"),
+        (ctx["audience"]["token"], [999], "recipient_not_in_chat"),
+    ]:
+        response = client.post("/api/tasks", headers=master, json={**base, "idempotency_key": str(uuid.uuid4()),
+            "chat_announcement": {**base["chat_announcement"], "audience": {"mode": "selected", "token": token, "vk_ids": ids}}})
+        assert response.json()["detail"]["code"] == expected, response.text
+    # No snapshot or v2 support: a legacy client cannot silently send to everyone.
+    with db._session() as session:
+        row = session.get(chat.Audience, linked["binding"]["binding_id"])
+        row.roster_at = chat.stamp(chat.now()-timedelta(hours=1))
+        session.commit()
+    response = client.post("/api/tasks", headers=master, json={**base, "idempotency_key": str(uuid.uuid4())})
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "chat_audience_unavailable"
+    with db._session() as session:
+        assert session.query(TaskORM).count() == before
+        assert session.query(Job).count() == 0
+
+
+def test_juniors_use_current_membership_and_block_exclusions(client, linked, roster):
+    from domain_models import MembershipORM
+    with db._session() as session:
+        row = session.query(MembershipORM).filter_by(block_id=linked["block"]["block_id"],
+            user_id=linked["member"].user_id, left_at=None).one()
+        membership_id = row.membership_id
+        row.category = "junior"
+        session.commit()
+    ctx = audience_context(client, linked)
+    assert [member["vk_id"] for member in ctx["audience"]["members"] if member["junior"]] == [902]
+    payload = dict(enabled=True, binding_revision=1, audience={"mode":"juniors", "token":ctx["audience"]["token"]})
+    task(client, linked, assignees=[], chat_announcement=payload)
+    assert chat.due_work(1, chat.now(), include_audiences=True)[0]["recipient_vk_ids"] == [902]
+    with db._session() as session:
+        session.get(MembershipORM, membership_id).category = "activist"
+        session.commit()
+    ctx = audience_context(client, linked)
+    response = client.post("/api/tasks", headers=linked["master"].headers, json={
+        **linked["payload"], "assignees": [], "idempotency_key": str(uuid.uuid4()),
+        "chat_announcement": {**payload, "audience": {"mode":"juniors", "token":ctx["audience"]["token"]}}})
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "recipient_missing"

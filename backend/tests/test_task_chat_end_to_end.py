@@ -203,7 +203,8 @@ def test_unlink_after_first_part_prevents_remaining_sends_and_keeps_task(client,
 
 
 @pytest.mark.skipif(not os.getenv("PROFKOM_TASK_CHAT_BOT_SOURCE"), reason="Optional sibling HereBot cross-service acceptance")
-def test_real_herebot_worker_restarts_against_local_http_without_duplicate_parts(client, chat_work, monkeypatch, tmp_path):
+@pytest.mark.parametrize("custom_audience", [False, True])
+def test_real_herebot_worker_restarts_against_local_http_without_duplicate_parts(client, chat_work, monkeypatch, tmp_path, custom_audience):
     """Both codebases run unchanged; only VK is fake. A second bot process resumes its DB."""
     import uvicorn
     import main
@@ -219,12 +220,11 @@ def test_real_herebot_worker_restarts_against_local_http_without_duplicate_parts
     port = server_socket.getsockname()[1]
     origin = f"http://127.0.0.1:{port}"
     monkeypatch.setattr(settings, "PUBLIC_SITE_URL", origin)
-    task, _ = create(client, chat_work, assignees=[])
     server = uvicorn.Server(uvicorn.Config(main.app, log_level="error", lifespan="off"))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [server_socket]}, daemon=True)
     thread.start()
     script = r'''
-import json, sys
+import json, re, sys
 from pathlib import Path
 from peewee import SqliteDatabase
 from core.site_api import SiteClient
@@ -240,7 +240,7 @@ class FakeVk:
         log = folder / 'sends.json'
         sent = json.loads(log.read_text()) if log.exists() else []
         assert all(item['random_id'] != random_id for item in sent), 'Duplicate provider send'
-        sent.append({'random_id':random_id, 'mentions':text.count('[id'), 'message_id':4000+len(sent)})
+        sent.append({'random_id':random_id, 'mentions':list(map(int, re.findall(r'\[id([0-9]+)\|',text))), 'message_id':4000+len(sent)})
         log.write_text(json.dumps(sent))
         return sent[-1]['message_id']
 with database.bind_ctx(models):
@@ -250,7 +250,8 @@ with database.bind_ctx(models):
     worker = ChatWorker(client, FakeVk(), 900001)
     worker.offer(client.get_work(chat_announcements=True))
     for _ in range(ticks): worker.tick()
-    print(json.dumps({'parts': SiteChatPart.select().count(), 'done': SiteChatJob.get().done}))
+    job = SiteChatJob.select().first()
+    print(json.dumps({'parts': SiteChatPart.select().count(), 'done': job.done if job else None}))
 database.close()
 '''
     env = {**os.environ, "PYTHON_DOTENV_DISABLED": "1", "VK_TOKEN": "synthetic",
@@ -266,16 +267,38 @@ database.close()
                                       cwd=source, env=env, text=True, capture_output=True, timeout=40)
             assert response.returncode == 0, response.stdout + response.stderr
             return json.loads(response.stdout.strip().splitlines()[-1])
-        assert run(1) == {"parts": 3, "done": False}
+        expected = list(range(1,102))
+        if custom_audience:
+            ok(client.post("/api/bot/v1/report", headers=BOT, json=body(hb=heartbeat(
+                features=["chat_announcements_v1", "chat_audiences_v1"]))))
+            # HereBot publishes the roster through its regular observation round.
+            assert run(1) == {"parts": 0, "done": None}
+            author = chat_work["master"].headers
+            path = chat_work["chat_path"]
+            settings_view = ok(client.patch(path+"/exclusions", headers=author, json={
+                "binding_revision":1, "expected_revision":0, "excluded_vk_ids":[1,2],
+            }))
+            assert settings_view["audience"]["excluded_vk_ids"] == [1,2]
+            view = ok(client.get("/api/tasks/chat-context", headers=author,
+                params={"queue_id":chat_work["task"]["queue"]["queue_id"], "include_audience":True}))["audience"]
+            # One exception restored and one ordinary recipient removed for this message only.
+            expected = [2, *range(4,102)]
+            task, _ = create(client, chat_work, assignees=[], chat_announcement={"enabled":True, "binding_revision":1,
+                "audience":{"mode":"selected", "vk_ids":expected, "token":view["token"]}})
+            assert poll(client) == []
+        else:
+            task, _ = create(client, chat_work, assignees=[])
+        expected_parts = math.ceil(len(expected)/50)
+        assert run(1) == {"parts": expected_parts, "done": False}
         assert len(json.loads((tmp_path / "sends.json").read_text())) == 1
         # The first process is gone. Expire only the synthetic lease, then restart the actual worker.
         with db.atomic(), db._session() as session:
             job = session.query(TaskChatAnnouncementORM).filter_by(task_id=task["task_id"]).one()
             job.lease_expires_at = "2000-01-01T00:00:00+00:00"
-        assert run(3) == {"parts": 3, "done": True}
+        assert run(3) == {"parts": expected_parts, "done": True}
         sent = json.loads((tmp_path / "sends.json").read_text())
-        assert len(sent) == len({part["random_id"] for part in sent}) == 3
-        assert sum(part["mentions"] for part in sent) == 101
+        assert len(sent) == len({part["random_id"] for part in sent}) == expected_parts
+        assert [vk_id for part in sent for vk_id in part["mentions"]] == expected
         saved = ok(client.get(f'/api/tasks/{task["task_id"]}', headers=chat_work["master"].headers))
         assert saved["chat_announcement"]["state"] == "sent"
         assert poll(client) == []

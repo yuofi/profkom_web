@@ -368,8 +368,11 @@ def work(limit: int = Query(50, ge=1, le=100), features: str = Query("", max_len
     commands = due_commands(now) if waiting else []
     if paused:
         return Work(server_time=stamp(now), paused=True, commands=commands)
+    task_chat = __import__("task_chat")
+    advertised = features.split(",")
     return Work(server_time=stamp(now), deliveries=due_deliveries(limit, now), broadcasts=due_batches(now),
-                commands=commands, chat_announcements=__import__("task_chat").due_work(limit, now) if "chat_announcements_v1" in features.split(",") else None)
+                commands=commands, chat_announcements=task_chat.due_work(limit, now, task_chat.audiences.FEATURE in advertised)
+                if task_chat.FEATURE in advertised else None)
 
 
 @service_router.post("/report", response_model=Accepted)

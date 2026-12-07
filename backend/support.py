@@ -11,14 +11,15 @@ import secrets
 import struct
 import uuid
 
-from fastapi import Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Literal
+from fastapi import Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy.orm import defer
+from typing import Annotated, Literal
 
 import access
 from database import db, UserORM, BlockORM, RoleAssignmentORM, TaskORM, TaskTrackerORM, TaskQueueORM
 from domain_models import BlockMetaORM
-from support_models import SupportConfigORM, SupportStaffORM, FeedbackORM, SupportNoteORM, FeedbackRateORM
+from support_models import SupportConfigORM, SupportStaffORM, FeedbackORM, FeedbackImageORM, SupportNoteORM, FeedbackRateORM
 from errors import Forbidden, InvalidInput, NotFound, Conflict
 from registration import audit, version
 from validation import Command
@@ -37,6 +38,7 @@ def anonymize(session, uid, old_pid, new_pid):
         report.contact = None
         report.diagnostics_json = None
         report.screenshot = None
+        session.query(FeedbackImageORM).filter_by(report_id=report.report_id).delete(synchronize_session=False)
     for note in session.query(SupportNoteORM).filter_by(author_user_id=uid):
         note.author_user_id = None
     session.query(SupportStaffORM).filter_by(user_id=uid).delete(synchronize_session=False)
@@ -176,6 +178,7 @@ class FeedbackIn(BaseModel):
     idempotency_key: str
     diagnostics: Diagnostics | None = None
     screenshot: str | None = Field(default=None, max_length=2800000)
+    screenshots: list[Annotated[str, Field(min_length=1, max_length=2800000)]] = Field(default_factory=list, max_length=4)
 
     @field_validator("idempotency_key")
     @classmethod
@@ -238,6 +241,19 @@ class FeedbackIn(BaseModel):
         except zlib.error as error:
             raise ValueError("Invalid PNG image data") from error
         return base64.b64encode(raw).decode("ascii")
+
+    @model_validator(mode="after")
+    def screenshot_collection(self):
+        if self.screenshot and self.screenshots:
+            raise ValueError("Use either screenshot or screenshots")
+        # Bound the entire request before inflating the contents of any new image.
+        values = [value.removeprefix("data:image/png;base64,") for value in self.screenshots]
+        if any(not value for value in values):
+            raise ValueError("Empty screenshot")
+        if sum(len(value) // 4 * 3 - (len(value) - len(value.rstrip("="))) for value in values) > 2 * 1024 * 1024:
+            raise ValueError("All screenshots together must fit within 2 MiB")
+        self.screenshots = [self.screenshot_png(value) for value in values]
+        return self
 
 
 class NoteIn(BaseModel):
@@ -404,6 +420,8 @@ def retry_pending():
     with db.atomic():
         with db._session() as session:
             cutoff = now().isoformat()
+            expired = session.query(FeedbackORM.report_id).filter(FeedbackORM.diagnostics_expires_at <= cutoff)
+            session.query(FeedbackImageORM).filter(FeedbackImageORM.report_id.in_(expired)).delete(synchronize_session=False)
             session.query(FeedbackORM).filter(FeedbackORM.diagnostics_expires_at <= cutoff).update(
                 {FeedbackORM.diagnostics_json: None, FeedbackORM.screenshot: None, FeedbackORM.contact: None}, synchronize_session=False)
             pending = session.query(FeedbackORM).filter_by(state="pending").order_by(FeedbackORM.attempts, FeedbackORM.created_at).limit(25).all()
@@ -441,7 +459,8 @@ def name_system_user(session, user_id):
 def create_feedback(uid, payload, client_host):
     with db._session() as session:
         uid = uid if _active(session, uid) else None
-        digest = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
+        # Preserve the digest of requests sent by the one-image client.
+        digest = hashlib.sha256(payload.model_dump_json(exclude=None if payload.screenshots else {"screenshots"}).encode()).hexdigest()
         previous = session.query(FeedbackORM).filter_by(idempotency_key=payload.idempotency_key).first()
         if previous:
             if previous.user_id != uid or previous.request_hash != digest:
@@ -461,11 +480,14 @@ def create_feedback(uid, payload, client_host):
         report = FeedbackORM(report_id="feedback-" + str(uuid.uuid4()), user_id=uid, kind=payload.kind,
                              title=payload.title, body=payload.body, contact=payload.contact,
                              diagnostics_json=payload.diagnostics.model_dump_json() if payload.diagnostics else None,
-                             screenshot=payload.screenshot, idempotency_key=payload.idempotency_key, request_hash=digest,
+                             screenshot=payload.screenshots[0] if payload.screenshots else payload.screenshot,
+                             idempotency_key=payload.idempotency_key, request_hash=digest,
                              created_at=now().isoformat(), diagnostics_expires_at=(now() + timedelta(days=90)).isoformat(),
                              state="pending", revision=1, attempts=0)
         session.add(report)
         session.flush()
+        session.add_all(FeedbackImageORM(report_id=report.report_id, position=index, image=image)
+                        for index, image in enumerate(payload.screenshots[1:], 1))
         # A failed ticket creation must not erase the report. Retry uses its stable ID.
         try:
             with session.begin_nested():
@@ -598,14 +620,19 @@ def register_routes(router):
     @router.get("/support/tasks/{task_id}")
     def task_context(task_id: str, cur=Depends(get_current_user)):
         with db._session() as session:
-            report = session.query(FeedbackORM).filter_by(task_id=task_id).first()
+            report = session.query(FeedbackORM).options(defer(FeedbackORM.screenshot), defer(FeedbackORM.diagnostics_json)).filter_by(task_id=task_id).first()
             if not report or not (owns_task(session, task_id, cur.user_id) or is_staff(session, cur.user_id)):
                 raise NotFound("Support report not found")
             staff = is_staff(session, cur.user_id)
             expired = report.diagnostics_expires_at <= now().isoformat()
+            screenshot_count = 0
+            if staff and not expired:
+                first = session.query(FeedbackORM.screenshot.isnot(None)).filter_by(report_id=report.report_id).scalar()
+                if first:
+                    screenshot_count = 1 + session.query(FeedbackImageORM.position).filter_by(report_id=report.report_id).count()
             return dict(**receipt(session, report), can_triage=staff, diagnostics_expired=expired,
                         diagnostics=json.loads(report.diagnostics_json) if staff and not expired and report.diagnostics_json else None,
-                        has_screenshot=bool(staff and not expired and report.screenshot),
+                        has_screenshot=bool(screenshot_count), screenshot_count=screenshot_count,
                         notes=[dict(note_id=note.note_id, body=note.body, created_at=note.created_at) for note in session.query(SupportNoteORM).filter_by(report_id=report.report_id).order_by(SupportNoteORM.created_at)] if staff else [])
 
     @router.post("/support/tasks/{task_id}/notes")
@@ -640,13 +667,16 @@ def register_routes(router):
             return dict(revision=task.revision, deadline_at=task.deadline_at)
 
     @router.get("/support/tasks/{task_id}/screenshot")
-    def screenshot(task_id: str, cur=Depends(get_current_user)):
+    def screenshot(task_id: str, index: int = Query(0, ge=0, lt=4), cur=Depends(get_current_user)):
         with db._session() as session:
             _staff_required(session, cur.user_id)
-            report = session.query(FeedbackORM).filter_by(task_id=task_id).first()
-            if not report or not report.screenshot or report.diagnostics_expires_at <= now().isoformat():
+            report = session.query(FeedbackORM).options(defer(FeedbackORM.screenshot), defer(FeedbackORM.diagnostics_json)).filter_by(task_id=task_id).first()
+            if not report or report.diagnostics_expires_at <= now().isoformat():
                 raise NotFound("Screenshot not found")
-            return Response(base64.b64decode(report.screenshot), media_type="image/png", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+            image = report.screenshot if index == 0 else session.query(FeedbackImageORM.image).filter_by(report_id=report.report_id, position=index).scalar()
+            if not image:
+                raise NotFound("Screenshot not found")
+            return Response(base64.b64decode(image), media_type="image/png", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 def register_worker(app):

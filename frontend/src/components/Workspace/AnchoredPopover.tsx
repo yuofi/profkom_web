@@ -8,11 +8,12 @@ function listOpen() {
   const select = document.activeElement?.closest("select");
   try { return !!select && select.matches(":open"); } catch { return false; }
 }
-export function AnchoredPopover({ open, anchorRef, label, onRequestClose, children, busy = false, className = "", width = 400, initialFocusRef, focusRoot = false }: {
+export function AnchoredPopover({ open, anchorRef, label, onRequestClose, children, busy = false, className = "", width = 400, initialFocusRef, focusRoot = false, placement = "auto" }: {
   open: boolean; anchorRef: RefObject<HTMLElement | null>; label: string; onRequestClose: () => void; children: ReactNode; busy?: boolean; className?: string; width?: number; initialFocusRef?: RefObject<HTMLElement | null>; focusRoot?: boolean;
+  placement?: "auto" | "beside";
 }) {
   const titleId = useId(), layer = useRef<HTMLDivElement>(null), restore = useRef<HTMLElement | null>(null);
-  const portal = useAnchoredLayer(open, anchorRef, layer, width);
+  const portal = useAnchoredLayer(open, anchorRef, layer, width, placement);
   useLayoutEffect(() => {
     if (!open || !portal || !layer.current) return;
     restore.current = document.activeElement instanceof HTMLElement ? document.activeElement : anchorRef.current;

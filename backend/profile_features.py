@@ -170,10 +170,15 @@ class AwardRevoke(Revision):
 
 
 def award_dto(session, row, actor):
+    capabilities = []
+    if award_manager(actor, row.scope_kind, row.scope_id):
+        capabilities.append("manage_achievement")
+        if row.created_by_user_id == actor and not row.archived:
+            capabilities.append("grant_achievement")
     return dict(achievement_id=row.achievement_id, title=row.title, description=row.description,
                 icon=row.icon, scope=scope_data(session, row.scope_kind, row.scope_id),
                 revision=row.revision, archived=row.archived,
-                capabilities=["manage_achievement", "grant_achievement"] if award_manager(actor, row.scope_kind, row.scope_id) else [])
+                capabilities=capabilities)
 
 
 def grant_dto(session, row, actor):
@@ -189,18 +194,6 @@ def grant_dto(session, row, actor):
         revoke_reason=row.revoke_reason if private else None, revision=row.revision,
         capabilities=["revoke_achievement"] if manage and not row.revoked_at else [],
         history=[dict(event_id=e.event_id, kind=e.kind, actor=user_ref(session, e.actor_user_id), created_at=e.created_at) for e in events])
-
-
-def recipient_in_scope(session, person, kind, id):
-    if kind == "global":
-        return True
-    if kind == "block":
-        from membership import legacy_name
-        return bool(db.is_member_or_leader_in_scope(person, "block", legacy_name(id)))
-    if db.is_event_leader(person, id) or db.is_event_leader_deputy(person, id):
-        return True
-    return any(db.is_member_or_leader_in_scope(person, "subevent", sub.subevent_id)
-               for sub in session.query(SubeventORM).filter_by(event_id=id))
 
 
 def activity(session, person):
@@ -557,10 +550,7 @@ def register_routes(router):
             for row in s.query(AchievementDefinitionORM).order_by(AchievementDefinitionORM.title):
                 if row.archived and not award_manager(cur.user_id, row.scope_kind, row.scope_id):
                     continue
-                item = award_dto(s, row, cur.user_id)
-                if recipient_user_id is not None and not recipient_in_scope(s, recipient_user_id, row.scope_kind, row.scope_id):
-                    item["capabilities"] = [c for c in item["capabilities"] if c != "grant_achievement"]
-                items.append(item)
+                items.append(award_dto(s, row, cur.user_id))
             return dict(items=items)
 
     @router.post("/achievements")
@@ -605,14 +595,12 @@ def register_routes(router):
             row = s.get(AchievementDefinitionORM, achievement_id)
             if not row:
                 fail(404, "Achievement not found")
-            if not award_manager(cur.user_id, row.scope_kind, row.scope_id):
-                fail(403, "Only this team's award managers may issue an award")
+            if row.created_by_user_id != cur.user_id or not award_manager(cur.user_id, row.scope_kind, row.scope_id):
+                fail(403, "Only the award author with current permission may issue it")
             version(row, payload.expected_revision)
             if row.archived:
                 fail(409, "Archived achievements cannot be issued")
             _roster_candidate(s, payload.user_id)
-            if not recipient_in_scope(s, payload.user_id, row.scope_kind, row.scope_id):
-                fail(422, "Recipient is outside this award's team")
             result = AchievementGrantORM(grant_id=uid(), achievement_id=achievement_id,
                 user_id=payload.user_id, participant_id=f"participant-{payload.user_id}", issued_by_user_id=cur.user_id,
                 issued_at=now(), snapshot_json=dump(dict(title=row.title, description=row.description, icon=row.icon,

@@ -84,6 +84,8 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
 }
 type FieldErrors = Partial<Record<"title" | "body" | "contact" | "screenshot", string>>;
 const SCREENSHOT_LIMIT = 2 * 1024 * 1024;
+const MAX_SCREENSHOTS = 4;
+type ScreenshotDraft = { id: string; name: string; size: number; url: string };
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 const BROKEN_SCREENSHOT = "Изображение повреждено или это не PNG. Выберите другой файл или уберите его.";
 /** A PNG of the allowed size: the server rechecks every chunk, the form the cheap part (GL-03). */
@@ -93,6 +95,14 @@ async function screenshotProblem(file: File) {
   const png = PNG_SIGNATURE.every((byte, index) => head[index] === byte) && String.fromCharCode(...head.slice(12, 16)) === "IHDR";
   return png ? "" : BROKEN_SCREENSHOT;
 }
+function screenshotUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Не удалось прочитать изображение."));
+    reader.readAsDataURL(file);
+  });
+}
 /** A refusal of the submitted fields, shown at the field it concerns. */
 function refusedFields(failure: unknown, screenshot: boolean): FieldErrors {
   const e = normalizeApiError(failure), errors: FieldErrors = {};
@@ -100,7 +110,7 @@ function refusedFields(failure: unknown, screenshot: boolean): FieldErrors {
   if (e.status !== 422 || !Array.isArray(e.fields.errors)) return errors;
   for (const item of e.fields.errors as { loc?: unknown[] }[]) {
     const name = item?.loc?.[1];
-    if (name === "screenshot") errors.screenshot = BROKEN_SCREENSHOT;
+    if (name === "screenshot" || name === "screenshots") errors.screenshot = BROKEN_SCREENSHOT;
     else if (name === "title" || name === "body") errors[name] = /too_short|missing/.test(String((item as { type?: unknown }).type)) ? "Заполните поле." : fieldMessage(item);
     else if (name === "contact") errors.contact = fieldMessage(item);
   }
@@ -117,7 +127,7 @@ function FeedbackForm({ diagnostics, onClose }: { diagnostics: FeedbackInput["di
   const { session } = useSession(), scope = useId(), leave = useGuardedAction(scope), navigate = useConfirmedNavigation(), dialog = useRef<HTMLDivElement>(null), restore = useRef<HTMLElement | null>(null);
   const canTrack = isWorkingSession(session);
   const context = useQuery({ queryKey: ["supportContext"], queryFn: supportApi.context, enabled: isWorkingSession(session) });
-  const [kind, setKind] = useState<"bug" | "feature">("bug"), [title, setTitle] = useState(""), [body, setBody] = useState(""), [contact, setContact] = useState(""), [include, setInclude] = useState(true), [screenshot, setScreenshot] = useState<string | null>(null), [screenshotName, setScreenshotName] = useState("");
+  const [kind, setKind] = useState<"bug" | "feature">("bug"), [title, setTitle] = useState(""), [body, setBody] = useState(""), [contact, setContact] = useState(""), [include, setInclude] = useState(true), [screenshots, setScreenshots] = useState<ScreenshotDraft[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [result, setResult] = useState<FeedbackReceipt | null>(null), [fields, setFields] = useState<FieldErrors>({});
   // Set only while the last attempt may have been stored (no answer, 5xx): the retry then
   // repeats the same payload under the same key; a definite refusal opens the form again.
@@ -127,7 +137,7 @@ function FeedbackForm({ diagnostics, onClose }: { diagnostics: FeedbackInput["di
   const fieldError = (name: keyof FieldErrors) => fields[name] && <span id={errorId(name)} className={s.fieldError}>{fields[name]}</span>;
   const edited = (name: keyof FieldErrors) => setFields(current => { if (!current[name]) return current;const next = { ...current };delete next[name];return next; });
   const locked = busy || attempted;
-  useUnsavedChanges({ scope, dirty: !result && !!(title || body || contact || screenshot), busy, label: "Обращение в поддержку" });
+  useUnsavedChanges({ scope, dirty: !result && !!(title || body || contact || screenshots.length), busy, label: "Обращение в поддержку" });
   const close = () => leave(onClose);
   useEffect(() => { restore.current = document.activeElement as HTMLElement;dialog.current?.querySelector<HTMLInputElement>("input[name=feedback-title]")?.focus();return () => { if (restore.current?.isConnected) restore.current.focus(); }; }, []);
   // A control disabled while focused drops the focus to <body>, where Escape and Tab no longer
@@ -140,16 +150,27 @@ function FeedbackForm({ diagnostics, onClose }: { diagnostics: FeedbackInput["di
       : root.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)') ?? alert.current ?? root.querySelector<HTMLElement>('[role="status"]');
     (target ?? root.querySelector<HTMLElement>('button[aria-label="Закрыть обращение"]'))?.focus();
   }, [settled]);
-  const clearScreenshot = () => { setScreenshot(null);setScreenshotName("");edited("screenshot");if (fileInput.current) fileInput.current.value = ""; };
-  const loadScreenshot = async (file?: File) => {
-    if (!file) return;
+  const loadScreenshots = async (files: File[]) => {
+    if (!files.length) return;
     setBusy(true);
-    const problem = file.type === "image/png" ? await screenshotProblem(file).catch(() => BROKEN_SCREENSHOT) : "Выберите изображение в формате PNG.";
-    if (problem) { setFields(current => ({ ...current, screenshot: problem }));setBusy(false);setSettled({ step: "screenshot" });if (fileInput.current) fileInput.current.value = "";return; }
-    const reader = new FileReader();
-    reader.onload = () => { setScreenshot(String(reader.result));setScreenshotName(file.name);edited("screenshot");setBusy(false);setSettled({ step: "screenshot" }); };
-    reader.onerror = () => { setFields(current => ({ ...current, screenshot: "Не удалось прочитать изображение." }));setBusy(false);setSettled({ step: "screenshot" }); };
-    reader.readAsDataURL(file);
+    try {
+      if (screenshots.length + files.length > MAX_SCREENSHOTS) throw Error("Можно приложить до четырёх изображений.");
+      if ([...screenshots, ...files].reduce((size, file) => size + file.size, 0) > SCREENSHOT_LIMIT)
+        throw Error("Общий размер изображений больше 2 МиБ. Уменьшите изображения или выберите меньше файлов.");
+      const additions: ScreenshotDraft[] = [];
+      for (const file of files) {
+        const problem = file.type === "image/png" ? await screenshotProblem(file).catch(() => BROKEN_SCREENSHOT) : "Выберите изображение в формате PNG.";
+        if (problem) throw Error(problem);
+        additions.push({ id: createClientId(), name: file.name, size: file.size, url: await screenshotUrl(file) });
+      }
+      setScreenshots(current => [...current, ...additions]);
+      edited("screenshot");
+    } catch (failure) {
+      setFields(current => ({ ...current, screenshot: failure instanceof Error ? failure.message : BROKEN_SCREENSHOT }));
+    } finally {
+      if (fileInput.current) fileInput.current.value = "";
+      setBusy(false);setSettled({ step: "screenshot" });
+    }
   };
   const send = async () => {
     if (busy) return;
@@ -161,7 +182,7 @@ function FeedbackForm({ diagnostics, onClose }: { diagnostics: FeedbackInput["di
     setBusy(true);
     try {
       nonce.current ??= createClientId();
-      payload.current ??= { kind, title: title.trim(), body: body.trim(), contact: contact.trim() || null, idempotency_key: nonce.current, diagnostics: include ? diagnostics : null, screenshot };
+      payload.current ??= { kind, title: title.trim(), body: body.trim(), contact: contact.trim() || null, idempotency_key: nonce.current, diagnostics: include ? diagnostics : null, screenshots: screenshots.map(file => file.url) };
     }
     catch (failure) { setError(userMessage(failure));setBusy(false);setSettled({ step: "send" });return; }
     try { setAttempted(true);setResult(await supportApi.submit(payload.current)); }
@@ -171,7 +192,7 @@ function FeedbackForm({ diagnostics, onClose }: { diagnostics: FeedbackInput["di
         // 4xx: nothing was stored under this key (the same payload is refused the same way),
         // so the fields open for a fix and the next attempt gets a fresh key (GL-03).
         payload.current = null;nonce.current = null;setAttempted(false);
-        const refused = refusedFields(failure, !!screenshot);setFields(refused);
+        const refused = refusedFields(failure, !!screenshots.length);setFields(refused);
         setError(Object.keys(refused).length ? "Исправьте отмеченные поля." : refusalText(failure));
       }
     }
@@ -190,8 +211,8 @@ function FeedbackForm({ diagnostics, onClose }: { diagnostics: FeedbackInput["di
         {!canTrack && <label className={s.field}>Контакт для ответа — необязательно<input value={contact} maxLength={300} disabled={locked} aria-invalid={!!fields.contact || undefined} aria-describedby={errorId("contact")} onChange={event => { setContact(event.target.value);edited("contact"); }} />{fieldError("contact")}</label>}
         <label className={f.option}><input type="checkbox" checked={include} disabled={locked} onChange={event => setInclude(event.target.checked)} />Приложить техническую диагностику</label>
         {include && <details className={s.details}><summary>Что будет приложено</summary><p className={s.muted}>Версия, маршрут, размер окна и последние действия/коды ошибок. Значения полей, пароли и содержимое запросов не собираются. Хранение — 90 дней.</p><pre className={f.diagnostics}>{JSON.stringify(diagnostics, null, 2)}</pre></details>}
-        {window.location.hostname !== "test.profcom-cmc.online" && <div className={s.field}><span id={`${scope}-screenshot-label`}>Изображение экрана — по желанию, PNG до 2 МиБ</span><FileButton label="Выбрать изображение" labelledBy={`${scope}-screenshot-label`} fileName={screenshotName} accept="image/png" disabled={locked} inputRef={fileInput} invalid={!!fields.screenshot} describedBy={errorId("screenshot")} onChange={event => void loadScreenshot(event.currentTarget.files?.[0])} />{fieldError("screenshot")}</div>}
-        {screenshot && <><img className={f.preview} src={screenshot} alt="Предварительный просмотр приложения к обращению" /><button type="button" className={s.button} disabled={locked} onClick={clearScreenshot}>Убрать изображение</button></>}
+        {window.location.hostname !== "test.profcom-cmc.online" && <div className={s.field}><span id={`${scope}-screenshot-label`}>Скриншоты — до 4 PNG, всего до 2 МиБ</span><FileButton label="Выбрать изображения" labelledBy={`${scope}-screenshot-label`} showName={false} accept="image/png" multiple disabled={locked} inputRef={fileInput} invalid={!!fields.screenshot} describedBy={errorId("screenshot")} onChange={event => void loadScreenshots(Array.from(event.currentTarget.files ?? []))} />{fieldError("screenshot")}</div>}
+        {screenshots.map(file => <div key={file.id} className={s.stack}><small>{file.name}</small><img className={f.preview} src={file.url} alt={file.name} /><button type="button" className={s.button} disabled={locked} aria-label={`Убрать изображение ${file.name}`} onClick={() => { setScreenshots(current => current.filter(item => item.id !== file.id));edited("screenshot"); }}>Убрать изображение</button></div>)}
         {error && <p ref={alert} role="alert" tabIndex={-1} className={s.error}>{error}</p>}
         <button type="submit" className={`${s.button} ${s.primary}`} disabled={busy}>{busy ? "Отправляем…" : attempted ? "Повторить отправку" : "Отправить обращение"}</button>
         {(context.data?.can_configure || context.data?.can_triage) && <Link to="/support" onClick={event => { event.preventDefault();navigate("/support", onClose); }}>Управление поддержкой сайта</Link>}
