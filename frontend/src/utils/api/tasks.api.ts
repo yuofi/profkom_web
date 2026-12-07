@@ -45,6 +45,8 @@ export const tasksApi = {
   changeStatus: (id: string, data: TaskStatusChange) => request<Task>("post", `/tasks/${idPath(id)}/status`, data),
   join: (id: string, data: Revision) => request<Task>("post", `/tasks/${idPath(id)}/join`, data),
   watch: (id: string, data: Revision) => request<Task>("post", `/tasks/${idPath(id)}/watch`, data),
+  remindAssignees: (id: string, idempotencyKey: string) =>
+    request<{ recipient_count: number }>("post", `/tasks/${idPath(id)}/reminders`, { idempotency_key: idempotencyKey }),
   unwatch: (id: string, data: Revision) => request<Task>("post", `/tasks/${idPath(id)}/unwatch`, data),
   removeAssignee: (id: string, userId: number, data: Revision) => request<Task>("post", `/tasks/${idPath(id)}/assignees/${idPath(userId)}/remove`, data),
   assign: (id: string, userId: number, data: Revision) => request<Task>("post", `/tasks/${idPath(id)}/assignees/${idPath(userId)}/add`, data),

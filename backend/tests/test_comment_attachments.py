@@ -32,6 +32,45 @@ def test_upload_file_only_comment_reread_draft_acl_and_task_files_unchanged(clie
     assert client.get('/api/tasks/'+tid,headers=reader.headers).json()['attachments']==[]
     assert 'attach_task_file' not in client.get('/api/tasks/'+tid,headers=author.headers).json()['capabilities']
 
+
+def test_task_description_images_use_task_attachment_permissions(client, work, mock_s3):
+    author, reader, outside = work['master'], work['member'], work['outside']
+    png = b'\x89PNG\r\n\x1a\nsynthetic'
+
+    def image(owner_id=None):
+        response = client.post('/api/files/upload-intents', headers=author.headers, json=dict(
+            owner_kind='task', owner_id=owner_id, purpose='attachment', name='plan.png',
+            mime_type='image/png', size_bytes=len(png)))
+        assert response.status_code == 200, response.text
+        file_id = response.json()['file_id']
+        mock_s3['objects']['private/' + file_id] = (png, 'image/png')
+        client.post(f'/api/files/{file_id}/complete', headers=author.headers, json={}).raise_for_status()
+        assert client.get(f'/api/files/{file_id}/content', headers=reader.headers).status_code == 404
+        return file_id
+
+    first = image()
+    body = f'![План](file:{first})'
+    created = client.post('/api/tasks', headers=author.headers, json={
+        **work['payload'], 'title': 'Задача с планом', 'description': {'format': 'markdown', 'body': body},
+        'file_ids': [first],
+    })
+    assert created.status_code == 200, created.text
+    task = created.json()
+
+    second = image(task['task_id'])
+    body += f'\n\n![Пример](file:{second})'
+    path = f"/api/tasks/{task['task_id']}"
+    edit = client.patch(path, headers=author.headers, json=dict(
+        expected_revision=task['revision'], description=dict(format='markdown', body=body),
+        file_ids=[first, second]))
+    assert edit.status_code == 200, edit.text
+    saved = client.get(path, headers=reader.headers).json()
+    assert saved['description']['body'] == body
+    assert [file['file_id'] for file in saved['attachments']] == [first, second]
+    for file_id in (first, second):
+        assert client.get(f'/api/files/{file_id}/content', headers=reader.headers).content == png
+        assert client.get(f'/api/files/{file_id}/content', headers=outside.headers).status_code == 404
+
 def test_edit_other_comment_preserves_files_and_removal_revokes_historical_bytes(client,work,mock_s3):
     tid=work['task']['task_id'];author=work['member'];editor=work['master'];fid=upload(client,author,mock_s3,tid)
     made=post(client,author,tid,[fid]).json();path='/api/comments/'+made['comment_id']

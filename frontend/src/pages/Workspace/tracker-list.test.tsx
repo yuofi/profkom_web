@@ -124,6 +124,21 @@ it("filters by the signed-in assignee with «я», while keeping regular name se
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ assignee_user_id: ownId }), expect.any(AbortSignal));
   expect(page!.container.querySelector('[aria-label="Активные фильтры"]')?.textContent).toContain("Исполнитель: Я");
 });
+it("toggles the signed-in assignee with the «Я» button", async () => {
+  await mount();
+  const params = () => new URLSearchParams(page!.container.querySelector("[data-location]")!.textContent!);
+  await act(async () => page!.container.querySelector<HTMLElement>('summary[title="Добавить фильтр"]')!.click());
+  const me = page!.container.querySelector<HTMLButtonElement>('[aria-label="Я — фильтр по себе"]')!;
+  expect(me.getAttribute("aria-pressed")).toBe("false");
+  await act(async () => me.click());
+  await waitForPage(page!);
+  expect(me.getAttribute("aria-pressed")).toBe("true");
+  expect(params().get("assignee_user_id")).toBe(String(createFixtures("chair").session.user_id));
+  await act(async () => me.click());
+  await waitForPage(page!);
+  expect(me.getAttribute("aria-pressed")).toBe("false");
+  expect(params().has("assignee_user_id")).toBe(false);
+});
 it("opens a bare list on unfinished work across seasons and keeps a cleared default cleared", async () => {
   const current = vi.spyOn(seasonsApi, "current");
   const { list } = await mount("/tasks");

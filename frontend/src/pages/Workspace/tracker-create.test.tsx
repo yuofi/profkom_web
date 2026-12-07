@@ -3,7 +3,7 @@ import { act } from "react";
 import { Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
-import { mountWorkspace, waitForPage, change, field, submit } from "../../test/workspace";
+import { mountWorkspace, waitForPage, change, field, pick, submit } from "../../test/workspace";
 import { tasksApi } from "../../utils/api/tasks.api";
 import { filesApi } from "../../utils/api/files.api";
 import { richText, type FileRef } from "../../utils/api/contract";
@@ -94,6 +94,38 @@ it("opens a blank task-like editor with parameters, permits no assignees and omi
   await change(field(page.container, "title"), "Новая свободная задача");await change(field(form, "deadline"), "2026-10-29T18:00");await submit(form);await waitForPage(page, () => !!page!.container.textContent?.includes("Созданная задача") || !!page!.container.querySelector('[role="alert"]'));expect(page!.container.textContent).toContain("Созданная задача");
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ queue_id: queue.queue_id, assignees: [], watcher_user_ids: [], file_ids: [], description: richText("") }));expect(create.mock.calls[0][0]).not.toHaveProperty("scope");
 });
+it("lets a creator who is an assignee add other eligible watchers and removes duplicate roles", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const self = mock.state.user;
+  const [watcher, futureAssignee] = mock.state.people.filter(person => person.user_id !== self.user_id);
+  const queue = {
+    ...mock.state.queues[0],
+    queue_id: "watcher-scope",
+    key: "WATCH",
+    scope: { kind: "block" as const, id: mock.state.blocks[0].block_id },
+    capabilities: ["create_task", "assign_task_others"],
+    assignable_users: [self, watcher, futureAssignee],
+  };
+  mock.state.queues.push(queue);
+  const create = vi.spyOn(tasksApi, "create");
+  page = await mountWorkspace(<TaskCreateForm queueId={queue.queue_id} />);
+  await waitForPage(page, () => !!page!.container.querySelector('button[type="submit"]:not(:disabled)'));
+  const form = page.container.querySelector("form")!;
+
+  await pick(form, "users", String(self.user_id));
+  await pick(form, "watchers", String(watcher.user_id));
+  await pick(form, "watchers", String(futureAssignee.user_id));
+  await pick(form, "users", String(futureAssignee.user_id));
+  expect(form.textContent).not.toContain("Исполнитель уже получает уведомления.");
+  await change(field(page.container, "title"), "Задача с наблюдателями");
+  await submit(form);
+  await waitForPage(page);
+
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({
+    assignees: [{ user_id: self.user_id, hours: 0 }, { user_id: futureAssignee.user_id, hours: 0 }],
+    watcher_user_ids: [watcher.user_id],
+  }));
+});
 it("never offers the service account itself as an assignee or a watcher (owner 2026-11-08)", async () => {
   mock = installMockTransport("chair", { delay: 0 });
   const session = { ...mock.state.session, service_account: true };
@@ -114,18 +146,26 @@ it("never offers the service account itself as an assignee or a watcher (owner 2
   await change(field(page.container, "title"), "Задача сервисного аккаунта");await submit(form);
   await waitForPage(page, () => !!page!.container.textContent?.includes("Созданная задача") || !!page!.container.querySelector('[role="alert"]'));
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ queue_id: "unscoped", assignees: [], watcher_user_ids: [] }));
+  async function expectOtherWatchers() {
+    const input = people()[1].querySelector<HTMLInputElement>('[role="combobox"]')!;
+    await act(async () => input.click());
+    const list = document.getElementById(input.getAttribute("aria-controls")!);
+    const candidates = [...list!.querySelectorAll('[data-option-value]')].map(option => option.getAttribute("data-option-value"));
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates).not.toContain(String(session.user_id));
+  }
   // A first task for an event can offer real team members even for the service account.
   await page.cleanup();
   page = await mountWorkspace(pages, { path: "/tasks/new?scope_kind=event&scope_id=event-1", session });
   await waitForPage(page, () => !!page!.container.querySelector("form"));
   expect(people()[0].querySelector('[role="combobox"]')).not.toBeNull();
-  expect(people()[1].querySelector('[role="combobox"]')).toBeNull();
+  await expectOtherWatchers();
   // A queue of a team still lists its people: the server leaves the service account out of them.
   await page.cleanup();
   mock.state.queues.push({ ...mock.state.queues[0], queue_id: "scoped", name: "Очередь блока", key: "IND", scope: { kind: "block" as const, id: mock.state.blocks[0].block_id }, capabilities: ["create_task"] });
   page = await mountWorkspace(pages, { path: "/tasks/new?queue_id=scoped", session });
   await waitForPage(page, () => !!people()[0]?.querySelector('[role="combobox"]'));
-  expect(people()[1].querySelector('[role="combobox"]')).toBeNull();
+  await expectOtherWatchers();
 });
 it("hints the deadline range and shows the server's refusal at the deadline field", async () => {
   mock = installMockTransport("chair", { delay: 0 });
@@ -164,7 +204,7 @@ it("binds an unbound attachment and a parent from another queue when creating", 
   const upload = vi.spyOn(filesApi, "upload").mockResolvedValue(file), create = vi.spyOn(tasksApi, "create");
   page = await mountWorkspace(<Routes><Route path="/new" element={<TaskCreateForm queueId="extra" />} /><Route path="/tasks/:id" element={<p>Созданная задача</p>} /></Routes>, { path: "/new" });await waitForPage(page, () => !!page!.container.querySelector("form"));
   const form = page.container.querySelector("form")!;await change(field(page.container, "title"), "Проверить план");await change(field(form, "deadline"), "2026-10-29T18:00");await chooseParent(parent.title);
-  const input = form.querySelector<HTMLInputElement>('input[type="file"]')!, blob = new File(["draft"], "plan.txt", { type: "text/plain" });
+  const input = form.querySelector<HTMLInputElement>('label input[type="file"]')!, blob = new File(["draft"], "plan.txt", { type: "text/plain" });
   await act(async () => { Object.defineProperty(input, "files", { configurable: true, value: [blob] });input.dispatchEvent(new Event("change", { bubbles: true })); });await waitForPage(page);
   expect(upload).toHaveBeenCalledWith(blob, { owner_kind: "task", owner_id: undefined, purpose: "attachment" }, expect.any(Function));
   await submit(form);await waitForPage(page, () => !!page!.container.textContent?.includes("Созданная задача") || !!page!.container.querySelector('[role="alert"]'));expect(page!.container.textContent).toContain("Созданная задача");expect(create).toHaveBeenCalledWith(expect.objectContaining({ queue_id: "extra", parent_task_id: parent.task_id, file_ids: [file.file_id] }));
@@ -177,6 +217,58 @@ it("clears a chosen parent when the creation season changes", async () => {
   page = await mountWorkspace(<TaskCreateForm scope={parent.scope} />);await waitForPage(page, () => !!page!.container.querySelector("form"));await chooseParent(parent.title);
   expect(field(page.container, "parent_task_id").value).toBe(parent.task_id);await change(field(page.container, "season"), "another-open");await waitForPage(page);
   expect(field(page.container, "parent_task_id").value).toBe("");
+});
+
+it("pastes an inline image into the description of an ordinary new task", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const file: FileRef = { file_id: "draft-image", name: "plan.png", mime_type: "image/png", size_bytes: 32 };
+  let finish!: (image: FileRef) => void;
+  const upload = vi.spyOn(filesApi, "upload").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const create = vi.spyOn(tasksApi, "create");
+  page = await mountWorkspace(<TaskCreateForm queueId={mock.state.queues[0].queue_id} />);
+  await waitForPage(page, () => !!page!.container.querySelector("form"));
+  const form = page.container.querySelector("form")!;
+  await change(field(page.container, "title"), "Задача с фото");
+  await change(field(form, "deadline"), "2026-10-29T18:00");
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  const blob = new File(["png"], file.name, { type: file.mime_type });
+  Object.defineProperty(paste, "clipboardData", { value: { files: [blob], types: ["Files"] } });
+  await act(async () => { field(form, "description").dispatchEvent(paste); });
+  expect(paste.defaultPrevented).toBe(true);
+  expect(form.querySelector('button[type="submit"]')?.matches(":disabled")).toBe(true);
+  expect(upload).toHaveBeenCalledWith(blob, { owner_kind: "task", owner_id: undefined, purpose: "attachment" }, undefined, expect.any(AbortSignal));
+  await act(async () => finish(file));
+  await submit(form);
+  await waitForPage(page);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({
+    description: richText("\n\n![plan.png](file:draft-image)\n\n"), file_ids: [file.file_id],
+  }));
+});
+
+it("creates and links from the full task form with the selected relation type", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const source = mock.state.tasks[0];
+  const initialRevision = source.revision;
+  const create = vi.spyOn(tasksApi, "create");
+  page = await mountWorkspace(<Routes>
+    <Route path="/tasks/new" element={<TrackerTaskCreatePage />} />
+    <Route path="/tasks/:id" element={<p>Созданная задача</p>} />
+  </Routes>, { path: `/tasks/new?related_task_id=${source.task_id}` });
+  await waitForPage(page, () => !!page!.container.querySelector("form"));
+  const form = page.container.querySelector("form")!;
+  expect(form.textContent).toContain("Создать и связать");
+  expect(form.textContent).toContain(source.title);
+  await change(field(page.container, "title"), "Связанная задача");
+  await change(field(form, "deadline"), "2026-10-29T18:00");
+  await change(field(form, "initial_link_kind"), "blocks");
+  await submit(form);
+  await waitForPage(page, () => !!page!.container.textContent?.includes("Созданная задача") || !!page!.container.querySelector('[role="alert"]'));
+  expect(page.container.textContent).toContain("Созданная задача");
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({
+    initial_link: { source_task_id: source.task_id, expected_revision: initialRevision, kind: "blocks" },
+  }));
+  const saved = await create.mock.results[0].value;
+  expect(saved.links).toEqual([expect.objectContaining({ kind: "blocked_by", task: expect.objectContaining({ task_id: source.task_id }) })]);
 });
 it.each(["other-season", null])("uses the parent task's season (%s) for the new subtask", async (parentSeason) => {
   mock = installMockTransport("chair", { delay: 0 });
@@ -237,7 +329,7 @@ it("returns an event draft to its event and names each parameter once", async ()
     const heading = [...parameters.querySelectorAll("h3")].find(node => node.textContent === name)!;
     expect(parameters.querySelector(`[role="combobox"][aria-labelledby="${heading.id}"]`)).not.toBeNull();
   }
-  const file = page.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const file = page.container.querySelector<HTMLInputElement>('label input[type="file"]')!;
   expect(file.closest("label")?.textContent).toContain("Прикрепить файлы");
 });
 it("names each queue's team in the select and refuses a queue whose event season is closed (owner 2026-11-08, В8)", async () => {

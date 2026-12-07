@@ -12,10 +12,10 @@ type Upload = { id: string } & (
   { state: "ready"; result: FileRef }
 );
 
-export const isCommentImage = (file: FileRef) => extensions.has(file.mime_type);
-const commentImageIds = (source: string) => new Set(Array.from(source.matchAll(reference), match => match[1]));
+export const isInlineImage = (file: FileRef) => extensions.has(file.mime_type);
+export const inlineImageIds = (source: string) => new Set(Array.from(source.matchAll(reference), match => match[1]));
 
-export function removeCommentImages(source: string, ids: string[]) {
+export function removeInlineImages(source: string, ids: string[]) {
   return source.replace(reference, (token, id: string) => ids.includes(id) ? "" : token);
 }
 
@@ -38,7 +38,7 @@ function prepareImage(file: File) {
   return normalized;
 }
 
-export function useCommentImageUploads(taskId: string, source: string) {
+export function useTaskImageUploads(taskId: string | undefined, source: string, purpose: "comment" | "attachment" = "attachment") {
   const [uploads, setUploads] = useState<Upload[]>([]), [notice, setNotice] = useState("");
   const controllers = useRef(new Map<string, AbortController>());
   useEffect(() => {
@@ -51,7 +51,7 @@ export function useCommentImageUploads(taskId: string, source: string) {
     const file = ready.get(id);
     return file ? token.slice(0, -id.length - 1) + file.file_id + ")" : token;
   });
-  const refs = commentImageIds(body);
+  const refs = inlineImageIds(body);
   const files = Array.from(ready.values()).filter(file => refs.has(file.file_id));
   const pending = uploads.filter(upload => upload.state !== "ready" && refs.has(upload.id));
 
@@ -61,7 +61,7 @@ export function useCommentImageUploads(taskId: string, source: string) {
     controllers.current.set(id, controller);
     setUploads(current => current.map(upload => upload.id === id ? { id, file, state: "loading" } : upload));
     try {
-      const result = await filesApi.upload(file, { owner_kind: "task", owner_id: taskId, purpose: "comment" }, undefined, controller.signal);
+      const result = await filesApi.upload(file, { owner_kind: "task", owner_id: taskId, purpose }, undefined, controller.signal);
       if (!controller.signal.aborted) setUploads(current => current.map(upload => upload.id === id ? { id, result, state: "ready" } : upload));
     } catch (error) {
       if (!controller.signal.aborted) setUploads(current => current.map(upload => upload.id === id ? { id, file, state: "failed", error: userMessage(error) } : upload));
@@ -72,7 +72,7 @@ export function useCommentImageUploads(taskId: string, source: string) {
     const batch: { id: string; file: File; state: "loading" }[] = [];
     const errors = new Set<string>();
     for (const item of input) {
-      if (batch.length >= available) { errors.add("К комментарию можно прикрепить до 100 файлов.");break; }
+      if (batch.length >= available) { errors.add("Можно прикрепить до 100 файлов.");break; }
       try { batch.push({ id: `temp-${createClientId()}`, file: prepareImage(item), state: "loading" }); }
       catch (error) { errors.add(userMessage(error)); }
     }

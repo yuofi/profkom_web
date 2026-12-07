@@ -1,30 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { supportApi } from "../../utils/api/support.api";
-import { canRetainData } from "../../utils/api/request";
+import { apiUrl } from "../../utils/api";
+import { canRetainData, idPath } from "../../utils/api/request";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { ActionForm } from "./ActionForm";
 import { text } from "./formValues";
 import { MarkdownContent } from "./MarkdownContent";
-import { Card, QueryState } from "./WorkspaceUI";
+import { Card } from "./WorkspaceUI";
 import { displayDate } from "../../utils/dates";
 import { moscowInput, toUtc } from "../../utils/dates";
 import type { Task } from "../../utils/api/contract";
 import s from "./Workspace.module.css";
 
 function Screenshot({ taskId, index, multiple }: { taskId: string; index: number; multiple: boolean }) {
-  const [open, setOpen] = useState(false), picture = useRef<HTMLImageElement>(null);
-  // The attached image never changes: it is read once per opening of the ticket, not polled (PF-22).
-  const query = useQuery({ queryKey: ["supportTask", taskId, "screenshot", index], queryFn: () => supportApi.screenshot(taskId, index), enabled: open, gcTime: 0, staleTime: Infinity });
-  const blob = !query.error ? query.data : undefined;
-  useEffect(() => {
-    const element = picture.current;
-    if (!blob || !open || !element) return;
-    const address = URL.createObjectURL(blob);element.src = address;
-    return () => { element.removeAttribute("src");URL.revokeObjectURL(address); };
-  }, [blob, open]);
-  const number = multiple ? ` ${index + 1}` : "";
-  return <div><button className={s.button} type="button" onClick={() => setOpen(value => !value)}>{open ? "Скрыть изображение" + number : "Открыть приложенное изображение" + number}</button>{open && <QueryState loading={query.isLoading} error={query.error}>{blob && <img ref={picture} alt={"Приложенное изображение обращения" + number} style={{ maxWidth: "100%", maxHeight: 600, objectFit: "contain" }} />}</QueryState>}</div>;
+  const [failed, setFailed] = useState(false);
+  const label = multiple ? `Скриншот ${index + 1}` : "Скриншот обращения";
+  const url = apiUrl(`/api/support/tasks/${idPath(taskId)}/screenshot?index=${index}`);
+  if (failed) return <span className={s.muted}>{label} недоступен.</span>;
+  return <a className={s.supportScreenshot} href={url} target="_blank" rel="noopener noreferrer" aria-label={`Увеличить: ${label}`}>
+    <img src={url} loading="lazy" decoding="async" alt={label} onError={() => setFailed(true)} />
+  </a>;
 }
 
 function useSupportTask(taskId: string) {
@@ -39,20 +35,20 @@ export function SupportReportDetails({ taskId }: { taskId: string }) {
   if (current.diagnostics_expired) return <p className={s.muted}>Срок хранения технической информации истёк.</p>;
   const diagnostics = current.diagnostics;
   if (!diagnostics && !count) return null;
-  return <section className={s.stack} aria-label="Техническая информация">
-    <h3>Техническая информация</h3>
-    {diagnostics && <>
+  return <>
+    {count > 0 && <div className={s.stack} aria-label="Скриншоты обращения">
+      {Array.from({ length: count }, (_, index) => <Screenshot key={index} taskId={taskId} index={index} multiple={count > 1} />)}
+    </div>}
+    {diagnostics && <details className={s.disclosure}>
+      <summary>Техническая информация</summary>
       <dl>
         <div><dt>Страница</dt><dd><code>{diagnostics.route}</code></dd></div>
         <div><dt>Версия сайта</dt><dd><code>{diagnostics.version}</code></dd></div>
         <div><dt>Размер окна</dt><dd>{diagnostics.width} × {diagnostics.height}</dd></div>
       </dl>
-      <details><summary>Действия и коды ошибок</summary>
-        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 300, overflow: "auto" }}>{JSON.stringify({ screen: diagnostics.screen, events: diagnostics.events }, null, 2)}</pre>
-      </details>
-    </>}
-    {Array.from({ length: count }, (_, index) => <Screenshot key={index} taskId={taskId} index={index} multiple={count > 1} />)}
-  </section>;
+      <pre className={s.supportTrace}>{JSON.stringify({ screen: diagnostics.screen, events: diagnostics.events }, null, 2)}</pre>
+    </details>}
+  </>;
 }
 
 export function SupportTaskPanel({ task }: { task: Task }) {

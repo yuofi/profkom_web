@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+from uuid import uuid4
 import pytest
 from database import db, BlockORM, TaskORM, AssignmentORM, SeasonORM
 from models import Block
@@ -74,6 +75,31 @@ def work(client, superuser, make_user):
         task=r.json(),
         payload=task,
     )
+
+
+def test_author_reminds_assignees_once_and_other_readers_cannot(client, work):
+    from database import NotificationORM
+
+    task = work["task"]
+    path = f'/api/tasks/{task["task_id"]}'
+    author, assignee = work["master"], work["member"]
+    assert "remind_task_assignees" in task["capabilities"]
+    assert "remind_task_assignees" not in client.get(path, headers=assignee.headers).json()["capabilities"]
+    command = {"idempotency_key": str(uuid4())}
+    assert client.post(path + "/reminders", headers=assignee.headers, json=command).status_code == 403
+    for _ in range(2):
+        response = client.post(path + "/reminders", headers=author.headers, json=command)
+        assert response.status_code == 200 and response.json() == {"recipient_count": 1}
+    with db._session() as session:
+        rows = session.query(NotificationORM).filter_by(kind="task_reminder").all()
+        assert [row.user_id for row in rows] == [assignee.user_id]
+    fresh = client.post(path + "/status", headers=author.headers, json={
+        "expected_revision": task["revision"], "status": "cancelled",
+    })
+    assert fresh.status_code == 200, fresh.text
+    assert "remind_task_assignees" not in fresh.json()["capabilities"]
+    assert client.post(path + "/reminders", headers=author.headers,
+                       json={"idempotency_key": str(uuid4())}).status_code == 403
 
 
 def test_task_transitions_last_submission_and_hidden_inputs(client, work, superuser):

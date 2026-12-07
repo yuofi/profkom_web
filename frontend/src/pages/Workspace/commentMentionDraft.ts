@@ -1,6 +1,6 @@
 import type { Comment, UserRef } from "../../utils/api/contract";
 import { getContactRoute } from "../../utils/routes";
-import { describeCommentImages } from "./commentImages";
+import { describeCommentImages } from "./taskInlineImages";
 
 interface PendingMention { user: UserRef; start: number; end: number; token: string }
 export interface CommentMentionDraft { body: string; pending: PendingMention[] }

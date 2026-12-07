@@ -174,15 +174,22 @@ it("shows the award catalogue expander from the cheap flags and reads the contex
   expect(button("Создать награду")).toBeDefined();
 });
 
-it("does not reload an opened support screenshot on a timer (PF-22)", async () => {
+it("shows screenshots at once without eager requests and keeps diagnostics folded", async () => {
   mock = installMockTransport("chair", { delay: 0 });
-  vi.spyOn(supportApi, "task").mockResolvedValue({ task_id: "task-1", can_triage: true, diagnostics: {}, diagnostics_expired: false, has_screenshot: true, notes: [] } as unknown as Awaited<ReturnType<typeof supportApi.task>>);
-  const screenshot = vi.spyOn(supportApi, "screenshot").mockResolvedValue(new Blob(["png"], { type: "image/png" }));
-  Object.assign(URL, { createObjectURL: () => "blob:screenshot", revokeObjectURL: () => {} });
-  page = await mountWorkspace(<SupportReportDetails taskId={mock.state.tasks[0].task_id} />, { client: productionClient() });
+  const taskId = mock.state.tasks[0].task_id;
+  const details = vi.spyOn(supportApi, "task").mockResolvedValue({
+    task_id: taskId, can_triage: true, diagnostics: { route: "/tasks" }, diagnostics_expired: false, has_screenshot: true, screenshot_count: 2, notes: [],
+  } as unknown as Awaited<ReturnType<typeof supportApi.task>>);
+  page = await mountWorkspace(<SupportReportDetails taskId={taskId} />, { client: productionClient() });
   await waitForPage(page);
+  const pictures = [...page.container.querySelectorAll("img")];
+  expect(pictures.map(picture => picture.getAttribute("src"))).toEqual([0, 1].map(index => `/api/support/tasks/${taskId}/screenshot?index=${index}`));
+  expect(pictures.every(picture => picture.getAttribute("loading") === "lazy")).toBe(true);
+  const cut = page.container.querySelector("details")!;
+  expect(cut.open).toBe(false);
+  expect(cut.querySelector("summary")?.textContent).toBe("Техническая информация");
   vi.useFakeTimers();
-  await act(async () => button("Открыть приложенное изображение")!.click());
   await act(async () => { await vi.advanceTimersByTimeAsync(95_000); });
-  expect(screenshot).toHaveBeenCalledOnce();
+  expect(details).toHaveBeenCalledOnce();
+  expect([...page.container.querySelectorAll("img")]).toEqual(pictures);
 });

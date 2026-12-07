@@ -206,6 +206,15 @@ internal support data protected. Removing an invited watcher or stopping watchin
 revokes this grant. A watcher who can read only the task cannot invite others.
 Outside this exception, the added watcher must already be a task reader. Current
 assignees and watchers keep their roles.
+Task creation offers observers from the selected queue's assignment candidates
+when the creator may assign others. Otherwise the creator may only watch the
+task themselves. A person already assigned as an executor is excluded.
+
+`POST /tasks/{task_id}/reminders` lets the author of an open or in-progress
+ordinary task remind the other current assignees. It requires a UUID
+`idempotency_key` and returns `recipient_count`. Support, KKR and backlog tasks
+are excluded. Delivery uses tracker notification preferences and the ordinary
+VK outbox. The command keeps task fields and accounting intact.
 Removing an assignee converts them to a watcher and preserves accounting. Current
 assignees can do this for themselves (`remove_self_task_assignee`). A watcher
 may unwatch themselves. Rejoin reuses the person's accounting row rather than adding

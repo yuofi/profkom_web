@@ -114,6 +114,7 @@ TITLED = {
     "task_mention_access_request": "Запрос доступа по призыву: ",
     "task_mention_access_approved": "Открыт доступ к задаче: ",
     "task_assignment": "Вам назначена задача: ",
+    "task_reminder": "Напоминание о задаче: ",
     "task_help_required": "Требуется помощь: ",
     "task_status_changed": "Изменён статус задачи: ",
     "task_roster_changed": "Изменён состав задачи: ",

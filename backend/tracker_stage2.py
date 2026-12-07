@@ -452,7 +452,7 @@ def _relation_activity(session, link, actor, removed=False):
             changes=[dict(field="links", label="Связи задач", before=[value] if removed else [], after=[] if removed else [value])])
 
 
-def add_link(task_id, uid, expected_revision, target_task_id, kind):
+def add_link(task_id, uid, expected_revision, target_task_id, kind, *, build_response=True):
     from tracker import visible_task
     with db.atomic():
         with db._session() as session:
@@ -460,7 +460,7 @@ def add_link(task_id, uid, expected_revision, target_task_id, kind):
             target = visible_task(session, target_task_id, uid)
             _insert_link(session, task, target, uid, kind)
             session.commit()
-            return db.get_task(task_id, uid)
+            return db.get_task(task_id, uid) if build_response else None
 
 
 def _insert_link(session, task, target, uid, kind, *, replacing_hierarchy=False):

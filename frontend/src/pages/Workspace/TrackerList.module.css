@@ -122,3 +122,6 @@ a.person:hover { background: var(--surface-container-highest); color: var(--prim
   .topbar.refusing > .refusedNote { order:2;flex:1 0 100%;max-width:none; }
 }
 @media (max-width: 768px) { .topbar > .refusedNote { order:2;flex:1 0 100%;max-width:none; } }
+.assigneeFilter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.assigneeMe { min-width: 44px; min-height: 44px; justify-content: center; padding-inline: 8px; }
+.assigneeMe[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }

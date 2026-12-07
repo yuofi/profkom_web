@@ -69,6 +69,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('POST', '/api/seasons/{season_id}/kkr-control/remind'),
     ('GET', '/api/kkr/history'),
     ('POST', '/api/tasks/{task_id}/description-checklist'),
+    ('POST', '/api/tasks/{task_id}/reminders'),
     ('POST', '/api/tasks/{task_id}/assignees/{user_id}/add'),
     ('POST', '/api/tasks/{task_id}/watchers/{user_id}/add'),
     ('POST', '/api/tasks/{task_id}/watchers/{user_id}/remove'),

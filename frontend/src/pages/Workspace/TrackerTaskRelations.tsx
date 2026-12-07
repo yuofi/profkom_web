@@ -64,7 +64,11 @@ export function TrackerTaskRelations({task,onEditParent,editing:openedOutside,on
     ]}/>;
   };
   return <section id="task-relations" className={s.section} aria-label="Связанные задачи">
-    <div className={s.heading}><h2>Связанные задачи</h2><div className={s.headingActions}>{task.queue && can(task,"create_subtask") && <Link className={s.subtle} to={getTaskCreateRoute({queueId:task.queue.queue_id,parentTaskId:task.task_id})}>+ Создать подзадачу</Link>}{(canAdd||parentEditable)&&<button type="button" className={s.subtle} onClick={()=>setEditing(true)} aria-label="Добавить связь">+ Добавить связь</button>}</div></div>
+    <div className={s.heading}><h2>Связанные задачи</h2><div className={s.headingActions}>
+      {task.queue && can(task,"create_subtask") && <Link className={s.subtle} to={getTaskCreateRoute({queueId:task.queue.queue_id,parentTaskId:task.task_id})}>+ Создать подзадачу</Link>}
+      {canAdd && <Link className={s.subtle} to={getTaskCreateRoute({ relatedTaskId: task.task_id })}>+ Создать связанную задачу</Link>}
+      {(canAdd||parentEditable)&&<button type="button" className={s.subtle} onClick={()=>setEditing(true)} aria-label="Добавить связь">+ Добавить связь</button>}
+    </div></div>
     {!!blocked.length&&<p className={s.notice}>Есть незавершённые зависимости: {blocked.map(link=>link.task.task_key).join(", ")}. Рабочий статус можно менять независимо.</p>}
     <div className={s.relationGroups}>
       <div className={s.relationGroup}><h3>Родительская задача</h3>
@@ -143,6 +147,7 @@ function LinkEditor({task,onClose,onSend}:{task:Task;onClose:()=>void;onSend?:()
   // A chosen epic dims «Входит в эпик» with the reason below; a held dialog without rights dims the kind it keeps.
   const epicTaken=!!hasEpic&&type==="task",unavailable:Partial<Record<LinkChoice,string>>=!choices.length?{[actualKind]:""}:epicTaken?{epic:reasonId}:{};
   return <TrackerTaskDialog title="Добавить связь" onClose={onClose} busy={busy}><ActionForm fields={[]} revision={task.revision} record={`task:${task.task_id}`} externalState={{kind:actualKind,target}} savedExternalState={{kind:choices.includes("related")?"related":choices[0],target:""}} onReplaceWithSaved={()=>{setKind(choices.includes("related")?"related":choices[0]);setTarget("");}} onConflict={refresh} submitLabel="Добавить связь"
+    actions={allowed && !busy ? <Link className={w.button} to={getTaskCreateRoute({ relatedTaskId: task.task_id })}>Создать новую задачу</Link> : undefined}
     onSubmit={async(_,expectedRevision)=>{if(!target)throw Error("Выберите доступную задачу для связи");setBusy(true);try{const saved=await save(expectedRevision!,expected=>actualKind==="parent"?tasksApi.update(task.task_id,{expected_revision:expected,parent_task_id:target}):tasksApi.addLink(task.task_id,{expected_revision:expected,target_task_id:target,kind:actualKind}));onClose();return saved;}finally{setBusy(false);}}}>
     <KindCards choices={choices.length?choices:[actualKind]} value={actualKind} unavailable={unavailable} disabled={busy} onChange={value=>{setKind(value);setTarget("");}}/>
     <TrackerParentSelector key={`${actualKind}:${targetType??"any"}`} value={target} onChange={setTarget} taskId={task.task_id} seasonId={acrossSeasons ? undefined : task.season_id} taskType={targetType} excludeBacklog={actualKind === "parent"} label="Связанная задача" disabled={busy}/>

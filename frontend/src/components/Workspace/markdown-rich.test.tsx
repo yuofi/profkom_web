@@ -45,6 +45,22 @@ it("the eye is the first toolbar action; preview renders tables and math without
   expect(page.container.textContent).not.toContain("публикация");
 });
 
+it("inserts a closed disclosure in the shared editor and preserves literal markers in code", async () => {
+  const fenced = "```\n:::cut Пример синтаксиса\n\nТекст\n\n:::\n```";
+  page = await mountWorkspace(<Editor initial={`Скрытый текст\n\n${fenced}`} />);
+  const input = page.container.querySelector("textarea")!;
+  input.setSelectionRange(0, "Скрытый текст".length);
+  await click("Сворачиваемый блок");
+  await click("Предпросмотр");
+  const blocks = page.container.querySelectorAll("details[data-markdown-cut]");
+  expect(blocks).toHaveLength(1);
+  const cut = blocks[0] as HTMLDetailsElement;
+  expect(cut.open).toBe(false);
+  expect(cut.querySelector("summary")?.textContent).toBe("Подробнее");
+  expect(cut.querySelector("p")?.textContent).toBe("Скрытый текст");
+  expect(page.container.querySelector("pre code")?.textContent).toContain(":::cut Пример синтаксиса");
+});
+
 it("a Markdown table scrolls in its one labelled frame and is not a second clipping box", async () => {
   page = await mountWorkspace(<MarkdownContent body={"| A | B |\n|---|---|\n| 1 | 2 |"} />);
   const table = page.container.querySelector("table")!;
