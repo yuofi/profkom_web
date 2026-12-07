@@ -50,7 +50,7 @@ it("presents subevents as independent entries with real dates and preserved navi
   expect(rows[0].querySelector("small")?.textContent).toMatch(/28\s+окт\./);expect(rows[1].textContent).toContain("Даты уточняются");
   expect(list.textContent).toContain("Анонс участникам");expect(page.container.textContent).not.toContain("PRIVATE WORKING CONTENT");
   const nearest = page.container.querySelector('ul[aria-label="Ближайшие подмероприятия"]')!;
-  expect([...nearest.querySelectorAll("li h3 a")].map(link => link.textContent)).toEqual([child.title, "Программа уточняется"]);
+  expect([...nearest.querySelectorAll("li h3 a")].map(link => link.textContent)).toEqual([child.title]);
   expect(nearest.textContent).not.toContain("Анонс участникам");
   await act(async () => list.querySelector<HTMLAnchorElement>(`a[href="/subevents/${child.subevent_id}"]`)!.click());expect(page.container.querySelector("h1")?.textContent).toBe("Открыто подмероприятие");
 });

@@ -144,11 +144,13 @@ type SubeventRow = { subevent: Subevent; roles: ParticipationRole[] };
 function SubeventList({ rows, label, announcement = false }: { rows: SubeventRow[]; label: string; announcement?: boolean }) {
   return <ul className={e.children} aria-label={label}>{rows.map(({ subevent, roles }) => (
     <li key={subevent.subevent_id} className={roles.length ? `${e.childCard} ${e.mySubevent}` : e.childCard}>
-      <small className={e.childDate}>{eventPeriod(subevent)}</small>
+      <div className={e.childTop}>
+        <small className={e.childDate}>{eventPeriod(subevent)}</small>
+        {roles.length > 0 && <div className={e.childRoles} role="group" aria-label="Ваши роли">
+          {roles.map(role => <span className={e.childRole} key={role}>{eventRoleNames[role]}</span>)}
+        </div>}
+      </div>
       <h3><Link to={getSubeventRoute(subevent.subevent_id)}>{subevent.title}</Link></h3>
-      {roles.length > 0 && <div className={e.childRoles} role="group" aria-label="Ваши роли">
-        {roles.map(role => <span className={e.childRole} key={role}>{eventRoleNames[role]}</span>)}
-      </div>}
       {announcement && subevent.announcement?.body && <Markdown content={subevent.announcement} preview />}
     </li>
   ))}</ul>;
@@ -184,6 +186,11 @@ export function EventPage() {
   const { id = "" } = useParams(), { session } = useSession();
   const { perform } = useWorkspaceActions();
   const [statePending, setStatePending] = useState(false), [stateError, setStateError] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const query = useQuery({ queryKey: ["events", id], queryFn: () => eventsApi.get(id, withDeputies) });
   // The list needs only the address; a refused event refuses it too and the page shows the event's error.
   const subs = useQuery({ queryKey: ["events", id, "subevents"], queryFn: () => eventsApi.subevents(id) });
@@ -198,7 +205,10 @@ export function EventPage() {
     finally { setStatePending(false); }
   };
   const childRows = (subs.data?.items ?? []).map(subevent => ({ subevent, roles: subeventRoles(subevent, session?.user_id) }));
-  const nearest = childRows.slice(0, 4);
+  const nearest = childRows.filter(({ subevent }) => {
+    const phase = eventPhase(subevent, now);
+    return phase === "current" || phase === "upcoming";
+  }).sort((left, right) => Date.parse(left.subevent.starts_at!) - Date.parse(right.subevent.starts_at!)).slice(0, 4);
   if (query.error && !event) return <MissingEvent title="Мероприятие" error={query.error} retry={() => void query.refetch()} />;
   return <section className={s.page}><QueryState keepDataOnError={!!query.data} loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>{event && <div className={`${s.stack} ${e.pageStack}`}>
     <BrandedHeader className={e.eventHeader}><div className={e.headerMain}><SectionHomeLink to="/events" label="Мероприятия" /><h1 className={s.title}>{eventLogo(event.title) && <img src={eventLogo(event.title)!} alt="" className={e.titleLogo} />}{event.title}</h1><p className={e.period}>{eventPeriod(event)}</p>{event.is_closed && <Badge>Мероприятие закрыто</Badge>}<EventTabs item={event} current="overview" /></div>{(can(event, "manage_chat") || can(event, "close_event") || can(event, "reopen_event")) && <div className={`${s.row} ${e.headerActions}`} role="group" aria-label="Действия мероприятия">{can(event, "manage_chat") && <TaskChatSettingsAction scope={{ kind: "event", id: event.event_id }} />}{(can(event, "close_event") || can(event, "reopen_event")) && <button type="button" className={s.button} disabled={statePending} onClick={() => void changeClosed()}>{event.is_closed ? "Открыть мероприятие" : "Закрыть мероприятие"}</button>}</div>}</BrandedHeader>

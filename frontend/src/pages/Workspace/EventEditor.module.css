@@ -35,8 +35,9 @@
 .children .childCard h3 a { color:var(--on-surface);font-size:inherit;text-decoration:none;overflow-wrap:anywhere; }
 .children .childCard h3 a:hover { text-decoration:underline; }
 .children .childCard h3 a:focus-visible { outline:2px solid var(--accent-mint);outline-offset:3px;border-radius:3px; }
-.childDate { font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums; }
-.childRoles { display:flex;flex-wrap:wrap;gap:4px; }
+.childTop { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0; }
+.childDate { min-width:0;font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere; }
+.childRoles { display:flex;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end;gap:4px;max-inline-size:52%; }
 .childRole {
   padding:3px 8px;
   border-radius:6px;
@@ -44,6 +45,7 @@
   color:var(--accent-mint);
   font-size:12px;
   font-weight:600;
+  overflow-wrap:anywhere;
 }
 .children .childCard p { margin:0;color:var(--on-surface-variant);font-size:13px;line-height:1.55; }
 .children.children { gap:12px; }
