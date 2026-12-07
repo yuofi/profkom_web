@@ -17,5 +17,5 @@ export const supportApi = {
   task: (id: string) => request<SupportTask>("get", `/support/tasks/${encodeURIComponent(id)}`),
   note: (id: string, body: string) => request<{ note_id: string }>("post", `/support/tasks/${encodeURIComponent(id)}/notes`, { body }),
   deadline: (id: string, deadline_at: string | null, expected_revision: number) => request<{ revision: number }>("put", `/support/tasks/${encodeURIComponent(id)}/deadline`, { deadline_at, expected_revision }),
-  screenshot: async (id: string, index = 0): Promise<Blob> => (await api.get(`/support/tasks/${encodeURIComponent(id)}/screenshot`, { responseType: "blob", ...(index ? { params: { index } } : {}) })).data,
+  screenshot: async (id: string, index = 0, signal?: AbortSignal): Promise<Blob> => (await api.get(`/support/tasks/${encodeURIComponent(id)}/screenshot`, { responseType: "blob", signal, ...(index ? { params: { index } } : {}) })).data,
 };

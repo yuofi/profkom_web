@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { QueryClient } from "@tanstack/react-query";
+import { AxiosHeaders } from "axios";
+import MockAdapter from "axios-mock-adapter";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
@@ -9,6 +11,7 @@ import { invalidateWorkspace, workspaceQueryCache } from "../../utils/api/invali
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { membershipApi } from "../../utils/api/membership.api";
 import { supportApi } from "../../utils/api/support.api";
+import { api, confirmSessionContext } from "../../utils/api";
 import type { BlockRequest, Contribution } from "../../utils/api/contract";
 import { SeasonBlockerLink } from "../../components/Workspace/SeasonBlockerLink";
 import { SupportReportDetails } from "../../components/Workspace/SupportTaskPanel";
@@ -174,22 +177,45 @@ it("shows the award catalogue expander from the cheap flags and reads the contex
   expect(button("Создать награду")).toBeDefined();
 });
 
-it("shows screenshots at once without eager requests and keeps diagnostics folded", async () => {
-  mock = installMockTransport("chair", { delay: 0 });
-  const taskId = mock.state.tasks[0].task_id;
+it("loads screenshots once with the tab's session context and keeps diagnostics folded", async () => {
+  const taskId = "support-test";
   const details = vi.spyOn(supportApi, "task").mockResolvedValue({
     task_id: taskId, can_triage: true, diagnostics: { route: "/tasks" }, diagnostics_expired: false, has_screenshot: true, screenshot_count: 2, notes: [],
   } as unknown as Awaited<ReturnType<typeof supportApi.task>>);
-  page = await mountWorkspace(<SupportReportDetails taskId={taskId} />, { client: productionClient() });
-  await waitForPage(page);
-  const pictures = [...page.container.querySelectorAll("img")];
-  expect(pictures.map(picture => picture.getAttribute("src"))).toEqual([0, 1].map(index => `/api/support/tasks/${taskId}/screenshot?index=${index}`));
-  expect(pictures.every(picture => picture.getAttribute("loading") === "lazy")).toBe(true);
-  const cut = page.container.querySelector("details")!;
-  expect(cut.open).toBe(false);
-  expect(cut.querySelector("summary")?.textContent).toBe("Техническая информация");
-  vi.useFakeTimers();
-  await act(async () => { await vi.advanceTimersByTimeAsync(95_000); });
-  expect(details).toHaveBeenCalledOnce();
-  expect([...page.container.querySelectorAll("img")]).toEqual(pictures);
+  const client = new MockAdapter(api);
+  const urls = ["blob:report-first", "blob:report-second"];
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = vi.fn().mockReturnValueOnce(urls[0]).mockReturnValueOnce(urls[1]);
+    static revokeObjectURL = revoke;
+  });
+  confirmSessionContext("support-test-context");
+  client.onGet(`/support/tasks/${taskId}/screenshot`).reply(config =>
+    AxiosHeaders.from(config.headers as AxiosHeaders).get("X-Session-Context") === "support-test-context"
+      ? [200, new Blob(["png"], { type: "image/png" })] : [409]);
+  try {
+    page = await mountWorkspace(<SupportReportDetails taskId={taskId} />, { client: productionClient() });
+    await waitForPage(page, () => page!.container.querySelectorAll("img").length === 2);
+    const pictures = [...page.container.querySelectorAll("img")];
+    expect(pictures.map(picture => picture.getAttribute("src"))).toEqual(urls);
+    expect(pictures.map(picture => picture.closest("a")?.getAttribute("href"))).toEqual(urls);
+    expect(client.history.get.map(request => request.params?.index ?? 0)).toEqual([0, 1]);
+    const cut = page.container.querySelector("details")!;
+    expect(cut.open).toBe(false);
+    expect(cut.querySelector("summary")?.textContent).toBe("Техническая информация");
+    vi.useFakeTimers();
+    await act(async () => { await vi.advanceTimersByTimeAsync(95_000); });
+    expect(details).toHaveBeenCalledOnce();
+    expect(client.history.get).toHaveLength(2);
+    expect([...page.container.querySelectorAll("img")]).toEqual(pictures);
+    await page.cleanup();
+    page = undefined;
+    expect(revoke.mock.calls.flat()).toEqual(urls);
+  } finally {
+    await page?.cleanup();
+    page = undefined;
+    confirmSessionContext(null);
+    client.restore();
+    vi.unstubAllGlobals();
+  }
 });

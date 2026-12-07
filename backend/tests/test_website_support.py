@@ -387,7 +387,7 @@ def test_global_hr_reader_cannot_bypass_support_privacy(client, superuser, make_
     assert req(client, author, 'get', '/tasks/' + receipt['task_id']).status_code == 200
 
 
-def test_png_requires_complete_verified_chunks_and_authenticated_staff_reader(client, superuser, make_user):
+def test_png_requires_complete_verified_chunks_and_authenticated_staff_reader(client, superuser, make_user, monkeypatch):
     import base64, struct, zlib
     master, settings = setup_support(client, superuser, make_user)
     author = make_user()
@@ -405,6 +405,18 @@ def test_png_requires_complete_verified_chunks_and_authenticated_staff_reader(cl
     metadata = f"/support/tasks/{receipt['task_id']}"
     assert ok(req(client, master, 'get', metadata))['screenshot_count'] == 1
     assert req(client, master, 'get', path + '?index=1').status_code == 404
+
+    from test_browser_sessions import ORIGIN, SECURE, sign_in
+    monkeypatch.setenv('BROWSER_AUTH_ORIGIN', ORIGIN)
+    _, context = sign_in(client, master)
+    try:
+        address = SECURE + '/api' + path
+        native = client.get(address)
+        assert native.status_code == 409 and native.json()['detail']['code'] == 'session_changed'
+        loaded = client.get(address, headers={'X-Session-Context': context})
+        assert loaded.status_code == 200 and loaded.content == image
+    finally:
+        client.cookies.clear()
 
     second = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b'\x00\xff\x00\x00\xff')) + chunk(b'IEND', b'')
     images = [base64.b64encode(value).decode() for value in (image, second)]
