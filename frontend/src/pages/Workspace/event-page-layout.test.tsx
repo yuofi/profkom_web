@@ -41,26 +41,39 @@ it("keeps navigation tabs and other work links under the full-width subevent tit
   expect(header.querySelector("nav a")?.getAttribute("title")).toBe(mock.state.events.find(event => event.event_id === sub.event_id)!.title);
 });
 
-it.each([[0, 0], [1, 1], [4, 4], [5, 4]])(
-  "shows the first %i available subevents up to four (%i shown) in list order",
-  async (total, shown) => {
+const childDates = {
+  complete: { title: "Завершённое", starts_at: "2026-10-01T15:00:00Z", ends_at: "2026-10-01T17:00:00Z" },
+  undated: { title: "Даты неизвестны", starts_at: null },
+  current: { title: "Сейчас идёт", starts_at: "2026-10-20T10:00:00Z", ends_at: "2026-10-20T14:00:00Z" },
+  early: { title: "Встреча в 12:00", starts_at: "2026-10-21T14:00:00+05:00" },
+  later: { title: "Встреча в 13:00", starts_at: "2026-10-21T10:00:00Z" },
+  november: { title: "Ранняя встреча в ноябре", starts_at: "2026-11-02T15:00:00Z" },
+  last: { title: "Поздняя встреча в ноябре", starts_at: "2026-11-18T15:00:00Z" },
+};
+type ChildDate = keyof typeof childDates;
+
+it.each([
+  { scenario: "no subevents", source: [], selected: [] },
+  { scenario: "only completed and undated subevents", source: ["complete", "undated"], selected: [] },
+  { scenario: "the nearest list matches the full list", source: ["current"], selected: ["current"] },
+  {
+    scenario: "more than four eligible subevents in mixed order",
+    source: ["last", "undated", "later", "complete", "current", "early", "november"],
+    selected: ["current", "early", "later", "november"],
+  },
+] satisfies { scenario: string; source: ChildDate[]; selected: ChildDate[] }[])(
+  "selects up to four current and upcoming subevents by actual start time with $scenario",
+  async ({ source, selected }) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-20T12:00:00Z"));
     mock = installMockTransport("chair", { delay: 0 });
     const event = mock.state.events[0];
     const template = mock.state.subevents[0];
-    const children = [
-      { title: "Прошедшее", starts_at: "2026-10-01T15:00:00Z", ends_at: "2026-10-01T17:00:00Z" },
-      { title: "Поздняя встреча", starts_at: "2026-11-18T15:00:00Z" },
-      { title: "Даты неизвестны", starts_at: null },
-      { title: "Ранняя встреча", starts_at: "2026-11-02T15:00:00Z" },
-      { title: "Первая по дате встреча", starts_at: "2026-10-21T15:00:00Z" },
-    ].slice(0, total);
-    mock.state.subevents.splice(0, mock.state.subevents.length, ...children.map((child, index) => ({
+    mock.state.subevents.splice(0, mock.state.subevents.length, ...source.map(child => ({
       ...template,
-      ...child,
-      ends_at: child.ends_at ?? null,
-      subevent_id: `child-${index}`,
+      ends_at: null,
+      ...childDates[child],
+      subevent_id: child,
     })));
 
     page = await mountWorkspace(routes, { path: `/events/${event.event_id}` });
@@ -68,16 +81,20 @@ it.each([[0, 0], [1, 1], [4, 4], [5, 4]])(
     const nearest = page.container.querySelector('ul[aria-label="Ближайшие подмероприятия"]');
     const all = page.container.querySelector('ul[aria-label="Все подмероприятия"]');
     const titles = (list: Element) => [...list.querySelectorAll("h3 a")].map(link => link.textContent);
-    if (shown === 0) {
-      expect(nearest).toBeNull();
+    if (source.length === 0) {
       expect(all).toBeNull();
       expect(page.container.textContent).toContain("Подмероприятий пока нет.");
+    } else {
+      expect(titles(all!)).toEqual(source.map(child => childDates[child].title));
+    }
+
+    if (selected.length === 0) {
+      expect(nearest).toBeNull();
       return;
     }
 
-    expect(titles(nearest!)).toEqual(children.slice(0, shown).map(child => child.title));
-    expect(titles(all!)).toEqual(children.map(child => child.title));
-    expect(plain(nearest!.querySelector("li small")?.textContent)).toBe("1 окт. 2026 г., 18:00–20:00");
+    expect(titles(nearest!)).toEqual(selected.map(child => childDates[child].title));
+    expect(plain(nearest!.querySelector("li small")?.textContent)).toBe("20 окт. 2026 г., 13:00–17:00");
   },
 );
 
