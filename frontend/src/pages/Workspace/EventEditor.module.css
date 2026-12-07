@@ -23,7 +23,8 @@
 /* The title and dates keep their line: the actions wrap under them instead of squeezing them
    into a narrow column (the shared header gives its content only a 22rem basis) (GL-36). */
 @media(min-width:769px) { .eventHeader.eventHeader > .headerMain.headerMain { flex:1 1 auto; } }
-.children .childCard { min-block-size:7.75rem;padding:15px 16px;border:1px solid var(--outline-variant);border-radius:12px;background:var(--surface-container);gap:6px;align-content:start; }
+.children .childCard { padding:15px 16px;border:1px solid var(--outline-variant);border-radius:12px;background:var(--surface-container);gap:6px;align-content:start; }
+.subeventsCard .childCard { min-block-size:7.75rem; }
 .children .mySubevent {
   border-color:color-mix(in srgb,var(--accent-mint) 34%,var(--outline-variant));
   border-inline-start:3px solid var(--accent-mint);

@@ -41,18 +41,46 @@ it("keeps navigation tabs and other work links under the full-width subevent tit
   expect(header.querySelector("nav a")?.getAttribute("title")).toBe(mock.state.events.find(event => event.event_id === sub.event_id)!.title);
 });
 
-it("drops the nearest subevents when they repeat the whole list and names one day once (EV-27)", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });vi.setSystemTime(new Date("2026-10-20T12:00:00Z"));
-  mock = installMockTransport("chair", { delay: 0 });const event = mock.state.events[0];
-  const children = mock.state.subevents.filter(sub => sub.event_id === event.event_id);
-  children.forEach((sub, index) => { sub.starts_at = `2026-10-3${index}T15:00:00Z`;sub.ends_at = `2026-10-3${index}T17:00:00Z`; });
-  page = await mountWorkspace(routes, { path: `/events/${event.event_id}` });await waitForPage(page);
-  expect(page.container.textContent).not.toContain("Ближайшие подмероприятия");
-  expect(plain(page.container.querySelector('[aria-label="Все подмероприятия"]')?.textContent)).toContain("30 окт. 2026 г., 18:00–20:00");
-  await page.cleanup();
-  // With a past subevent besides the coming ones, the shorter nearest list is useful again.
-  mock.state.subevents.push({ ...structuredClone(children[0]), subevent_id: "past-sub", title: "Прошедшее", starts_at: "2026-10-01T15:00:00Z", ends_at: "2026-10-01T17:00:00Z" });
-  page = await mountWorkspace(routes, { path: `/events/${event.event_id}` });await waitForPage(page);
-  expect(page.container.textContent).toContain("Ближайшие подмероприятия");
+it.each([[0, 0], [1, 1], [4, 4], [5, 4]])(
+  "shows the first %i available subevents up to four (%i shown) in list order",
+  async (total, shown) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00Z"));
+    mock = installMockTransport("chair", { delay: 0 });
+    const event = mock.state.events[0];
+    const template = mock.state.subevents[0];
+    const children = [
+      { title: "Прошедшее", starts_at: "2026-10-01T15:00:00Z", ends_at: "2026-10-01T17:00:00Z" },
+      { title: "Поздняя встреча", starts_at: "2026-11-18T15:00:00Z" },
+      { title: "Даты неизвестны", starts_at: null },
+      { title: "Ранняя встреча", starts_at: "2026-11-02T15:00:00Z" },
+      { title: "Первая по дате встреча", starts_at: "2026-10-21T15:00:00Z" },
+    ].slice(0, total);
+    mock.state.subevents.splice(0, mock.state.subevents.length, ...children.map((child, index) => ({
+      ...template,
+      ...child,
+      ends_at: child.ends_at ?? null,
+      subevent_id: `child-${index}`,
+    })));
+
+    page = await mountWorkspace(routes, { path: `/events/${event.event_id}` });
+    await waitForPage(page);
+    const nearest = page.container.querySelector('ul[aria-label="Ближайшие подмероприятия"]');
+    const all = page.container.querySelector('ul[aria-label="Все подмероприятия"]');
+    const titles = (list: Element) => [...list.querySelectorAll("h3 a")].map(link => link.textContent);
+    if (shown === 0) {
+      expect(nearest).toBeNull();
+      expect(all).toBeNull();
+      expect(page.container.textContent).toContain("Подмероприятий пока нет.");
+      return;
+    }
+
+    expect(titles(nearest!)).toEqual(children.slice(0, shown).map(child => child.title));
+    expect(titles(all!)).toEqual(children.map(child => child.title));
+    expect(plain(nearest!.querySelector("li small")?.textContent)).toBe("1 окт. 2026 г., 18:00–20:00");
+  },
+);
+
+it("shows both dates when an event spans more than one day (EV-27)", () => {
   expect(plain(eventPeriod({ starts_at: "2026-10-31T15:00:00Z", ends_at: "2026-11-01T17:00:00Z" }))).toBe("31 окт. 2026 г., 18:00 — 1 нояб. 2026 г., 20:00");
 });

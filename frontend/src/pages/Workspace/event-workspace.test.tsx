@@ -49,7 +49,9 @@ it("presents subevents as independent entries with real dates and preserved navi
   for (const row of rows) { expect(row.tagName).toBe("LI");expect(row.querySelector("h3 a")).not.toBeNull();expect(row.querySelector("small")).not.toBeNull(); }
   expect(rows[0].querySelector("small")?.textContent).toMatch(/28\s+окт\./);expect(rows[1].textContent).toContain("Даты уточняются");
   expect(list.textContent).toContain("Анонс участникам");expect(page.container.textContent).not.toContain("PRIVATE WORKING CONTENT");
-  const nearest = page.container.querySelector('ul[aria-label="Ближайшие подмероприятия"]')!;expect(nearest.children).toHaveLength(1);expect(nearest.querySelector("li h3 a")?.textContent).toBe(child.title);
+  const nearest = page.container.querySelector('ul[aria-label="Ближайшие подмероприятия"]')!;
+  expect([...nearest.querySelectorAll("li h3 a")].map(link => link.textContent)).toEqual([child.title, "Программа уточняется"]);
+  expect(nearest.textContent).not.toContain("Анонс участникам");
   await act(async () => list.querySelector<HTMLAnchorElement>(`a[href="/subevents/${child.subevent_id}"]`)!.click());expect(page.container.querySelector("h1")?.textContent).toBe("Открыто подмероприятие");
 });
 it("renders a safe public child announcement and compact roster without private work controls", async () => {
