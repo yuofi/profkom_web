@@ -27,3 +27,49 @@
 @media (prefers-reduced-motion: reduce) { .toggle input.switch[type="checkbox"]::after { transition: none; } }
 
 .toggle input.switch[type="checkbox"]:checked::before { content: none; }
+
+.audienceSummary,
+.audienceOption {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  min-height: 36px; border: 1px solid var(--outline-variant); border-radius: 8px; padding: 6px 8px;
+  color: var(--on-surface); background: var(--surface-container-high); text-align: start; font: inherit; cursor: pointer;
+}
+.audienceSummary svg, .audienceOption svg { flex: none; }
+.audienceSummary small,
+.audienceOption small,
+.audiencePerson small,
+.selectionDelta { display: block; font-size: 11px; }
+.audienceOption { border-color: transparent; background: transparent; }
+.audienceOption:hover, .audiencePerson:hover { background: var(--surface-container-high); }
+.audienceOption[aria-pressed="true"] { background: color-mix(in srgb, var(--primary) 12%, var(--surface)); }
+.audienceSummary:focus-visible, .audienceOption:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.audienceLayer { font-size: 13px; overflow-wrap: anywhere; }
+.audienceLayer p { margin: 0; }
+.menuDivider { border-top: 1px solid var(--outline-variant); padding-top: 6px; margin-top: 5px !important; }
+.audienceSearch {
+  display: flex; align-items: center; gap: 6px; min-height: 36px; border: 1px solid var(--outline);
+  border-radius: 9px; padding-inline: 8px; background: var(--surface-container-low);
+}
+.audienceSearch input { min-width: 0; width: 100%; border: 0; padding: 6px 0; color: var(--on-surface); background: transparent; font: inherit; }
+.audienceSearch input:focus { outline: none; }
+.audienceSearch:focus-within { outline: 2px solid var(--primary); outline-offset: 1px; }
+.peopleHeader, .audienceFooter { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.peopleHeader { color: var(--on-surface-variant); font-size: 11px; padding: 2px 6px; }
+.audiencePeople { max-height: min(320px, 42vh); overflow-y: auto; overscroll-behavior: contain; }
+.audiencePerson {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  min-height: 34px; padding: 3px 6px; border-top: 1px solid var(--outline-variant); cursor: pointer; overflow-wrap: anywhere;
+}
+.audiencePerson input { inline-size: 16px; block-size: 16px; margin: 0; accent-color: var(--primary); }
+.initials {
+  display: grid; place-items: center; width: 23px; height: 23px; border-radius: 100%;
+  color: var(--on-secondary-container); background: var(--secondary-container); font-size: 10px;
+}
+.selectionDelta { color: var(--on-surface-variant); }
+.audienceFooter { flex-wrap: wrap; border-top: 1px solid var(--outline-variant); padding-top: 8px; }
+.audienceChips { display: flex; flex-wrap: wrap; gap: 5px; }
+.audienceChip { border-radius: 24px; padding: 3px 7px; color: var(--on-surface-variant); background: var(--surface-container-high); }
+@media (pointer: coarse) {
+  .audienceSummary, .audienceOption, .audiencePerson, .audienceSearch { min-height: 44px; }
+  .audienceSearch input { font-size: 16px; }
+}

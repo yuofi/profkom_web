@@ -2,7 +2,7 @@ import { TaskClassificationMenu } from "./TaskClassificationMenu";
 import { EventBreadcrumbs, EventTabs } from "./EventNavigation";
 import { TrackerHomeLink } from "../../components/Workspace/TrackerHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
-import { EntityPicker } from "../../components/Workspace/EntityPicker";
+import { EntityPicker, type EntityOption } from "../../components/Workspace/EntityPicker";
 import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -15,7 +15,7 @@ import { membershipApi } from "../../utils/api/membership.api";
 import { eventsApi } from "../../utils/api/events.api";
 import { directoryApi } from "../../utils/api/directory.api";
 import type { ScopeRef, Task, TaskQueue, UserRef } from "../../utils/api/contract";
-import { can, useSession } from "../../utils/session";
+import { can, isWorkingSession, useSession } from "../../utils/session";
 import { getTaskRoute, getTaskQueuesRoute, getTaskCreateRoute } from "../../utils/routes";
 import { useTaskPrefetch } from "../../utils/routePrefetch";
 import { displayTaskDate, displayDate, shortDate } from "../../utils/dates";
@@ -108,6 +108,22 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: filtersOpen || !!filters.season_id && !oldDefaultSeason });
   const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts, enabled: filtersOpen || !!filters.assignee_user_id });
   const peopleOptions = filtersOpen && !people.isFetching && (!people.error || canRetainData(people.error)) ? people.data : undefined;
+  const ownAssigneeId = session && isWorkingSession(session) && !session.service_account ? String(session.user_id) : null;
+  const assigneeOptions: EntityOption[] = [{ value: "", label: "Все исполнители" }];
+  for (const person of peopleOptions ?? []) {
+    if (!person.in_profcom) continue;
+    const value = String(person.user_id);
+    const label = [person.surname, person.name, person.patronymic].filter(Boolean).join(" ");
+    assigneeOptions.push({
+      value,
+      label,
+      searchAlias: value === ownAssigneeId ? "я" : undefined,
+      user: { user_id: person.user_id, display_name: label, avatar_url: person.photo_url ?? null },
+    });
+  }
+  if (ownAssigneeId && !assigneeOptions.some(option => option.value === ownAssigneeId)) {
+    assigneeOptions.push({ value: ownAssigneeId, label: "Я", searchAlias: "я" });
+  }
   const seasonOptions = filtersOpen && !seasons.isFetching && (!seasons.error || canRetainData(seasons.error)) ? seasons.data : undefined;
   const errors = [view === "list" ? query.error : null, view !== "list" ? timeline.error : null].filter(error => !!error);
   // A transient companion request cannot mask a current access refusal on the plan.
@@ -203,7 +219,8 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   if (filterScope) active.push({ key: "scope", label: `Команда: ${filterScope.kind === "chair" ? scopeKindNames.chair : selectedScope?.title ?? scopeKindNames[filterScope.kind]}` });
   if (filters.assignee_user_id) {
     const person = people.data?.find((item) => String(item.user_id) === filters.assignee_user_id);
-    active.push({ key: "assignee_user_id", label: `Исполнитель: ${person ? `${person.surname} ${person.name}` : "выбран"}` });
+    const label = filters.assignee_user_id === ownAssigneeId ? "Я" : person ? `${person.surname} ${person.name}` : "выбран";
+    active.push({ key: "assignee_user_id", label: `Исполнитель: ${label}` });
   }
   if (filters.unfinished === "true") active.push({ key: "unfinished", label: "Незавершённые" });
   if (filters.overdue === "true") active.push({ key: "overdue", label: "Просроченные" });
@@ -235,7 +252,7 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
           <label className={w.field}>Сезон<select aria-label="Сезон" value={filters.season_id} onChange={(event) => update("season_id", event.target.value)}><option value="">Все сезоны</option>{seasonOptions?.items.map((item) => <option key={item.season_id} value={item.season_id}>{item.title}</option>)}</select></label>
           {!queue && <label className={w.field}>Очередь<select aria-label="Очередь" value={filters.queue_id} onChange={event => update("queue_id", event.target.value)}><option value="">Все доступные очереди</option>{queues.data?.items.filter(item => item.access === "granted").map(item => <option key={item.queue_id} value={item.queue_id}>{item.key} · {item.name}</option>)}</select></label>}
           {!queue && <EntityPicker label="Команда" value={scopeValue} onChange={value => update("scope", value)} placeholder="Все команды" options={[{ value: "", label: "Все команды" }, ...(filterScope && !selectedScope ? [{ value: scopeValue, label: filterScope.kind === "chair" ? scopeKindNames.chair : "Текущая команда", scope: { kind: filterScope.kind, name: filterScope.kind === "chair" ? scopeKindNames.chair : "Текущая команда" } }] : []), ...scopes.map(item => ({ value: JSON.stringify([item.kind, item.id]), label: item.title, scope: { kind: item.kind, name: item.title } }))]} />}
-          <EntityPicker label="Исполнитель" value={filters.assignee_user_id} onChange={value => update("assignee_user_id", value)} placeholder="Все исполнители" options={[{ value: "", label: "Все исполнители" }, ...(peopleOptions?.filter(item => item.in_profcom).map(item => ({ value: String(item.user_id), label: [item.surname, item.name, item.patronymic].filter(Boolean).join(" "), user: { user_id: item.user_id, display_name: [item.surname, item.name, item.patronymic].filter(Boolean).join(" "), avatar_url: item.photo_url ?? null } })) ?? [])]} />
+          <EntityPicker label="Исполнитель" value={filters.assignee_user_id} onChange={value => update("assignee_user_id", value)} placeholder="Все исполнители" options={assigneeOptions} />
           <label className={w.field}>Сортировать<select aria-label="Сортировать" value={filters.sort} onChange={(event) => changeSort(event.target.value)}><option value="deadline">По дедлайну</option><option value="updated">По обновлению</option><option value="created">По созданию</option><option value="priority">По приоритету</option><option value="starts">По плановому началу</option></select></label>
           <label className={w.field}>Порядок<select aria-label="Порядок" value={filters.order} onChange={(event) => update("order", event.target.value)}><option value="asc">По возрастанию</option><option value="desc">По убыванию</option></select></label>
           <label className={w.check}><input type="checkbox" checked={filters.favorite === "true"} onChange={event => update("favorite", event.target.checked ? "true" : "")} />Только избранные</label>

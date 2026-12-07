@@ -1,4 +1,4 @@
-import type { TaskChatAnnouncement } from "./taskChat.types";
+import type { ChatAudienceSelection, TaskChatAnnouncement } from "./taskChat.types";
 import type { JournalRender } from "./journal";
 import type { BlockDeletionRequest } from "./blockLifecycle.types";
 /** API 1.3. Public, assessment-input and calculated DTOs are deliberately separate. */
@@ -1083,7 +1083,7 @@ export interface ArchivedAccount {
   capabilities?: string[];
 }
 export interface TaskCreate {
-  chat_announcement?: { enabled: boolean; binding_revision: number } | null;
+  chat_announcement?: { enabled: boolean; binding_revision: number; audience?: ChatAudienceSelection } | null;
   task_type?: TaskType;
   priority?: TaskPriority;
   starts_at?: string | null;

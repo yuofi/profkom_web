@@ -99,6 +99,31 @@ it("represents selected filters as independent removable chips and removes only 
   await waitForPage(page!);
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ mine: "false", q: "общая" }), expect.any(AbortSignal));
 });
+it("filters by the signed-in assignee with «я», while keeping regular name search", async () => {
+  const { list } = await mount();
+  const ownId = String(createFixtures("chair").session.user_id);
+  await act(async () => page!.container.querySelector<HTMLElement>('summary[title="Добавить фильтр"]')!.click());
+  await waitForPage(page!);
+
+  const picker = [...page!.container.querySelectorAll("[data-entity-picker]")]
+    .find(element => element.querySelector("label")?.textContent === "Исполнитель")!;
+  const input = picker.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  const options = () => [...document.querySelectorAll('[role="listbox"][aria-label="Исполнитель"] [role="option"]')];
+
+  await change(input, "мария");
+  expect(options()).toHaveLength(1);
+  expect(options()[0].textContent).toContain("Орлова Мария");
+
+  await change(input, " Я ");
+  expect(options().map(option => option.getAttribute("data-value"))).toEqual([ownId]);
+  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await waitForPage(page!);
+
+  const url = new URLSearchParams(page!.container.querySelector("[data-location]")!.textContent!);
+  expect(url.get("assignee_user_id")).toBe(ownId);
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ assignee_user_id: ownId }), expect.any(AbortSignal));
+  expect(page!.container.querySelector('[aria-label="Активные фильтры"]')?.textContent).toContain("Исполнитель: Я");
+});
 it("opens a bare list on unfinished work across seasons and keeps a cleared default cleared", async () => {
   const current = vi.spyOn(seasonsApi, "current");
   const { list } = await mount("/tasks");

@@ -402,6 +402,65 @@ def test_png_requires_complete_verified_chunks_and_authenticated_staff_reader(cl
     assert response.headers['content-type'] == 'image/png' and response.headers['cache-control'] == 'no-store'
     assert req(client, author, 'get', path).status_code == 403
     assert req(client, None, 'get', path).status_code == 401
+    metadata = f"/support/tasks/{receipt['task_id']}"
+    assert ok(req(client, master, 'get', metadata))['screenshot_count'] == 1
+    assert req(client, master, 'get', path + '?index=1').status_code == 404
+
+    second = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b'\x00\xff\x00\x00\xff')) + chunk(b'IEND', b'')
+    images = [base64.b64encode(value).decode() for value in (image, second)]
+    response, payload = report(client, author, screenshots=images)
+    receipt = ok(response)
+    assert ok(req(client, author, 'post', '/feedback', payload))['task_id'] == receipt['task_id']
+    metadata = f"/support/tasks/{receipt['task_id']}"
+    assert ok(req(client, master, 'get', metadata))['screenshot_count'] == 2
+    assert ok(req(client, author, 'get', metadata))['screenshot_count'] == 0
+    assert req(client, master, 'get', metadata + '/screenshot').content == image
+    assert req(client, master, 'get', metadata + '/screenshot?index=1').content == second
+    assert req(client, author, 'get', metadata + '/screenshot?index=1').status_code == 403
+
+    from support import retry_pending
+    from support_models import FeedbackImageORM
+    with db._session() as session:
+        row = session.get(FeedbackORM, receipt['report_id'])
+        row.diagnostics_expires_at = '2000-01-01T00:00:00+00:00'
+        session.commit()
+    retry_pending()
+    assert ok(req(client, master, 'get', metadata))['screenshot_count'] == 0
+    assert req(client, master, 'get', metadata + '/screenshot?index=1').status_code == 404
+    with db._session() as session:
+        assert not session.query(FeedbackImageORM).filter_by(report_id=receipt['report_id']).count()
+
+
+def test_startup_adds_extra_image_table_and_preserves_a_legacy_report(tmp_path):
+    from contextlib import closing
+    import os
+    from pathlib import Path
+    import sqlite3
+    import subprocess
+    import sys
+    from database import engine
+
+    snapshot = tmp_path / "legacy-feedback.sqlite"
+    with closing(sqlite3.connect(engine.url.database)) as source, closing(sqlite3.connect(snapshot)) as target:
+        source.backup(target)
+        target.execute("DROP TABLE feedback_images")
+        target.execute("""INSERT INTO feedback_reports
+            (report_id,kind,title,body,screenshot,idempotency_key,request_hash,created_at,
+             diagnostics_expires_at,state,revision,attempts)
+            VALUES ('legacy','bug','Старый отчёт','Описание','legacy-png','key','hash',
+                    '2026-01-01','2026-02-01','pending',1,0)""")
+        target.commit()
+
+    for _ in range(2):
+        run = subprocess.run([sys.executable, "-c", "import database"],
+            cwd=Path(__file__).resolve().parents[1], env={**os.environ, "DATABASE_PATH": str(snapshot)},
+            capture_output=True, text=True, timeout=30)
+        assert run.returncode == 0, run.stderr
+        with closing(sqlite3.connect(snapshot)) as db_copy:
+            assert db_copy.execute("SELECT screenshot, request_hash FROM feedback_reports").fetchall() == [("legacy-png", "hash")]
+            assert db_copy.execute("SELECT count(*) FROM feedback_images").fetchone() == (0,)
+            assert db_copy.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert not db_copy.execute("PRAGMA foreign_key_check").fetchall()
 
 
 def test_failed_old_pending_reports_yield_to_a_healthy_later_report(client, superuser, make_user, monkeypatch):

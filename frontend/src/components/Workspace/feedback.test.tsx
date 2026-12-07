@@ -112,19 +112,23 @@ it("checks the screenshot locally and shows a refused size at the image, which c
   const save = vi.spyOn(supportApi, "submit").mockRejectedValueOnce(new ApiError("Request Entity Too Large", 413, "http_413")).mockResolvedValue(receipt);
   const dialog = await openFeedback(), file = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
   expect(file.hidden).toBe(true);
-  const choice = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Выбрать изображение"))!;expect(choice).toBeDefined();
+  const choice = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Выбрать изображения"))!;expect(choice).toBeDefined();
   await choose(dialog, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "fake.png");
   expect(describedError(choice)).toContain("не PNG");expect(dialog.querySelector("img")).toBeNull();
   await choose(dialog, PNG_HEAD);
   expect(dialog.querySelector("img")).not.toBeNull();expect(choice.hasAttribute("aria-invalid")).toBe(false);expect(dialog.textContent).toContain("screen.png");
+  await choose(dialog, PNG_HEAD, "second.png");
+  expect([...dialog.querySelectorAll("img")].map(image => image.alt)).toEqual(["screen.png", "second.png"]);
   await change(field(dialog, "feedback-title"), "Скриншот");await change(dialog.querySelector("textarea")!, "Описание");
   await submit(dialog.querySelector("form")!);
   expect(save).toHaveBeenCalledTimes(1);expect(describedError(choice)).toContain("Изображение слишком большое");
-  const remove = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Убрать изображение")!;
+  const remove = dialog.querySelector<HTMLButtonElement>('[aria-label="Убрать изображение screen.png"]')!;
   expect(remove.disabled).toBe(false);await act(async () => remove.click());await settle();
-  expect(dialog.querySelector("img")).toBeNull();
+  expect([...dialog.querySelectorAll("img")].map(image => image.alt)).toEqual(["second.png"]);
   await submit(dialog.querySelector("form")!);
-  expect(save).toHaveBeenCalledTimes(2);expect(save.mock.calls[1][0].screenshot).toBeNull();
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save.mock.calls[0][0].screenshots).toHaveLength(2);
+  expect(save.mock.calls[1][0].screenshots).toHaveLength(1);
 });
 
 it("brings the focus back into the dialog after each attempt, so Escape and Tab keep working", async () => {
@@ -133,9 +137,9 @@ it("brings the focus back into the dialog after each attempt, so Escape and Tab 
     .mockRejectedValueOnce(new ApiError("Проверьте заполнение полей", 422, "validation_error", { errors: [{ loc: ["body", "title"], type: "string_too_short", msg: "short" }] }))
     .mockResolvedValue(receipt);
   const dialog = await openFeedback(), title = field(dialog, "feedback-title");
-  const choice = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Выбрать изображение"))!;
+  const choice = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Выбрать изображения"))!;
   // The visible field label names the file button.
-  expect(choice.getAttribute("aria-labelledby")!.split(" ").map(id => document.getElementById(id)?.textContent)).toEqual(["Изображение экрана — по желанию, PNG до 2 МиБ", "Выбрать изображение"]);
+  expect(choice.getAttribute("aria-labelledby")!.split(" ").map(id => document.getElementById(id)?.textContent)).toEqual(["Скриншоты — до 4 PNG, всего до 2 МиБ", "Выбрать изображения"]);
   choice.focus();await choose(dialog, PNG_HEAD);
   expect(document.activeElement).toBe(choice);
   await change(title, "Кнопка не работает");await change(dialog.querySelector("textarea")!, "Шаги");

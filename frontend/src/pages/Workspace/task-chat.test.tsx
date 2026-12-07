@@ -183,3 +183,56 @@ it("retries delivery with its own revision and does not recreate the task", asyn
   expect(retry).toHaveBeenCalledWith(task.task_id, { expected_revision: 4 });expect(create).not.toHaveBeenCalled();
   expect(page.client.getQueryData<Task>(["tasks", task.task_id])?.chat_announcement?.state).toBe("pending");
 });
+
+const audience = {
+  token: "a".repeat(64), revision: 1, excluded_vk_ids: [902], assignment_vk_ids: [],
+  members: [
+    { vk_id: 901, name: "Анна Миронова", junior: true },
+    { vk_id: 902, name: "Миша Лебедев", junior: false },
+    { vk_id: 903, name: "Даша Климова", junior: true },
+  ],
+};
+const pickerButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-anchored-popover] button")].find(node => node.textContent?.includes(text))!;
+function checkbox(container: ParentNode, name: string) {
+  const label = [...container.querySelectorAll<HTMLLabelElement>("label")].find(item => item.textContent?.includes(name));
+  const input = label?.querySelector<HTMLInputElement>("input[type=checkbox]");
+  if (!input) throw Error(`Missing participant checkbox for ${name}`);
+  return input;
+}
+
+it("preselects the current audience and applies changes only to this VK message", async () => {
+  const create = await createPage(async () => ({ ...context, audience }));
+  await change(field(page!.container, "title"), "Задача с разовым списком");
+  await act(async () => toggle().click());
+  const anchor = page!.container.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"][aria-expanded="false"]')!;
+  expect(anchor.textContent).toContain("Обычный тег");
+  expect(anchor.textContent).toContain("исключены 1");
+  await act(async () => anchor.click());
+  await act(async () => pickerButton("Выбрать или исключить…").click());
+  const panel = document.querySelector("[data-anchored-popover]")!;
+  expect(checkbox(panel, "Анна Миронова").checked).toBe(true);
+  expect(checkbox(panel, "Миша Лебедев").checked).toBe(false);
+  await act(async () => checkbox(panel, "Анна Миронова").click());
+  await act(async () => checkbox(panel, "Миша Лебедев").click());
+  await act(async () => pickerButton("Применить").click());
+  expect(page!.container.textContent).toContain("Список для этой задачи");
+  await submit(page!.container.querySelector("form")!);await waitForPage(page!);
+  expect(create.mock.calls[0][0].chat_announcement).toEqual({ enabled:true, binding_revision:7,
+    audience:{mode:"selected",token:audience.token,vk_ids:[902,903]} });
+  expect(audience.excluded_vk_ids).toEqual([902]);
+});
+
+it("saves exclusions against both revisions and shows the new list", async () => {
+  const settings = { scope, revision:binding.revision, binding, capabilities:["manage_chat"], audience };
+  vi.spyOn(taskChatApi,"settings").mockResolvedValue(settings);
+  const save = vi.spyOn(taskChatApi,"saveExclusions").mockResolvedValue({
+    ...settings, audience:{...audience, revision:2, excluded_vk_ids:[901,902]},
+  });
+  page = await mountWorkspace(<TaskChatSettings scope={scope} />);await waitForPage(page);
+  const section = page.container.querySelector('[aria-label="Исключения для блока"]')!;
+  expect(checkbox(section,"Миша Лебедев").checked).toBe(true);
+  await act(async () => checkbox(section,"Анна Миронова").click());
+  await act(async () => button("Сохранить исключения").click());await waitForPage(page);
+  expect(save).toHaveBeenCalledWith(scope,{binding_revision:7,expected_revision:1,excluded_vk_ids:[902,901]});
+  expect(section.querySelector('[aria-label="Сохранённые исключения"]')?.textContent).toContain("Анна Миронова");
+});

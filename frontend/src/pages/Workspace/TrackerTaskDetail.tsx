@@ -51,7 +51,7 @@ import { UserChip as PersonChip } from "../../components/Workspace/UserChip";
 import { useSession } from "../../utils/session";
 import { copyText } from "../../utils/clipboard";
 import { HistoryPanel } from "../../components/Workspace/HistoryPanel";
-import { SupportTaskPanel } from "../../components/Workspace/SupportTaskPanel";
+import { SupportReportDetails, SupportTaskPanel } from "../../components/Workspace/SupportTaskPanel";
 import w from "../../components/Workspace/Workspace.module.css";
 import s from "./TrackerTaskDetail.module.css";
 
@@ -147,6 +147,7 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
           <div className={s.inlineActions}>{can(task, "attach_task_file") && <button type="button" className={s.subtleButton} onClick={() => setEditor("files")}><Glyph name="attach_file" />Прикрепить файлы</button>}
             {(can(task, "add_task_links") || can(task, "manage_task_links") || can(task, "edit_task")) && <button type="button" className={s.subtleButton} onClick={() => setLinking(true)}><Glyph name="add" />Связь с задачей</button>}</div>
           {(task.attachments?.length ?? 0) > 0 && <div className={s.descriptionFiles}><Attachments files={task.attachments ?? []} /></div>}
+          {task.queue?.key === "WEBSUPPORT" && <SupportReportDetails taskId={task.task_id} />}
         </section>
         <TrackerTaskChecklist task={task} />
         <TrackerTaskRelations task={task} onEditParent={() => setEditor("parent")} editing={linking} onEditingChange={setLinking} />

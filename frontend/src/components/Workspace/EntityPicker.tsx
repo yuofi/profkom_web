@@ -9,6 +9,8 @@ import s from "./EntityPicker.module.css";
 export interface EntityOption {
   value: string;
   label: string;
+  /** An exact lowercase query that shows only this option in local search. */
+  searchAlias?: string;
   user?: UserRef;
   block?: { block_id?: string; name: string; avatar_url?: string | null };
   scope?: { kind: "block" | "subevent" | "event" | "chair"; name: string; avatar_url?: string | null };
@@ -73,8 +75,10 @@ export function EntityPicker(props: EntityPickerProps) {
   const [chosen, setChosen] = useState<ReadonlyMap<string, EntityOption>>(new Map());
   const options = [...new Map(props.options.map(option => [option.value, option])).values()];
   const selected = props.multiple ? props.value : props.value ? [props.value] : [];
-  const tokens = server ? [] : search.trim().toLocaleLowerCase("ru").split(/\s+/).filter(Boolean);
-  const filtered = options.filter(option => {
+  const query = server ? "" : search.trim().toLocaleLowerCase("ru");
+  const tokens = query.split(/\s+/).filter(Boolean);
+  const aliasMatch = query ? options.find(option => !option.disabled && option.searchAlias === query) : undefined;
+  const filtered = aliasMatch ? [aliasMatch] : options.filter(option => {
     const words = [option.label, option.user?.display_name, option.block?.name, option.scope?.name].filter(Boolean).join(" ").toLocaleLowerCase("ru");
     return tokens.every(token => words.includes(token));
   });

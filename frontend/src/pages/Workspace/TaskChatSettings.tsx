@@ -10,6 +10,7 @@ import { canRetainData, normalizeApiError } from "../../utils/api/request";
 import { Glyph, QueryState } from "../../components/Workspace/WorkspaceUI";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
+import { TaskChatExclusions } from "./TaskChatExclusions";
 import s from "./TaskChat.module.css";
 import w from "../../components/Workspace/Workspace.module.css";
 
@@ -47,6 +48,15 @@ export function TaskChatSettings({ scope, onBusyChange }: { scope: ChatScope; on
     <QueryState loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
       {settings && <>
         <section className={s.card} aria-label="Подключение чата"><h3>{settings.binding?.title ?? "Чат не подключён"}</h3><p>{settings.binding ? settings.binding.state === "linked" ? "Чат подключён. При создании задачи можно включить сообщение от бота." : "Боту недоступен чат. Верните его в беседу и проверьте права, затем подключите чат заново." : "Привяжите беседу команды, чтобы отправлять туда новые задачи."}</p>{settings.binding && <p className={s.note}>Подключён {displayDate(settings.binding.confirmed_at)}</p>}</section>
+        {scope.kind === "block" && settings.binding?.state === "linked" && can(settings, "manage_chat") &&
+          <TaskChatExclusions audience={settings.audience} bindingRevision={settings.binding.revision} busy={pending} onRefresh={() => void query.refetch()} onSave={async payload => {
+            setPending(true);onBusyChange?.(true);
+            try {
+              const saved = await taskChatApi.saveExclusions(scope, payload);
+              client.setQueryData(key, saved);
+              void client.invalidateQueries({ queryKey: ["tasks", "chat-context"] });
+            } finally {setPending(false);onBusyChange?.(false);}
+          }} />}
         {visibleCode ? <section className={s.code} aria-label="Код подключения чата">
           {activeCode ? <><p>Отправьте эту команду в нужную беседу от своего аккаунта VK:</p><input aria-label="Команда подключения чата" value={visibleCode.command} readOnly onFocus={event => event.currentTarget.select()} /><div className={s.actions}><button type="button" className={w.button} onClick={async () => setCopied(await copyText(visibleCode.command))}>Скопировать команду</button></div><p role="status">{copied ? "Команда скопирована. " : ""}Код действует ещё {Math.max(1, Math.ceil((Date.parse(visibleCode.expires_at) - now) / 60000))} мин.</p><p className={s.note}>Код одноразовый и привязан к вашему VK. Не пересылайте его другим людям. После подтверждения ботом подключение появится здесь автоматически.</p></> : <p role="status">Срок кода истёк. Получите новый код.</p>}
         </section> : code && settings.binding && settings.revision !== code.revision ? <p role="status">Привязка чата обновлена.</p> : null}

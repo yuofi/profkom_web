@@ -29,9 +29,10 @@ the chronological history. Read failures remove cached information.
 The catalogue has an explicit global/block/event scope and a finite local-icon set.
 The central `achievement.manage` policy grants chair/deputies and HR master global
 management, plus actual block masters/event heads in their own scopes. Their deputies
-do not acquire this extra permission. Scoped recipients must be actual members/leaders
-of the team (an event includes its child-team organizers). Self-awards follow the same
-permission and scope checks.
+do not acquire this extra permission. Only the award's author may issue it while
+they hold the management permission for its scope. The scope identifies the award
+and its catalogue managers. Any active approved account may receive the award,
+including the author. The service account cannot receive awards.
 
 Each manual issue has a separate grant ID and a frozen title/description/icon/scope
 snapshot. Repeated issues are independent. Catalogue editing or archival never changes
