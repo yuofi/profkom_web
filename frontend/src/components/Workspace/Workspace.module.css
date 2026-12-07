@@ -599,10 +599,10 @@ span.cardIcon {
 }
 /* The beginning of a long description in a list card; the page shows it in full. */
 .preview {
-  max-height: 9.85em;
+  max-height: 9.4em;
   overflow: hidden;
   /* The fade reaches only announcements near the height limit. */
-  mask-image: linear-gradient(#000 8.35em, transparent);
+  mask-image: linear-gradient(#000 7.9em, transparent);
 }
 .preview :is(h1, h2, h3, h4) {
   margin: 0 0 0.3em;
