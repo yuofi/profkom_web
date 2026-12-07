@@ -198,8 +198,7 @@ export function EventPage() {
     finally { setStatePending(false); }
   };
   const childRows = (subs.data?.items ?? []).map(subevent => ({ subevent, roles: subeventRoles(subevent, session?.user_id) }));
-  const nearest = childRows.filter(({ subevent }) => ["current", "upcoming"].includes(eventPhase(subevent)))
-    .sort((left, right) => (left.subevent.starts_at ?? "").localeCompare(right.subevent.starts_at ?? "")).slice(0, 5);
+  const nearest = childRows.slice(0, 4);
   if (query.error && !event) return <MissingEvent title="Мероприятие" error={query.error} retry={() => void query.refetch()} />;
   return <section className={s.page}><QueryState keepDataOnError={!!query.data} loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>{event && <div className={`${s.stack} ${e.pageStack}`}>
     <BrandedHeader className={e.eventHeader}><div className={e.headerMain}><SectionHomeLink to="/events" label="Мероприятия" /><h1 className={s.title}>{eventLogo(event.title) && <img src={eventLogo(event.title)!} alt="" className={e.titleLogo} />}{event.title}</h1><p className={e.period}>{eventPeriod(event)}</p>{event.is_closed && <Badge>Мероприятие закрыто</Badge>}<EventTabs item={event} current="overview" /></div>{(can(event, "manage_chat") || can(event, "close_event") || can(event, "reopen_event")) && <div className={`${s.row} ${e.headerActions}`} role="group" aria-label="Действия мероприятия">{can(event, "manage_chat") && <TaskChatSettingsAction scope={{ kind: "event", id: event.event_id }} />}{(can(event, "close_event") || can(event, "reopen_event")) && <button type="button" className={s.button} disabled={statePending} onClick={() => void changeClosed()}>{event.is_closed ? "Открыть мероприятие" : "Закрыть мероприятие"}</button>}</div>}</BrandedHeader>
@@ -207,7 +206,10 @@ export function EventPage() {
     <Card><div className={e.seasonLabel}><Badge>{seasons.data?.items.find(season => season.season_id === event.season_id)?.title ?? "Сезон"}</Badge>{can(session, "correct_season") && <button type="button" className={e.iconButton} aria-label="Изменить сезон мероприятия" onClick={() => setEditor("season")}><Glyph name="edit" /></button>}</div><Markdown content={event.description} /><div className={s.row}>{can(event, "create_head_merit") && <RouteLink to={`/seasons/${encodeURIComponent(event.season_id)}/merits?source_kind=head_merit&scope_id=${encodeURIComponent(id)}`}>Учесть особую заслугу</RouteLink>}{reportsLink && <RouteLink to={`/reports?owner_kind=event&owner_id=${encodeURIComponent(id)}`}>Отчёты</RouteLink>}{can(event, "view_meeting") && <RouteLink to={`/meetings/event/${encodeURIComponent(id)}`}>Созвон руководителей</RouteLink>}</div></Card>
     {/* The heads are the event's team, in a card of their own above the subevents (D-04). */}
     <Card id={eventTeamAnchor} title="Команда" className={e.team}><div className={e.teamPart}><div className={e.sectionHeading}><h3>Главорги</h3>{can(event, "manage_leaders") && <button type="button" className={e.iconButton} aria-label="Изменить главоргов" onClick={() => setEditor("leaders")}><Glyph name="edit" /></button>}</div><Leaders leaders={event.leaders} /></div></Card>
-    <QueryState loading={subs.isLoading} error={subs.error} retry={() => void subs.refetch()}>{nearest.length > 0 && childRows.length > nearest.length && <Card title="Ближайшие подмероприятия"><SubeventList rows={nearest} label="Ближайшие подмероприятия" /></Card>}
+    <QueryState loading={subs.isLoading} error={subs.error} retry={() => void subs.refetch()}>
+      {nearest.length > 0 && <Card title="Ближайшие подмероприятия">
+        <SubeventList rows={nearest} label="Ближайшие подмероприятия" />
+      </Card>}
       <SubeventsCard key={event.event_id} event={event} rows={childRows} />
     </QueryState>
     <HistoryDisclosure kind="event" id={id} />
