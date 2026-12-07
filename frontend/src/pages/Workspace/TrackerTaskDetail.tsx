@@ -209,7 +209,7 @@ function DescriptionEditor({ task, onClose, onSend, onSaved }: { task: Task; onC
       description: richText(images.body),
       ...(images.files.length ? { file_ids: files.map(file => file.file_id) } : {}),
     }));onSaved?.();onClose();return saved; } finally { setBusy(false); } }}>
-      <MarkdownEditor value={images.body} onChange={setBody} label="Описание задачи в Markdown" name="body" rows={12} context="task" disabled={busy} draft={false}
+      <MarkdownEditor value={images.body} onChange={setBody} label="Описание задачи в Markdown" name="body" rows={12} context="task" orderedLists disabled={busy} draft={false}
         onImageFiles={(input, insert) => images.add(input, 100 - files.length - images.pending.length, insert)}
         renderPreview={() => <TaskMarkdownWithImages body={images.body} files={files} pending={images.pending} />} />
       <TaskInlineImageStatus images={images} onRemove={id => { const removed = images.remove(id); setBody(current => removeInlineImages(current, removed)); }} />
@@ -384,7 +384,7 @@ function CommentComposer({ task, comment, onSaved, editorRef }: { task: Task; co
       try{await perform(()=>comment?tasksApi.editComment(comment.comment_id,richText(body),mentions,fileIds):tasksApi.comment(task.task_id,richText(body),mentions,fileIds,requestKey(sent,{body,mentions,fileIds})));sent.current=null;if(!comment){setDraft(newCommentMentionDraft());setFiles([]);images.reset();}onSaved?.();}
       finally{setSaving(false);}
     }}>
-    <MarkdownEditor ref={editorRef} value={body} onChange={changeBody} label={comment ? "Редактирование комментария" : "Новый комментарий"} name="body" rows={7} context="comment" variant="comment" draft={false} placeholder="Добавьте комментарий…" mentionUsers={mentionedUsers} disabled={saving || uploading} describedBy={hint}
+    <MarkdownEditor ref={editorRef} value={body} onChange={changeBody} label={comment ? "Редактирование комментария" : "Новый комментарий"} name="body" rows={7} context="comment" orderedLists variant="comment" draft={false} placeholder="Добавьте комментарий…" mentionUsers={mentionedUsers} disabled={saving || uploading} describedBy={hint}
       onImageFiles={(input, insert) => images.add(input, 100 - allFiles.length - pending.length, insert)}
       renderPreview={() => body.trim() ? <TaskMarkdownWithImages body={body} mentionUsers={mentionedUsers} files={allFiles} pending={pending} /> : <p className={w.muted}>Здесь появится отформатированный текст.</p>}
       footer={<><button ref={attachmentButton} type="button" className={s.commentAttachment} disabled={uploading||saving} onClick={()=>setFilesOpen(!filesOpen)} aria-label="Прикрепить файлы к комментарию" aria-haspopup="dialog" aria-expanded={filesOpen}><Glyph name="attach_file"/><span>Прикрепить файлы{files.length?` · ${files.length}`:""}</span></button><TaskMentionPicker taskId={task.task_id} value={mentions} readersOnly={task.queue?.key==="WEBSUPPORT"||task.queue?.key==="KKR"} onChange={ids=>setDraft(draft=>keepCommentMentions(draft,ids))} onMentionUser={user=>setDraft(draft=>addCommentMention(draft,user))} /></>}/>
