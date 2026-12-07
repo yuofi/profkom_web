@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supportApi } from "../../utils/api/support.api";
-import { apiUrl } from "../../utils/api";
-import { canRetainData, idPath } from "../../utils/api/request";
+import { canRetainData } from "../../utils/api/request";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { ActionForm } from "./ActionForm";
 import { text } from "./formValues";
@@ -14,10 +13,28 @@ import type { Task } from "../../utils/api/contract";
 import s from "./Workspace.module.css";
 
 function Screenshot({ taskId, index, multiple }: { taskId: string; index: number; multiple: boolean }) {
+  const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
   const label = multiple ? `Скриншот ${index + 1}` : "Скриншот обращения";
-  const url = apiUrl(`/api/support/tasks/${idPath(taskId)}/screenshot?index=${index}`);
+  useEffect(() => {
+    const controller = new AbortController();
+    let address: string | undefined;
+    // A native image request cannot send the tab's X-Session-Context.
+    void supportApi.screenshot(taskId, index, controller.signal).then(blob => {
+      if (controller.signal.aborted) return;
+      if (blob.type !== "image/png") throw Error("Expected a PNG screenshot");
+      address = URL.createObjectURL(blob);
+      setUrl(address);
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => {
+      controller.abort();
+      if (address) URL.revokeObjectURL(address);
+    };
+  }, [taskId, index]);
   if (failed) return <span className={s.muted}>{label} недоступен.</span>;
+  if (!url) return <span className={s.muted} role="status">Загружаем скриншот…</span>;
   return <a className={s.supportScreenshot} href={url} target="_blank" rel="noopener noreferrer" aria-label={`Увеличить: ${label}`}>
     <img src={url} loading="lazy" decoding="async" alt={label} onError={() => setFailed(true)} />
   </a>;
@@ -37,7 +54,7 @@ export function SupportReportDetails({ taskId }: { taskId: string }) {
   if (!diagnostics && !count) return null;
   return <>
     {count > 0 && <div className={s.stack} aria-label="Скриншоты обращения">
-      {Array.from({ length: count }, (_, index) => <Screenshot key={index} taskId={taskId} index={index} multiple={count > 1} />)}
+      {Array.from({ length: count }, (_, index) => <Screenshot key={`${taskId}:${index}`} taskId={taskId} index={index} multiple={count > 1} />)}
     </div>}
     {diagnostics && <details className={s.disclosure}>
       <summary>Техническая информация</summary>
