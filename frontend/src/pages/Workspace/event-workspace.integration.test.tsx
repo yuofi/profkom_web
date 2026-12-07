@@ -28,7 +28,8 @@ it("real HTTP: public child announcements and cross-month calendar do not open p
   const calendar=await workspaceApi.calendar(monthStart.toISOString(),new Date(monthStart.getTime()+3*86400000).toISOString(),{mine:false,event_id:event.event_id});
   expect(calendar.items.some(item=>item.target.id===child.subevent_id)).toBe(true);
   page=await mountWorkspace(<CalendarPage/>,{path:`/calendar?month=${month}&mine=false&event_id=${event.event_id}`,session});await waitForPage(page);
-  expect(page.container.querySelector(`[aria-label="${month}-01"]`)?.textContent).toContain(event.title);
-  expect(page.container.querySelector(`[aria-label="${month}-02"]`)?.textContent).toContain(event.title);
-  expect(page.container.querySelector(`[aria-label="${month}-04"]`)?.textContent).not.toContain(event.title);
+  expect(page.container.querySelector(`[aria-label="${month}-01"]`)?.textContent).toContain(child.title);
+  expect(page.container.querySelector(`[aria-label="${month}-02"]`)?.textContent).toContain(child.title);
+  expect(page.container.querySelector(`[aria-label="${month}-04"]`)?.textContent).not.toContain(child.title);
+  expect(page.container.querySelector(`a[href="/events/${event.event_id}"]`)).toBeNull();
 });

@@ -15,19 +15,21 @@ function Location() { return <output data-location>{useLocation().search}</outpu
 function seed() { vi.useFakeTimers({ toFake: ["Date"] });vi.setSystemTime(new Date("2026-10-29T11:00:00Z"));mock = installMockTransport("chair", { delay: 0 });return mock; }
 const button = (label: string) => [...page!.container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label || button.getAttribute("aria-label") === label)!;
 async function click(label: string) { await act(async () => button(label).click());await waitForPage(page!); }
-it("shows an empty Today as one line to the calendar and a day with entries as the complete shared day calendar (EV-28)", async () => {
-  seed();const home = vi.spyOn(workspaceApi, "home").mockResolvedValue({ today: "2026-10-29", agenda: [], tasks: [], overdue_tasks: [], overdue_count: 0, approvals: [], merit_entries: [] });
+it("hides main events in Today, keeps their meetings, and shows the empty state when only a main event remains (EV-28)", async () => {
+  const parent: CalendarItem = { id: "parent", season_id: "season", kind: "event", title: "Главное мероприятие", starts_at: "2026-10-29T00:00:00+03:00", ends_at: null, all_day: true, target: { kind: "event", id: "event" } };
+  seed();const home = vi.spyOn(workspaceApi, "home").mockResolvedValue({ today: "2026-10-29", agenda: [parent], tasks: [], overdue_tasks: [], overdue_count: 0, approvals: [], merit_entries: [] });
   page = await mountWorkspace(<DashboardPage />);await waitForPage(page);
   const region = page.container.querySelector('[role="region"][aria-label="Сегодняшний день"]')!;
   expect(region.querySelector('[aria-label="Календарь дня"]')).toBeNull();
   expect(region.textContent).toBe("Сегодня событий нет · открыть календарь");
   expect(region.querySelector("a")?.getAttribute("href")).toBe("/calendar?view=day&date=2026-10-29");
   await page.cleanup();
-  home.mockResolvedValue({ today: "2026-10-29", agenda: [{ id: "meeting", season_id: "season", kind: "meeting", title: "Созвон", starts_at: "2026-10-29T15:00:00Z", ends_at: null, target: { kind: "event", id: "event" } }], tasks: [], overdue_tasks: [], overdue_count: 0, approvals: [], merit_entries: [] });
+  home.mockResolvedValue({ today: "2026-10-29", agenda: [parent, { id: "meeting", season_id: "season", kind: "meeting", title: "Созвон", starts_at: "2026-10-29T15:00:00Z", ends_at: null, target: { kind: "event", id: "event" } }], tasks: [], overdue_tasks: [], overdue_count: 0, approvals: [], merit_entries: [] });
   page = await mountWorkspace(<DashboardPage />);await waitForPage(page);
   const today = page.container.querySelector('[aria-label="Календарь дня"]')!;
   expect(today).not.toBeNull();expect(today.querySelector('[aria-label="Шкала часов"]')?.children).toHaveLength(24);
   expect(today.className).toContain("timelineCompact");expect(today.querySelector('[class*="timelineScroller"]')).not.toBeNull();
+  expect(today.textContent).toContain("Созвон");expect(today.textContent).not.toContain(parent.title);
   expect(today.textContent).toContain("00:00");expect(today.textContent).toContain("23:00");expect(today.textContent).toContain("Весь день");
   expect([...page.container.querySelectorAll("a")].map(link => link.getAttribute("href"))).toContain("/calendar?view=day&date=2026-10-29");
 });
