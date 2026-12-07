@@ -21,7 +21,7 @@ import {
 import { displayDate } from "../../utils/dates";
 import { moscowDay, normalizeMonth } from "../../utils/calendar";
 import { useNotificationCommands } from "../../utils/hooks/useWorkspace";
-import type { ParticipationRole } from "../../utils/api/contract";
+import type { CalendarItem, ParticipationRole } from "../../utils/api/contract";
 import s from "../../components/Workspace/Workspace.module.css";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
 import { membershipApi } from "../../utils/api/membership.api";
@@ -104,6 +104,11 @@ function DashboardArrow({ small = false, className = "" }: { small?: boolean; cl
 function DashboardHeading({ title, count, to, linkLabel }: { title: string; count?: number; to?: string; linkLabel?: string }) {
   return <div className={d.sectionHeading}><h2>{title}{count !== undefined && <span className={d.count}>{count}</span>}</h2>{to && <Link className={d.sectionLink} to={to}>{linkLabel ?? "Все"}<DashboardArrow /></Link>}</div>;
 }
+
+function visibleCalendarItems(items: CalendarItem[] = []) {
+  return items.filter(item => item.kind !== "event" || item.target.kind !== "event");
+}
+
 export function DashboardPage() {
   const { session } = useSession();
   const query = useQuery({ queryKey: ["participation"], queryFn: workspaceApi.participation });
@@ -122,6 +127,7 @@ export function DashboardPage() {
   const blocks = query.data?.blocks ?? [];
   const events = query.data?.events ?? [];
   const shown = day.error ? undefined : day.data;
+  const agenda = visibleCalendarItems(shown?.agenda);
   const workEntry = ["create_volunteer_merit", "create_head_merit", "create_chair_merit"].some(capability => can(session, capability) || !!session?.assignments?.some(assignment => can(assignment, capability)));
   const seasonTitle = (id: string | null) => seasons.data?.items.find(season => season.season_id === id)?.title ?? "Сезон";
   // D-01: tasks lead the main column; the day, the decisions and the teams stand beside them and
@@ -137,7 +143,7 @@ export function DashboardPage() {
         </Card>
       </div>
       <div className={d.side} role="region" aria-label="Сегодня, решения и команды">
-        {shown && <Card className={`${d.panel} ${d.todayPanel}`}><DashboardHeading title="Сегодня" to={`/calendar?view=day&date=${shown.today}`} linkLabel="Весь календарь" /><div className={d.calendar} role="region" aria-label="Сегодняшний день">{shown.agenda.length ? <CalendarTimeGrid days={[shown.today]} items={shown.agenda} seasonTitle={seasonTitle} today={shown.today} compact /> : <p className={d.todayEmpty}>Сегодня событий нет · <Link to={`/calendar?view=day&date=${shown.today}`}>открыть календарь</Link></p>}</div></Card>}
+        {shown && <Card className={`${d.panel} ${d.todayPanel}`}><DashboardHeading title="Сегодня" to={`/calendar?view=day&date=${shown.today}`} linkLabel="Весь календарь" /><div className={d.calendar} role="region" aria-label="Сегодняшний день">{agenda.length ? <CalendarTimeGrid days={[shown.today]} items={agenda} seasonTitle={seasonTitle} today={shown.today} compact /> : <p className={d.todayEmpty}>Сегодня событий нет · <Link to={`/calendar?view=day&date=${shown.today}`}>открыть календарь</Link></p>}</div></Card>}
         {!!shown?.approvals.length && <Card className={`${d.panel} ${d.decisions}`}><DashboardHeading title="Требует решения" /><ul className={d.approvals}>{shown.approvals.map(item => <li key={`${item.kind}-${item.to}`}><Link to={item.to}><span>{item.title}</span><span className={d.count}>{item.count}</span><DashboardArrow small /></Link></li>)}</ul></Card>}
         <section className={d.myTeams}><h2 className={s.visuallyHidden}>Мои команды</h2>
           <QueryState loading={query.isLoading || seasons.isLoading} error={query.error ?? seasons.error} retry={() => { void query.refetch();void seasons.refetch(); }}>{query.data && <div className={d.teamColumns}><PersonalTeams title="Мои блоки" teams={blocks.map(block => ({ id: block.block_id, title: block.name, to: getBlockRoute(block.block_id), roles: block.roles, kind: "block", logo: blockLogo(block.name) }))} empty="Вы пока не участвуете в блоках." /><PersonalTeams title="Мои мероприятия" teams={events.map(event => ({ id: event.event_id, title: event.title, to: `${getEventRoute(event.event_id)}#${eventSubeventsAnchor}`, roles: event.roles, detail: seasonTitle(event.season_id), kind: "event", logo: eventLogo(event.title) }))} empty="Вы пока не участвуете в мероприятиях незакрытых сезонов." /></div>}</QueryState>
@@ -174,20 +180,20 @@ export function CalendarPage() {
   const navigatePeriod = (target: string, mode: CalendarView = view) => { const next = new URLSearchParams(params);next.set("date", target);next.set("month", target.slice(0, 7));next.set("view", mode);setParams(next); };
   const periodName = view === "month" ? "месяц" : view === "week" ? "неделя" : "день";
   const label = (id: string | null) => seasons.data?.items.find(season => season.season_id === id)?.title ?? "Сезон";
-  const items = query.data?.items.filter(item => !filters.season_id || item.season_id === filters.season_id) ?? [];
+  const items = visibleCalendarItems(query.data?.items).filter(item => !filters.season_id || item.season_id === filters.season_id);
   const names: Record<string, string> = { kind: "Вид записи", season_id: "Сезон", block_id: "Блок", event_id: "Мероприятие", queue_id: "Очередь", status: "Статус", q: "Поиск" };
   const filtered = Object.keys(names).some(key => filters[key as keyof typeof filters]) || params.get("mine") === "false";
   // Past seasons stay selectable as an archive; events are offered from the chosen or the live seasons.
   const liveSeasons = new Set(seasons.data?.items.filter(season => season.state !== "closed").map(season => season.season_id));
   const archive = seasons.data?.items.find(season => season.season_id === filters.season_id && season.state === "closed");
-  return <Page title="Календарь" description="Дедлайны, мероприятия и доступные созвоны. Время указано по МСК.">
+  return <Page title="Календарь" description="Дедлайны, подмероприятия и доступные созвоны. Время указано по МСК.">
     <div className={c.calendarToolbar}>
       <div className={c.monthNav} role="group" aria-label="Выбор периода"><button className={s.button} aria-label={view === "week" ? "Предыдущая неделя" : `Предыдущий ${periodName}`} onClick={() => navigatePeriod(shiftCalendarDate(date, view, -1))}>←</button><strong className={c.monthTitle} aria-live="polite">{calendarTitle(view, date)}</strong><button className={s.button} aria-label={view === "week" ? "Следующая неделя" : `Следующий ${periodName}`} onClick={() => navigatePeriod(shiftCalendarDate(date, view, 1))}>→</button><button className={s.button} onClick={() => navigatePeriod(today)}>Сегодня</button></div>
       <div className={c.viewSwitch} role="group" aria-label="Представление календаря">{([["day", "День"], ["week", "Неделя"], ["month", "Месяц"]] as const).map(([mode, title]) => <button type="button" className={s.button} key={mode} aria-pressed={view === mode} onClick={() => navigatePeriod(date, mode)}>{title}</button>)}</div>
     </div>
     <div className={c.topFilters}><label className={s.field}>Показывать<select value={filters.mine ? "mine" : "all"} onChange={event => update("mine", event.target.value === "all" ? "false" : "")}><option value="mine">Мои записи</option><option value="all">Все доступные</option></select></label><label className={s.field}>Поиск<input value={filters.q} placeholder="Название или ключ задачи" onChange={event => update("q", event.target.value)} /></label></div>
     <details className={c.filterPanel} onToggle={event => setFiltersOpen(event.currentTarget.open)}><summary>Фильтры календаря</summary><div className={c.filterGrid}>
-      <label className={s.field}>Вид записи<select value={filters.kind} onChange={event => update("kind", event.target.value)}><option value="">Все виды</option><option value="event">Мероприятия</option><option value="meeting">Созвоны</option><option value="task_deadline">Дедлайны</option></select></label>
+      <label className={s.field}>Вид записи<select value={filters.kind} onChange={event => update("kind", event.target.value)}><option value="">Все виды</option><option value="event">Подмероприятия</option><option value="meeting">Созвоны</option><option value="task_deadline">Дедлайны</option></select></label>
       <label className={s.field}>Сезон<select value={filters.season_id} onChange={event => update("season_id", event.target.value)}><option value="">Все незакрытые</option>{seasons.data?.items.map(season => <option value={season.season_id} key={season.season_id}>{season.title}{season.state === "closed" ? " · архив" : ""}</option>)}</select></label>
       <EntityPicker label="Блок" entity="block" value={filters.block_id} onChange={value => update("block_id", value)} placeholder="Все блоки" options={blockOptions?.map(block => ({ value: block.block_id, label: block.name, block: { block_id: block.block_id, name: block.name, avatar_url: block.avatar_url } })) ?? []} />
       <EntityPicker label="Мероприятие" value={filters.event_id} onChange={value => update("event_id", value)} placeholder="Все мероприятия" options={eventOptions?.items.filter(event => filters.season_id ? event.season_id === filters.season_id : liveSeasons.has(event.season_id)).map(event => ({ value: event.event_id, label: event.title })) ?? []} />

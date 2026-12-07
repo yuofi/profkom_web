@@ -14,7 +14,7 @@ import { TaskStatusBadge } from "./TaskStatusBadge";
 import c from "./calendar.module.css";
 
 const KINDS: Record<CalendarItem["kind"], { label: string; tone: Tone }> = {
-  task_deadline: { label: "Дедлайн", tone: "lilac" }, event: { label: "Мероприятие", tone: "mint" }, meeting: { label: "Созвон", tone: "yellow" },
+  task_deadline: { label: "Дедлайн", tone: "lilac" }, event: { label: "Подмероприятие", tone: "mint" }, meeting: { label: "Созвон", tone: "yellow" },
 };
 function calendarRoute(item: CalendarItem) {
   return item.kind === "meeting" && (item.target.kind === "event" || item.target.kind === "subevent") ? getMeetingRoute(item.target.kind, item.target.id) : targetRoute(item.target);

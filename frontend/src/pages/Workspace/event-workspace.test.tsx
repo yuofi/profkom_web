@@ -135,10 +135,13 @@ it("shows current and nearest event overview with mine and archive choices", asy
   expect(page.container.querySelector('h2[aria-label="Сейчас идут"]')).not.toBeNull();expect(page.container.textContent).toContain("С моим участием");expect(page.container.textContent).toContain("Архив");
   expect(mock.adapter.history.post).toHaveLength(0);
 });
-it("calendar keeps URL filters and repeats a multi-day announcement on each covered day", async () => {
+it("calendar keeps URL filters and shows a multi-day subevent without its parent", async () => {
   mock=installMockTransport("chair",{delay:0});const event=mock.state.events[0];event.starts_at="2026-10-30T12:00:00Z";event.ends_at="2026-11-02T12:00:00Z";
+  const sub = mock.state.subevents.find(item => item.event_id === event.event_id)!;
+  Object.assign(sub, { starts_at: event.starts_at, ends_at: event.ends_at, all_day: false });
   page=await mountWorkspace(<CalendarPage/>,{path:"/calendar?month=2026-11&mine=false&kind=event"});await waitForPage(page);
-  expect(page.container.querySelector('[aria-label="2026-11-01"]')?.textContent).toContain(event.title);expect(page.container.querySelector('[aria-label="2026-11-02"]')?.textContent).toContain(event.title);expect(page.container.querySelector('[aria-label="2026-11-03"]')?.textContent).not.toContain(event.title);
+  expect(page.container.querySelector('[aria-label="2026-11-01"]')?.textContent).toContain(sub.title);expect(page.container.querySelector('[aria-label="2026-11-02"]')?.textContent).toContain(sub.title);expect(page.container.querySelector('[aria-label="2026-11-03"]')?.textContent).not.toContain(sub.title);
+  expect(page.container.textContent).not.toContain(event.title);
   expect(page.container.querySelector('[aria-label="Убрать фильтр: Вид записи"]')).not.toBeNull();const request=mock.adapter.history.get.filter(request=>request.url?.includes("/calendar")).at(-1)!;expect(request.params).toMatchObject({mine:false,kind:"event"});
 });
 it("home shows real sections and keeps already implemented personal teams", async () => {
