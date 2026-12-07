@@ -23,20 +23,34 @@
 /* The title and dates keep their line: the actions wrap under them instead of squeezing them
    into a narrow column (the shared header gives its content only a 22rem basis) (GL-36). */
 @media(min-width:769px) { .eventHeader.eventHeader > .headerMain.headerMain { flex:1 1 auto; } }
-.children .childCard { padding:15px 17px;border:1px solid var(--outline-variant);border-radius:12px;background:var(--surface-container);gap:9px; }
+.children .childCard { padding:15px 16px;border:1px solid var(--outline-variant);border-radius:12px;background:var(--surface-container);gap:6px;align-content:start; }
+.children .mySubevent {
+  border-color:color-mix(in srgb,var(--accent-mint) 34%,var(--outline-variant));
+  border-inline-start:3px solid var(--accent-mint);
+  padding-inline-start:14px;
+  background:color-mix(in srgb,var(--accent-mint) 10%,var(--surface-container));
+}
 .children .childCard h3 { min-width:0;margin:0;font-size:17px;line-height:1.4; }
-.children .childCard h3 a { font-size:inherit;text-decoration:none;overflow-wrap:anywhere; }
+.children .childCard h3 a { color:var(--on-surface);font-size:inherit;text-decoration:none;overflow-wrap:anywhere; }
 .children .childCard h3 a:hover { text-decoration:underline; }
 .children .childCard h3 a:focus-visible { outline:2px solid var(--accent-mint);outline-offset:3px;border-radius:3px; }
-.childMeta { display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 16px; }
-.childLabel { color:var(--accent-mint);font-size:10px;letter-spacing:.06em;text-transform:uppercase;font-weight:600; }
-.childMeta small { font-size:12px;line-height:1.5; }
+.childDate { font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums; }
+.childRoles { display:flex;flex-wrap:wrap;gap:4px; }
+.childRole {
+  padding:3px 8px;
+  border-radius:6px;
+  background:color-mix(in srgb,var(--accent-mint) 16%,var(--surface-container));
+  color:var(--accent-mint);
+  font-size:12px;
+  font-weight:600;
+}
+.children .childCard p { margin:0;color:var(--on-surface-variant);font-size:13px;line-height:1.55; }
 .children.children { gap:12px; }
+@media(min-width:1050px) { .children.children { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:768px) {
   /* BrandedHeader's horizontal 22rem basis must not become a content height in a column. */
   .eventHeader.eventHeader>div:nth-child(2) { flex:0 1 auto; }
   .eventHeader .headerActions { align-self:flex-start;justify-content:flex-start; }
-  .children .childCard { padding:14px; }
 }
 .seasonLabel { display:flex;align-items:center;gap:8px; }
 @media(max-width:960px) { .workspace { grid-template-columns:minmax(0,1fr);gap:26px; }.parameters { border-left:0;border-top:1px solid color-mix(in srgb,var(--outline-variant) 25%,transparent);padding:24px 0 0;grid-template-columns:repeat(2,minmax(0,1fr)); }.parameters h2 { grid-column:1/-1; }.series { padding-top:0;border-top:0; } }
@@ -67,8 +81,52 @@
 .breadcrumbs a { min-width:0;max-width:min(32ch,60vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .breadcrumbs>span { flex:none; }
 /* "Добавить подмероприятие" keeps its words whole; on a phone it takes its own line (EV-29). */
+.subeventsCard { scroll-margin-top:16px; }
+.childrenHeading { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }
 .childrenHeading>a { flex:none;white-space:nowrap;overflow-wrap:normal; }
-@media(max-width:768px) { .childrenHeading { flex-direction:column;align-items:stretch; }.childrenHeading>a { justify-content:center; } }
+.childFilters {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  max-width:100%;
+  padding:4px;
+  background:var(--surface-container);
+  border:1px solid var(--outline-variant);
+  border-radius:16px;
+}
+.childFilters button {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  border:1px solid transparent;
+  border-radius:12px;
+  padding:8px 11px;
+  background:transparent;
+  color:var(--on-surface-variant);
+  font:inherit;
+  font-size:13px;
+  font-weight:600;
+  cursor:pointer;
+}
+.childFilters button[aria-pressed=true] {
+  border-color:color-mix(in srgb,var(--accent-mint) 35%,transparent);
+  background:color-mix(in srgb,var(--accent-mint) 12%,var(--surface-container));
+  color:var(--on-surface);
+}
+.childFilters button:focus-visible { outline:2px solid var(--accent-mint);outline-offset:2px; }
+.childFilters button span {
+  display:inline-flex;
+  justify-content:center;
+  min-width:20px;
+  padding:1px 5px;
+  border-radius:8px;
+  background:color-mix(in srgb,var(--on-surface) 7%,transparent);
+  font-size:11px;
+}
+@media(max-width:768px) {
+  .childrenHeading { flex-direction:column;align-items:flex-start; }
+  .childrenHeading>a { align-self:stretch;justify-content:center; }
+}
 /* The subevent editor names its parent with a label and a link (EV-18). */
 .parent { margin:0;line-height:1.6;overflow-wrap:anywhere; }
 .parent > span { color:var(--on-surface-variant); }

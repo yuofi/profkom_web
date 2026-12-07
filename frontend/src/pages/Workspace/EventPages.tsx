@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Page, Card, QueryState, RouteLink, Badge, Empty, Glyph, Loading, DeniedPage, ErrorState } from "../../components/Workspace/WorkspaceUI";
 import { Markdown } from "../../components/Workspace/WorkspaceMarkdown";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
@@ -13,7 +13,7 @@ import { reportsApi } from "../../utils/api/reports.api";
 import { workspaceApi } from "../../utils/api/workspace.api";
 import type { Event, Subevent, ParticipationRole } from "../../utils/api/contract";
 import { can, useSession } from "../../utils/session";
-import { eventTeamAnchor, getEventRoute, getEventCreateRoute, getSubeventCreateRoute, getSubeventRoute } from "../../utils/routes";
+import { eventSubeventsAnchor, eventTeamAnchor, getEventRoute, getEventCreateRoute, getSubeventCreateRoute, getSubeventRoute } from "../../utils/routes";
 import { usePeopleOptions, useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import s from "../../components/Workspace/Workspace.module.css";
 import e from "./EventEditor.module.css";
@@ -129,12 +129,56 @@ function LeadersEditor({ owner, kind, onSaved }: { owner: Event | Subevent; kind
   const id = "event_id" in owner && !("subevent_id" in owner) ? owner.event_id : (owner as Subevent).subevent_id;
   return <ActionForm revision={owner.revision} record={`${kind === "events" ? "event" : "subevent"}:${id}`} changeRequired={["users"]} fields={[{ name: "users", label: kind === "events" ? "Равноправные руководители" : "Равноправные ответственные", type: "multi", value: owner.leaders.map(leader => String(leader.user.user_id)), options: people.options }]} onConflict={refresh} onSubmit={async (values, revision) => { const saved = await perform(() => eventsApi.leaders(kind, id, ids(values, "users"), { expected_revision: revision! }));onSaved();return saved; }} />;
 }
-function SubeventList({ items, label, announcement = false }: { items: Subevent[]; label: string; announcement?: boolean }) {
-  return <ul className={e.children} aria-label={label}>{items.map(sub => <li key={sub.subevent_id} className={e.childCard}>
-    <div className={e.childMeta}><span className={e.childLabel}>Подмероприятие</span><small>{eventPeriod(sub)}</small></div>
-    <h3><Link to={getSubeventRoute(sub.subevent_id)}>{sub.title}</Link></h3>
-    {announcement && sub.announcement?.body && <Markdown content={sub.announcement} preview />}
-  </li>)}</ul>;
+function subeventRoles(sub: Subevent, userId: number | undefined): ParticipationRole[] {
+  if (userId === undefined) return [];
+  const roles: ParticipationRole[] = [];
+  if (sub.leaders.some(leader => leader.user.user_id === userId)) roles.push("subevent_leader");
+  if (sub.leaders.some(leader => leader.deputy_user_ids.includes(userId))) roles.push("subevent_deputy");
+  if (sub.organizer_user_ids.includes(userId)) roles.push("organizer");
+  if (sub.hr?.user_id === userId) roles.push("subevent_hr");
+  return roles;
+}
+
+type SubeventRow = { subevent: Subevent; roles: ParticipationRole[] };
+
+function SubeventList({ rows, label, announcement = false }: { rows: SubeventRow[]; label: string; announcement?: boolean }) {
+  return <ul className={e.children} aria-label={label}>{rows.map(({ subevent, roles }) => (
+    <li key={subevent.subevent_id} className={roles.length ? `${e.childCard} ${e.mySubevent}` : e.childCard}>
+      <small className={e.childDate}>{eventPeriod(subevent)}</small>
+      <h3><Link to={getSubeventRoute(subevent.subevent_id)}>{subevent.title}</Link></h3>
+      {roles.length > 0 && <div className={e.childRoles} role="group" aria-label="Ваши роли">
+        {roles.map(role => <span className={e.childRole} key={role}>{eventRoleNames[role]}</span>)}
+      </div>}
+      {announcement && subevent.announcement?.body && <Markdown content={subevent.announcement} preview />}
+    </li>
+  ))}</ul>;
+}
+
+function SubeventsCard({ event, rows }: { event: Event; rows: SubeventRow[] }) {
+  const { hash, key } = useLocation();
+  const [onlyMine, setOnlyMine] = useState(false);
+  const mine = rows.filter(row => row.roles.length > 0);
+  const mineSelected = onlyMine && mine.length > 0;
+  const canCreate = can(event, "create_subevent");
+
+  useEffect(() => {
+    if (hash === `#${eventSubeventsAnchor}`) {
+      document.getElementById(eventSubeventsAnchor)?.scrollIntoView?.({ block: "start" });
+    }
+  }, [hash, key]);
+
+  return <Card id={eventSubeventsAnchor} title="Подмероприятия" className={e.subeventsCard}>
+    {(mine.length > 0 || canCreate) && <div className={e.childrenHeading}>
+      {mine.length > 0 && <div className={e.childFilters} role="group" aria-label="Показать подмероприятия">
+        <button type="button" aria-pressed={!mineSelected} onClick={() => setOnlyMine(false)}>Все <span>{rows.length}</span></button>
+        <button type="button" aria-pressed={mineSelected} onClick={() => setOnlyMine(true)}>С моим участием <span>{mine.length}</span></button>
+      </div>}
+      {canCreate && <RouteLink to={getSubeventCreateRoute(event.event_id)}>Добавить подмероприятие</RouteLink>}
+    </div>}
+    {rows.length > 0 ? <SubeventList rows={mineSelected ? mine : rows}
+      label={mineSelected ? "Подмероприятия с моим участием" : "Все подмероприятия"} announcement />
+      : <Empty>Подмероприятий пока нет.</Empty>}
+  </Card>;
 }
 export function EventPage() {
   const { id = "" } = useParams(), { session } = useSession();
@@ -153,7 +197,9 @@ export function EventPage() {
     catch { setStateError(true); }
     finally { setStatePending(false); }
   };
-  const childRows = subs.data?.items ?? [], nearest = childRows.filter(item => ["current", "upcoming"].includes(eventPhase(item))).sort((left, right) => (left.starts_at ?? "").localeCompare(right.starts_at ?? "")).slice(0, 5);
+  const childRows = (subs.data?.items ?? []).map(subevent => ({ subevent, roles: subeventRoles(subevent, session?.user_id) }));
+  const nearest = childRows.filter(({ subevent }) => ["current", "upcoming"].includes(eventPhase(subevent)))
+    .sort((left, right) => (left.subevent.starts_at ?? "").localeCompare(right.subevent.starts_at ?? "")).slice(0, 5);
   if (query.error && !event) return <MissingEvent title="Мероприятие" error={query.error} retry={() => void query.refetch()} />;
   return <section className={s.page}><QueryState keepDataOnError={!!query.data} loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>{event && <div className={`${s.stack} ${e.pageStack}`}>
     <BrandedHeader className={e.eventHeader}><div className={e.headerMain}><SectionHomeLink to="/events" label="Мероприятия" /><h1 className={s.title}>{eventLogo(event.title) && <img src={eventLogo(event.title)!} alt="" className={e.titleLogo} />}{event.title}</h1><p className={e.period}>{eventPeriod(event)}</p>{event.is_closed && <Badge>Мероприятие закрыто</Badge>}<EventTabs item={event} current="overview" /></div>{(can(event, "manage_chat") || can(event, "close_event") || can(event, "reopen_event")) && <div className={`${s.row} ${e.headerActions}`} role="group" aria-label="Действия мероприятия">{can(event, "manage_chat") && <TaskChatSettingsAction scope={{ kind: "event", id: event.event_id }} />}{(can(event, "close_event") || can(event, "reopen_event")) && <button type="button" className={s.button} disabled={statePending} onClick={() => void changeClosed()}>{event.is_closed ? "Открыть мероприятие" : "Закрыть мероприятие"}</button>}</div>}</BrandedHeader>
@@ -161,8 +207,8 @@ export function EventPage() {
     <Card><div className={e.seasonLabel}><Badge>{seasons.data?.items.find(season => season.season_id === event.season_id)?.title ?? "Сезон"}</Badge>{can(session, "correct_season") && <button type="button" className={e.iconButton} aria-label="Изменить сезон мероприятия" onClick={() => setEditor("season")}><Glyph name="edit" /></button>}</div><Markdown content={event.description} /><div className={s.row}>{can(event, "create_head_merit") && <RouteLink to={`/seasons/${encodeURIComponent(event.season_id)}/merits?source_kind=head_merit&scope_id=${encodeURIComponent(id)}`}>Учесть особую заслугу</RouteLink>}{reportsLink && <RouteLink to={`/reports?owner_kind=event&owner_id=${encodeURIComponent(id)}`}>Отчёты</RouteLink>}{can(event, "view_meeting") && <RouteLink to={`/meetings/event/${encodeURIComponent(id)}`}>Созвон руководителей</RouteLink>}</div></Card>
     {/* The heads are the event's team, in a card of their own above the subevents (D-04). */}
     <Card id={eventTeamAnchor} title="Команда" className={e.team}><div className={e.teamPart}><div className={e.sectionHeading}><h3>Главорги</h3>{can(event, "manage_leaders") && <button type="button" className={e.iconButton} aria-label="Изменить главоргов" onClick={() => setEditor("leaders")}><Glyph name="edit" /></button>}</div><Leaders leaders={event.leaders} /></div></Card>
-    <QueryState loading={subs.isLoading} error={subs.error} retry={() => void subs.refetch()}>{nearest.length > 0 && childRows.length > nearest.length && <Card title="Ближайшие подмероприятия"><SubeventList items={nearest} label="Ближайшие подмероприятия" /></Card>}
-      <Card title="Подмероприятия"><div className={`${e.sectionHeading} ${e.childrenHeading}`}><span>Анонсы и команда доступны всем активистам.</span>{can(event, "create_subevent") && <RouteLink to={getSubeventCreateRoute(id)}>Добавить подмероприятие</RouteLink>}</div><SubeventList items={childRows} label="Все подмероприятия" announcement />{!childRows.length && <Empty>Подмероприятий пока нет.</Empty>}</Card>
+    <QueryState loading={subs.isLoading} error={subs.error} retry={() => void subs.refetch()}>{nearest.length > 0 && childRows.length > nearest.length && <Card title="Ближайшие подмероприятия"><SubeventList rows={nearest} label="Ближайшие подмероприятия" /></Card>}
+      <SubeventsCard key={event.event_id} event={event} rows={childRows} />
     </QueryState>
     <HistoryDisclosure kind="event" id={id} />
     {editor === "leaders" && <UnsavedChangesScope><TrackerTaskDialog title="Главорги мероприятия" onClose={() => setEditor(null)}><LeadersEditor owner={event} kind="events" onSaved={() => setEditor(null)} /></TrackerTaskDialog></UnsavedChangesScope>}

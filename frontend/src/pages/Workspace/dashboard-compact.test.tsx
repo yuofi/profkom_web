@@ -53,6 +53,14 @@ it("retains the watched-task request flag and only renders approvals returned by
   expect(headings(region("Сегодня, решения и команды"))).toEqual(["Сегодня", "Требует решения", "Мои команды", "Мои блоки", "Мои мероприятия"]);
 });
 
+it("links personal events to their subevents and personal blocks to their overview", async () => {
+  mock = installMockTransport("organizer", { delay: 0 });
+  vi.spyOn(workspaceApi, "home").mockResolvedValue(empty);
+  page = await mountWorkspace(<DashboardPage />, { role: "organizer" });await waitForPage(page);
+  expect(page.container.querySelector('[aria-label="Мои мероприятия"] a')?.getAttribute("href")).toBe("/events/event-1#subevents");
+  expect(page.container.querySelector('[aria-label="Мои блоки"] a')?.getAttribute("href")).toBe("/blocks/block-info");
+});
+
 it("shows the compact accounting entry for explicit assignment capabilities and hides it from a plain reader", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
   vi.spyOn(workspaceApi, "home").mockResolvedValue(empty);

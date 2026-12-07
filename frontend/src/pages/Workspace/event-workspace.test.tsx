@@ -38,7 +38,7 @@ it("GL-36: a reader without event actions gets no empty action group in the head
   const header=page.container.querySelector("header")!;expect(header.querySelector('a[href="/events"]')?.textContent).toBe("Профком ВМК · Мероприятия");
   expect(header.querySelector('[role="group"][aria-label="Действия мероприятия"]')).toBeNull();
 });
-it("presents children as labeled independent entries with real dates and preserved navigation", async () => {
+it("presents subevents as independent entries with real dates and preserved navigation", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });vi.setSystemTime(new Date("2026-10-27T12:00:00Z"));
   mock = installMockTransport("chair", { delay: 0 });const event = mock.state.events[0], child = mock.state.subevents[0];
   child.starts_at = "2026-10-28T10:00:00Z";child.ends_at = "2026-10-29T12:00:00Z";child.announcement = richText("Анонс участникам");child.description = richText("PRIVATE WORKING CONTENT");
@@ -46,10 +46,10 @@ it("presents children as labeled independent entries with real dates and preserv
   page = await mountWorkspace(<Routes><Route path="/events/:id" element={<EventPage />} /><Route path="/subevents/:id" element={<h1>Открыто подмероприятие</h1>} /></Routes>, { path: `/events/${event.event_id}` });await waitForPage(page);
   const list = page.container.querySelector('ul[aria-label="Все подмероприятия"]')!;
   const rows = [...list.children];expect(rows).toHaveLength(2);
-  for (const row of rows) { expect(row.querySelector("h3 a")).not.toBeNull();expect(row.querySelector("small")).not.toBeNull();expect(row.textContent).toContain("Подмероприятие"); }
+  for (const row of rows) { expect(row.tagName).toBe("LI");expect(row.querySelector("h3 a")).not.toBeNull();expect(row.querySelector("small")).not.toBeNull(); }
   expect(rows[0].querySelector("small")?.textContent).toMatch(/28\s+окт\./);expect(rows[1].textContent).toContain("Даты уточняются");
   expect(list.textContent).toContain("Анонс участникам");expect(page.container.textContent).not.toContain("PRIVATE WORKING CONTENT");
-  const nearest = page.container.querySelector('ul[aria-label="Ближайшие подмероприятия"]')!;expect(nearest.children).toHaveLength(1);expect(nearest.textContent).toContain("Подмероприятие");
+  const nearest = page.container.querySelector('ul[aria-label="Ближайшие подмероприятия"]')!;expect(nearest.children).toHaveLength(1);expect(nearest.querySelector("li h3 a")?.textContent).toBe(child.title);
   await act(async () => list.querySelector<HTMLAnchorElement>(`a[href="/subevents/${child.subevent_id}"]`)!.click());expect(page.container.querySelector("h1")?.textContent).toBe("Открыто подмероприятие");
 });
 it("renders a safe public child announcement and compact roster without private work controls", async () => {

@@ -35,6 +35,7 @@ export const getEventTasksRoute = ({ kind, id }: EventScopeAddress) =>
   `/tasks?${new URLSearchParams({ scope_kind: kind, scope_id: id })}`;
 type EventAddress = { event_id: string; subevent_id?: string };
 export const eventTeamAnchor = "team";
+export const eventSubeventsAnchor = "subevents";
 
 export function eventRoutes(item: EventAddress) {
   const sub = item.subevent_id;
@@ -48,6 +49,7 @@ export function isEventTabAddress(item: EventAddress, address: unknown): address
   if (typeof address !== "string") return false;
   const routes = eventRoutes(item);
   if (address === routes.overview || address === routes.team) return true;
+  if (routes.scope.kind === "event" && address === `${routes.overview}#${eventSubeventsAnchor}`) return true;
   if (!address.startsWith("/tasks?")) return false;
   const params = new URLSearchParams(address.slice("/tasks?".length).split("#")[0]);
   return params.getAll("scope_kind").length === 1 && params.getAll("scope_id").length === 1
