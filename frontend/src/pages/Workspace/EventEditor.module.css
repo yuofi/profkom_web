@@ -23,7 +23,7 @@
 /* The title and dates keep their line: the actions wrap under them instead of squeezing them
    into a narrow column (the shared header gives its content only a 22rem basis) (GL-36). */
 @media(min-width:769px) { .eventHeader.eventHeader > .headerMain.headerMain { flex:1 1 auto; } }
-.children .childCard { padding:15px 16px;border:1px solid var(--outline-variant);border-radius:12px;background:var(--surface-container);gap:6px;align-content:start; }
+.children .childCard { min-block-size:7.75rem;padding:15px 16px;border:1px solid var(--outline-variant);border-radius:12px;background:var(--surface-container);gap:6px;align-content:start; }
 .children .mySubevent {
   border-color:color-mix(in srgb,var(--accent-mint) 34%,var(--outline-variant));
   border-inline-start:3px solid var(--accent-mint);
@@ -46,7 +46,12 @@
 }
 .children .childCard p { margin:0;color:var(--on-surface-variant);font-size:13px;line-height:1.55; }
 .children.children { gap:12px; }
-@media(min-width:1050px) { .children.children { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(min-width:1050px) {
+  .children.children {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-auto-rows:1fr;
+  }
+}
 @media(max-width:768px) {
   /* BrandedHeader's horizontal 22rem basis must not become a content height in a column. */
   .eventHeader.eventHeader>div:nth-child(2) { flex:0 1 auto; }
