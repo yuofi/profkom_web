@@ -340,40 +340,54 @@ class QueueCancelIn(Command):
     expected_revision:int=Field(ge=1)
 
 
-def can_remind_assignees(session, task, meta, actor, queue):
+def can_remind_assignees(task, meta, actor, queue):
+    import access
     from service_account import is_service_id
-    from support import is_support_queue
-    from tracker_status import public_status
+    from tracker_status import BACKLOG, public_status
 
-    return (task.created_by_user_id == actor and not is_service_id(actor)
-            and meta.task_type != "backlog" and public_status(meta.status) in {"open", "in_progress"}
-            and not (queue and (queue.key == "KKR" or is_support_queue(session, queue))))
+    if (meta.task_type == BACKLOG or public_status(meta.status) not in {"open", "in_progress"}
+            or is_service_id(actor)):
+        return False
+    if task.created_by_user_id == actor:
+        return True
+    scope = queue if queue is not None else task
+    relations = access.relations(actor, scope.scope_kind, scope.scope_id)
+    if queue is not None and queue.owner_user_id == actor:
+        relations |= {access.QUEUE_OWNER}
+    return access.allowed(actor, "task.remind", rel=relations)
+
+
+def notify_assignees(session, task, actor, event_key):
+    from notifications import emit
+    from tracker import roster
+
+    assigned = {member.user_id for member in roster(session, task.task_id) if member.role == "assignee"} - {actor}
+    recipients = [uid for uid, in session.query(UserORM.user_id).filter(
+        UserORM.user_id.in_(assigned), UserORM.account_state == "active",
+        UserORM.banned.is_(False), visible()
+    ) if db.can_read_task(uid, task, session)]
+    emit(session, recipients, "task_reminder",
+         dict(task_id=task.task_id, title=task.title, deadline_at=task.deadline_at), event_key, actor)
+    return len(recipients)
 
 
 def remind_assignees(task_id, actor, key):
     from database import NotificationORM
-    from notifications import emit
     from task_queues import task_queue
-    from tracker import metadata, roster, visible_task
+    from tracker import metadata, visible_task
 
     with db.atomic(), db._session() as session:
         task = visible_task(session, task_id, actor)
-        if not can_remind_assignees(session, task, metadata(session, task), actor, task_queue(session, task)):
-            raise Forbidden("The author can only remind assignees of an active task")
+        if not can_remind_assignees(task, metadata(session, task), actor, task_queue(session, task)):
+            raise Forbidden("You cannot remind assignees of this task")
         event_key = f"task-reminder:{task_id}:{key}"
         previous = session.query(NotificationORM).filter_by(event_key=event_key).count()
         if previous:
             return {"recipient_count": previous}
-        assigned = {member.user_id for member in roster(session, task_id) if member.role == "assignee"} - {actor}
-        recipients = [uid for uid, in session.query(UserORM.user_id).filter(
-            UserORM.user_id.in_(assigned), UserORM.account_state == "active",
-            UserORM.banned.is_(False), visible()
-        ) if db.can_read_task(uid, task, session)]
-        if not recipients:
+        count = notify_assignees(session, task, actor, event_key)
+        if not count:
             raise Conflict("There are no assignees to remind", "task_reminder_no_recipients")
-        emit(session, recipients, "task_reminder", dict(task_id=task_id, title=task.title, deadline_at=task.deadline_at), event_key, actor)
-        session.flush()
-        return {"recipient_count": len(recipients)}
+        return {"recipient_count": count}
 
 
 class ReminderIn(Command):

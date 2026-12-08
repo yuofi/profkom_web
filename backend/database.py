@@ -477,6 +477,18 @@ class TaskTrackerORM(Base):
     __table_args__ = (UniqueConstraint("queue_id", "queue_number", name="uq_task_queue_number"),)
 
 
+class TaskReminderScheduleORM(Base):
+    __tablename__ = "task_reminder_schedules"
+
+    task_id = Column(String, ForeignKey("tasks.task_id", ondelete="CASCADE"), primary_key=True)
+    actor_user_id = Column(Integer, nullable=True)
+    days_before = Column(Integer, nullable=True)
+    due_at = Column(String, nullable=True, index=True)
+    retry_at = Column(String, nullable=True)
+    sent_at = Column(String, nullable=True)
+    revision = Column(Integer, nullable=False)
+
+
 class TaskChecklistORM(Base):
     __tablename__ = "task_checklist"
     item_id = Column(String, primary_key=True)
