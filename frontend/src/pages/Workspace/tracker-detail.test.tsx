@@ -78,6 +78,7 @@ it("confirms a reminder and reuses the request key if the response is lost", asy
     .mockResolvedValueOnce({ recipient_count: 1 });
   await mountTask(task);
   await click("Напомнить исполнителям");
+  await click("Напомнить сейчас", document);
   expect(remind).not.toHaveBeenCalled();
   const form = document.querySelector<HTMLFormElement>("dialog form")!;
   await submit(form);
@@ -88,6 +89,39 @@ it("confirms a reminder and reuses the request key if the response is lost", asy
   expect(remind).toHaveBeenCalledTimes(2);
   expect(remind.mock.calls[0]).toEqual(remind.mock.calls[1]);
   expect(page!.container.textContent).toContain("Напоминание отправлено");
+});
+
+it("configures and turns off a scheduled reminder through the task menu", async () => {
+  const task = makeTask({ capabilities: ["read_task", "schedule_task_reminder"],
+    deadline_at: "2099-12-18T18:00:00+03:00" });
+  const pending = { revision: 2, days_before: 3, due_at: "2099-12-15T09:00:00Z", sent_at: null };
+  const load = vi.spyOn(tasksApi, "reminderSchedule").mockResolvedValue({
+    revision: 1, days_before: null, due_at: null, sent_at: null,
+  });
+  const send = vi.spyOn(tasksApi, "remindAssignees");
+  const save = vi.spyOn(tasksApi, "saveReminderSchedule")
+    .mockImplementationOnce(async () => { load.mockResolvedValue(pending);return pending; })
+    .mockResolvedValueOnce({ revision: 3, days_before: null, due_at: null, sent_at: null });
+  await mountTask(task);
+  expect(load).not.toHaveBeenCalled();
+  await click("Напомнить исполнителям");
+  const action = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Напомнить сейчас");
+  expect(action?.disabled).toBe(true);
+  await click("Настроить автонапоминание", document);
+  const days = () => document.querySelector<HTMLInputElement>("dialog [name=days_before]");
+  await waitForPage(page!, () => !!days());
+  await change(days()!, "3");
+  expect(document.querySelector("dialog")?.textContent?.replaceAll("\u00a0", " ")).toContain("15 дек.");
+  await click("Сохранить", document);
+  expect(save).toHaveBeenNthCalledWith(1, task.task_id, { days_before: 3, expected_revision: 1 });
+  expect(page!.container.textContent).toContain("Автонапоминание сохранено");
+  await click("Напомнить исполнителям");
+  await click("Изменить автонапоминание", document);
+  await waitForPage(page!, () => !!days());
+  await click("Отключить", document);
+  expect(save).toHaveBeenNthCalledWith(2, task.task_id, { days_before: null, expected_revision: 2 });
+  expect(page!.container.textContent).toContain("Автонапоминание отключено");
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("drops an image while editing a task and keeps its previously attached files", async () => {

@@ -102,6 +102,53 @@ def test_author_reminds_assignees_once_and_other_readers_cannot(client, work):
                        json={"idempotency_key": str(uuid4())}).status_code == 403
 
 
+def test_queue_owner_block_master_and_site_leadership_can_remind(client, work, superuser, make_user):
+    from database import NotificationORM
+
+    task, master, assignee = work["task"], work["master"], work["member"]
+    owner, deputy = make_user(), make_user()
+    db.set_chair_deputies([deputy.user_id])
+    from membership import set_membership
+
+    with db._session() as session:
+        assert set_membership(session, owner.user_id, work["block"]["block_id"], True,
+                              superuser.user_id, "Synthetic fixture")
+        session.commit()
+    queue_id = task["queue"]["queue_id"]
+    response = client.get(f"/api/task-queues/{queue_id}", headers=master.headers)
+    assert response.status_code == 200, response.text
+    queue = response.json()
+    response = client.patch(
+        f"/api/task-queues/{queue['queue_id']}",
+        headers=master.headers,
+        json={"expected_revision": queue["revision"], "owner_user_id": owner.user_id},
+    )
+    assert response.status_code == 200, response.text
+    with db._session() as session:
+        session.get(TaskORM, task["task_id"]).created_by_user_id = assignee.user_id
+        session.commit()
+    path = f"/api/tasks/{task['task_id']}"
+
+    def send(actor):
+        return client.post(path + "/reminders", headers=actor.headers, json={"idempotency_key": str(uuid4())})
+
+    for actor in (owner, master, superuser, deputy):
+        response = client.get(path, headers=actor.headers)
+        assert response.status_code == 200, response.text
+        assert "remind_task_assignees" in response.json()["capabilities"]
+        response = send(actor)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"recipient_count": 1}
+
+    db.set_chair_deputies([])
+    assert send(deputy).status_code == 404
+    assert "remind_task_assignees" not in client.get(path, headers=assignee.headers).json()["capabilities"]
+    assert send(assignee).json()["detail"]["code"] == "task_reminder_no_recipients"
+    with db._session() as session:
+        rows = session.query(NotificationORM).filter_by(kind="task_reminder").all()
+        assert [row.user_id for row in rows] == [assignee.user_id] * 4
+
+
 def test_task_transitions_last_submission_and_hidden_inputs(client, work, superuser):
     w = work
     t = w["task"]

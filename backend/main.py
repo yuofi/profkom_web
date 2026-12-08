@@ -3996,6 +3996,10 @@ register_directory_routes(router)
 from accounts import register_routes as register_account_routes
 register_account_routes(router)
 
+import task_reminders
+task_reminders.register_routes(router)
+task_reminders.register_worker(app)
+
 from support import register_routes as register_support_routes, register_worker as register_support_worker
 register_support_routes(router)
 register_support_worker(app)

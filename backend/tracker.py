@@ -359,10 +359,11 @@ def enrich_task(session,task,result,uid,facts=None):
             if result.status!="cancelled" and can_change_status(session,task,uid,"in_progress",facts) and (not member or member.role!="assignee" or meta.status!="in_progress" or meta.legacy_mixed_statuses) and not new_row and not outsider:result.capabilities.append("take_task")
             if (not member or member.role not in {"assignee","watcher"}) and not outsider:result.capabilities.append("watch_task")
             if member and member.role=="watcher":result.capabilities.append("unwatch_task")
-            if any(person.user_id not in {None, uid} for person in result.assignees):
-                from tracker_collaboration import can_remind_assignees
-                if can_remind_assignees(session, task, meta, uid, queue):
+            from tracker_collaboration import can_remind_assignees
+            if can_remind_assignees(task, meta, uid, queue):
+                if any(person.user_id not in {None, uid} for person in result.assignees):
                     result.capabilities.append("remind_task_assignees")
+                result.capabilities.append("schedule_task_reminder")
             manages_roster = can_manage_task_roster(session,task,uid,facts)
             if manages_roster or can_invite_task_watcher(session,task,uid,queue,facts):
                 result.capabilities.append("add_task_watcher")

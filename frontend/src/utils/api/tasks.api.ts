@@ -19,6 +19,13 @@ import type {
 } from "./contract";
 import { idPath, allPages as page, page as onePage, request } from "./request";
 
+export interface TaskReminderSchedule {
+  revision: number;
+  days_before: number | null;
+  due_at: string | null;
+  sent_at: string | null;
+}
+
 export interface TaskMoveTarget {
   queue_id: string;
   name: string;
@@ -47,6 +54,10 @@ export const tasksApi = {
   watch: (id: string, data: Revision) => request<Task>("post", `/tasks/${idPath(id)}/watch`, data),
   remindAssignees: (id: string, idempotencyKey: string) =>
     request<{ recipient_count: number }>("post", `/tasks/${idPath(id)}/reminders`, { idempotency_key: idempotencyKey }),
+  reminderSchedule: (id: string, signal?: AbortSignal) =>
+    request<TaskReminderSchedule>("get", `/tasks/${idPath(id)}/reminder-schedule`, undefined, undefined, signal),
+  saveReminderSchedule: (id: string, data: Revision & { days_before: number | null }) =>
+    request<TaskReminderSchedule>("put", `/tasks/${idPath(id)}/reminder-schedule`, data),
   unwatch: (id: string, data: Revision) => request<Task>("post", `/tasks/${idPath(id)}/unwatch`, data),
   removeAssignee: (id: string, userId: number, data: Revision) => request<Task>("post", `/tasks/${idPath(id)}/assignees/${idPath(userId)}/remove`, data),
   assign: (id: string, userId: number, data: Revision) => request<Task>("post", `/tasks/${idPath(id)}/assignees/${idPath(userId)}/add`, data),
