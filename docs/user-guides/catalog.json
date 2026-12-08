@@ -32,11 +32,11 @@
     "audience": "leadership",
     "material_id": "897ffde7-b9cc-486f-bc99-042401ecaf97",
     "published_url": "https://profcom-cmc.ru/materials/897ffde7-b9cc-486f-bc99-042401ecaf97",
-    "published_source_sha256": "9601784bb073d6c753fe02741ad78e307daa7241e71e5d3a7e51cb73a70c3704",
+    "published_source_sha256": "49a65992aed054fed58d5f69a07c18851aa67b75e3372728d907e4b774f33c4c",
     "published_format": "journal-v1",
-    "published_revision": 12,
+    "published_revision": 13,
     "catalog_section": "general",
-    "revision": 12
+    "revision": 13
   },
   "authoring": {
     "title": "Как создавать и обновлять гайды",
