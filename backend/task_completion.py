@@ -2,6 +2,12 @@
 
 from datetime import datetime, timezone
 
+
+def kkr_issue_date(created_at, planned_start):
+    """Use the task's planned start, with the creation date for legacy tasks."""
+    return planned_start or created_at
+
+
 def _moment(value):
     try:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))

@@ -8,6 +8,7 @@ import { useDebouncedValue } from '../../utils/hooks/useDebouncedValue';
 import { displayTaskDate, taskDateChanged, taskDateDraft, toTaskDateUtc } from '../../utils/dates';
 import { profileFeaturesApi, type KkrTemplate, type TemplateSelection } from '../../utils/api/profileFeatures.api';
 import { ApiError, normalizeApiError } from '../../utils/api/request';
+import { keys } from '../../utils/api/queryKeys';
 import { tasksApi } from '../../utils/api/tasks.api';
 import { TaskDateField } from '../../pages/Workspace/TaskDateField';
 import { CriteriaGroup } from './CriteriaGroup';
@@ -21,6 +22,8 @@ import { QueryState, Empty } from './WorkspaceUI';
 import s from './AssessmentPanel.module.css';
 import w from './Workspace.module.css';
 import u from './UnifiedKkrEditor.module.css';
+
+const startKkrHint = 'Для надбавки за срочность используется плановое начало. Если оно не указано, берётся дата создания задачи.';
 
 /** The KKR window's form. Its bar at the window's bottom holds «Закрыть» and «Сохранить ККР» (owner A2);
  *  «Закрыть», ✕, Escape and the backdrop close the window through the unsaved-changes guard (A3). */
@@ -130,7 +133,7 @@ function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatc
       </div>}</div>}
     </div>}
   </form>{can(saved,'edit_assessment_dates') ? <AccountingDates taskId={taskId} /> :
-    can(task,'edit_own_task_start') && <details><summary>Изменить даты задачи</summary><OwnTaskStartForm task={task} /></details>}
+    can(task,'edit_own_task_start') && <details><summary>Изменить даты задачи</summary><p className={w.muted}>{startKkrHint}</p><OwnTaskStartForm task={task} /></details>}
   {(onClose||editable)&&<div className={u.footer}>
     {onClose&&<button type="button" className={w.button} disabled={busy} onClick={()=>leave(onClose)}>Закрыть</button>}
     {editable&&<button type="submit" form={formId} className={`${w.button} ${w.primary}`} disabled={busy||stale}>{busy?'Сохраняем…':'Сохранить ККР'}</button>}
@@ -142,6 +145,7 @@ function AccountingDates({taskId}:{taskId:string}) {
   const query=useQuery({queryKey:['assessments','task',taskId],queryFn:()=>tasksApi.inputs(taskId),enabled:open});
   return <details onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>Изменить даты задачи</summary>
+    <p className={w.muted}>{startKkrHint}</p>
     {open&&<QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>
       {query.data&&<AccountingDateForm inputs={query.data} refresh={()=>query.refetch()}/>}
     </QueryState>}
@@ -199,6 +203,9 @@ function AccountingDateForm({ inputs, refresh }: { inputs: TaskInputs; refresh: 
         client.invalidateQueries({ queryKey: ["kkr-history"] }),
         client.invalidateQueries({ queryKey: ["calendar"] }),
         client.invalidateQueries({ queryKey: ["summary"] }),
+        client.invalidateQueries({ queryKey: ["summaryVersions"] }),
+        client.invalidateQueries({ queryKey: ["season-statistics"] }),
+        client.invalidateQueries({ queryKey: keys.blockKkr }),
       ]);
       return { revisionKey: dateRevision(saved) };
     }}

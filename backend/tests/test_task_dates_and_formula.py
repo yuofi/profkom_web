@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from math import sqrt
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -78,22 +79,25 @@ def test_common_start_correction_uses_both_revisions_and_audits_reason(client, h
     actor = hierarchy["responsible_a"]
     organizer = hierarchy["organizer_a"]
     day = (datetime.now(ZoneInfo("Europe/Moscow")) + timedelta(days=1)).date()
-    initial_start = f"{day}T11:00:00+03:00"
+    deadline_day = day + timedelta(days=1)
+    initial_start = f"{deadline_day}T11:00:00+03:00"
     edited_start = f"{day}T12:00:00+03:00"
     task = require(client.post("/api/tasks", headers=actor.headers, json={
         **payload(hierarchy, hierarchy["subs"][0], organizer),
         "starts_at": initial_start,
-        "deadline_at": f"{day}T18:00:00+03:00",
+        "deadline_at": f"{deadline_day}T18:00:00+03:00",
     }))
     url = f"/api/tasks/{task['task_id']}"
+    accounting_url = url + "/accounting-batch"
     close_by_author(client, task["task_id"], actor)
-    require(client.put(url + "/accounting-batch", headers=actor.headers, json=batch_payload(batch(client, task, actor))))
-    assignment_id = task["assignments"][0]["assignment_id"]
+    assessment = batch_payload(batch(client, task, actor))
+    preview = require(client.post(accounting_url + "/preview", headers=actor.headers, json=assessment))
+    initial_score = 4
+    assert preview["assignments"][0]["score"] == pytest.approx(initial_score)
+    saved_assessment = require(client.put(accounting_url, headers=actor.headers, json=assessment))
+    assert saved_assessment["assignments"][0]["score"] == pytest.approx(initial_score)
     summary_url = f"/api/seasons/{task['season_id']}/summary"
     initial_summary_version = require(client.get(summary_url, headers=superuser.headers))["version"]
-    with db._session() as session:
-        contribution = session.query(ContributionORM).filter_by(assignment_id=assignment_id).one()
-        stored_score = (contribution.score, contribution.updated_at)
     inputs = require(client.get(url + "/assessment-inputs", headers=superuser.headers))
     window = {"date_from": f"{day}T00:00:00+03:00", "date_to": f"{day}T06:00:00+03:00",
               "sort": "starts", "q": task["task_key"]}
@@ -110,7 +114,7 @@ def test_common_start_correction_uses_both_revisions_and_audits_reason(client, h
 
     assert correct(actor).status_code == 403
     assert correct(superuser, reason=" ").status_code == 422
-    late = correct(superuser, starts_at=f"{day}T19:00:00+03:00")
+    late = correct(superuser, starts_at=f"{deadline_day}T19:00:00+03:00")
     assert (late.status_code, late.json()["detail"]["code"]) == (422, "task_start_after_deadline")
     assert correct(superuser, expected_public_revision=inputs["public_revision"] - 1).status_code == 409
     assert require(client.get(url + "/assessment-inputs", headers=superuser.headers)) == inputs
@@ -127,10 +131,12 @@ def test_common_start_correction_uses_both_revisions_and_audits_reason(client, h
     assert visible["revision"] == edited["public_revision"] == inputs["public_revision"] + 1
     in_range = require(client.get("/api/tasks", params=window, headers=organizer.headers))["items"]
     assert [item["task_id"] for item in in_range] == [task["task_id"]]
-    with db._session() as session:
-        contribution = session.query(ContributionORM).filter_by(assignment_id=assignment_id).one()
-        assert (contribution.score, contribution.updated_at) == stored_score
-    assert require(client.get(summary_url, headers=superuser.headers))["version"] == initial_summary_version
+    saved_batch = batch(client, task, actor)
+    changed_score = 2 * (1 + 1 / sqrt(2))
+    assert saved_batch["assignments"][0]["score"] == pytest.approx(changed_score)
+    preview = require(client.post(accounting_url + "/preview", headers=actor.headers, json=batch_payload(saved_batch)))
+    assert preview["assignments"][0]["score"] == pytest.approx(changed_score)
+    assert require(client.get(summary_url, headers=superuser.headers))["version"] > initial_summary_version
 
     query = {"target_kind": "task", "target_id": task["task_id"]}
     history = require(client.get("/api/history", params=query, headers=superuser.headers))
@@ -144,6 +150,9 @@ def test_common_start_correction_uses_both_revisions_and_audits_reason(client, h
     cleared = require(correct(superuser, starts_at=None, expected_revision=edited["revision"],
                               expected_public_revision=edited["public_revision"]))
     assert cleared["starts_at"] is None and not cleared["starts_all_day"]
+    created_day = datetime.fromisoformat(task["created_at"]).astimezone(ZoneInfo("Europe/Moscow")).date()
+    available_days = (deadline_day - created_day).days + 1
+    assert batch(client, task, actor)["assignments"][0]["score"] == pytest.approx(2 * (1 + 1 / sqrt(available_days)))
 
 
 @pytest.mark.parametrize("season_closed", [False, True])
@@ -152,13 +161,19 @@ def test_ordinary_author_corrects_only_their_own_planned_start(client, hierarchy
     lead = hierarchy["responsible_a"]
     outsider = hierarchy["outsider"]
     day = (datetime.now(ZoneInfo("Europe/Moscow")) + timedelta(days=1)).date()
+    edited_day = day + timedelta(days=1)
     initial = f"{day}T11:00:00+03:00"
-    deadline = f"{day}T18:00:00+03:00"
+    deadline = f"{edited_day}T18:00:00+03:00"
     task = require(client.post("/api/tasks", headers=author.headers, json={
         **payload(hierarchy, hierarchy["subs"][0], author),
-        "assignees": [], "starts_at": initial, "deadline_at": deadline,
+        "assignees": [{"user_id": author.user_id}], "starts_at": initial, "deadline_at": deadline,
     }))
     path = f"/api/tasks/{task['task_id']}"
+    close_by_author(client, task["task_id"], author)
+    inputs = batch_payload(batch(client, task, lead))
+    saved = require(client.put(path + "/accounting-batch", headers=lead.headers, json=inputs))
+    initial_score = 2 * (1 + 1 / sqrt(2))
+    assert saved["assignments"][0]["score"] == pytest.approx(initial_score)
     if season_closed:
         with db._session() as session:
             session.get(SeasonORM, task["season_id"]).state = "closed"
@@ -169,7 +184,7 @@ def test_ordinary_author_corrects_only_their_own_planned_start(client, hierarchy
     assert "edit_own_task_start" not in lead_view["capabilities"]
     assert client.get(path + "/assessment-inputs", headers=author.headers).status_code == 403
     inputs = require(client.get(path + "/assessment-inputs", headers=superuser.headers))
-    command = {"expected_revision": author_view["revision"], "starts_at": f"{day}T12:00:00+03:00",
+    command = {"expected_revision": author_view["revision"], "starts_at": f"{edited_day}T12:00:00+03:00",
                "starts_all_day": False, "reason": "Исправление времени начала автором"}
 
     def correct(actor, **values):
@@ -180,7 +195,7 @@ def test_ordinary_author_corrects_only_their_own_planned_start(client, hierarchy
     assert correct(author, deadline_at=deadline).status_code == 422
     assert correct(author, reason=" ").status_code == 422
     assert correct(author, starts_at=None, starts_all_day=True).status_code == 422
-    assert correct(author, starts_at=f"{day}T19:00:00+03:00").status_code == 422
+    assert correct(author, starts_at=f"{edited_day}T19:00:00+03:00").status_code == 422
     assert correct(author, expected_revision=author_view["revision"] + 1).status_code == 409
     assert require(client.get(path + "/assessment-inputs", headers=superuser.headers)) == inputs
 
@@ -193,6 +208,8 @@ def test_ordinary_author_corrects_only_their_own_planned_start(client, hierarchy
     assert updated_inputs["revision"] == inputs["revision"] + 1
     assert updated_inputs["assigned_at"] == inputs["assigned_at"]
     assert updated_inputs["criteria"] == inputs["criteria"]
+    expected_score = initial_score if season_closed else 4
+    assert batch(client, task, superuser)["assignments"][0]["score"] == pytest.approx(expected_score)
     assert correct(author).status_code == 409
     history = require(client.get("/api/history", params={"target_kind": "task", "target_id": task["task_id"]},
                                  headers=superuser.headers))
@@ -234,18 +251,23 @@ def test_past_task_uses_explicit_issue_and_completion_dates(client, hierarchy, m
     previewed = require(client.post(path + '/preview', headers=actor.headers, json=data))['assignments'][0]['score']
     result = require(client.put(path, headers=actor.headers, json=data))
     assert result["assignments"][0]["effective_completed_at"] == completed
-    assert result['assignments'][0]['score'] == previewed == pytest.approx(4)
+    expected_score = 2 * (1 + 1 / sqrt(3))
+    assert result['assignments'][0]['score'] == previewed == pytest.approx(expected_score)
     with db._session() as session:
         score = session.query(ContributionORM).filter_by(assignment_id=data["assignments"][0]["assignment_id"]).one().score
-        assert score == pytest.approx(4)  # Historical deadlines before creation use the one-day floor.
+        assert score == pytest.approx(expected_score)
 
 
 def test_season_formula_preview_publish_and_freeze(client, hierarchy, make_hr):
     w = hierarchy
     hr, _ = make_hr(block_name="HR")
     sid = w["season"]["season_id"]
-    task = require(client.post("/api/tasks", headers=w["responsible_a"].headers,
-                         json=payload(w, w["subs"][0], w["organizer_a"])))
+    day = (datetime.now(ZoneInfo("Europe/Moscow")) + timedelta(days=1)).date()
+    deadline_day = day + timedelta(days=2)
+    task = require(client.post("/api/tasks", headers=w["responsible_a"].headers, json={
+        **payload(w, w["subs"][0], w["organizer_a"]),
+        "starts_at": f"{day}T10:00:00+03:00", "deadline_at": f"{deadline_day}T18:00:00+03:00",
+    }))
     close_by_author(client, task["task_id"], w["responsible_a"])
     inputs = batch_payload(batch(client, task, hr))
     inputs["criteria"]["creative"] = True
@@ -259,6 +281,7 @@ def test_season_formula_preview_publish_and_freeze(client, hierarchy, make_hr):
             return row.score, row.calculation_version
 
     before = entry()
+    assert before[0] == pytest.approx(2 * 1.3 * (1 + 1 / sqrt(3)))
     path = f"/api/seasons/{sid}/kkr-formula"
     formula = require(client.get(path, headers=hr.headers))
     assert formula["can_edit"] and formula["revision"] == 1

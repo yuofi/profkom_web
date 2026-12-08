@@ -17,7 +17,7 @@ from database import (
 from registration import audit, now
 import access
 from participation import dt
-from task_completion import completion_at
+from task_completion import completion_at, kkr_issue_date
 from tracker_status import BACKLOG
 
 # The batch names exactly the criteria of database.KKR_CRITERIA_TABLE, no fewer and no more.
@@ -151,6 +151,7 @@ def preview(task_id, payload, uid):
         task, meta, season = _load(session, task_id, uid, write=True)
         rows, criteria = _draft_rows(session, task, meta, payload)
         default_completed = completion_at(session, task, meta)
+        issue_date = kkr_issue_date(task.created_at, meta.starts_at)
         rules, _ = season_rules(session, season.season_id)
         scores = []
         for value in payload.assignments:
@@ -160,7 +161,7 @@ def preview(task_id, payload, uid):
                     if value.hours is not None:
                         validate_hours(value.hours)
                     completed = _included_completion(value, rows[value.assignment_id], task, meta, default_completed)
-                    raw = calculate_kkr_score(task.created_at, task.deadline_at, criteria, value.hours,
+                    raw = calculate_kkr_score(issue_date, task.deadline_at, criteria, value.hours,
                                               value.evaluation, completed, rules=rules)
                     if raw is not None:
                         score = weighted_score(session, season.season_id, task.scope_kind, task.scope_id, raw)
@@ -209,7 +210,7 @@ def save(task_id, payload, uid):
             new=dict(hours=row.hours,evaluation=row.evaluation,effective_completed_at=row.effective_completed_at,
                      status=row.status,accounting_comment=row.accounting_comment)
             if old!=new:audit(session,'assignment',row.assignment_id,uid,reason,old,new)
-            _recalculate_assignment_contribution(session,row,task)
+            _recalculate_assignment_contribution(session, row, task, meta=meta)
             if payload.template_selection:
                 from profile_features import capture_template_use
                 capture_template_use(session,uid,payload.template_selection,'assessment',row.assignment_id,

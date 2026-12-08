@@ -2391,9 +2391,10 @@ def _assessment_inputs_dc(a: AssignmentORM, t: TaskORM, uid: int) -> AssessmentI
     )
 
 
-def _recalculate_assignment_contribution(session: Session, a: AssignmentORM, t: TaskORM):
+def _recalculate_assignment_contribution(session: Session, a: AssignmentORM, t: TaskORM, *, meta=None, record_completion=True):
     from tracker_status import BACKLOG
-    meta = session.query(TaskTrackerORM).filter_by(task_id=t.task_id).one_or_none()
+    if meta is None:
+        meta = session.query(TaskTrackerORM).filter_by(task_id=t.task_id).one_or_none()
     if t.scope_kind == "queue" or (meta and (meta.status == "cancelled" or meta.task_type == BACKLOG)):
         session.query(ContributionORM).filter_by(assignment_id=a.assignment_id).delete(synchronize_session=False)
         return  # independent queues, cancelled tasks and backlogs do not earn task credit
@@ -2415,12 +2416,13 @@ def _recalculate_assignment_contribution(session: Session, a: AssignmentORM, t: 
             if not eff_comp:
                 last_sub = session.query(SubmissionORM).filter_by(assignment_id=a.assignment_id).order_by(SubmissionORM.submitted_at.desc()).first()
                 eff_comp = last_sub.submitted_at if last_sub else None
-            if eff_comp:
+            if eff_comp and record_completion:
                 a.effective_completed_at = eff_comp
         from season_formula import season_rules
+        from task_completion import kkr_issue_date
         rules, version = season_rules(session, t.season_id)
         score = calculate_kkr_score(
-            assigned_at_str=t.created_at,
+            assigned_at_str=kkr_issue_date(t.created_at, meta.starts_at if meta else None),
             deadline_at_str=t.deadline_at,
             criteria_dict=crit_dict,
             hours=a.hours,
@@ -2464,6 +2466,31 @@ def _recalculate_assignment_contribution(session: Session, a: AssignmentORM, t: 
         session.query(ContributionORM).filter(
             ContributionORM.assignment_id == a.assignment_id
         ).delete(synchronize_session=False)
+
+
+def refresh_task_start_accounting(session, task, meta, season, uid, reason, *, allow_closed=False):
+    """Reprice work already credited after a change to the task's issue date."""
+    if season is None or task.scope_kind == "queue":
+        return
+    if season.state == "closed":
+        import access
+        if not allow_closed or not access.allowed(uid, "summary.correct"):
+            return
+    assignments = session.query(AssignmentORM).join(
+        ContributionORM, ContributionORM.assignment_id == AssignmentORM.assignment_id
+    ).filter(
+        AssignmentORM.task_id == task.task_id,
+        ContributionORM.season_id == season.season_id,
+        ContributionORM.score.is_not(None),
+    ).all()
+    if not assignments:
+        return
+    from season_summaries import refresh, store_snapshot
+    if season.state == "closed":
+        store_snapshot(session, season.season_id, uid, "Preserved before task start correction", capture_analytics=False)
+    for assignment in assignments:
+        _recalculate_assignment_contribution(session, assignment, task, meta=meta, record_completion=False)
+    refresh(session, season.season_id, uid, reason)
 
 
 def _recalculate_merit_contribution(session: Session, m: MeritORM):
@@ -6548,12 +6575,12 @@ class Database:
             if not reason or not reason.strip():
                 raise InvalidInput("Reason is required")
 
-            # Planned-start-only edits are independent of historical accounting inputs.
-            change_accounting = not start_supplied or any(
+            # Start-only corrections use their own validation, also for historical tasks.
+            change_other_accounting = not start_supplied or any(
                 value is not None for value in (assigned_at, deadline_at, criteria)
             )
             final_deadline = deadline_at or t.deadline_at
-            if change_accounting and final_deadline is not None:
+            if change_other_accounting and final_deadline is not None:
                 period(assigned_at or t.assigned_at, final_deadline, season, start_moved=assigned_at is not None and deadline_at is None)
             if start_changed or deadline_at is not None:
                 validate_planned_start(new_start, final_deadline, season)
@@ -6587,13 +6614,17 @@ class Database:
                 "criteria": json.loads(t.criteria_json or "{}"),
             })
 
-            if change_accounting:
+            if change_other_accounting:
+                from season_summaries import refresh, store_snapshot
+                if new_start != old_start and state == "closed":
+                    store_snapshot(session, t.season_id, user_id, "Preserved before task start correction", capture_analytics=False)
                 assignments = session.query(AssignmentORM).filter(AssignmentORM.task_id == t.task_id).all()
                 for a in assignments:
-                    _recalculate_assignment_contribution(session, a, t)
+                    _recalculate_assignment_contribution(session, a, t, meta=meta)
 
-                from season_summaries import refresh
                 refresh(session, t.season_id, user_id, reason)
+            elif new_start != old_start:
+                refresh_task_start_accounting(session, t, meta, season, user_id, reason, allow_closed=True)
             session.commit()
             return self.get_task_assessment_inputs(task_id, user_id)
 
