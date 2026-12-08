@@ -1,3 +1,7 @@
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import type { Comment, UserRef } from "../../utils/api/contract";
 import { getContactRoute } from "../../utils/routes";
 import { describeCommentImages } from "./taskInlineImages";
@@ -6,11 +10,30 @@ interface PendingMention { user: UserRef; start: number; end: number; token: str
 export interface CommentMentionDraft { body: string; pending: PendingMention[] }
 export const newCommentMentionDraft = (body = ""): CommentMentionDraft => ({ body, pending: [] });
 const localLink = /(?<!!|\\)\[(?:\\.|[^\]\\\n])*\]\(\/contacts\/([1-9][0-9]*)\)/g;
+const replyMarkdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+
+function withoutPreviousQuotes(source: string): string {
+  if (!/^ {0,3}>/m.test(source)) return source;
+  const quotes = replyMarkdown.parse(source).children.filter(node => node.type === "blockquote");
+  if (!quotes.length) return source;
+  const parts: string[] = [];
+  let cursor = 0;
+  // Replies insert top-level blockquotes. Remove their source ranges, including
+  // lazy continuation lines, and keep the original Markdown of the other blocks.
+  for (const quote of quotes) {
+    const start = quote.position?.start.offset, end = quote.position?.end.offset;
+    if (start === undefined || end === undefined) continue;
+    parts.push(source.slice(cursor, source.lastIndexOf("\n", start - 1) + 1));
+    cursor = end;
+  }
+  parts.push(source.slice(cursor));
+  return parts.map(part => part.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "")).filter(part => part.trim()).join("\n\n");
+}
 
 export function quoteComment(comment: Pick<Comment, "author" | "content" | "attachments">) {
   const plain = (value: string) => value.replace(/[\r\n]+/g, " ").replace(/[[\]\\`*_<>~]/g, "\\$&");
   const author = plain(comment.author.display_name);
-  const body = describeCommentImages(comment.content.body.replace(/\r\n?/g, "\n"))
+  const body = describeCommentImages(withoutPreviousQuotes(comment.content.body.replace(/\r\n?/g, "\n")))
     .replace(localLink, token => token.slice(1, token.lastIndexOf("](")))
     .trimEnd();
   const files = (comment.attachments ?? []).map(file => plain(file.name)).join(", ");
