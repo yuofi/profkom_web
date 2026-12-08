@@ -1,15 +1,15 @@
 """Public planning, checklist, relations and private favorites for the task tracker.
 
-These objects never write Assignment inputs/outcomes or accounting snapshots. Both public
-revisions/history advance together when adding or removing a link. Personal favorites
-do not advance either counter.
+Planning changes can reprice existing task credits. Both public revisions/history
+advance together when adding or removing a link. Personal favorites do not advance
+either counter.
 """
 from datetime import datetime, timezone
 import json
 import uuid
 
 from sqlalchemy import or_
-from database import db, SeasonORM, TaskORM, TaskTrackerORM, TaskChecklistORM, TaskLinkORM, TaskFavoriteORM
+from database import db, SeasonORM, TaskORM, TaskTrackerORM, TaskChecklistORM, TaskLinkORM, TaskFavoriteORM, refresh_task_start_accounting
 from errors import Forbidden, InvalidInput, NotFound, Conflict, revision_conflict
 from read_context import orm_rows, prime_rows, cached
 from tracker_status import BACKLOG
@@ -140,9 +140,9 @@ def apply_fields(session, task, values, uid=None, *, initial=False):
                 raise InvalidInput("Unsupported priority")
             before = meta.priority or "normal"
         else:
-            from validation import task_time
+            from validation import planned_start
             all_day = bool(values.get("starts_all_day"))
-            after = task_time(after, all_day=all_day)
+            after = planned_start(after, all_day=all_day, previous=meta.starts_at)
             if after and task.deadline_at and _moment(after) > _moment(task.deadline_at):
                 raise InvalidInput("Planned start must not be later than the deadline")
             before = meta.starts_at
@@ -172,7 +172,7 @@ def apply_fields(session, task, values, uid=None, *, initial=False):
 
 def patch(task_id, uid, expected_revision, values):
     """One public revision for a mixed classic/planning/checklist edit, all-or-nothing."""
-    from tracker import visible_task, can_edit_public, can_edit_description, patch_files
+    from tracker import visible_task, can_edit_public, can_edit_description, metadata, patch_files
     values = dict(values)
     extras = {name: values[name] for name in FIELDS if name in values}
     classic = {name: values[name] for name in ("title", "description", "parent_task_id", "file_ids") if name in values}
@@ -193,12 +193,18 @@ def patch(task_id, uid, expected_revision, values):
                 if classic.get("file_ids") is not None:
                     patch_files(task_id, uid, task.revision, classic["file_ids"], increment_revision=False,
                                 build_response=False)
+            meta = metadata(session, task) if "starts_at" in extras else None
+            old_start = meta.starts_at if meta is not None else None
             changed = apply_fields(session, task, extras, uid)
             if "season_id" in values:
                 from task_seasons import assign
                 changed = assign(session, task, values["season_id"], uid) or changed
             if changed and not classic:
                 task.revision += 1
+            if meta is not None and meta.starts_at != old_start:
+                meta.assessment_revision = (meta.assessment_revision or 1) + 1
+                season = session.get(SeasonORM, task.season_id) if task.season_id else None
+                refresh_task_start_accounting(session, task, meta, season, uid, "Изменено плановое начало задачи")
             session.commit()
             return db.get_task(task_id, uid)
 
@@ -249,6 +255,8 @@ def correct_own_task_start(task_id, uid, expected_revision, starts_at, starts_al
             db.record_task_inputs_audit(session, task, uid, reason, before, after)
             activity(session, task, "task_updated", uid, "Изменено плановое начало задачи",
                      at=task.updated_at, changes=changes)
+            if start != before["starts_at"]:
+                refresh_task_start_accounting(session, task, meta, season, uid, reason, allow_closed=True)
             session.commit()
         return db.get_task(task_id, uid)
 

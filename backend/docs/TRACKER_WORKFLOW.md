@@ -100,8 +100,10 @@ revision and private right; a bad later row rolls back the whole command. The cr
 are exactly the keys of `database.KKR_CRITERIA_TABLE`: an unknown key or a missing one
 is 422. A stored key the table does not name is ignored (`criteria_flags`), so a record
 carrying one equals the same choice without it and gets no new revision or audit entry.
-The automatic deadline premium uses inclusive Moscow calendar days from the task's
-creation day to the deadline. On closure the default work completion is the later of
+The automatic deadline premium counts Moscow calendar days from the task's planned
+start through its deadline. If no start is set, the calculation uses the creation
+day. Editing the start in an unclosed season recalculates the task's existing scores.
+On closure the default work completion is the later of
 the deadline and the last recorded transition to `completed`. If both are absent,
 the recorded closure supplies the date. Deadline-free tasks receive no urgency
 premium or lateness penalty.

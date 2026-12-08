@@ -8,12 +8,13 @@ from pydantic import Field, StrictFloat
 
 import access
 from auth import get_current_user
-from database import AssignmentORM, ContributionORM, KKR_FACTORS, MeritORM, SeasonORM, TaskORM, calculate_kkr_score, criteria_flags, db
+from database import AssignmentORM, ContributionORM, KKR_FACTORS, MeritORM, SeasonORM, TaskORM, TaskTrackerORM, calculate_kkr_score, criteria_flags, db
 from domain_models import SeasonFormulaORM
 from errors import Forbidden, InvalidInput, NotFound, revision_conflict, season_closed
 from models import User
 from registration import audit, now
 from season_summaries import current, refresh
+from task_completion import kkr_issue_date
 from validation import Command
 
 
@@ -62,12 +63,16 @@ def _changes(session, season, rules):
     """Score existing ledger entries without creating or deleting work records."""
     sid = season.season_id
     changes = []
-    tasks = session.query(ContributionORM, TaskORM.created_at, TaskORM.deadline_at, TaskORM.criteria_json,
+    tasks = session.query(ContributionORM, TaskORM.created_at, TaskTrackerORM.starts_at, TaskORM.deadline_at, TaskORM.criteria_json,
                           AssignmentORM.hours, AssignmentORM.evaluation, AssignmentORM.effective_completed_at).select_from(ContributionORM).join(
         AssignmentORM, AssignmentORM.assignment_id == ContributionORM.assignment_id).join(
-        TaskORM, TaskORM.task_id == AssignmentORM.task_id).filter(ContributionORM.season_id == sid)
-    for entry, assigned_at, deadline_at, criteria, hours, evaluation, completed_at in tasks:
-        score = calculate_kkr_score(assigned_at, deadline_at, criteria_flags(criteria), hours, evaluation, completed_at, rules=rules)
+        TaskORM, TaskORM.task_id == AssignmentORM.task_id).outerjoin(
+        TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id).filter(ContributionORM.season_id == sid)
+    for entry, created_at, planned_start, deadline_at, criteria, hours, evaluation, completed_at in tasks:
+        score = calculate_kkr_score(
+            kkr_issue_date(created_at, planned_start), deadline_at,
+            criteria_flags(criteria), hours, evaluation, completed_at, rules=rules,
+        )
         if score is not None:
             changes.append((entry, score))
 
