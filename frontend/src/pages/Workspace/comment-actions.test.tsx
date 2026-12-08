@@ -11,6 +11,7 @@ import { historyApi } from "../../utils/api/history.api";
 import { ApiError } from "../../utils/api/request";
 import { richText, type Comment, type Task } from "../../utils/api/contract";
 import { TrackerTaskPage } from "./TrackerTaskDetail";
+import { quoteComment } from "./commentMentionDraft";
 
 let page: Awaited<ReturnType<typeof mountWorkspace>> | undefined;
 afterEach(async () => { await page?.cleanup();page = undefined;vi.restoreAllMocks(); });
@@ -90,16 +91,21 @@ it("the «⋯» menu offers the comment's own commands with their icons and is k
   expect(document.querySelector('[role="menu"]')).toBeNull();expect(document.activeElement).toBe(opener);
 });
 
-it("both reply actions append a quote to the existing draft and focus it, including from preview", async () => {
-  const original = makeComment({ capabilities: [], content: richText("Первая строка\n\nВторая строка") });
+it("both reply actions quote the author without earlier quotes and focus the existing draft", async () => {
+  const code = "```text\n> Строка внутри кода\n```";
+  const original = makeComment({ capabilities: [], content: richText(
+    `Первая строка\n\n> Старая цитата\n>\n> > Цитата внутри цитаты\nпродолжение цитаты\n\nВторая строка\n\n${code}`,
+  ) });
   await mount([original]);
   const field = () => page!.container.querySelector<HTMLTextAreaElement>('[data-markdown-editor="comment"] textarea');
-  const quote = `> **${original.author.display_name}**\n>\n> Первая строка\n>\n> Вторая строка\n\n`;
+  const quotedCode = code.split("\n").map(line => `> ${line}`).join("\n");
+  const quote = `> **${original.author.display_name}**\n>\n> Первая строка\n>\n> Вторая строка\n>\n${quotedCode}\n\n`;
   await change(field()!, "Уже пишу ответ");
   field()!.select();
   await act(async () => replyButton()!.click());
   await waitForPage(page!, () => field()?.value.endsWith(quote) === true);
   expect(field()?.value).toBe(`Уже пишу ответ\n\n${quote}`);
+  expect(article().querySelector("blockquote blockquote")?.textContent).toContain("Цитата внутри цитаты");
   expect(document.activeElement).toBe(field());
   expect(field()!.selectionStart).toBe(field()!.value.length);
 
@@ -111,6 +117,18 @@ it("both reply actions append a quote to the existing draft and focus it, includ
   expect(document.activeElement).toBe(field());
   await act(async () => composer.querySelector<HTMLButtonElement>('[aria-label="Отменить"]')!.click());
   expect(field()?.value).toBe(`Уже пишу ответ\n\n${quote}`);
+});
+
+it("repeated replies keep a single quote and quote-only comments fall back to their attachments", () => {
+  let body = "Первое сообщение";
+  for (const text of ["Первый ответ", "Второй ответ", "Третий ответ", "Четвёртый ответ"]) {
+    const original = makeComment({ content: richText(body) });
+    const quote = quoteComment(original);
+    expect(quote).toBe(`> **${original.author.display_name}**\n>\n> ${body.split("\n\n").at(-1)}`);
+    body = `${quote}\n\n${text}`;
+  }
+  const attachmentOnly = makeComment({ content: richText("> Чужой текст"), attachments: [file] });
+  expect(quoteComment(attachmentOnly)).toBe(`> **${attachmentOnly.author.display_name}**\n>\n> Вложения: смета.pdf`);
 });
 
 it("publishes a plain quote of attached images and mentions without rebinding the source files or pinging anyone", async () => {
