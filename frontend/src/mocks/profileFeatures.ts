@@ -11,14 +11,20 @@ export function profileFeatureMock(state: Fixtures, taskHistory?: () => Map<stri
   const preferences: NotificationPreferences = { tracker: { email: false, telegram: false, vk: false }, applications: { email: false, telegram: false, vk: false }, pgas: { email: false, telegram: false, vk: false } };
   const awards: Achievement[] = [], grants: AchievementGrant[] = [], templates: KkrTemplate[] = [];
   const global = state.chair || state.role === "chair-deputy" || state.role === "hr";
-  const scopes: FeaturesContext["award_scopes"] = [
-    ...(global ? [{ kind: "global" as const, id: null, name: "Профком" }] : []),
-    ...state.blocks.filter(row => global || row.master?.user.user_id === state.session.user_id).map(row => ({ kind: "block" as const, id: row.block_id, name: row.name })),
-    ...state.events.filter(row => global || row.leaders.some(leader => leader.user.user_id === state.session.user_id)).map(row => ({ kind: "event" as const, id: row.event_id, name: row.title })),
+  const scopeOptions = (hasGlobalAccess: boolean): FeaturesContext["award_scopes"] => [
+    ...(hasGlobalAccess ? [{ kind: "global" as const, id: null, name: "Профком" }] : []),
+    ...state.blocks.filter(row => hasGlobalAccess || row.master?.user.user_id === state.session.user_id).map(row => ({ kind: "block" as const, id: row.block_id, name: row.name })),
+    ...state.events.filter(row => hasGlobalAccess || row.leaders.some(leader => leader.user.user_id === state.session.user_id)).map(row => ({ kind: "event" as const, id: row.event_id, name: row.title })),
   ];
-  const context: FeaturesContext = { award_scopes: scopes, template_scopes: scopes, can_create_personal_template: scopes.length > 0 || state.manager, award_icons: ["workspace_premium", "celebration", "school", "badge", "fact_check", "groups"] };
+  const scopes = scopeOptions(global);
+  const context = { template_scopes: scopes, can_create_personal_template: scopes.length > 0 || state.manager, award_icons: ["workspace_premium", "celebration", "school", "badge", "fact_check", "groups"] };
+  const awardScopes = () => scopeOptions(global || state.session.service_account === true);
+  const managesAward = (row: Achievement) => awardScopes().some(scope => scope.kind === row.scope.kind && scope.id === row.scope.id);
+  const awardDto = (row: Achievement): Achievement => ({
+    ...row,
+    capabilities: managesAward(row) ? row.archived ? ["manage_achievement"] : ["manage_achievement", "grant_achievement"] : [],
+  });
   const editor = () => ({ revision, fingerprint: String(revision).padStart(64, "0"), contact: copy(state.profile) });
-  const ownAward = (row: Achievement) => global || scopes.some(scope => scope.kind === row.scope.kind && scope.id === row.scope.id);
   const hiddenHistory = new Map<string, string>();
   // The VK channel follows the demo's link as the session shows it (BOT_API.md, stage 3):
   // linked with messages allowed — ready; the integration off — not connected.
@@ -44,8 +50,8 @@ export function profileFeatureMock(state: Fixtures, taskHistory?: () => Map<stri
       if (hiddenHistory.has(parts[2]) || data.expected_revision !== 1) return fail(409, "revision_conflict");
       hiddenHistory.set(parts[2], mockNow);return [200, { status: "hidden" }];
     }
-    if (path === "/profile/me/features-context") return [200, copy(context)];
-    if (path === "/profile/me/features-flags") return [200, { has_award_scopes: context.award_scopes.length > 0, can_create_personal_template: context.can_create_personal_template }];
+    if (path === "/profile/me/features-context") return [200, copy({ ...context, award_scopes: awardScopes() })];
+    if (path === "/profile/me/features-flags") return [200, { has_award_scopes: awardScopes().length > 0, can_create_personal_template: context.can_create_personal_template }];
     if (path === "/profile/me/editor") {
       if (method === "patch") {
         if (data.expected_revision !== revision || data.expected_fingerprint !== editor().fingerprint) return fail(409, "revision_conflict");
@@ -70,20 +76,21 @@ export function profileFeatureMock(state: Fixtures, taskHistory?: () => Map<stri
     }
     if (parts[0] === "profiles" && parts[2] === "achievements") return [200, { items: copy(grants.filter(grant => grant.user.user_id === Number(parts[1]))) }];
     if (path === "/achievements") {
-      if (method === "get") return [200, { items: copy(awards) }];
-      const scope = scopes.find(scope => scope.kind === data.scope_kind && scope.id === (data.scope_id ?? null));
+      if (method === "get") return [200, { items: copy(awards.map(awardDto).filter(award => !award.archived || award.capabilities.includes("manage_achievement"))) }];
+      const scope = awardScopes().find(scope => scope.kind === data.scope_kind && scope.id === (data.scope_id ?? null));
       if (!scope) return fail(403, "forbidden");
-      const row: Achievement = { achievement_id: `fixture-award-${++counter}`, title: String(data.title), description: String(data.description ?? ""), icon: String(data.icon), scope, revision: 1, archived: false, capabilities: ["manage_achievement", "grant_achievement"] };
-      awards.push(row);return [200, copy(row)];
+      const row: Achievement = { achievement_id: `fixture-award-${++counter}`, title: String(data.title), description: String(data.description ?? ""), icon: String(data.icon), scope, revision: 1, archived: false, capabilities: [] };
+      awards.push(row);return [200, copy(awardDto(row))];
     }
     if (parts[0] === "achievements" && parts[1]) {
-      const award = awards.find(award => award.achievement_id === parts[1]);if (!award) return fail(404, "not_found");if (!ownAward(award)) return fail(403, "forbidden");if (data.expected_revision !== award.revision) return fail(409, "revision_conflict");
+      const award = awards.find(award => award.achievement_id === parts[1]);if (!award) return fail(404, "not_found");if (!managesAward(award)) return fail(403, "forbidden");if (data.expected_revision !== award.revision) return fail(409, "revision_conflict");
       if (parts[2] === "grant") {
+        if (award.archived) return fail(409, "conflict");
         const person = state.people.find(person => person.user_id === data.user_id);if (!person) return fail(422, "invalid_input");
         const grant: AchievementGrant = { grant_id: `fixture-grant-${++counter}`, achievement_id: award.achievement_id, achievement: copy(award), user: person, issued_by: state.user, issued_at: mockNow, note: String(data.note ?? ""), revoked_at: null, revoked_by: null, revoke_reason: null, revision: 1, capabilities: ["revoke_achievement"], history: [{ event_id: `fixture-award-event-${counter}`, kind: "issued", actor: state.user, created_at: mockNow }] };
         grants.unshift(grant);return [200, copy(grant)];
       }
-      Object.assign(award, data, { revision: award.revision + 1 });return [200, copy(award)];
+      Object.assign(award, data, { revision: award.revision + 1 });return [200, copy(awardDto(award))];
     }
     if (parts[0] === "achievement-grants") {
       const grant = grants.find(grant => grant.grant_id === parts[1]);if (!grant) return fail(404, "not_found");if (data.expected_revision !== grant.revision) return fail(409, "revision_conflict");

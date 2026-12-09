@@ -51,23 +51,42 @@ def test_awards_repeat_have_immutable_snapshot_and_revoke_history(client, superu
         assert session.query(ContributionORM).count() == 0
 
 
-def test_award_author_grants_across_teams_but_other_managers_cannot(client, superuser, make_user):
+def test_award_current_managers_can_grant_across_teams_and_after_master_transfer(client, superuser, make_user):
     master, member, outsider, deputy = [make_user() for _ in range(4)]
     db.create_block(Block(name="Owned", master="", arr_of_human=[member.user_id]))
-    block = db.set_block_leader("Owned", master.user_id)
+    db.set_block_leader("Owned", master.user_id)
     card = ok(request(client, superuser, "get", "/blocks/Owned"))
     leader = card["master"]
     ok(request(client, superuser, "put", f"/role-assignments/{leader['role_assignment_id']}/deputies", {"expected_revision": leader["revision"], "user_ids": [deputy.user_id]}))
     award = ok(request(client, master, "post", "/achievements", dict(title="Своей команде", scope_kind="block", scope_id=card["block_id"])))
+    grant_path = f"/achievements/{award['achievement_id']}/grant"
     for person in [master, member, outsider]:
-        ok(request(client, master, "post", f"/achievements/{award['achievement_id']}/grant", dict(expected_revision=1, user_id=person.user_id)))
+        ok(request(client, master, "post", grant_path, dict(expected_revision=1, user_id=person.user_id)))
     path = f"/achievements?recipient_user_id={outsider.user_id}"
-    assert "grant_achievement" in ok(request(client, master, "get", path))["items"][0]["capabilities"]
-    assert "grant_achievement" not in ok(request(client, superuser, "get", path))["items"][0]["capabilities"]
-    assert request(client, superuser, "post", f"/achievements/{award['achievement_id']}/grant", dict(expected_revision=1, user_id=outsider.user_id)).status_code == 403
-    assert request(client, deputy, "post", f"/achievements/{award['achievement_id']}/grant", dict(expected_revision=1, user_id=member.user_id)).status_code == 403
+    for manager in [master, superuser]:
+        assert "grant_achievement" in ok(request(client, manager, "get", path))["items"][0]["capabilities"]
+    grant_data = dict(expected_revision=award["revision"], user_id=member.user_id)
+    ok(request(client, superuser, "post", grant_path, grant_data))
+    for actor in [deputy, outsider]:
+        assert request(client, actor, "post", grant_path, grant_data).status_code == 403
     assert request(client, master, "post", "/achievements", dict(title="Нельзя глобально", scope_kind="global")).status_code == 403
     assert request(client, outsider, "post", "/achievements", dict(title="Нельзя самому", scope_kind="global")).status_code == 403
+
+    card_path = f"/blocks/{card['block_id']}"
+    revision = ok(request(client, superuser, "get", card_path))["revision"]
+    ok(request(client, superuser, "put", f"{card_path}/leader", dict(user_id=outsider.user_id, expected_revision=revision)))
+
+    assert "grant_achievement" in ok(request(client, outsider, "get", path))["items"][0]["capabilities"]
+    assert "grant_achievement" not in ok(request(client, master, "get", path))["items"][0]["capabilities"]
+    grant = ok(request(client, outsider, "post", grant_path, grant_data))
+    assert grant["issued_by"]["user_id"] == outsider.user_id
+    assert request(client, master, "post", grant_path, grant_data).status_code == 403
+
+    archived = ok(request(client, outsider, "patch", f"/achievements/{award['achievement_id']}", dict(
+        expected_revision=award["revision"], title=award["title"], icon=award["icon"], archived=True,
+    )))
+    assert "grant_achievement" not in archived["capabilities"]
+    assert request(client, outsider, "post", grant_path, {**grant_data, "expected_revision": archived["revision"]}).status_code == 409
 
 
 def test_global_awards_follow_achievement_manage_not_the_summary_readers(client, superuser, make_user):

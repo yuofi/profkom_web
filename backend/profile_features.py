@@ -173,7 +173,7 @@ def award_dto(session, row, actor):
     capabilities = []
     if award_manager(actor, row.scope_kind, row.scope_id):
         capabilities.append("manage_achievement")
-        if row.created_by_user_id == actor and not row.archived:
+        if not row.archived:
             capabilities.append("grant_achievement")
     return dict(achievement_id=row.achievement_id, title=row.title, description=row.description,
                 icon=row.icon, scope=scope_data(session, row.scope_kind, row.scope_id),
@@ -607,8 +607,8 @@ def register_routes(router):
             row = s.get(AchievementDefinitionORM, achievement_id)
             if not row:
                 fail(404, "Achievement not found")
-            if row.created_by_user_id != cur.user_id or not award_manager(cur.user_id, row.scope_kind, row.scope_id):
-                fail(403, "Only the award author with current permission may issue it")
+            if not award_manager(cur.user_id, row.scope_kind, row.scope_id):
+                fail(403, "Only current award managers for this scope may issue this award")
             version(row, payload.expected_revision)
             if row.archived:
                 fail(409, "Archived achievements cannot be issued")
