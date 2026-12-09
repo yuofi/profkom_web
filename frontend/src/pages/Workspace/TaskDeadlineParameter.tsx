@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { text } from "../../components/Workspace/formValues";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
-import type { Task, TaskInputs } from "../../utils/api/contract";
+import type { SeasonState, Task, TaskInputs } from "../../utils/api/contract";
 import { tasksApi } from "../../utils/api/tasks.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { toTaskDateUtc, displayDate, displayTaskDate, moscowInput } from "../../utils/dates";
@@ -13,23 +13,37 @@ import { TrackerTaskDialog } from "./TrackerTaskDialog";
 import { taskStatus } from "./trackerStatus";
 import s from "./TrackerTaskDetail.module.css";
 
+function deadlineRestriction(task: Task, seasonState?: SeasonState) {
+  const status = taskStatus(task);
+  if (status === "cancelled") return "Задача отменена. Её срок больше не продлевается.";
+  if (seasonState === "closed") return "Сезон закрыт. Срок могут исправить председатель, его заместители и мастер HR.";
+
+  const editors = "председатель, его заместители, мастер HR и зам мастера HR";
+  if (status === "closed") return "Задача закрыта. Срок закрытой задачи могут исправить " + editors + ".";
+  if (seasonState === "planned") return "Сезон ещё не открыт. До открытия срок могут изменить " + editors + ".";
+  if (seasonState === "summarizing") return "В сезоне идёт подведение итогов. Срок могут изменить " + editors + ".";
+  if (!task.deadline_at) return "Дедлайн ещё не задан. Задать его могут " + editors + ".";
+  if (task.scope.kind === "block") return "Продлить срок могут мастер и зам мастера этого блока.";
+  if (task.scope.kind === "subevent") return "Продлить срок может ответственный за это подмероприятие.";
+  return "Изменить срок могут " + editors + ".";
+}
+
 export function TaskDeadlineParameter({ task, now, onSaved }: { task: Task; now: number; onSaved?: () => void }) {
   const { session } = useSession();
   const accountable = can(task, "view_assessment_inputs") && task.scope.kind !== "queue";
   const canExtend = accountable && can(task, "extend_task_deadline");
   const inputs = useQuery({ queryKey: ["assessments", "task", task.task_id], queryFn: () => tasksApi.inputs(task.task_id), enabled: accountable && (canExtend || can(session, "view_summary")) });
   const [moving, setMoving] = useState(false);
-  const cancelled = taskStatus(task) === "cancelled";
   const canMove = accountable && can(inputs.data, "edit_assessment_dates");
   const movable = canMove || canExtend;
-  const manager = !cancelled && (accountable || can(task, "edit_task") || can(task, "edit_task_metadata"));
+  const manager = accountable || can(task, "edit_task") || can(task, "edit_task_metadata");
   // The task page reads the seasons with the task (PF-14); the hint joins that entry.
   const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, refetchOnMount: false, enabled: manager });
-  const closed = seasons.data?.items.find(item => item.season_id === task.season_id)?.state === "closed";
+  const season = seasons.data?.items.find(item => item.season_id === task.season_id);
   return <div><dt>Дедлайн, МСК</dt><dd>
     <TaskDeadlineValue task={task} now={now} />
     {movable ? <button type="button" className={s.deadlineEdit} disabled={!inputs.data} onClick={() => setMoving(true)}>{canMove ? "Перенести срок" : "Продлить срок"}</button>
-      : manager && !inputs.isLoading && !seasons.isLoading && <p className={s.seasonContext}>{closed ? "Срок закрытого сезона переносят председатель, замы и мастер HR" : "Срок переносят председатель, замы, мастер HR и его заместитель"}</p>}
+      : manager && !inputs.isLoading && !seasons.isLoading && <p className={s.seasonContext}>{deadlineRestriction(task, season?.state)}</p>}
     {moving && movable && inputs.data && <UnsavedChangesScope><DeadlineEditor task={task} inputs={inputs.data} extendOnly={!canMove} refetch={() => void inputs.refetch()} onClose={() => setMoving(false)} onSaved={onSaved} /></UnsavedChangesScope>}
   </dd></div>;
 }
