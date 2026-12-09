@@ -950,15 +950,15 @@ it("moves the deadline only through reasoned assessment inputs and tells other m
   expect(dialog.isConnected).toBe(false);expect(page!.container.textContent).toContain("Изменения сохранены");
   expect(page!.container.querySelector('[aria-label="Параметры задачи"] time')?.getAttribute("datetime")).toBe("2026-11-20T15:00:00.000Z");
   await page!.cleanup();read.mockResolvedValue({ ...inputs, capabilities: ["edit_assessment_inputs"] });
-  await mountTask(makeTask({ capabilities: ["read_task", "view_assessment_inputs"] }));
-  expect(page!.container.textContent).toContain("Срок переносят председатель, замы, мастер HR и его заместитель");expect(page!.container.textContent).not.toContain("Перенести срок");
+  await mountTask(makeTask({ capabilities: ["read_task", "view_assessment_inputs"], deadline_at: null }));
+  expect(page!.container.textContent).toContain("Дедлайн ещё не задан.");expect(page!.container.textContent).not.toContain("Перенести срок");
   await page!.cleanup();read.mockClear();
   await mountTask(makeTask({ capabilities: ["read_task", "comment_task"] }));
-  expect(read).not.toHaveBeenCalled();expect(page!.container.textContent).not.toContain("Срок переносят");
+  expect(read).not.toHaveBeenCalled();expect(page!.container.textContent).not.toContain("Дедлайн ещё не задан.");
   // Reading accounting inputs alone does not grant deadline extension.
   await page!.cleanup();const lead = createFixtures("organizer").session;expect(lead.capabilities).not.toContain("view_summary");
-  page = await mountWorkspace(<TaskDeadlineParameter task={makeTask({ capabilities: ["read_task", "view_assessment_inputs"] })} now={Date.now()} />, { session: lead });await waitForPage(page);
-  expect(read).not.toHaveBeenCalled();expect(page.container.textContent).toContain("Срок переносят председатель");
+  page = await mountWorkspace(<TaskDeadlineParameter task={makeTask({ capabilities: ["read_task", "view_assessment_inputs"], deadline_at: null })} now={Date.now()} />, { session: lead });await waitForPage(page);
+  expect(read).not.toHaveBeenCalled();expect(page.container.textContent).toContain("Дедлайн ещё не задан.");
   await page!.cleanup();
   const scopedTask = makeTask({ capabilities: ["read_task", "view_assessment_inputs", "extend_task_deadline"], deadline_at: inputs.deadline_at });
   read.mockResolvedValue({ ...inputs, task_id: scopedTask.task_id, capabilities: ["edit_assessment_inputs"] });
@@ -978,6 +978,22 @@ it("moves the deadline only through reasoned assessment inputs and tells other m
   await submit(extensionForm);
   expect(update).toHaveBeenCalledWith(scopedTask.task_id, { expected_revision: 3, deadline_at: "2026-11-11T15:00:00.000Z", reason: "Нужен ещё день" });
 });
+it.each([
+  { status: "closed" as const, seasonId: "season-1", reason: "Задача закрыта. Срок закрытой задачи могут исправить" },
+  { status: "cancelled" as const, seasonId: "season-1", reason: "Задача отменена. Её срок больше не продлевается." },
+  { status: "open" as const, seasonId: "season-next", reason: "Сезон ещё не открыт." },
+  { status: "open" as const, seasonId: "season-1", reason: "Продлить срок могут мастер и зам мастера этого блока." },
+])("explains an unavailable deadline action ($reason)", async ({ status, seasonId, reason }) => {
+  const lead = createFixtures("organizer");
+  vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: lead.seasons, next_cursor: null });
+  const task = makeTask({ status, season_id: seasonId, deadline_at: "2026-11-10T15:00:00Z",
+    scope: { kind: "block", id: "block-fixture" }, capabilities: ["read_task", "edit_task_metadata"] });
+  page = await mountWorkspace(<TaskDeadlineParameter task={task} now={Date.now()} />, { session: lead.session });
+  await waitForPage(page, () => !!page!.container.textContent?.includes(reason));
+  const actions = [...page.container.querySelectorAll("button")].map(button => button.textContent);
+  expect(actions).not.toContain("Продлить срок");
+  expect(actions).not.toContain("Перенести срок");
+});
 it("in a closed season the deadline hint names only the chair, the deputies and the HR master (F2-01, SE-13)", async () => {
   // The HR deputy reads the inputs of a closed season's task but moves no dates there.
   const hr = createFixtures("hr-deputy"), task = makeTask({ season_id: "season-previous", capabilities: ["read_task", "view_assessment_inputs"] });
@@ -987,7 +1003,7 @@ it("in a closed season the deadline hint names only the chair, the deputies and 
   vi.spyOn(tasksApi, "inputs").mockResolvedValue({ task_id: task.task_id, assigned_at: "2026-07-01T09:00:00Z", starts_at: null, starts_all_day: false, deadline_at: task.deadline_at, deadline_all_day: false, public_revision: task.revision, criteria: emptyCriteria(), revision: 2, capabilities: [] });
   page = await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage />} /></Routes>, { path: `/tasks/${task.task_id}`, session: hr.session });await waitForPage(page);
   const text = page.container.textContent!;
-  expect(text).toContain("Срок закрытого сезона переносят председатель, замы и мастер HR");expect(text).not.toContain("его заместитель");expect(text).not.toContain("Перенести срок");
+  expect(text).toContain("Сезон закрыт. Срок могут исправить председатель, его заместители и мастер HR.");expect(text).not.toContain("его заместитель");expect(text).not.toContain("Перенести срок");
 });
 it.each([
   ["?return_season=season-1&return_to=participant&participant=participant-4", "← К участнику", "/seasons/season-1?participant=participant-4"],

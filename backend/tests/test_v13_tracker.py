@@ -483,37 +483,47 @@ def task_audit(tid):
 
 
 # WEBSUPPORT-16: a scoped lead may extend the deadline, other date changes remain restricted.
-def test_area_lead_extends_deadline_without_other_date_rights(client, work, superuser):
+@pytest.mark.parametrize("role", ("master", "deputy"))
+def test_area_lead_extends_deadline_without_other_date_rights(client, work, superuser, role):
     from participation import dt
 
     w = work
+    actor = w["master"]
+    if role == "deputy":
+        master = client.get(f"/api/blocks/{w['block']['block_id']}", headers=actor.headers).json()["master"]
+        deputy = w["outside"]
+        assigned = client.put(f"/api/role-assignments/{master['role_assignment_id']}/deputies",
+                              headers=actor.headers,
+                              json={"expected_revision": master["revision"], "user_ids": [deputy.user_id]})
+        assert assigned.status_code == 200, assigned.text
+        actor = deputy
     tid = w["task"]["task_id"]
     aid = w["task"]["assignments"][0]["assignment_id"]
     url = f"/api/tasks/{tid}/assessment-inputs"
-    lead = client.get(url, headers=w["master"].headers).json()
+    lead = client.get(url, headers=actor.headers).json()
     assert "edit_assessment_inputs" in lead["capabilities"] and "edit_assessment_dates" not in lead["capabilities"]
     task_url = f"/api/tasks/{tid}"
-    assert "extend_task_deadline" in client.get(task_url, headers=w["master"].headers).json()["capabilities"]
+    assert "extend_task_deadline" in client.get(task_url, headers=actor.headers).json()["capabilities"]
     assert "extend_task_deadline" not in client.get(task_url, headers=w["member"].headers).json()["capabilities"]
     assert {"edit_assessment_inputs", "edit_assessment_dates"} <= set(client.get(url, headers=superuser.headers).json()["capabilities"])
-    r = client.patch(url, headers=w["master"].headers, json=dict(expected_revision=lead["revision"], criteria={"creative": True}, reason="Критерии"))
+    r = client.patch(url, headers=actor.headers, json=dict(expected_revision=lead["revision"], criteria={"creative": True}, reason="Критерии"))
     assert r.status_code == 200, r.text
     rev, deadline = r.json()["revision"], r.json()["deadline_at"]
     moved = (dt(deadline) - timedelta(days=1)).isoformat()
-    r = client.patch(url, headers=w["master"].headers, json=dict(expected_revision=rev, deadline_at=moved, reason="Перенос"))
+    r = client.patch(url, headers=actor.headers, json=dict(expected_revision=rev, deadline_at=moved, reason="Перенос"))
     assert r.status_code == 403, r.text
     extended = (dt(deadline) + timedelta(hours=5)).isoformat()
     change = dict(expected_revision=rev, deadline_at=extended, reason="Сдвинулась поставка")
     assert client.patch(url, headers=w["member"].headers, json=change).status_code == 403
-    assert client.patch(url, headers=w["master"].headers, json={**change, "reason": " "}).status_code == 422
-    assert client.patch(url, headers=w["master"].headers, json={
+    assert client.patch(url, headers=actor.headers, json={**change, "reason": " "}).status_code == 422
+    assert client.patch(url, headers=actor.headers, json={
         **change, "assigned_at": (dt(lead["assigned_at"]) - timedelta(hours=1)).isoformat(),
     }).status_code == 403
-    assert client.patch(url, headers=w["master"].headers, json={
+    assert client.patch(url, headers=actor.headers, json={
         **change, "starts_at": (dt(lead["assigned_at"]) + timedelta(hours=1)).isoformat(),
         "expected_public_revision": lead["public_revision"],
     }).status_code == 403
-    r = client.patch(url, headers=w["master"].headers, json=change)
+    r = client.patch(url, headers=actor.headers, json=change)
     assert r.status_code == 200, r.text
     assert dt(r.json()["deadline_at"]) == dt(extended)
     old, new = task_audit(tid)[-1]
@@ -521,7 +531,7 @@ def test_area_lead_extends_deadline_without_other_date_rights(client, work, supe
     rev, deadline = r.json()["revision"], r.json()["deadline_at"]
     # The same instant in another notation is no move.
     same = dt(deadline).astimezone(timezone(timedelta(hours=3))).isoformat()
-    r = client.patch(url, headers=w["master"].headers, json=dict(expected_revision=rev, deadline_at=same, criteria={"creative": True, "unique": True}, reason="Критерии"))
+    r = client.patch(url, headers=actor.headers, json=dict(expected_revision=rev, deadline_at=same, criteria={"creative": True, "unique": True}, reason="Критерии"))
     assert r.status_code == 200, r.text
     assert r.json()["deadline_at"] == deadline
     rev = r.json()["revision"]
@@ -535,18 +545,18 @@ def test_area_lead_extends_deadline_without_other_date_rights(client, work, supe
     # The assignment's inputs are filled after the author's closure (SE-12).
     closed = close_by_author(client, tid, w["master"])
     assert "extend_task_deadline" not in closed["capabilities"]
-    closed_rev = client.get(url, headers=w["master"].headers).json()["revision"]
-    assert client.patch(url, headers=w["master"].headers, json={
+    closed_rev = client.get(url, headers=actor.headers).json()["revision"]
+    assert client.patch(url, headers=actor.headers, json={
         **change, "expected_revision": closed_rev,
     }).status_code == 403
     inputs_url = f"/api/assignments/{aid}/assessment-inputs"
-    inputs = client.get(inputs_url, headers=w["master"].headers).json()
+    inputs = client.get(inputs_url, headers=actor.headers).json()
     assert "edit_assessment_dates" not in inputs["capabilities"]
-    r = client.patch(inputs_url, headers=w["master"].headers, json=dict(expected_revision=inputs["revision"], hours=4, reason="Часы"))
+    r = client.patch(inputs_url, headers=actor.headers, json=dict(expected_revision=inputs["revision"], hours=4, reason="Часы"))
     assert r.status_code == 200, r.text
     inputs = r.json()
     completed = (dt(moved) - timedelta(days=2)).isoformat()
-    r = client.patch(inputs_url, headers=w["master"].headers, json=dict(expected_revision=inputs["revision"], effective_completed_at=completed, reason="Дата"))
+    r = client.patch(inputs_url, headers=actor.headers, json=dict(expected_revision=inputs["revision"], effective_completed_at=completed, reason="Дата"))
     assert r.status_code == 403, r.text
     assert "edit_assessment_dates" in client.get(inputs_url, headers=superuser.headers).json()["capabilities"]
     r = client.patch(inputs_url, headers=superuser.headers, json=dict(expected_revision=inputs["revision"], effective_completed_at=completed, reason="Дата"))
@@ -555,7 +565,7 @@ def test_area_lead_extends_deadline_without_other_date_rights(client, work, supe
     assert dt(audit_rows(aid)[-1][1]["effective_completed_at"]) == dt(completed)
     # Once set, the same instant in another notation passes the lead's form.
     other = dt(completed).astimezone(timezone(timedelta(hours=3))).isoformat()
-    r = client.patch(inputs_url, headers=w["master"].headers, json=dict(expected_revision=r.json()["revision"], hours=5, effective_completed_at=other, reason="Часы"))
+    r = client.patch(inputs_url, headers=actor.headers, json=dict(expected_revision=r.json()["revision"], hours=5, effective_completed_at=other, reason="Часы"))
     assert r.status_code == 200, r.text
     assert (r.json()["hours"], dt(r.json()["effective_completed_at"])) == (5, dt(completed))
 
