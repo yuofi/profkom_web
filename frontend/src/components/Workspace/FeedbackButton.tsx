@@ -13,6 +13,8 @@ import { getTaskRoute, isTaskPagePath } from "../../utils/routes";
 import { createClientId } from "../../utils/clientId";
 import { FeedbackDialogContext, FeedbackSideMenuContext } from "./feedbackDialog";
 import { FileButton } from "./FileButton";
+import { INLINE_IMAGE_ACCEPT } from "../../utils/filePolicy";
+import { BROKEN_SCREENSHOT, prepareScreenshot, SCREENSHOT_LIMIT, screenshotUrl } from "../../utils/feedbackScreenshot";
 import { SiteTourLauncher } from "./SiteTour";
 import s from "./Workspace.module.css";
 import l from "./WorkspaceLayout.module.css";
@@ -89,26 +91,8 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
   </>;
 }
 type FieldErrors = Partial<Record<"title" | "body" | "contact" | "screenshot", string>>;
-const SCREENSHOT_LIMIT = 2 * 1024 * 1024;
 const MAX_SCREENSHOTS = 4;
 type ScreenshotDraft = { id: string; name: string; size: number; url: string };
-const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
-const BROKEN_SCREENSHOT = "Изображение повреждено или это не PNG. Выберите другой файл или уберите его.";
-/** A PNG of the allowed size: the server rechecks every chunk, the form the cheap part (GL-03). */
-async function screenshotProblem(file: File) {
-  if (file.size > SCREENSHOT_LIMIT) return "Изображение больше 2 МиБ. Уменьшите его или выберите другое.";
-  const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
-  const png = PNG_SIGNATURE.every((byte, index) => head[index] === byte) && String.fromCharCode(...head.slice(12, 16)) === "IHDR";
-  return png ? "" : BROKEN_SCREENSHOT;
-}
-function screenshotUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Не удалось прочитать изображение."));
-    reader.readAsDataURL(file);
-  });
-}
 /** A refusal of the submitted fields, shown at the field it concerns. */
 function refusedFields(failure: unknown, screenshot: boolean): FieldErrors {
   const e = normalizeApiError(failure), errors: FieldErrors = {};
@@ -161,13 +145,12 @@ function FeedbackForm({ diagnostics, onClose }: { diagnostics: FeedbackInput["di
     setBusy(true);
     try {
       if (screenshots.length + files.length > MAX_SCREENSHOTS) throw Error("Можно приложить до четырёх изображений.");
-      if ([...screenshots, ...files].reduce((size, file) => size + file.size, 0) > SCREENSHOT_LIMIT)
-        throw Error("Общий размер изображений больше 2 МиБ. Уменьшите изображения или выберите меньше файлов.");
+      let remaining = SCREENSHOT_LIMIT - screenshots.reduce((size, file) => size + file.size, 0);
       const additions: ScreenshotDraft[] = [];
       for (const file of files) {
-        const problem = file.type === "image/png" ? await screenshotProblem(file).catch(() => BROKEN_SCREENSHOT) : "Выберите изображение в формате PNG.";
-        if (problem) throw Error(problem);
-        additions.push({ id: createClientId(), name: file.name, size: file.size, url: await screenshotUrl(file) });
+        const screenshot = await prepareScreenshot(file, remaining);
+        remaining -= screenshot.size;
+        additions.push({ id: createClientId(), name: file.name, size: screenshot.size, url: await screenshotUrl(screenshot) });
       }
       setScreenshots(current => [...current, ...additions]);
       edited("screenshot");
@@ -217,7 +200,7 @@ function FeedbackForm({ diagnostics, onClose }: { diagnostics: FeedbackInput["di
         {!canTrack && <label className={s.field}>Контакт для ответа — необязательно<input value={contact} maxLength={300} disabled={locked} aria-invalid={!!fields.contact || undefined} aria-describedby={errorId("contact")} onChange={event => { setContact(event.target.value);edited("contact"); }} />{fieldError("contact")}</label>}
         <label className={f.option}><input type="checkbox" checked={include} disabled={locked} onChange={event => setInclude(event.target.checked)} />Приложить техническую диагностику</label>
         {include && <details className={s.details}><summary>Что будет приложено</summary><p className={s.muted}>Версия, маршрут, размер окна и последние действия/коды ошибок. Значения полей, пароли и содержимое запросов не собираются. Хранение — 90 дней.</p><pre className={f.diagnostics}>{JSON.stringify(diagnostics, null, 2)}</pre></details>}
-        {window.location.hostname !== "test.profcom-cmc.online" && <div className={s.field}><span id={`${scope}-screenshot-label`}>Скриншоты — до 4 PNG, всего до 2 МиБ</span><FileButton label="Выбрать изображения" labelledBy={`${scope}-screenshot-label`} showName={false} accept="image/png" multiple disabled={locked} inputRef={fileInput} invalid={!!fields.screenshot} describedBy={errorId("screenshot")} onChange={event => void loadScreenshots(Array.from(event.currentTarget.files ?? []))} />{fieldError("screenshot")}</div>}
+        {window.location.hostname !== "test.profcom-cmc.online" && <div className={s.field}><span id={`${scope}-screenshot-label`}>Изображения — PNG, JPEG или WebP, до 4 файлов и 2 МиБ всего</span><FileButton label="Выбрать изображения" labelledBy={`${scope}-screenshot-label`} showName={false} accept={INLINE_IMAGE_ACCEPT} multiple disabled={locked} inputRef={fileInput} invalid={!!fields.screenshot} describedBy={errorId("screenshot")} onChange={event => void loadScreenshots(Array.from(event.currentTarget.files ?? []))} />{fieldError("screenshot")}</div>}
         {screenshots.map(file => <div key={file.id} className={s.stack}><small>{file.name}</small><img className={f.preview} src={file.url} alt={file.name} /><button type="button" className={s.button} disabled={locked} aria-label={`Убрать изображение ${file.name}`} onClick={() => { setScreenshots(current => current.filter(item => item.id !== file.id));edited("screenshot"); }}>Убрать изображение</button></div>)}
         {error && <p ref={alert} role="alert" tabIndex={-1} className={s.error}>{error}</p>}
         <button type="submit" className={`${s.button} ${s.primary}`} disabled={busy}>{busy ? "Отправляем…" : attempted ? "Повторить отправку" : "Отправить обращение"}</button>
