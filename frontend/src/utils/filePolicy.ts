@@ -3,6 +3,8 @@ import { ApiError } from "./api/request";
 
 const textExtensions = new Set(["txt", "md", "py", "js", "jsx", "ts", "tsx", "json", "yaml", "yml", "toml", "ini", "cfg", "log", "sh", "zsh", "c", "h", "cpp", "hpp", "java", "rs", "go", "sql", "r", "css"]);
 const textApplicationMimes = new Set(["application/json", "application/javascript", "application/x-javascript", "application/typescript", "application/x-python-code", "application/x-sh", "application/x-shellscript", "application/yaml", "application/x-yaml", "application/toml", "application/sql"]);
+export const INLINE_IMAGE_ACCEPT = "image/png,image/jpeg,image/webp";
+
 const formats: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
   pdf: "application/pdf", doc: "application/msword",

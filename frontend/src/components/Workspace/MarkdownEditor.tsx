@@ -2,6 +2,7 @@ import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Rea
 import { MarkdownContent } from "./MarkdownContent";
 import { Glyph } from "./WorkspaceUI";
 import { editorShortcut } from "../../utils/editorShortcuts";
+import { INLINE_IMAGE_ACCEPT } from "../../utils/filePolicy";
 import { insertMarkdown, transformMarkdownLines } from "../../utils/markdown";
 import { continueOrderedList, formatOrderedListInput } from "../../utils/orderedMarkdownList";
 import { FormattingTool as EditorTool, FormattingMenu, EditorIcon } from "./MarkdownTools";
@@ -315,7 +316,7 @@ export function MarkdownEditor({
           }}
           onKeyUp={orderedLists ? event => { if (event.key === "Enter") plainLineBreak.current = false; } : undefined} />
       </Field>}
-      {onImageFiles && !preview && <input ref={imageInput} type="file" hidden multiple accept="image/png,image/jpeg,image/webp" onChange={event => {
+      {onImageFiles && !preview && <input ref={imageInput} type="file" hidden multiple accept={INLINE_IMAGE_ACCEPT} onChange={event => {
         const files = Array.from(event.currentTarget.files ?? []);
         event.currentTarget.value = "";
         if (!disabled && files.length) onImageFiles(files, insertSource);

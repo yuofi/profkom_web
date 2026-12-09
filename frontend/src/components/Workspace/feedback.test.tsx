@@ -78,8 +78,8 @@ async function openFeedback() {
 }
 const receipt = { report_id: "feedback-fixture", kind: "bug" as const, state: "pending", task_id: null, task_key: null, revision: 1, diagnostics_expires_at: "2027-01-01" };
 const describedError = (element: Element) => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent;
-async function choose(dialog: HTMLElement, bytes: number[], name = "screen.png") {
-  const input = dialog.querySelector<HTMLInputElement>('input[type="file"]')!, file = new File([new Uint8Array(bytes)], name, { type: "image/png" });
+async function choose(dialog: HTMLElement, bytes: number[], name = "screen.png", type = "image/png") {
+  const input = dialog.querySelector<HTMLInputElement>('input[type="file"]')!, file = new File([new Uint8Array(bytes)], name, { type });
   await act(async () => { Object.defineProperty(input, "files", { configurable: true, value: [file] });input.dispatchEvent(new Event("change", { bubbles: true })); });
   for (let i = 0; i < 20; i++) await settle();
 }
@@ -114,7 +114,7 @@ it("checks the screenshot locally and shows a refused size at the image, which c
   expect(file.hidden).toBe(true);
   const choice = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Выбрать изображения"))!;expect(choice).toBeDefined();
   await choose(dialog, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "fake.png");
-  expect(describedError(choice)).toContain("не PNG");expect(dialog.querySelector("img")).toBeNull();
+  expect(describedError(choice)).toContain("Выберите исправное изображение");expect(dialog.querySelector("img")).toBeNull();
   await choose(dialog, PNG_HEAD);
   expect(dialog.querySelector("img")).not.toBeNull();expect(choice.hasAttribute("aria-invalid")).toBe(false);expect(dialog.textContent).toContain("screen.png");
   await choose(dialog, PNG_HEAD, "second.png");
@@ -131,6 +131,36 @@ it("checks the screenshot locally and shows a refused size at the image, which c
   expect(save.mock.calls[1][0].screenshots).toHaveLength(1);
 });
 
+it.each([
+  { name: "photo.jpg", type: "image/jpeg", head: [255, 216, 255, 224] },
+  { name: "photo.webp", type: "", head: [82, 73, 70, 70, 0, 0, 0, 0, 87, 69, 66, 80] },
+])("accepts local $name and submits a PNG preview with the report", async ({ name, type, head }) => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const save = vi.spyOn(supportApi, "submit").mockResolvedValue(receipt);
+  const drawImage = vi.fn(), revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = vi.fn().mockReturnValue("blob:synthetic-photo");
+    static revokeObjectURL = revoke;
+  });
+  vi.stubGlobal("Image", class { src = ""; naturalWidth = 2400; naturalHeight = 1200; decode = async () => {}; });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+  const encode = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(callback =>
+    callback(new Blob([new Uint8Array(PNG_HEAD)], { type: "image/png" })));
+
+  const dialog = await openFeedback();
+  expect(dialog.querySelector<HTMLInputElement>('input[type="file"]')?.accept).toBe("image/png,image/jpeg,image/webp");
+  await choose(dialog, head, name, type);
+  expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1600, 800);
+  expect(encode).toHaveBeenCalledWith(expect.any(Function), "image/png");
+  expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:synthetic-photo");
+  expect(dialog.querySelector("img")?.alt).toBe(name);
+
+  await change(field(dialog, "feedback-title"), "Скриншот с телефона");
+  await change(dialog.querySelector("textarea")!, "Шаги");
+  await submit(dialog.querySelector("form")!);
+  expect(save.mock.calls[0][0].screenshots).toEqual(["data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="]);
+});
+
 it("brings the focus back into the dialog after each attempt, so Escape and Tab keep working", async () => {
   mock = installMockTransport("chair", { delay: 0 });
   const save = vi.spyOn(supportApi, "submit").mockRejectedValueOnce(new ApiError("Service Unavailable", 503, "http_503"))
@@ -139,7 +169,7 @@ it("brings the focus back into the dialog after each attempt, so Escape and Tab 
   const dialog = await openFeedback(), title = field(dialog, "feedback-title");
   const choice = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Выбрать изображения"))!;
   // The visible field label names the file button.
-  expect(choice.getAttribute("aria-labelledby")!.split(" ").map(id => document.getElementById(id)?.textContent)).toEqual(["Скриншоты — до 4 PNG, всего до 2 МиБ", "Выбрать изображения"]);
+  expect(choice.getAttribute("aria-labelledby")!.split(" ").map(id => document.getElementById(id)?.textContent)).toEqual(["Изображения — PNG, JPEG или WebP, до 4 файлов и 2 МиБ всего", "Выбрать изображения"]);
   choice.focus();await choose(dialog, PNG_HEAD);
   expect(document.activeElement).toBe(choice);
   await change(title, "Кнопка не работает");await change(dialog.querySelector("textarea")!, "Шаги");
