@@ -776,7 +776,7 @@ def test_the_hash_helper_reads_without_echo_and_prints_only_the_hash(monkeypatch
 
 
 @pytest.mark.parametrize("pending", [False, True])
-def test_service_account_changes_block_membership_preserving_leadership(
+def test_service_account_changes_ordinary_membership_but_cannot_add_a_master(
     client, configured, make_user, pending
 ):
     from domain_models import MembershipORM
@@ -798,9 +798,6 @@ def test_service_account_changes_block_membership_preserving_leadership(
         assert response.status_code == 200
         assert response.json()["state"] == "pending_hr"
 
-    leader = client.put(f"/api/blocks/{bid}/leader", headers=chair.headers,
-                        json={"user_id": target.user_id, "expected_revision": card["revision"]})
-    assert leader.status_code == 200, leader.text
     for _ in range(2):
         response = client.put(path, headers=headers)
         assert response.json() == {"block_id": bid, "membership_state": "joined"}
@@ -819,10 +816,18 @@ def test_service_account_changes_block_membership_preserving_leadership(
     else:
         assert requests == []
 
-    blocked = client.delete(path, headers=chair.headers)
-    assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "active_block_leader"
     for _ in range(2):
         assert client.delete(path, headers=headers).json() == {"block_id": bid, "membership_state": "left"}
+    assert not db.is_block_member(target.user_id, "Roster")
+    assert client.put(path, headers=headers).status_code == 200
+    card = client.get(f"/api/blocks/{bid}", headers=headers).json()
+    leader = client.put(f"/api/blocks/{bid}/leader", headers=chair.headers,
+                        json={"user_id": target.user_id, "expected_revision": card["revision"]})
+    assert leader.status_code == 200, leader.text
+    blocked = client.put(path, headers=headers)
+    assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "active_block_leader"
+    blocked = client.delete(path, headers=chair.headers)
+    assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "active_block_leader"
     card = client.get(f"/api/blocks/{bid}", headers=headers).json()
     assert card["members"] == [] and card["master"]["user"]["user_id"] == target.user_id
     assert not db.is_block_member(target.user_id, "Roster") and db.is_block_master(target.user_id, "Roster")

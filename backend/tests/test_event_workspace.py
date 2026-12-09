@@ -4,7 +4,8 @@ import json
 
 import pytest
 import access
-from database import db, AssignmentORM, ContributionORM, EventORM
+from database import db, AssignmentORM, ContributionORM, EventORM, SubeventORM
+from domain_models import ScopeTenureORM
 from event_workspace_models import EventWorkspaceMetaORM
 from api_helpers import post_season
 from test_v13_tracker import close_by_author
@@ -57,6 +58,58 @@ def test_safe_public_child_roster_never_grants_working_access(client,setup_event
     denied_meeting = client.get('/api/subevents/'+sid+'/meeting',headers=actor.headers)
     assert denied_meeting.status_code==404
     assert not access.allowed(actor.user_id,'subevent.report.read','subevent',sid)
+
+
+def test_subevent_leader_transfer_moves_both_people_to_their_new_roles(client, setup_event):
+    w = setup_event
+    sid, revision = w["child"]["subevent_id"], w["child"]["revision"]
+    path = f"/api/subevents/{sid}"
+    head, former, incoming = w["head"], w["lead"], w["organizer"]
+    invalid = client.put(f"{path}/organizers", headers=head.headers, json={
+        "expected_revision": revision, "user_ids": [former.user_id, incoming.user_id],
+    })
+    assert invalid.status_code == 409
+    assert ok(client.get(path, headers=head.headers))["revision"] == revision
+
+    updated = ok(client.put(f"{path}/leaders", headers=head.headers, json={
+        "expected_revision": revision, "user_ids": [incoming.user_id],
+    }))
+    assert updated["revision"] == revision + 1
+    assert [row["user"]["user_id"] for row in updated["leaders"]] == [incoming.user_id]
+    assert updated["organizer_user_ids"] == [former.user_id]
+    assert [row["user_id"] for row in updated["organizers"]] == [former.user_id]
+    assert ok(client.get(path, headers=former.headers))["working_access"]
+    assert "edit_subevent" not in ok(client.get(path, headers=former.headers))["capabilities"]
+
+    with db._session() as session:
+        rows = session.query(ScopeTenureORM).filter_by(scope_kind="subevent", scope_id=sid).all()
+        assert {(row.user_id, row.role) for row in rows if row.ended_at is None} == {
+            (former.user_id, "organizer"), (incoming.user_id, "subevent_leader"),
+        }
+
+
+def test_legacy_subevent_overlap_only_shows_the_leader_in_that_subevent(client, setup_event):
+    w = setup_event
+    sid, event_id = w["child"]["subevent_id"], w["event"]["event_id"]
+    lead, organizer, head = w["lead"], w["organizer"], w["head"]
+    with db._session() as session:
+        session.get(SubeventORM, sid).organizer_user_ids_json = json.dumps([lead.user_id, organizer.user_id])
+        session.commit()
+
+    def roles():
+        teams = ok(client.get(f"/api/participants/{lead.user_id}/participation", headers=head.headers))
+        return teams["events"][0]["roles"]
+
+    public = ok(client.get(f"/api/events/{event_id}/subevents", headers=head.headers))["items"][0]
+    assert public["organizer_user_ids"] == [organizer.user_id]
+    assert [row["user_id"] for row in public["organizers"]] == [organizer.user_id]
+    assert roles() == ["subevent_leader"]
+
+    second = ok(client.post(f"/api/events/{event_id}/subevents", headers=head.headers, json={"title": "Another team"}))
+    ok(client.put(f"/api/subevents/{second['subevent_id']}/organizers", headers=head.headers, json={
+        "expected_revision": second["revision"], "user_ids": [lead.user_id],
+    }))
+    assert set(roles()) == {"subevent_leader", "organizer"}
 
 
 def test_legacy_child_public_projection_does_not_publish_old_text_or_write_metadata(client,setup_event):

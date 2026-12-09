@@ -260,7 +260,10 @@ def card(s, b, uid, facts=None):
         rows = facts["members"].get(m.block_id, [])
     else:
         rows = [(mem.user_id, mem.category) for mem in s.query(MembershipORM).filter_by(block_id=m.block_id, left_at=None)]
+    master_ids = {b.master_user_id, *(leader.user.user_id for leader in leaders)}
     for member_id, category in rows:
+        if member_id in master_ids:
+            continue
         u = s.get(UserORM, member_id)
         if u and u.account_state == "active" and not u.banned:
             members.append(
@@ -503,7 +506,7 @@ def can_view_request(s, r, uid):
     return access.allowed(uid, "block.review_block_stage", "block", legacy_name(r.block_id))
 
 
-def set_membership(s, uid, bid, joined, actor, reason):
+def set_membership(s, uid, bid, joined, actor, reason, *, category=None):
     name = legacy_name(bid)
     from block_lifecycle import require_active
     require_active(s,name)
@@ -516,6 +519,12 @@ def set_membership(s, uid, bid, joined, actor, reason):
         .first()
     )
     if bool(row) == joined:
+        if row and category and row.category != category:
+            if actor is not None:
+                audit(s, "membership", row.membership_id, actor, reason,
+                      {"category": row.category}, {"category": category})
+            row.category = category
+            return True
         return False
     if joined:
         previous = (
@@ -530,7 +539,7 @@ def set_membership(s, uid, bid, joined, actor, reason):
                 user_id=uid,
                 participant_id=f"participant-{uid}",
                 block_id=bid,
-                category=previous.category if previous else "junior",
+                category=category or (previous.category if previous else "junior"),
                 joined_at=now(),
             )
         )
@@ -543,16 +552,25 @@ def set_membership(s, uid, bid, joined, actor, reason):
     else:
         blocks.discard(name)
     db._sync_blocks_for_user(s, uid, ",".join(sorted(blocks)))
-    audit(
-        s,
-        "membership",
-        str(uid) + ":" + bid,
-        actor,
-        reason,
-        dict(active=not joined),
-        dict(active=joined),
-    )
+    if actor is not None:
+        audit(
+            s,
+            "membership",
+            str(uid) + ":" + bid,
+            actor,
+            reason,
+            dict(active=not joined),
+            dict(active=joined),
+        )
     return True
+
+
+def transfer_master_membership(s, bid, previous_ids, new_id, actor):
+    set_membership(s, new_id, bid, False, actor, "Назначение мастером блока")
+    for uid in sorted(previous_ids - {new_id, None}):
+        user = s.get(UserORM, uid)
+        if user and user.account_state == "active" and not user.banned and not user.is_service:
+            set_membership(s, uid, bid, True, actor, "Завершение назначения мастером блока", category="member")
 
 
 def record_request_transition(s, request, old, actor, reason=None, substitute=False, *, manual=False):
@@ -583,6 +601,8 @@ def add_member(id, uid, actor):
                                        UserORM.banned.is_(False), visible()).one_or_none()
         if user is None:
             fail(404, "Active participant not found", "inactive_user")
+        if db.is_block_master(uid, name):
+            fail(409, "Действующий мастер уже руководит этим блоком", "active_block_leader")
         bid = meta_for(s, name).block_id
         reason = "Added to block by the service account"
         if set_membership(s, uid, bid, True, actor, reason):
@@ -933,9 +953,10 @@ def register_routes(router):
                 u = s.get(UserORM, r.user_id)
                 if not u or u.account_state != "active" or u.banned:
                     fail(409, "Applicant no longer active", "inactive_user")
-                set_membership(
-                    s, r.user_id, r.block_id, True, cur.user_id, "Application approved"
-                )
+                if not db.is_block_master(r.user_id, name):
+                    set_membership(
+                        s, r.user_id, r.block_id, True, cur.user_id, "Application approved"
+                    )
             record_request_transition(s, r, old, cur.user_id, payload.reason, substitute)
             s.commit()
             return request_dto(s, r, cur.user_id)
@@ -964,7 +985,7 @@ def register_routes(router):
             version(meta, payload.expected_revision)
             member = s.query(MembershipORM).filter_by(user_id=user_id, block_id=meta.block_id, left_at=None).one_or_none()
             user = s.get(UserORM, user_id)
-            if not member or not user or user.is_service or user.banned or user.account_state != "active":
+            if not member or db.is_block_master(user_id, name) or not user or user.is_service or user.banned or user.account_state != "active":
                 fail(404, "Active block member not found")
             if member.category != payload.category:
                 audit(s, "membership", member.membership_id, cur.user_id, "Ручная смена категории в блоке",

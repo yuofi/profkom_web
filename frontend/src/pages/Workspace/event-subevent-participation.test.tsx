@@ -4,7 +4,7 @@ import { act } from "react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
-import { mountWorkspace, settle, waitForPage } from "../../test/workspace";
+import { mountWorkspace, pick, settle, submit, waitForPage } from "../../test/workspace";
 import { eventsApi } from "../../utils/api/events.api";
 import { getEventRoute, getSubeventRoute } from "../../utils/routes";
 import { EventPage, SubeventPage } from "./EventPages";
@@ -78,7 +78,7 @@ it("filters an event's subevents by personal roles without additional requests",
   expect(getByText(leadRow, "Ответственный")).toBeTruthy();
   expect(getByText(hrRow, "HR подмероприятия")).toBeTruthy();
   expect(getByText(multipleRow, "Ответственный")).toBeTruthy();
-  expect(getByText(multipleRow, "Организатор")).toBeTruthy();
+  expect(queryByText(multipleRow, "Организатор")).toBeNull();
 
   const requests = mock.adapter.history.get.length;
   await act(async () => mine.click());
@@ -99,6 +99,34 @@ it("filters an event's subevents by personal roles without additional requests",
   await act(async () => childLink.click());
   await waitForPage(page);
   expect(getByRole(container, "heading", { name: deputy.title, level: 1 })).toBeTruthy();
+});
+
+it("keeps a current responsible out of the organizer list and picker on a stale response", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const { subevents, people, session } = mock.state;
+  const sub = subevents[0];
+  const leader = sub.leaders[0].user;
+  const [organizer, candidate] = people.filter(person => person.user_id !== leader.user_id);
+  sub.organizer_user_ids = [leader.user_id!, organizer.user_id!];
+  const revision = sub.revision;
+  const save = vi.spyOn(eventsApi, "organizers");
+
+  page = await mountWorkspace(routes, { path: getSubeventRoute(sub.subevent_id), session });
+  await waitForPage(page);
+  const { container } = page;
+  const team = container.querySelector("#team")!;
+  const organizerSection = [...team.querySelectorAll("h3")].find(heading => heading.textContent === "Организаторы")!.parentElement!.parentElement!;
+  expect(getByText(organizerSection, organizer.display_name)).toBeTruthy();
+  expect(queryByText(organizerSection, leader.display_name)).toBeNull();
+  await act(async () => getByRole(organizerSection, "button", { name: "Изменить состав организаторов" }).click());
+  const organizerChoice = () => container.querySelector<HTMLInputElement>(`dialog input[type="hidden"][name="users"][value="${organizer.user_id}"]`);
+  await waitForPage(page, () => !!organizerChoice());
+  const dialog = container.querySelector("dialog")!;
+  expect(dialog.querySelector(`input[type="hidden"][name="users"][value="${leader.user_id}"]`)).toBeNull();
+  await expect(pick(dialog, "users", String(leader.user_id))).rejects.toThrow("Missing entity choice");
+  await pick(dialog, "users", String(candidate.user_id));
+  await submit(dialog.querySelector("form")!);
+  expect(save).toHaveBeenCalledWith(sub.subevent_id, [organizer.user_id, candidate.user_id], { expected_revision: revision });
 });
 
 it("preserves direct roster roles in an archived event", async () => {

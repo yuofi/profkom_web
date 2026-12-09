@@ -110,13 +110,15 @@ export function BlockPage() {
   });
   const b = !query.error || canRetainData(query.error) ? query.data : undefined;
   const overrideRoster = can(b, "override_roster");
-  const memberToEdit = b?.members.find(item => item.user.user_id === categoryMember);
+  const masterId = b?.master?.user.user_id;
+  const members = b?.members.filter(({ user }) => user.user_id === null || user.user_id !== masterId) ?? [];
+  const memberToEdit = members.find(item => item.user.user_id === categoryMember);
   const people = usePeopleOptions({ includeNonMembers: overrideRoster && addingMember,
     enabled: can(b, "manage_leaders") || (overrideRoster && addingMember) });
   const canViewTracker = can(b, "view_tasks");
-  const alreadyInBlock = !!b && !!session && (b.members.some(member => member.user.user_id === session.user_id) || b.master?.user.user_id === session.user_id || !!b.master?.deputy_user_ids.includes(session.user_id));
+  const alreadyInBlock = !!b && !!session && (members.some(member => member.user.user_id === session.user_id) || masterId === session.user_id || !!b.master?.deputy_user_ids.includes(session.user_id));
   // A member cannot leave on their own (403 self_leave_forbidden): say whom to ask (PE-22).
-  const plainMember = !!b && !!session && b.members.some(member => member.user.user_id === session.user_id) && b.master?.user.user_id !== session.user_id && !b.master?.deputy_user_ids.includes(session.user_id);
+  const plainMember = !!b && !!session && members.some(member => member.user.user_id === session.user_id) && !b.master?.deputy_user_ids.includes(session.user_id);
   // Deputies come as references with include_deputies; the directory is not read for them (PF-13).
   const deputies = b?.master ? (b.master.deputies?.length === b.master.deputy_user_ids.length ? b.master.deputies : b.master.deputy_user_ids.map(userId => people.options.find(option => option.value === String(userId))?.user)) : [];
   const leaveContacts = b ? [b.master?.user, ...deputies, b.hr]
@@ -334,7 +336,7 @@ export function BlockPage() {
                   <p>Участник сразу получит доступ к блоку. Открытая заявка в этот блок будет закрыта с отметкой о ручном добавлении.</p>
                   <ActionForm
                     fields={[{ name: "user", label: "Участник", type: "select", entity: "person", required: true,
-                      options: people.options.filter(option => !b.members.some(item => String(item.user.user_id) === option.value)) }]}
+                      options: people.options.filter(option => option.value !== String(masterId) && !members.some(item => String(item.user.user_id) === option.value)) }]}
                     submitLabel="Добавить в блок"
                     onSubmit={async v => {
                       await perform(() => membershipApi.add(id, number(v, "user")));
@@ -344,8 +346,8 @@ export function BlockPage() {
                 </QueryState>
               </TrackerTaskDialog></UnsavedChangesScope>}
               <ul className={s.list}>
-                {b.members.map((item) => (
-                  <li key={item.user.user_id}>
+                {members.map((item, index) => (
+                  <li key={item.user.user_id ?? `member-${index}`}>
                     <div className={`${s.between} ${m.member}`}>
                       <span className={`${s.row} ${m.memberName}`}>
                         <UserChip user={item.user} />
@@ -360,9 +362,7 @@ export function BlockPage() {
                         <button type="button" className={s.button} aria-label={`Изменить категорию: ${item.user.display_name}`}
                           onClick={() => setCategoryMember(item.user.user_id)}>Категория</button>}
                       {can(b, "remove_member") && item.user.user_id != null &&
-                        item.user.user_id !== session?.user_id && (overrideRoster || (
-                          item.user.user_id !== b.master?.user.user_id && !b.master?.deputy_user_ids.includes(item.user.user_id)
-                        )) && (
+                        item.user.user_id !== session?.user_id && (overrideRoster || !b.master?.deputy_user_ids.includes(item.user.user_id)) && (
                           <ActionForm
                             fields={[]}
                             // A short word in the row; its full name says whom it removes (D-05).

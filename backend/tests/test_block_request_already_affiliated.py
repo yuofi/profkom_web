@@ -105,6 +105,19 @@ def test_existing_pending_application_does_not_bypass_a_new_service_role(
     before = side_effects()
     assert_already_affiliated(request_join(client, actor, block_id))
     assert side_effects() == before
+    current_master = actor if new_role == "master" else organization["masters"]["IT"]
+    request = application.json()
+    for stage, reviewer in (("hr-approve", organization["masters"]["HR"]), ("block-approve", current_master)):
+        result = client.post(f"/api/block-requests/{request['request_id']}/{stage}", headers=reviewer.headers,
+                             json={"expected_revision": request["revision"]})
+        assert result.status_code == 200, result.text
+        request = result.json()
+    assert request["state"] == "approved"
+    with db._session() as session:
+        rows = session.query(MembershipORM).filter_by(user_id=actor.user_id, block_id=block_id).all()
+        assert len(rows) == (0 if new_role == "master" else 1)
+        if rows:
+            assert rows[0].left_at is None and rows[0].category == "junior"
 
 
 @pytest.mark.parametrize("state", ["pending_hr", "pending_block"])
@@ -161,7 +174,7 @@ def test_left_member_can_rejoin_without_losing_established_category(
 
 
 @pytest.mark.parametrize("former_role", ["master", "deputy"])
-def test_closed_service_tenure_does_not_block_a_new_application(
+def test_former_master_keeps_membership_and_role_only_former_deputy_can_reapply(
     client, organization, superuser, make_user, former_role
 ):
     actor = organization["masters" if former_role == "master" else "deputies"]["IT"]
@@ -185,8 +198,13 @@ def test_closed_service_tenure_does_not_block_a_new_application(
         history = session.query(ScopeTenureORM).filter_by(user_id=actor.user_id, scope_kind="block", scope_id="IT").all()
         assert history and all(row.ended_at is not None for row in history)
     application = request_join(client, actor, block_id)
-    assert application.status_code == 200, application.text
-    assert application.json()["state"] == "pending_hr"
+    if former_role == "master":
+        assert_already_affiliated(application)
+        with db._session() as session:
+            assert session.query(MembershipORM).filter_by(user_id=actor.user_id, block_id=block_id, left_at=None).one().category == "member"
+    else:
+        assert application.status_code == 200, application.text
+        assert application.json()["state"] == "pending_hr"
 
 
 @pytest.mark.parametrize("actor_kind", ["chair", "other_block_master", "other_block_deputy"])

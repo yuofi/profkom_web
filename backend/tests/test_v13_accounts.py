@@ -79,6 +79,10 @@ def test_archive_revoke_and_restore_master_conflicts(
     assert db.is_block_master(old.user_id, b.name) and not db.is_block_master(
         new.user_id, b.name
     )
+    assert not db.is_block_member(old.user_id, b.name)
+    with db._session() as session:
+        former_master = session.query(MembershipORM).filter_by(user_id=new.user_id, block_id=bid, left_at=None).one()
+        assert former_master.category == "member"
     assert client.get("/api/session", headers=old.headers).status_code == 401
     assert (
         client.get(
@@ -236,7 +240,7 @@ def test_cleanup_exact_boundary_idempotence_and_frozen_accounting(
     )
 
 
-def test_archive_membership_intervals_and_deputies_restore(
+def test_restoring_a_master_account_keeps_membership_history_but_not_active_membership(
     client, superuser, make_user, make_block
 ):
     from domain_seed import meta_for
@@ -277,13 +281,8 @@ def test_archive_membership_intervals_and_deputies_restore(
         )
     restore(member.user_id, Restore(), superuser.user_id)
     with db._session() as s:
-        assert (
-            s.query(MembershipORM)
-            .filter_by(user_id=member.user_id, left_at=None)
-            .count()
-            == 1
-        )
-        assert s.query(MembershipORM).filter_by(user_id=member.user_id).count() == 2
+        archived_membership = s.query(MembershipORM).filter_by(user_id=member.user_id, block_id=bid).one()
+        assert archived_membership.left_at is not None
         assert s.query(ParticipationORM).filter_by(user_id=member.user_id).count() == 2
     assert db.is_block_master(member.user_id, b.name)
 
