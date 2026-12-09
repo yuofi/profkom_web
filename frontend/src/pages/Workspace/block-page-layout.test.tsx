@@ -139,30 +139,36 @@ it("shows an application in the header once it is sent, with its way to the requ
   expect(nav().querySelector('p a[href="/blocks/requests"]')?.textContent).toBe("Открыть");
 });
 
-it("lets the service account add and remove a leader's ordinary membership from the roster", async () => {
+it.each([false, true])("shows the master only in leadership and excludes them from adding (stale membership: %s)", async stale => {
   mock = installMockTransport("chair", { delay: 0 });
   mock.state.session = { ...mock.state.session, service_account: true, user_id: 9999 };
   const block = mock.state.blocks[0];
   const leader = block.master!.user;
   block.members = block.members.filter(member => member.user.user_id !== leader.user_id);
+  if (stale) block.members.push({ user: leader, block_category: "member" });
+  const candidate = mock.state.people.find(person => person.user_id !== leader.user_id
+    && !block.members.some(member => member.user.user_id === person.user_id))!;
   page = await mountWorkspace(<Routes><Route path="/blocks/:id" element={<BlockPage />} /></Routes>,
     { path: `/blocks/${block.block_id}`, session: mock.state.session });
   await waitForPage(page);
+  expect(card("Руководство")!.textContent).toContain(leader.display_name);
+  expect(card("Состав блока")!.textContent).not.toContain(leader.display_name);
   await act(async () => button(card("Состав блока")!, "Добавить участника")!.click());
   await waitForPage(page);
   const dialog = page.container.querySelector("dialog")!;
-  await pick(dialog, "user", String(leader.user_id));
+  await expect(pick(dialog, "user", String(leader.user_id))).rejects.toThrow("Missing entity choice");
+  await pick(dialog, "user", String(candidate.user_id));
   await submit(dialog.querySelector("form")!);
   await waitForPage(page);
 
-  const remove = button(card("Состав блока")!, `Убрать из состава: ${leader.display_name}`)!;
+  const remove = button(card("Состав блока")!, `Убрать из состава: ${candidate.display_name}`)!;
   expect(remove).toBeDefined();
   await submit(remove.closest("form")!);
   await act(async () => button(remove.closest("form")!, "Да, исключить")!.click());
   await waitForPage(page);
-  expect(block.members.some(member => member.user.user_id === leader.user_id)).toBe(false);
+  expect(block.members.some(member => member.user.user_id === candidate.user_id)).toBe(false);
   expect(block.master?.user.user_id).toBe(leader.user_id);
-  expect(mock.adapter.history.put.some(request => request.url === `/blocks/${block.block_id}/members/${leader.user_id}`)).toBe(true);
+  expect(mock.adapter.history.put.some(request => request.url === `/blocks/${block.block_id}/members/${candidate.user_id}`)).toBe(true);
 });
 
 it("keeps the phone variants of the leader rows and the member rows (D-04, D-05)", () => {

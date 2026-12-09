@@ -8,6 +8,7 @@ import { getBlockRoute, getEventRoute } from "../../utils/routes";
 import { canRetainData } from "../../utils/api/request";
 import { Card, Empty, QueryState } from "./WorkspaceUI";
 import { blockLogo, eventLogo } from "../../utils/teamLogos";
+import { blockParticipationRoles } from "../../utils/participationRoles";
 import { ChipAvatar, ChipInitials } from "./ChipFace";
 import t from "./ProfileTeams.module.css";
 
@@ -35,7 +36,7 @@ export function ProfileTeams({ userId }: { userId: number }) {
   const eventSeasons = [...new Set(data?.events.map(event => event.season_id) ?? [])];
   return <Card title="Текущие команды">
     <QueryState loading={query.isLoading} error={query.error} keepDataOnError={!!data} retry={() => void query.refetch()}>{data && <div className={t.frame}><div className={t.columns}>
-      <section><h3>Блоки <span>{data.blocks.length}</span></h3>{data.blocks.length ? <TeamList label="Блоки" items={data.blocks.map(block => ({ id: block.block_id, name: block.name, roles: block.roles, to: getBlockRoute(block.block_id), avatar: blockLogo(block.name) }))} /> : <Empty>Нет текущих блоков.</Empty>}</section>
+      <section><h3>Блоки <span>{data.blocks.length}</span></h3>{data.blocks.length ? <TeamList label="Блоки" items={data.blocks.map(block => ({ id: block.block_id, name: block.name, roles: blockParticipationRoles(block.roles), to: getBlockRoute(block.block_id), avatar: blockLogo(block.name) }))} /> : <Empty>Нет текущих блоков.</Empty>}</section>
       <section><h3>Мероприятия <span>{data.events.length}</span></h3>{eventSeasons.map(id => {
         const season = seasons.data?.items.find(item => item.season_id === id);
         const items = data.events.filter(event => event.season_id === id);

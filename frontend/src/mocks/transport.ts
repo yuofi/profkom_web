@@ -313,9 +313,10 @@ export function installMockTransport(
   const participantTeams = (uid: number) => ({
     blocks: state.blocks.flatMap(block => {
       const roles: ParticipationRole[] = [];
-      if (block.master?.user.user_id === uid) roles.push("master");
+      const master = block.master?.user.user_id === uid;
+      if (master) roles.push("master");
       if (block.master?.deputy_user_ids.includes(uid)) roles.push("deputy_master");
-      if (block.members.some(member => member.user.user_id === uid)) roles.push("member");
+      if (!master && block.members.some(member => member.user.user_id === uid)) roles.push("member");
       return roles.length ? [{ block_id: block.block_id, name: block.name, roles }] : [];
     }),
     events: state.events.flatMap(event => {
@@ -324,14 +325,21 @@ export function installMockTransport(
       if (event.leaders.some(leader => leader.user.user_id === uid)) roles.push("event_leader");
       if (event.leaders.some(leader => leader.deputy_user_ids.includes(uid))) roles.push("event_deputy");
       for (const subevent of state.subevents.filter(item => item.event_id === event.event_id)) {
-        if (subevent.leaders.some(leader => leader.user.user_id === uid)) roles.push("subevent_leader");
+        const responsible = subevent.leaders.some(leader => leader.user.user_id === uid);
+        if (responsible) roles.push("subevent_leader");
         if (subevent.leaders.some(leader => leader.deputy_user_ids.includes(uid))) roles.push("subevent_deputy");
-        if (subevent.organizer_user_ids.includes(uid)) roles.push("organizer");
+        if (!responsible && subevent.organizer_user_ids.includes(uid)) roles.push("organizer");
         if (subevent.hr?.user_id === uid) roles.push("subevent_hr");
       }
       return roles.length ? [{ event_id: event.event_id, title: event.title, season_id: event.season_id, roles: [...new Set(roles)] }] : [];
     }),
   });
+  const demoMasterBonus = {
+    block_id: "block-info",
+    recipient_participant_id: "participant-102",
+    recipient: state.people[1],
+    amount: 2.5,
+  };
   const requestCapabilities = (r: (typeof state.requests)[number]) => {
     if (!["pending_hr", "pending_block"].includes(r.state)) return [];
     const expired =
@@ -1071,11 +1079,8 @@ export function installMockTransport(
               {
                 bonus_id: "bonus-1",
                 season_id: season.season_id,
-                block_id: "block-info",
-                recipient_participant_id: "participant-102",
-                recipient: state.people[1],
+                ...demoMasterBonus,
                 eligible_organizer_count: 1,
-                amount: 2.5,
                 calculation_version: "master_bonus_v1",
                 basis: [
                   {
@@ -1323,8 +1328,17 @@ export function installMockTransport(
       if (method === "get") return [200, withDeputies(clone(item), url)];
       if (!state.manager) return denied();
       if (mismatch(data, item)) return conflict();
-      if (parts[2] === "leaders")
-        item.leaders = (data.user_ids as number[]).map(
+      if (parts[2] === "leaders") {
+        const selected = data.user_ids as number[];
+        if ("subevent_id" in item) {
+          const current = item.organizer_user_ids.filter(uid => !selected.includes(uid));
+          const outgoing = item.leaders.flatMap(leader => {
+            const uid = leader.user.user_id;
+            return uid !== null && !selected.includes(uid) && !current.includes(uid) ? [uid] : [];
+          }).sort((left, right) => left - right);
+          item.organizer_user_ids = [...current, ...outgoing];
+        }
+        item.leaders = selected.map(
           (uid) =>
             item.leaders.find((l) => l.user.user_id === uid) ?? {
               role_assignment_id: id("leader"),
@@ -1334,9 +1348,13 @@ export function installMockTransport(
               capabilities: ["manage_deputies"],
             },
         );
-      else if (parts[2] === "organizers" && !isEvent)
-        (item as Subevent).organizer_user_ids = data.user_ids as number[];
-      else Object.assign(item, data);
+      } else if (parts[2] === "organizers" && "subevent_id" in item) {
+        const selected = data.user_ids as number[];
+        if (item.leaders.some(leader => leader.user.user_id !== null && selected.includes(leader.user.user_id))) {
+          return fail(409, "active_subevent_leader", "Действующий ответственный уже руководит подмероприятием");
+        }
+        item.organizer_user_ids = selected;
+      } else Object.assign(item, data);
       return changed(item);
     }
     if (parts[0] === "role-assignments") {
@@ -2468,11 +2486,12 @@ export function installMockTransport(
         const seasonId = url.searchParams.get("season_id");
         if (!seasonId || !state.seasons.some(season => season.season_id === seasonId)) return fail(404, "not_found", "Сезон не найден");
         const people = new Map<number | null, BlockKkrPerson>();
+        const master = block.master?.user;
         const person = (user: UserRef) => {
           const existing = people.get(user.user_id);
           if (existing) return existing;
-          const category = block.members.find(member => member.user.user_id === user.user_id)?.block_category;
-          const entry: BlockKkrPerson = { user, category: category === "member" ? "activist" : category ?? null, task_count: 0, hours: 0, task_score: 0, volunteer_score: 0, total_score: 0 };
+          const category = user.user_id === master?.user_id ? null : block.members.find(member => member.user.user_id === user.user_id)?.block_category;
+          const entry: BlockKkrPerson = { user, category: category === "member" ? "activist" : category ?? null, task_count: 0, hours: 0, task_score: 0, volunteer_score: 0, master_bonus_score: 0, total_score: 0 };
           people.set(user.user_id, entry);
           return entry;
         };
@@ -2505,7 +2524,13 @@ export function installMockTransport(
           }
         }
         for (const member of block.members) {
-          if (member.block_category === "member") person(member.user);
+          if (member.block_category === "member" && member.user.user_id !== master?.user_id) person(member.user);
+        }
+        if (master) person(master);
+        if (block.block_id === demoMasterBonus.block_id && demoMasterBonus.recipient) {
+          const entry = person(demoMasterBonus.recipient);
+          entry.master_bonus_score += demoMasterBonus.amount;
+          entry.total_score += demoMasterBonus.amount;
         }
         const result: BlockKkr = { block_id: block.block_id, season_id: seasonId, people: [...people.values()], tasks };
         return [200, clone(result)];
@@ -2528,7 +2553,7 @@ export function installMockTransport(
         if (block.archived_at || !(state.session.service_account || block.master?.user.user_id === state.session.user_id || block.master?.deputy_user_ids.includes(state.session.user_id))) return denied();
         if (mismatch(data, block)) return conflict();
         const member = block.members.find(item => item.user.user_id === Number(parts[3]));
-        if (!member) return fail(404, "not_found", "Участник не найден");
+        if (!member || member.user.user_id === block.master?.user.user_id) return fail(404, "not_found", "Участник не найден");
         if (data.category !== "junior" && data.category !== "member") return fail(422, "invalid_input", "Выберите категорию");
         if (member.block_category !== data.category) {
           member.block_category = data.category;
@@ -2544,6 +2569,7 @@ export function installMockTransport(
           if (!override) return denied();
           const person = state.people.find(user => user.user_id === uid && uid !== state.session.user_id);
           if (!person) return fail(404, "inactive_user", "Участник не найден");
+          if (block.master?.user.user_id === uid) return fail(409, "active_block_leader", "Действующий мастер уже руководит этим блоком");
           if (!block.members.some(member => member.user.user_id === uid)) {
             block.members.push({ user: clone(person), block_category: "junior" });
             const pending = state.requests.find(r => r.block_id === block.block_id && r.user.user_id === uid &&
@@ -2585,15 +2611,24 @@ export function installMockTransport(
         block.members = block.members.filter(
           (m) => m.user.user_id !== Number(parts[3]),
         );
-      else if (parts[2] === "leader")
+      else if (parts[2] === "leader") {
+        const previous = block.master?.user;
+        const master = state.people.find(person => person.user_id === data.user_id);
+        if (!master) return fail(404, "inactive_user", "Участник не найден");
+        block.members = block.members.filter(member => member.user.user_id !== master.user_id);
+        if (previous?.user_id != null && previous.user_id !== master.user_id) {
+          const membership = block.members.find(member => member.user.user_id === previous.user_id);
+          if (membership) membership.block_category = "member";
+          else block.members.push({ user: previous, block_category: "member" });
+        }
         block.master = {
           role_assignment_id: id("master"),
-          user: state.people.find((p) => p.user_id === data.user_id)!,
+          user: master,
           deputy_user_ids: [],
           revision: 1,
           capabilities: ["manage_deputies"],
         };
-      else { const update = { ...data };delete update.avatar_file_id;Object.assign(block, update); }
+      } else { const update = { ...data };delete update.avatar_file_id;Object.assign(block, update); }
       return changed(block);
     }
     if (path === "/block-request-intake") {
@@ -2931,31 +2966,7 @@ export function installMockTransport(
         },
       ];
     }
-    if (path === "/participation") {
-      const uid = state.session.user_id;
-      return [200, {
-        blocks: state.blocks.flatMap((block) => {
-          const roles: ParticipationRole[] = [];
-          if (block.master?.user.user_id === uid) roles.push("master");
-          // The HR block's deputy is an ordinary deputy there (GL-09).
-          if (block.master?.deputy_user_ids.includes(uid)) roles.push("deputy_master");
-          if (block.members.some((member) => member.user.user_id === uid)) roles.push("member");
-          return roles.length ? [{ block_id: block.block_id, name: block.name, roles }] : [];
-        }),
-        events: state.events.flatMap((event) => {
-          if (state.seasons.find((season) => season.season_id === event.season_id)?.state === "closed") return [];
-          const roles: ParticipationRole[] = [];
-          if (event.leaders.some((leader) => leader.user.user_id === uid)) roles.push("event_leader");
-          if (event.leaders.some((leader) => leader.deputy_user_ids.includes(uid))) roles.push("event_deputy");
-          for (const subevent of state.subevents.filter((subevent) => subevent.event_id === event.event_id)) {
-            if (subevent.leaders.some((leader) => leader.user.user_id === uid)) roles.push("subevent_leader");
-            if (subevent.leaders.some((leader) => leader.deputy_user_ids.includes(uid))) roles.push("subevent_deputy");
-            if (subevent.organizer_user_ids.includes(uid)) roles.push("organizer");
-          }
-          return roles.length ? [{ event_id: event.event_id, title: event.title, season_id: event.season_id, roles: [...new Set(roles)] }] : [];
-        }),
-      }];
-    }
+    if (path === "/participation") return [200, participantTeams(state.session.user_id)];
     if (path === "/dashboard")
       return [
         200,

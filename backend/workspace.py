@@ -59,7 +59,8 @@ def participation(uid):
         for block in session.query(BlockORM).order_by(BlockORM.name):
             if block.name in archived: continue
             relations = access.scope_relations(uid, "block", block.name)
-            roles = [name for relation, name in block_roles if relation in relations]
+            roles = [name for relation, name in block_roles if relation in relations
+                     and (relation != access.BLOCK_MEMBER or access.BLOCK_MASTER not in relations)]
             if roles:
                 blocks.append(dict(block_id=block_id_for(block.name), name=block.name, roles=roles))
         children = {}
@@ -78,6 +79,8 @@ def participation(uid):
                 roles.append("event_deputy")
             for subevent in children.get(event.event_id, []):
                 sub_relations = access.scope_relations(uid, "subevent", subevent.subevent_id)
+                if access.SUB_LEADER in sub_relations:
+                    sub_relations = sub_relations - {access.ORGANIZER}
                 for relation, name in (
                     (access.SUB_LEADER, "subevent_leader"),
                     (access.SUB_DEPUTY, "subevent_deputy"),

@@ -1,5 +1,6 @@
 """Session's access revision includes ordinary scopes, not only leadership."""
 from database import db
+from domain_models import MembershipORM
 from test_v13_tracker import work
 
 
@@ -26,20 +27,42 @@ def test_removal_changes_access_revision_and_blocks_task_comments_files(client, 
     assert client.get("/api/session", headers=headers).json()["access_revision"] == after["access_revision"]
 
 
-def test_self_removal_cannot_bypass_independent_master_appointment(client, work, superuser):
+def test_legacy_master_membership_is_hidden_and_cannot_bypass_self_removal(client, work, superuser):
     w = work
-    # The active master also joins as an ordinary member through synchronization.
+    # Old data can contain both the independent appointment and ordinary membership.
+    block_id = w["block"]["block_id"]
     from membership import set_membership
     with db._session() as session:
-        set_membership(session, w["master"].user_id, w["block"]["block_id"], True, w["master"].user_id, "Synthetic membership")
+        set_membership(session, w["master"].user_id, block_id, True, w["master"].user_id, "Synthetic legacy overlap")
         session.commit()
+    card = client.get(f"/api/blocks/{block_id}", headers=w["master"].headers).json()
+    listed = next(row for row in client.get("/api/blocks", headers=w["master"].headers).json() if row["block_id"] == block_id)
+    for projection in (card, listed):
+        assert projection["master"]["user"]["user_id"] == w["master"].user_id
+        assert [row["user"]["user_id"] for row in projection["members"]] == [w["member"].user_id]
+    participation = client.get(f"/api/participants/{w['master'].user_id}/participation", headers=superuser.headers)
+    assert participation.status_code == 200, participation.text
+    assert next(row for row in participation.json()["blocks"] if row["block_id"] == block_id)["roles"] == ["master"]
+    refused = client.patch(f"/api/blocks/{block_id}/members/{w['master'].user_id}/category", headers=w["master"].headers,
+                           json={"expected_revision": card["revision"], "category": "member"})
+    assert refused.status_code == 404
     before = client.get("/api/session", headers=w["master"].headers).json()
-    assert client.post(f"/api/blocks/{w['block']['block_id']}/leave", headers=w["master"].headers, json={}).status_code == 403
-    assert client.delete(f"/api/blocks/{w['block']['block_id']}/members/{w['master'].user_id}", headers=superuser.headers).status_code == 409
+    assert client.post(f"/api/blocks/{block_id}/leave", headers=w["master"].headers, json={}).status_code == 403
+    assert client.delete(f"/api/blocks/{block_id}/members/{w['master'].user_id}", headers=superuser.headers).status_code == 409
     after = client.get("/api/session", headers=w["master"].headers).json()
     assert after["access_revision"] == before["access_revision"]
     assert after["assignments"] == before["assignments"]
+    assert db.is_block_member(w["master"].user_id, "IT")  # The reads and refused writes did not alter history.
     assert client.get(f"/api/tasks/{w['task']['task_id']}", headers=w["master"].headers).status_code == 200
+
+    transfer = client.put(f"/api/blocks/{block_id}/leader", headers=superuser.headers,
+                          json={"expected_revision": card["revision"], "user_id": w["outside"].user_id})
+    assert transfer.status_code == 200, transfer.text
+    former_master = next(member for member in transfer.json()["members"] if member["user"]["user_id"] == w["master"].user_id)
+    assert former_master["block_category"] == "member"
+    with db._session() as session:
+        preserved = session.query(MembershipORM).filter_by(user_id=w["master"].user_id, block_id=block_id).one()
+        assert preserved.left_at is None and preserved.category == "member"
 
 
 def test_organizer_roster_changes_also_change_access_revision(client, work, superuser):

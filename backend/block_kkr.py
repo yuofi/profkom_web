@@ -14,8 +14,9 @@ from sqlalchemy.orm import joinedload
 import access
 from auth import get_current_user
 from database import (
-    AssignmentORM, BlockORM, ContributionORM, MeritORM, SeasonORM, TaskORM, TaskQueueORM,
-    TaskTrackerORM, UserORM, _user_ref_with_avatar, db,
+    AssignmentORM, BlockORM, ContributionORM, MeritORM, RoleAssignmentORM, SeasonORM, TaskORM,
+    TaskQueueORM, TaskTrackerORM, UserORM, _calculate_master_bonuses_for_session,
+    _user_ref_with_avatar, accounting_participant_id, db,
 )
 from directory import avatar_urls
 from domain_contract import UserReference
@@ -37,6 +38,7 @@ class Person(BaseModel):
     hours: float | None
     task_score: float
     volunteer_score: float
+    master_bonus_score: float
     total_score: float
 
 
@@ -66,12 +68,13 @@ class BlockKkr(BaseModel):
 class Credit:
     participant_id: str
     score: float
+    kind: str
     task_id: str | None = None
     hours: float | None = None
     evaluation: float | None = None
 
 
-SOURCE_KINDS = ("block_task", "block_volunteer")
+SOURCE_KINDS = ("block_task", "block_volunteer", "master_bonus")
 ANONYMOUS = UserReference(user_id=None, display_name="Обезличенный участник", avatar_url=None)
 
 
@@ -114,22 +117,25 @@ def _block_ledger(session, season_id, scopes, ambiguous):
                     continue
             elif (merit.source_kind, merit.scope_kind) != ("block_volunteer", "block") or merit.scope_id not in scopes:
                 continue
+        if row.source_kind == "master_bonus" and row.source_id in ambiguous:
+            continue
         credits[row.contribution_id] = row
     return credits
 
 
 def _live_credits(session, raw, assignments):
     for row in raw.values():
-        if row.score is None:
+        # Open seasons use the same provisional bonus as the season summary.
+        if row.score is None or row.source_kind == "master_bonus":
             continue
         assignment = assignments.get(row.assignment_id) if row.source_kind == "block_task" else None
         if row.source_kind == "block_task" and assignment is None:
             continue
         score = weighted_score(session, row.season_id, row.source_kind, row.source_id, row.score)
         if row.source_kind == "block_volunteer":
-            yield Credit(row.participant_id, score)
+            yield Credit(row.participant_id, score, row.source_kind)
         else:
-            yield Credit(row.participant_id, score, assignment.task_id, assignment.hours, assignment.evaluation)
+            yield Credit(row.participant_id, score, row.source_kind, assignment.task_id, assignment.hours, assignment.evaluation)
 
 
 def _frozen_credits(session, season_id, stable_id, scopes, ambiguous, raw, assignments):
@@ -155,8 +161,8 @@ def _frozen_credits(session, season_id, stable_id, scopes, ambiguous, raw, assig
         # only when this exact ledger object is still bound to the selected block.
         if (scope != stable_id or scope in ambiguous) and (live is None or live.source_kind != kind):
             continue
-        if kind == "block_volunteer":
-            yield Credit(participant, score)
+        if kind != "block_task":
+            yield Credit(participant, score, kind)
             continue
         frozen = assessments.get(credit_id, {})
         assignment_id = frozen.get("assignment_id") or (live.assignment_id if live else None) or legacy_ids.get(credit_id)
@@ -167,8 +173,17 @@ def _frozen_credits(session, season_id, stable_id, scopes, ambiguous, raw, assig
             continue
         hours = historical_hours[assignment.task_id, participant]
         unique_assignment = assignment_counts[assignment.task_id, assignment.assignee_user_id] == 1
-        yield Credit(participant, score, assignment.task_id,
+        yield Credit(participant, score, kind, assignment.task_id,
                      frozen.get("hours", hours[0] if len(hours) == 1 and unique_assignment else None), frozen.get("evaluation"))
+
+
+def _master_participant_id(session, block):
+    uid = block.master_user_id
+    if uid is None:
+        role = session.query(RoleAssignmentORM.user_id).filter_by(scope_kind="block", scope_id=block.name, role="master").first()
+        if role:
+            uid = role.user_id
+    return accounting_participant_id(uid) if uid is not None else None
 
 
 def _refs(session, participants):
@@ -217,11 +232,20 @@ def summary(block_id, season_id, user_id):
         )
         tasks, assignments = _scoped_tasks(session, season_id, live_scopes, user_id)
         raw = _block_ledger(session, season_id, live_scopes, ambiguous)
+        by_person = defaultdict(list, {person: [] for person, _ in activists})
+        master = _master_participant_id(session, block)
+        if master:
+            by_person.setdefault(master, [])
         if season.state == "closed":
             credits = _frozen_credits(session, season_id, stable_id, scopes, ambiguous, raw, assignments)
         else:
             credits = _live_credits(session, raw, assignments)
-        by_person = defaultdict(list, {person: [] for person, _ in activists})
+            if master:
+                bonus, = _calculate_master_bonuses_for_session(session, season_id, block=block)
+                if bonus.recipient_participant_id and bonus.amount > 0:
+                    # The official aggregate is visible in this block, without its underlying task/roster basis.
+                    score = weighted_score(session, season_id, "master_bonus", bonus.block_id, bonus.amount)
+                    by_person[bonus.recipient_participant_id].append(Credit(bonus.recipient_participant_id, score, "master_bonus"))
         by_task = defaultdict(list)
         for credit in credits:
             by_person[credit.participant_id].append(credit)
@@ -233,10 +257,12 @@ def summary(block_id, season_id, user_id):
             work = [row for row in rows if row.task_id is not None]
             hours = None if any(row.hours is None for row in work) else fsum(row.hours for row in work)
             task_score = fsum(row.score for row in work)
-            volunteers = fsum(row.score for row in rows if row.task_id is None)
-            people.append(dict(user=refs[person], category=membership.get(person),
+            volunteers = fsum(row.score for row in rows if row.kind == "block_volunteer")
+            bonus = fsum(row.score for row in rows if row.kind == "master_bonus")
+            people.append(dict(user=refs[person], category=None if person == master else membership.get(person),
                                task_count=len({row.task_id for row in work}), hours=hours,
-                               task_score=task_score, volunteer_score=volunteers, total_score=fsum((task_score, volunteers))))
+                               task_score=task_score, volunteer_score=volunteers,
+                               master_bonus_score=bonus, total_score=fsum((task_score, volunteers, bonus))))
         people.sort(key=lambda row: (-row["total_score"], row["user"].display_name.casefold()))
         result_tasks = []
         for tid, rows in by_task.items():
