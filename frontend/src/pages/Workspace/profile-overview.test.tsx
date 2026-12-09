@@ -53,6 +53,36 @@ it("season catalogue opens templates without a global summary permission or auto
 it("ordinary readers cannot create or manage templates on the new page",async()=>{
   await open("/seasons/templates","organizer");expect(page!.container.textContent).toContain("Пока нет доступных шаблонов");expect(button(page!.container,"Создать шаблон ККР")).toBeUndefined();expect(page!.container.querySelector("form")).toBeNull();
 });
+it("offers an existing award to the new manager of its scope and refuses archived awards", async () => {
+  mock = installMockTransport("leader", { delay: 0 });
+  const { state } = mock;
+  const block = state.blocks.find(item => item.master?.user.user_id === state.session.user_id)!;
+  const [successor, recipient] = state.people.filter(person => person.user_id !== state.session.user_id);
+  const values = { title: "Награда блока", description: "", icon: "workspace_premium" };
+  const award = await profileFeaturesApi.createAchievement(values, { kind: "block", id: block.block_id, name: block.name });
+  block.master!.user = successor;
+
+  expect((await profileFeaturesApi.catalogue()).items[0].capabilities).toEqual([]);
+  await expect(profileFeaturesApi.grant(award, recipient.user_id!, "")).rejects.toMatchObject({ status: 403 });
+
+  state.session.user_id = successor.user_id!;
+  state.user = successor;
+  page = await mountWorkspace(<ProfileAchievements userId={recipient.user_id!} />, { session: state.session });
+  const formSummary = () => [...page!.container.querySelectorAll("summary")].find(item => item.textContent === "Выдать награду");
+  await waitForPage(page, () => !!formSummary());
+  const summary = formSummary()!;
+  await click(summary);
+  const form = summary.parentElement!.querySelector("form")!;
+  await change(field(form, "award"), award.achievement_id);
+  await submit(form);
+  await waitForPage(page, () => !!page!.container.querySelector("[data-achievement-grant]"));
+  const issued = (await profileFeaturesApi.achievements(recipient.user_id!)).items[0];
+  expect(issued.issued_by.user_id).toBe(successor.user_id);
+
+  const archived = await profileFeaturesApi.updateAchievement(award, values, true);
+  expect(archived.capabilities).toEqual(["manage_achievement"]);
+  await expect(profileFeaturesApi.grant(archived, recipient.user_id!, "")).rejects.toMatchObject({ status: 409 });
+});
 it("award badges preserve repeated issues, open details on activation and restore focus after Escape",async()=>{
   mock=installMockTransport("organizer",{delay:0});const focus=vi.spyOn(HTMLElement.prototype,"focus");const first=grant("first"),repeated=grant("repeat"),revoked=grant("revoked",{revoked_at:"2026-10-29T12:00:00Z",revoked_by:first.issued_by});vi.spyOn(profileFeaturesApi,"achievements").mockResolvedValue({items:[first,repeated,revoked]});
   page=await mountWorkspace(<ProfileAchievements userId={101}/>,{role:"organizer"});await waitForPage(page);
