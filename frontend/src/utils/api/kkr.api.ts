@@ -26,6 +26,7 @@ export interface BlockKkrPerson {
   hours: number | null;
   task_score: number;
   volunteer_score: number;
+  master_bonus_score: number;
   total_score: number;
 }
 export interface BlockKkrTask {

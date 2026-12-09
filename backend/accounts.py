@@ -29,7 +29,7 @@ from registration import audit, now, fail
 from api_contract import Page
 from domain_contract import ArchivedAccount, AccountState, UserReference
 from participation import close_intervals, open_interval, record_roster
-from membership import set_membership
+from membership import set_membership, transfer_master_membership
 
 
 class Archive(Command):
@@ -391,10 +391,6 @@ def _restore(uid, payload, actor):
         u.banned = snap["banned"]
         s.get(ContactInfoORM, uid).in_profcom = snap["in_profcom"]
         s.flush()
-        for m in snap["memberships"]:
-            meta = s.get(BlockMetaORM, m["block_id"])
-            if meta and not meta.archived_at:
-                set_membership(s, uid, m["block_id"], True, actor, "Account restored")
         skipped = set()
         scopes = set()
         changed_principals = set()
@@ -431,6 +427,7 @@ def _restore(uid, payload, actor):
                     skipped.add(r["role_assignment_id"])
                     continue
                 meta = s.query(BlockMetaORM).filter_by(legacy_name=b.name).one()
+                previous_ids = {b.master_user_id}
                 if b.master_user_id and b.master_user_id != uid:
                     if choices.get(meta.block_id) != uid:
                         skipped.add(r["role_assignment_id"])
@@ -447,6 +444,7 @@ def _restore(uid, payload, actor):
                     s.flush()
                 b.master_user_id = uid
                 b.master = db.get_contact(uid).kkr_name or f"User #{uid}"
+                transfer_master_membership(s, meta.block_id, previous_ids, uid, actor)
             if r.get("principal_assignment_id"):
                 if r["principal_assignment_id"] in skipped or not s.get(
                     RoleAssignmentORM, r["principal_assignment_id"]
@@ -478,13 +476,17 @@ def _restore(uid, payload, actor):
             principal = s.get(RoleAssignmentORM, identity)
             if principal:
                 principal.revision += 1
+        for m in snap["memberships"]:
+            meta = s.get(BlockMetaORM, m["block_id"])
+            if meta and not meta.archived_at and not db.is_block_master(uid, meta.legacy_name):
+                set_membership(s, uid, m["block_id"], True, actor, "Account restored")
         if restore_global:
             ids = json.loads(lead.deputies_json or "[]")
             lead.deputies_json = json.dumps(sorted(set(ids + [uid])))
             lead.revision += 1
         for sid in snap["organizer_subevent_ids"]:
             sub = s.get(SubeventORM, sid)
-            if sub:
+            if sub and not db.is_subevent_leader(uid, sid):
                 sub.organizer_user_ids_json = json.dumps(
                     sorted(set(json.loads(sub.organizer_user_ids_json or "[]") + [uid]))
                 )

@@ -34,7 +34,8 @@ it("shows activists without scores alongside recorded work and keeps the tasks v
   const assignment = task.assignments[0];
   const accounting = state.assessments.find(item => item.assignment_id === assignment.assignment_id)!;
   const block = state.blocks[0];
-  const inactive = state.people.find(person => person.user_id !== assignment.assignee.user_id)!;
+  const master = block.master!.user;
+  const inactive = state.people.find(person => person.user_id !== assignment.assignee.user_id && person.user_id !== master.user_id)!;
   block.members = block.members.filter(member => member.user.user_id !== inactive.user_id);
   block.members.push({ ...block.members[0], user: inactive, block_category: "member" });
   Object.assign(task, { title: "Проверить структуру отчёта", scope: { kind: "block", id: state.blocks[0].block_id }, season_id: season.season_id, status: "closed" });
@@ -51,9 +52,13 @@ it("shows activists without scores alongside recorded work and keeps the tasks v
   const personRow = (name: string) => [...page!.container.querySelectorAll('table[aria-label="ККР по людям"] tbody tr')]
     .find(row => row.querySelector("th")?.textContent?.includes(name))!;
   const row = personRow(assignment.assignee.display_name);
-  expect([...row.querySelectorAll("td")].map(cell => cell.textContent)).toEqual(["1", "2", "0", "0", "0"]);
+  expect([...row.querySelectorAll("td")].map(cell => cell.textContent)).toEqual(["1", "2", "0", "0", "0", "0"]);
   expect([...personRow(inactive.display_name).querySelectorAll("td")].map(cell => cell.textContent))
-    .toEqual(["0", "0", "0", "0", "0"]);
+    .toEqual(["0", "0", "0", "0", "0", "0"]);
+  const masterRow = personRow(master.display_name);
+  expect(masterRow.querySelector("th small")?.textContent).toBe("Мастер");
+  expect(masterRow.querySelector('td[data-label="Бонус мастера"]')?.textContent).toBe("2,5");
+  expect(masterRow.querySelector('td[data-label="Итого ККР"]')?.textContent).toBe("2,5");
   await open(label("По задачам"));
   expect(page.container.textContent).toContain(task.title);
   expect(page.container.textContent).not.toContain("Ожидает учёта");

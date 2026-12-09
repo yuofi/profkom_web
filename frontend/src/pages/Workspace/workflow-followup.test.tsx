@@ -245,8 +245,8 @@ it("shows current personal events across seasons without the removed team filter
   mock.state.events.push({ ...structuredClone(mock.state.events[0]), event_id: "home-other-event", title: "Личное мероприятие другого сезона", season_id: other.season_id });
   page = await mountWorkspace(<DashboardPage />);await settle();await settle();
   expect(page.container.querySelector('section[class*="myTeams"] select')).toBeNull();
-  expect(page.container.querySelector(`a[href="/events/${mock.state.events[0].event_id}"]`)).not.toBeNull();
-  expect(page.container.querySelector('a[href="/events/home-other-event"]')).not.toBeNull();
+  expect(page.container.querySelector(`a[href="/events/${mock.state.events[0].event_id}#subevents"]`)).not.toBeNull();
+  expect(page.container.querySelector('a[href="/events/home-other-event#subevents"]')).not.toBeNull();
   for (const block of mock.state.blocks.filter(block => block.members.some(member => member.user.user_id === mock.state.session.user_id) || block.master?.user.user_id === mock.state.session.user_id || block.master?.deputy_user_ids.includes(mock.state.session.user_id))) {
     expect(page.container.querySelector(`a[href="/blocks/${block.block_id}"]`)).not.toBeNull();
   }

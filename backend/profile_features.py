@@ -212,16 +212,26 @@ def activity(session, person):
             return
         known.add(key)
         result.append(dict(scope=scope, role=role, started_at=start, ended_at=end, observed=observed, current=end is None))
+    roles = session.query(RoleAssignmentORM).filter_by(user_id=person).all()
+    mastered_blocks = {row[0] for row in session.query(BlockMetaORM.block_id).join(
+        BlockORM, BlockORM.name == BlockMetaORM.legacy_name,
+    ).filter(BlockORM.master_user_id == person, BlockMetaORM.archived_at.is_(None))}
+    led_subevents = {role.scope_id for role in roles
+                     if role.scope_kind == "subevent" and role.role == "subevent_leader"}
     for member in session.query(MembershipORM).filter_by(user_id=person):
+        if member.left_at is None and member.block_id in mastered_blocks:
+            continue
         add("block", member.block_id, "member", member.joined_at or member.observed_since, member.left_at, member.joined_at is None)
     tenures = session.query(ScopeTenureORM).filter_by(user_id=person).all()
     for tenure in tenures:
+        if tenure.scope_kind == "subevent" and tenure.role == "organizer" and tenure.ended_at is None and tenure.scope_id in led_subevents:
+            continue
         stable = getattr(tenure, "scope_block_id", None)
         add(tenure.scope_kind, stable if tenure.scope_kind == "block" and stable else tenure.scope_id,
             tenure.role, tenure.started_at, tenure.ended_at, plain_label=tenure.scope_kind == "block" and not stable)
     from block_lifecycle import archived_identities
     archived = archived_identities(session)
-    for role in session.query(RoleAssignmentORM).filter_by(user_id=person):
+    for role in roles:
         # Frozen scope ACL is not a current appointment; ended tenures above keep its history.
         if role.scope_kind == "block" and role.scope_id in archived:
             continue
@@ -230,7 +240,9 @@ def activity(session, person):
         if not any(t.scope_kind == role.scope_kind and t.scope_id == role.scope_id and t.role == role.role and t.ended_at is None for t in tenures):
             add(role.scope_kind, role.scope_id, role.role, None, None)
     for sub in session.query(SubeventORM):
-        if person in json.loads(sub.organizer_user_ids_json or "[]") and not any(t.scope_kind == "subevent" and t.scope_id == sub.subevent_id and t.role == "organizer" and t.ended_at is None for t in tenures):
+        if (sub.subevent_id not in led_subevents and person in json.loads(sub.organizer_user_ids_json or "[]")
+                and not any(t.scope_kind == "subevent" and t.scope_id == sub.subevent_id
+                            and t.role == "organizer" and t.ended_at is None for t in tenures)):
             add("subevent", sub.subevent_id, "organizer", None, None)
     return sorted(result, key=lambda x: (x["started_at"] or "", x["scope"]["name"], x["role"]), reverse=True)
 

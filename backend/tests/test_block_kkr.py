@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from database import AssignmentORM, ContributionORM, SeasonORM, TaskTrackerORM, UserORM, db
+from database import AssignmentORM, ContributionORM, MasterBonusORM, SeasonORM, TaskTrackerORM, UserORM, db
 from domain_models import MembershipORM, SeasonCoefficientORM, SummaryVersionORM
 from models import Block
 from test_block_hr_access import volunteer
@@ -22,10 +22,11 @@ def block_summary(client, work, actor, block_id=None):
                       params={"season_id": work["season"]["season_id"]})
 
 
-def assess(client, task, actor, *, evaluation=1):
+def assess(client, task, actor, *, evaluation=1, hours=2):
     close_by_author(client, task["task_id"], actor)
     command = payload(batch(client, task, actor))
     command["assignments"][0]["evaluation"] = evaluation
+    command["assignments"][0]["hours"] = hours
     return ok(client.put(f"/api/tasks/{task['task_id']}/accounting-batch", headers=actor.headers, json=command))
 
 
@@ -49,7 +50,8 @@ def test_block_kkr_reads_filled_rows_only_and_keeps_scope_and_queue_privacy(clie
     pending = ok(client.post("/api/tasks", headers=actor.headers, json={**work["payload"], "title": "Без ККР"}))
     close_by_author(client, pending["task_id"], actor)
     hidden = ok(client.post("/api/tasks", headers=actor.headers, json={**work["payload"], "title": "Скрытая работа"}))
-    assert assess(client, hidden, actor)["assignments"][0]["score"] > 0
+    hidden_score = assess(client, hidden, actor)["assignments"][0]["score"]
+    assert hidden_score > 0
     private_queue = ok(client.post("/api/task-queues", headers=superuser.headers, json={
         "name": "Приватная очередь", "key": "BLOCKKKRPRIVATE", "scope": work["payload"]["scope"], "is_private": True,
     }))
@@ -79,12 +81,14 @@ def test_block_kkr_reads_filled_rows_only_and_keeps_scope_and_queue_privacy(clie
     assert result["tasks"][0]["task_key"] == task["task_key"]
     assert result["tasks"][0]["assignments"] == [dict(assignee=task["assignments"][0]["assignee"], hours=2, evaluation=0, score=0)]
     people = {row["user"]["user_id"]: row for row in result["people"]}
-    assert set(people) == {member.user_id, work["outside"].user_id}
+    assert set(people) == {actor.user_id, member.user_id, work["outside"].user_id}
     assert people[member.user_id]["task_count"] == 1
     assert people[member.user_id]["hours"] == 2
     assert people[member.user_id]["category"] == "activist"
     assert people[member.user_id]["total_score"] == 0
     assert people[work["outside"].user_id]["volunteer_score"] == score
+    assert people[actor.user_id]["task_count"] == 0
+    assert people[actor.user_id]["master_bonus_score"] == pytest.approx(hidden_score)
 
 
 def test_block_kkr_closed_season_uses_frozen_scores_and_facts(client, work, superuser):
@@ -99,12 +103,15 @@ def test_block_kkr_closed_season_uses_frozen_scores_and_facts(client, work, supe
         revision = session.get(SeasonORM, sid).revision
     live = ok(block_summary(client, work, actor))
     assert live["tasks"][0]["total_score"] > 0
+    master_live = next(person for person in live["people"] if person["user"]["user_id"] == actor.user_id)
+    assert master_live["master_bonus_score"] == pytest.approx(live["tasks"][0]["total_score"])
     begun = ok(client.post(f"/api/seasons/{sid}/begin-summary", headers=superuser.headers, json={"expected_revision": revision}))
     ok(client.post(f"/api/seasons/{sid}/close", headers=superuser.headers, json={"expected_revision": begun["revision"]}))
 
     with db._session() as session:
         session.get(AssignmentORM, aid).hours = 99
         session.query(ContributionORM).filter_by(assignment_id=aid).one().score = None
+        session.query(MasterBonusORM).filter_by(season_id=sid, recipient_user_id=actor.user_id).one().amount = 999
         session.query(SeasonCoefficientORM).filter_by(season_id=sid, source_kind="block").one().value = 7
         session.commit()
     assert ok(block_summary(client, work, actor)) == live
@@ -119,13 +126,18 @@ def test_block_kkr_closed_season_uses_frozen_scores_and_facts(client, work, supe
         # matching live ledger row this source must never enter the selected block's totals.
         ledger.append(dict(contribution_id="previous-block-credit", participant_id=f"participant-{work['outside'].user_id}",
                            source_kind="block_volunteer", source_id="IT", score=777))
+        ledger.append(dict(contribution_id="previous-block-bonus", participant_id=f"participant-{work['outside'].user_id}",
+                           source_kind="master_bonus", source_id="IT", score=888))
         snapshot.contributions_json = json.dumps(ledger)
         session.commit()
     legacy = ok(block_summary(client, work, actor))
     assert legacy["tasks"][0]["total_score"] == live["tasks"][0]["total_score"]
     assert legacy["tasks"][0]["assignments"][0]["hours"] is None
     assert legacy["tasks"][0]["assignments"][0]["evaluation"] is None
-    assert len(legacy["people"]) == 1 and legacy["people"][0]["hours"] is None
+    people = {row["user"]["user_id"]: row for row in legacy["people"]}
+    assert set(people) == {actor.user_id, work["member"].user_id}
+    assert people[work["member"].user_id]["hours"] is None
+    assert people[actor.user_id] == master_live
 
 
 def test_block_kkr_distinguishes_missing_closed_snapshot(client, work):
@@ -165,15 +177,93 @@ def test_block_kkr_lists_current_activists_without_credits(client, work, superus
 
     result = ok(block_summary(client, work, work["master"]))
     people = {row["user"]["user_id"]: row for row in result["people"]}
-    expected = {activist.user_id, work["member"].user_id} if closed else {activist.user_id}
+    expected = {activist.user_id, work["master"].user_id}
+    if closed:
+        expected.add(work["member"].user_id)
     assert set(people) == expected
     no_credits = people[activist.user_id]
     assert no_credits["category"] == "activist"
-    assert all(no_credits[key] == 0 for key in ("task_count", "hours", "task_score", "volunteer_score", "total_score"))
+    assert all(no_credits[key] == 0 for key in ("task_count", "hours", "task_score", "volunteer_score", "master_bonus_score", "total_score"))
     assert [row["task_id"] for row in result["tasks"]] == ([work["task"]["task_id"]] if closed else [])
     if closed:
         assert people[work["member"].user_id]["category"] == "junior"
         assert people[work["member"].user_id]["task_count"] == 1
+
+
+@pytest.mark.parametrize("closed", (False, True))
+def test_block_kkr_master_bonus_follows_draft_or_approved_recipient(client, work, superuser, make_user, closed):
+    former, successor = work["master"], make_user()
+    block_id = work["block"]["block_id"]
+    sid = work["season"]["season_id"]
+    member_score = assess(client, work["task"], former)["assignments"][0]["score"]
+    own_task = ok(client.post("/api/tasks", headers=superuser.headers, json={
+        **work["payload"], "title": "Собственная работа мастера", "assignees": [{"user_id": former.user_id}],
+    }))
+    own_score = assess(client, own_task, superuser, hours=5)["assignments"][0]["score"]
+    assert own_score > member_score > 0
+    penalized = make_user(blocks=work["block"]["name"])
+    penalized_task = ok(client.post("/api/tasks", headers=superuser.headers, json={
+        **work["payload"], "title": "Задача с отрицательным ККР", "assignees": [{"user_id": penalized.user_id}],
+    }))
+    negative_score = assess(client, penalized_task, superuser, evaluation=-1)["assignments"][0]["score"]
+    assert negative_score < 0
+
+    def people(actor):
+        response = ok(block_summary(client, work, actor))
+        assert len(response["tasks"]) == 3
+        return {row["user"]["user_id"]: row for row in response["people"]}
+
+    before = people(former)[former.user_id]
+    assert before["task_count"] == 1 and before["hours"] == 5
+    assert before["task_score"] == pytest.approx(own_score)
+    assert before["master_bonus_score"] == pytest.approx(member_score)
+    assert before["volunteer_score"] == 0
+    assert before["total_score"] == pytest.approx(own_score + member_score)
+
+    if closed:
+        with db._session() as session:
+            revision = session.get(SeasonORM, sid).revision
+        begun = ok(client.post(f"/api/seasons/{sid}/begin-summary", headers=superuser.headers, json={"expected_revision": revision}))
+        ok(client.post(f"/api/seasons/{sid}/close", headers=superuser.headers, json={"expected_revision": begun["revision"]}))
+
+    card = ok(client.get(f"/api/blocks/{block_id}", headers=former.headers))
+    ok(client.put(f"/api/blocks/{block_id}/leader", headers=superuser.headers,
+                  json={"user_id": successor.user_id, "expected_revision": card["revision"]}))
+    after = people(successor)
+    assert after[successor.user_id]["task_count"] == 0
+    expected_bonus = 0 if closed else (own_score + member_score) / 2
+    assert after[successor.user_id]["master_bonus_score"] == pytest.approx(expected_bonus)
+    assert after[successor.user_id]["total_score"] == pytest.approx(expected_bonus)
+    assert after[former.user_id]["task_score"] == pytest.approx(own_score)
+    assert after[former.user_id]["master_bonus_score"] == pytest.approx(member_score if closed else 0)
+    assert after[former.user_id]["total_score"] == pytest.approx(own_score + (member_score if closed else 0))
+
+
+def test_block_kkr_lists_master_without_membership_and_retains_former_activist(client, work, superuser, make_user):
+    former, successor = work["master"], make_user()
+    block_id = work["block"]["block_id"]
+    with db._session() as session:
+        membership = session.query(MembershipORM).filter_by(block_id=block_id, user_id=former.user_id, left_at=None).one_or_none()
+        if membership is None:
+            session.add(MembershipORM(membership_id="former-master-member", user_id=former.user_id,
+                                      participant_id=f"participant-{former.user_id}", block_id=block_id, category="member"))
+        else:
+            membership.category = "member"
+        session.commit()
+
+    card = ok(client.get(f"/api/blocks/{block_id}", headers=former.headers))
+    ok(client.put(f"/api/blocks/{block_id}/leader", headers=superuser.headers,
+                  json={"user_id": successor.user_id, "expected_revision": card["revision"]}))
+    with db._session() as session:
+        # Some legacy blocks have leadership but no corresponding ordinary membership.
+        session.query(MembershipORM).filter_by(block_id=block_id, user_id=successor.user_id).delete()
+        session.commit()
+
+    people = {row["user"]["user_id"]: row for row in ok(block_summary(client, work, successor))["people"]}
+    assert people[former.user_id]["category"] == "activist"
+    assert people[successor.user_id]["category"] is None
+    for actor in (former, successor):
+        assert people[actor.user_id]["total_score"] == people[actor.user_id]["master_bonus_score"] == 0
 
 
 def test_block_kkr_policy_resolves_block_ids_before_authorizing_names(client, work, superuser, make_user):
