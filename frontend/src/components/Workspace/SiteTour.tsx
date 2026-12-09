@@ -8,12 +8,12 @@ import { isDemoMode } from "../../utils/demoData";
 import { sessionIdentity, useSession } from "../../utils/session";
 import { useConfirmedNavigation } from "./unsavedChangesHooks";
 import { Glyph } from "./WorkspaceUI";
-import { followSiteTourLink, serviceAccountTourSteps, siteTourSteps, siteTourView } from "./siteTourSteps";
+import { followSiteTourLink, getSiteTourGroups, serviceAccountTourSteps, siteTourSteps, siteTourView } from "./siteTourSteps";
 import { canUseSiteTour, SITE_TOUR_REQUEST_EVENT } from "./siteTourLaunch";
 import styles from "./SiteTour.module.css";
 
 type Frame = { left: number; top: number; width: number; height: number };
-type PanelPlacement = { top: boolean; left?: number; maxHeight?: number };
+type PanelPlacement = { top: boolean; left?: number };
 const bottomPlacement: PanelPlacement = { top: false };
 
 function TourStar() {
@@ -46,34 +46,27 @@ function useSpotlight(selector: string | undefined, address: string, panel: RefO
       }
       let box = current?.getBoundingClientRect();
       const card = panel.current?.getBoundingClientRect();
-      const content = panel.current?.querySelector("[data-site-tour-body]");
       let placement = bottomPlacement;
-      if (current && box && box.width && box.height && card && content) {
+      if (current && box && box.width && box.height && card) {
         const narrow = window.innerWidth <= 700;
         const margin = narrow ? 14 : 22;
+        const gap = 14;
         const rightEdge = window.innerWidth - margin;
-        const beside = box.left < rightEdge && box.right > rightEdge - card.width;
+        const beside = box.left - gap < rightEdge && box.right + gap > rightEdge - card.width;
         const screenHeight = window.innerHeight;
-        const idealHeight = Math.min(card.height - content.clientHeight + content.scrollHeight,
-          narrow ? screenHeight * .54 : screenHeight - margin * 2);
-        const roomAbove = () => box!.top - margin - 14;
-        const roomBelow = () => screenHeight - box!.bottom - margin - 14;
-        const roomLeft = () => box!.left - margin - 14;
-        if (!browsing && (box.top < 12 || box.bottom > screenHeight - 12 ||
-            beside && Math.max(roomAbove(), roomBelow()) < idealHeight && (narrow || roomLeft() < card.width))) {
-          // A route may scroll back to the top or render more rows after its first paint.
-          const preferredTop = Math.max(12, Math.min(92, screenHeight - idealHeight - margin - 14 - box.height));
+        const fitsLeft = !narrow && box.left - margin - gap >= card.width;
+        const preferredTop = Math.max(12, Math.min(92, screenHeight - card.height - margin - gap - box.height));
+        const outOfView = box.top < 12 || box.bottom > screenHeight - 12;
+        const needsRoom = beside && !fitsLeft && box.top < card.height + margin + gap &&
+          box.bottom > screenHeight - card.height - margin - gap;
+        if (!browsing && (outOfView || needsRoom) && Math.abs(box.top - preferredTop) > 1) {
           window.scrollBy({ top: box.top - preferredTop, behavior: "instant" });
           box = current.getBoundingClientRect();
         }
-        if (beside && roomBelow() < idealHeight) {
-          if (!narrow && roomLeft() >= card.width) {
-            placement = { top: false, left: Math.floor(box.left - card.width - 14) };
-          } else {
-            // A short page may not scroll far enough to clear the target.
-            const top = roomAbove() > roomBelow();
-            placement = { top, maxHeight: Math.max(176, Math.floor(top ? roomAbove() : roomBelow())) };
-          }
+        if (beside && box.bottom > screenHeight - margin - gap - card.height && box.top < screenHeight) {
+          if (fitsLeft) placement = { top: false, left: Math.floor(box.left - card.width - gap) };
+          else if (box.top - margin - gap >= card.height) placement = { top: true };
+          // A tall target may fill the viewport. Keep the text readable at the bottom in that case.
         }
       }
       target = current;
@@ -87,7 +80,6 @@ function useSpotlight(selector: string | undefined, address: string, panel: RefO
         const stored = previous?.frame;
         if (previous?.selector === selector && previous.address === address &&
             previous.placement.top === placement.top && previous.placement.left === placement.left &&
-            previous.placement.maxHeight === placement.maxHeight &&
             (stored === frame || stored && frame && stored.left === left && stored.top === top &&
               stored.width === width && stored.height === height)) return previous;
         return { selector, address, frame, placement };
@@ -123,7 +115,9 @@ function SaveError() {
   return <p className={styles.error} role="alert">Не удалось сохранить прохождение. Попробуй закрыть гайд ещё раз.</p>;
 }
 
-function Welcome({ onStart, onClose, saving, saveError }: SaveState & { onStart: () => void; onClose: () => void }) {
+function TourDialog({ completed, onContinue, onClose, saving, saveError }: SaveState & {
+  completed: boolean; onContinue: () => void; onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const title = useId();
@@ -136,16 +130,21 @@ function Welcome({ onStart, onClose, saving, saveError }: SaveState & { onStart:
     return () => { if (typeof node.close === "function" && node.open) node.close(); };
   }, []);
 
-  return <dialog ref={dialog} className={styles.welcome} aria-labelledby={title}
+  return <dialog ref={dialog} className={`${styles.welcome} ${completed ? styles.complete : ""}`} aria-labelledby={title}
     onCancel={event => { event.preventDefault();onClose(); }}>
-    <button className={styles.close} type="button" aria-label="Закрыть гайд" onClick={onClose} disabled={saving}><Glyph name="close" /></button>
-    <span className={styles.welcomeIcon} aria-hidden="true"><TourStar /></span>
-    <h2 id={title} ref={heading} tabIndex={-1}>Знакомство с сайтом Профкома</h2>
-    <p>Посмотри, с чего начать день, кто работает в твоих командах и где обсуждают задачи. Гайд откроет нужные разделы прямо на сайте.</p>
+    {!completed && <button className={styles.close} type="button" aria-label="Закрыть гайд" onClick={onClose} disabled={saving}><Glyph name="close" /></button>}
+    <span className={styles.welcomeIcon} aria-hidden="true">{completed ? <Glyph name="check" /> : <TourStar />}</span>
+    <h2 id={title} ref={heading} tabIndex={-1}>{completed ? "Гайд пройден" : "Знакомство с сайтом Профкома"}</h2>
+    <p>{completed ? "Если захочешь вернуться к гайду, открой его по звезде." :
+      "Посмотри, с чего начать день, кто работает в твоих командах и где обсуждают задачи. Гайд откроет нужные разделы прямо на сайте."}</p>
     {saveError && <SaveError />}
     <footer className={styles.actions}>
-      <button className={styles.secondary} type="button" onClick={onClose} disabled={saving}>Позже</button>
-      <button className={styles.primary} type="button" onClick={onStart} disabled={saving}>Начать гайд <Glyph name="arrow_back" className={styles.forward} /></button>
+      <button className={styles.secondary} type="button" onClick={completed ? onContinue : onClose} disabled={saving}>
+        {completed ? "К последнему шагу" : "Позже"}
+      </button>
+      <button className={styles.primary} type="button" onClick={completed ? onClose : onContinue} disabled={saving}>
+        {completed ? <>Закрыть гайд <Glyph name="check" /></> : <>Начать гайд <Glyph name="arrow_back" className={styles.forward} /></>}
+      </button>
     </footer>
   </dialog>;
 }
@@ -159,37 +158,75 @@ function TourStep({ index, steps, go, close, saving, saveError }: SaveState & {
   const view = siteTourView(step, location);
   const panel = useRef<HTMLElement>(null);
   const spotlight = useSpotlight(view?.anchor, location.key, panel);
-  const maxHeight = spotlight?.placement.maxHeight;
   const left = spotlight?.placement.left;
   const titleId = useId();
+  const menuId = useId();
+  const [menuOpen, setMenuOpen] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, [index]);
+  const selectedStep = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const restoreMenuFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (menuOpen) {
+      selectedStep.current?.scrollIntoView?.({ block: "nearest" });
+      selectedStep.current?.focus({ preventScroll: true });
+    } else if (restoreMenuFocus.current) {
+      restoreMenuFocus.current = false;
+      menuButton.current?.focus({ preventScroll: true });
+    } else heading.current?.focus({ preventScroll: true });
+  }, [index, menuOpen]);
+
+  const dismissMenu = () => {
+    restoreMenuFocus.current = true;
+    setMenuOpen(false);
+  };
 
   return <div className={styles.layer}>
     {spotlight?.frame && <div className={styles.spotlight} style={spotlight.frame} data-site-tour-spotlight="" aria-hidden="true" />}
     <section ref={panel} className={`${styles.panel} ${spotlight?.placement.top ? styles.panelTop : ""}`}
       style={{
-        maxHeight: maxHeight ? `min(var(--tour-panel-max), ${maxHeight}px)` : undefined,
         insetInlineStart: left,
         insetInlineEnd: left === undefined ? undefined : "auto",
       }}
-      role="dialog" aria-labelledby={titleId} onKeyDown={event => {
-      if (event.key === "Escape") { event.stopPropagation();close(); }
-      if (saving || event.altKey || event.metaKey || event.ctrlKey || event.target instanceof HTMLSelectElement) return;
+      role="dialog" aria-label={menuOpen ? step.title : undefined} aria-labelledby={menuOpen ? undefined : titleId} onKeyDown={event => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        if (menuOpen) dismissMenu();
+        else close();
+        return;
+      }
+      if (menuOpen || saving || event.altKey || event.metaKey || event.ctrlKey) return;
       if (event.key === "ArrowLeft" && index > 0) { event.preventDefault();go(index - 1); }
-      if (event.key === "ArrowRight" && !last) { event.preventDefault();go(index + 1); }
+      if (event.key === "ArrowRight") { event.preventDefault();go(index + 1); }
     }}>
       <div className={styles.stepHeader}>
-        <span className={styles.stepLabel}>Интерактивный гайд</span>
-        <select className={styles.stepSelect} aria-label="Перейти к шагу" value="" disabled={saving}
-          onChange={event => go(Number(event.target.value))}>
-          <option value="" disabled>Все шаги</option>
-          {steps.map((item, position) => <option value={position} key={item.title}>{item.title}</option>)}
-        </select>
+        <button ref={menuButton} type="button" className={styles.stepPicker} aria-label="Разделы гайда"
+          aria-describedby={`${menuId}-step`} aria-expanded={menuOpen}
+          aria-controls={menuOpen ? menuId : undefined} disabled={saving}
+          onClick={() => menuOpen ? dismissMenu() : setMenuOpen(true)}>
+          <Glyph name="menu_book" />
+          <span className={styles.pickerCaption}><span>Разделы гайда</span><strong id={`${menuId}-step`}>{step.title}</strong></span>
+          <Glyph name={menuOpen ? "expand_less" : "expand_more"} />
+        </button>
         <button className={styles.close} type="button" aria-label="Закрыть гайд" onClick={close} disabled={saving}><Glyph name="close" /></button>
       </div>
       <progress className={styles.progress} aria-label="Прогресс гайда" value={index + 1} max={steps.length} />
-      <div className={styles.panelBody} key={index} data-site-tour-body="" tabIndex={0}>
+      {menuOpen ? <nav className={`${styles.panelBody} ${styles.stepMenu}`} id={menuId} aria-label="Разделы гайда">
+        {getSiteTourGroups(steps).map(group => <section key={group.id} className={styles.stepGroup}>
+          <h3>{group.title}</h3>
+          <ul>
+            {group.steps.map(({ step: item, index: position }) => <li key={item.title}>
+              <button type="button" ref={position === index ? selectedStep : undefined} aria-current={position === index ? "step" : undefined}
+                onClick={() => {
+                  if (position === index) dismissMenu();
+                  else { setMenuOpen(false);go(position); }
+                }}>
+                <span>{item.title}</span>{position === index && <Glyph name="check" />}
+              </button>
+            </li>)}
+          </ul>
+        </section>)}
+      </nav> : <div className={styles.panelBody} key={index} data-site-tour-body="" tabIndex={0}>
         <h2 id={titleId} ref={heading} tabIndex={-1}>{step.title}</h2>
         <p>{step.body}</p>
         <ul className={styles.points}>{step.points.map(point => <li key={point}>{point}</li>)}</ul>
@@ -198,13 +235,13 @@ function TourStep({ index, steps, go, close, saving, saveError }: SaveState & {
           Открыть раздел <Glyph name="arrow_back" className={styles.forward} />
         </button>}
         {saveError && <SaveError />}
-      </div>
-      <footer className={styles.actions}>
+      </div>}
+      {!menuOpen && <footer className={styles.actions}>
         {index > 0 && <button className={styles.secondary} type="button" onClick={() => go(index - 1)} disabled={saving}><Glyph name="arrow_back" /> Назад</button>}
-        <button className={styles.primary} type="button" onClick={last ? close : () => go(index + 1)} disabled={saving}>
-          {last ? "Готово" : "Дальше"} {last ? <Glyph name="check" /> : <Glyph name="arrow_back" className={styles.forward} />}
+        <button className={styles.primary} type="button" onClick={() => go(index + 1)} disabled={saving}>
+          {last ? "К завершению" : "Дальше"} <Glyph name="arrow_back" className={styles.forward} />
         </button>
-      </footer>
+      </footer>}
     </section>
   </div>;
 }
@@ -255,17 +292,21 @@ function SiteTour({ session, className, paused }: { session: Session; className:
   const demoPending = isDemoMode && session.site_tour_pending === true;
   const open = paused ? null : current ?? (!dismissed && demoPending ? -1 : null);
   const go = (index: number) => {
-    if (current !== null && current >= 0) {
+    if (current !== null && current >= 0 && current < steps.length) {
       const previous = steps[current];
       if (pathname + search !== previous.to && siteTourView(previous, location)) {
         details.current.set(current, pathname + search + hash);
       }
     }
+    if (index === steps.length) { setCurrent(index);return; }
     const step = steps[index];
     const followed = followSiteTourLink(step, pathname);
     const remembered = details.current.get(index);
-    if (!followed && siteTourView(step, location)) setCurrent(index);
-    else navigate(remembered ?? followed ?? step.to, () => setCurrent(index));
+    const destination = remembered ?? followed ?? step.to;
+    const samePage = pathname + search + hash === destination;
+    const alternateView = !followed && pathname !== step.to.split("?")[0] && siteTourView(step, location);
+    if (samePage || alternateView) setCurrent(index);
+    else navigate(destination, () => setCurrent(index));
   };
   const dismiss = () => {
     setDismissed(true);
@@ -289,8 +330,9 @@ function SiteTour({ session, className, paused }: { session: Session; className:
       title="Интерактивный гайд" aria-expanded={open !== null} onClick={restart}>
       <TourStar />
     </button>
-    {open !== null && createPortal(open < 0
-      ? <Welcome onStart={() => go(0)} onClose={close} saving={saving} saveError={saveError} />
+    {open !== null && createPortal(open < 0 || open === steps.length
+      ? <TourDialog completed={open === steps.length} onContinue={() => go(open < 0 ? 0 : steps.length - 1)}
+          onClose={close} saving={saving} saveError={saveError} />
       : <TourStep index={open} steps={steps} go={go} close={close} saving={saving} saveError={saveError} />, document.body)}
   </>;
 }

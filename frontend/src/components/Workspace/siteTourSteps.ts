@@ -3,7 +3,17 @@ type TourView = {
   prompt?: string;
 };
 
-type SiteTourStep = TourView & {
+const groupTitles = {
+  workspace: "Главная и календарь",
+  profile: "Профиль и помощь",
+  teams: "Команды и мероприятия",
+  tracker: "Задачи и трекер",
+} as const;
+
+export type SiteTourGroupId = keyof typeof groupTitles;
+
+export type SiteTourStep = TourView & {
+  group: SiteTourGroupId;
   title: string;
   body: string;
   points: readonly string[];
@@ -28,27 +38,19 @@ const subeventTasksLink = 'main nav[aria-label="Вкладки мероприя�
 
 export const siteTourSteps: readonly SiteTourStep[] = [
   {
+    group: "workspace",
     title: "Рабочее пространство",
     body: "Здесь собраны все твои ближайшие задачи.",
     points: [
       "Рядом с задачей видны её статус и срок. Нажми на название, чтобы открыть карточку.",
       "Отметь флажок, если хочешь видеть здесь и задачи, за которыми наблюдаешь.",
-      "Перейдём в «Все мои задачи», чтобы посмотреть полный список.",
+      "По ссылке «Все мои задачи» откроется полный список. К нему вернёмся в разделе «Задачи и трекер».",
     ],
     to: "/",
     anchor: `main [aria-label="Задачи по срокам"] section:has(a[href="${myTasks}"])`,
   },
   {
-    title: "Все мои задачи",
-    body: "Ссылка из рабочего пространства открывает трекер с твоими незавершёнными задачами.",
-    points: [
-      "Здесь можно открыть любую строку, чтобы уточнить детали и сроки.",
-      "Над списком видно, какие фильтры применены. К общему виду трекера вернёмся в конце гайда.",
-    ],
-    to: myTasks,
-    anchor: taskList,
-  },
-  {
+    group: "workspace",
     title: "Сегодня",
     body: "Загляни сюда перед тем, как планировать день.",
     points: [
@@ -60,6 +62,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     anchor: 'main section:has(> div[aria-label="Сегодняшний день"])',
   },
   {
+    group: "workspace",
     title: "День в календаре",
     body: "Это полный календарь на тот день, который ты открыл из рабочего пространства.",
     points: [
@@ -71,6 +74,64 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     follow: { from: "/", link: todayLink },
   },
   {
+    group: "workspace",
+    title: "Календарь",
+    body: "Смотри день, неделю или месяц, когда нужно согласовать сроки и встречи.",
+    points: [
+      "По умолчанию видны «Мои записи». Переключись на «Все доступные», если нужно посмотреть больше.",
+      "Фильтр «Мероприятие» собирает подмероприятия, созвоны и дедлайны одного события.",
+      "Клик по записи открывает связанную страницу. Время указано по Москве.",
+    ],
+    to: "/calendar",
+    anchor: calendarViews,
+  },
+  {
+    group: "profile",
+    title: "Мой профиль",
+    body: "Проверь, как тебя видят другие активисты.",
+    points: [
+      "В профиле хранятся имя, номер группы, контакты и фотография.",
+      "Дальше откроем «Редактировать свои данные», а затем настройки уведомлений.",
+    ],
+    to: "/profile",
+    anchor: 'main section:has(> div > a[href="/profile/edit"])',
+  },
+  {
+    group: "profile",
+    title: "Данные профиля",
+    body: "Здесь можно исправить имя и группу, добавить контакты и поменять фотографию.",
+    points: [
+      "Отсюда же можно задать пароль для входа по почте.",
+      "Изменения вступят в силу после сохранения. Для прохождения гайда ничего менять не нужно.",
+    ],
+    to: "/profile/edit",
+    anchor: 'main form section:has(input[name="name"])',
+  },
+  {
+    group: "profile",
+    title: "Настройки профиля",
+    body: "На этой странице можно привязать бота и настроить, что будет приходить в VK.",
+    points: [
+      "В «Уведомлениях вне сайта» выбери нужные типы оповещений и сохрани настройки.",
+      "Внутренние уведомления всегда доступны по колокольчику на сайте.",
+    ],
+    to: "/profile/settings",
+    anchor: "main #bot, main section h2",
+  },
+  {
+    group: "profile",
+    title: "Уведомления и помощь",
+    body: "Колокольчик открывает последние уведомления. Из уведомления можно перейти к нужной записи.",
+    points: [
+      "Более ранние уведомления можно посмотреть в полном списке.",
+      "Кнопка с жучком справа принимает сообщения об ошибках и предложения. Добавь название страницы и опиши, что получилось.",
+      "Ответ на обращение появится в «Моих обращениях». К этому гайду можно вернуться по жёлтой звезде над жучком.",
+    ],
+    to: "/",
+    anchor: 'button[aria-label^="Уведомления"][aria-haspopup="dialog"]',
+  },
+  {
+    group: "teams",
     title: "Мои команды",
     body: "Возвращайся к своей работе через карточки «Мои блоки» и «Мои мероприятия».",
     points: [
@@ -82,36 +143,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     anchor: 'main [data-site-tour-anchor="my-teams"]',
   },
   {
-    title: "Мой профиль",
-    body: "Проверь, как тебя видят другие активисты.",
-    points: [
-      "В профиле хранятся имя, номер группы, контакты и фотография.",
-      "Дальше откроем «Редактировать свои данные», а затем настройки уведомлений.",
-    ],
-    to: "/profile",
-    anchor: 'main section:has(> div > a[href="/profile/edit"])',
-  },
-  {
-    title: "Данные профиля",
-    body: "Здесь можно исправить имя и группу, добавить контакты и поменять фотографию.",
-    points: [
-      "Отсюда же можно задать пароль для входа по почте.",
-      "Изменения вступят в силу после сохранения. Для прохождения гайда ничего менять не нужно.",
-    ],
-    to: "/profile/edit",
-    anchor: 'main form section:has(input[name="name"])',
-  },
-  {
-    title: "Настройки профиля",
-    body: "На этой странице можно привязать бота и настроить, что будет приходить в VK.",
-    points: [
-      "В «Уведомлениях вне сайта» выбери нужные типы оповещений и сохрани настройки.",
-      "Внутренние уведомления всегда доступны по колокольчику на сайте.",
-    ],
-    to: "/profile/settings",
-    anchor: "main #bot, main section h2",
-  },
-  {
+    group: "teams",
     title: "Блоки",
     body: "Здесь можно познакомиться с командами Профкома.",
     points: [
@@ -124,6 +156,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     anchor: 'main ul[aria-label="Блоки Профкома"] > li:first-child',
   },
   {
+    group: "teams",
     title: "Карточка блока",
     body: "На странице блока есть описание, руководство и состав команды.",
     points: [
@@ -138,6 +171,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     views: [{ path: block, anchor: 'main [aria-label="Действия блока"]' }],
   },
   {
+    group: "teams",
     title: "Мероприятия",
     body: "Текущие мероприятия Профкома собраны в этом разделе.",
     points: [
@@ -149,6 +183,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     anchor: 'main [aria-label="Лента мероприятий"] article:first-of-type, main [aria-label="Лента мероприятий"] li:first-of-type',
   },
   {
+    group: "teams",
     title: "Подмероприятия",
     body: "Внутри большого мероприятия у каждого подмероприятия своя дата и команда.",
     points: [
@@ -163,6 +198,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     views: [{ path: event, anchor: "main #subevents" }],
   },
   {
+    group: "teams",
     title: "Карточка подмероприятия",
     body: "Это рабочая страница конкретной части программы и её команды.",
     points: [
@@ -180,6 +216,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     ],
   },
   {
+    group: "tracker",
     title: "Задачи подмероприятия",
     body: "Вкладка «Задачи» открывает список задач этой команды.",
     points: [
@@ -195,39 +232,18 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     ],
   },
   {
-    title: "Календарь",
-    body: "Смотри день, неделю или месяц, когда нужно согласовать сроки и встречи.",
+    group: "tracker",
+    title: "Все мои задачи",
+    body: "Ссылка из рабочего пространства открывает трекер с твоими незавершёнными задачами.",
     points: [
-      "По умолчанию видны «Мои записи». Переключись на «Все доступные», если нужно посмотреть больше.",
-      "Фильтр «Мероприятие» собирает подмероприятия, созвоны и дедлайны одного события.",
-      "Клик по записи открывает связанную страницу. Время указано по Москве.",
+      "Здесь можно открыть любую строку, чтобы уточнить детали и сроки.",
+      "Над списком видно, какие фильтры применены. Дальше посмотрим общий список трекера.",
     ],
-    to: "/calendar",
-    anchor: calendarViews,
+    to: myTasks,
+    anchor: taskList,
   },
   {
-    title: "Гайды",
-    body: "Здесь лежат инструкции на случай, когда нужно разобраться в подробностях.",
-    points: [
-      "Открыли «Общие документы». Здесь есть «Сайт Профкома: руководство участника» и «Как работать с трекером».",
-      "Инструкции твоей команды можно открыть в карточке своего блока.",
-      "Начни с оглавления открытого гайда, чтобы сразу перейти к нужному разделу.",
-    ],
-    to: "/materials?kind=general",
-    anchor: 'main [data-site-tour-anchor="guide-filters"]',
-  },
-  {
-    title: "Уведомления и помощь",
-    body: "Колокольчик открывает последние уведомления. Из уведомления можно перейти к нужной записи.",
-    points: [
-      "Более ранние уведомления можно посмотреть в полном списке.",
-      "Кнопка с жучком справа принимает сообщения об ошибках и предложения. Добавь название страницы и опиши, что получилось.",
-      "Ответ на обращение появится в «Моих обращениях». К этому гайду можно вернуться по жёлтой звезде над жучком.",
-    ],
-    to: "/",
-    anchor: 'button[aria-label^="Уведомления"][aria-haspopup="dialog"]',
-  },
-  {
+    group: "tracker",
     title: "Трекер",
     body: "Здесь можно собрать нужные задачи в один список.",
     points: [
@@ -239,6 +255,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     anchor: 'main div:has(> label > input[aria-label="Поиск задач"]):has(> details > summary[title="Добавить фильтр"])',
   },
   {
+    group: "tracker",
     title: "Карточка задачи",
     body: "Проверь, что нужно сделать, к какому сроку и кто отвечает за работу.",
     points: [
@@ -252,7 +269,36 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     follow: { from: "/tasks", link: `${taskList} a[href^="/tasks/"]` },
     views: [{ path: task, anchor: 'main [role="tablist"]:has(#task-tab-comments)' }],
   },
+  {
+    group: "tracker",
+    title: "Гайд по трекеру",
+    body: "В «Общих документах» есть подробная инструкция «Как работать с трекером».",
+    points: [
+      "Начни с оглавления открытого гайда, чтобы сразу перейти к нужному разделу.",
+      "Здесь же лежит «Сайт Профкома: руководство участника».",
+      "Инструкции твоей команды можно открыть в карточке своего блока.",
+    ],
+    to: "/materials?kind=general",
+    anchor: 'main [data-site-tour-anchor="guide-filters"]',
+  },
 ];
+
+export function getSiteTourGroups(steps: readonly SiteTourStep[]) {
+  const groups = new Map<SiteTourGroupId, {
+    id: SiteTourGroupId;
+    title: string;
+    steps: { index: number; step: SiteTourStep }[];
+  }>();
+  for (const [index, step] of steps.entries()) {
+    let group = groups.get(step.group);
+    if (!group) {
+      group = { id: step.group, title: groupTitles[step.group], steps: [] };
+      groups.set(step.group, group);
+    }
+    group.steps.push({ index, step });
+  }
+  return [...groups.values()];
+}
 
 const serviceProfile: Record<string, Pick<SiteTourStep, "body" | "points" | "anchor">> = {
   "/profile": {
