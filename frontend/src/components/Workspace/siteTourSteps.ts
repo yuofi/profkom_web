@@ -7,6 +7,9 @@ const groupTitles = {
   workspace: "Главная и календарь",
   profile: "Профиль и помощь",
   teams: "Команды и мероприятия",
+  blockLeadership: "Управление блоком",
+  eventLeadership: "Управление мероприятиями",
+  administration: "Администрирование",
   tracker: "Задачи и трекер",
 } as const;
 
@@ -56,7 +59,6 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     points: [
       "На шкале дня видны дедлайны задач, подмероприятия и доступные тебе созвоны.",
       "Запись открывает нужную задачу, подмероприятие или созвон. По ссылке «Весь календарь» перейдём к расписанию дня.",
-      "Если есть заявки, которые ждут твоего ответа, они появятся в карточке «Требует решения».",
     ],
     to: "/",
     anchor: 'main section:has(> div[aria-label="Сегодняшний день"])',
@@ -326,7 +328,7 @@ function matchesQuery(search: string, expected = "") {
 }
 
 export function siteTourView(step: SiteTourStep, { pathname, search }: TourLocation): TourView | undefined {
-  const [path, query] = step.to.split("?");
+  const [path, query] = step.to.split("#", 1)[0].split("?");
   if (pathname === path && matchesQuery(search, query)) return step;
   return step.views?.find(view => view.path.test(pathname) && matchesQuery(search, view.query));
 }

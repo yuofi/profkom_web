@@ -1,0 +1,182 @@
+import { describe, expect, it } from "vitest";
+import { createFixtures } from "../../mocks/fixtures";
+import type { Block, Participation, RoleAssignment, Session, Subevent } from "../../utils/api/contract";
+import type { Workday } from "../../utils/api/workspace.api";
+import { buildSiteTourSteps } from "./siteTourAudience";
+import type { SiteTourLeadershipTeam } from "./siteTourLeadershipSteps";
+import { canUseSiteTour } from "./siteTourLaunch";
+import { getSiteTourGroups, type SiteTourStep } from "./siteTourSteps";
+
+const demo = createFixtures("organizer");
+const userId = demo.session.user_id;
+const person = demo.people.find(person => person.user_id === userId)!;
+const master: RoleAssignment = {
+  role_assignment_id: "office-master", user_id: userId, revision: 1,
+  role: "master", scope_kind: "block", scope_id: "block-mine",
+  capabilities: ["view_merits", "create_volunteer_merit"],
+};
+const organizer: RoleAssignment = {
+  role_assignment_id: "event-organizer", user_id: userId, revision: 1,
+  role: "organizer", scope_kind: "subevent", scope_id: "subevent-mine", capabilities: [],
+};
+const responsible: RoleAssignment = {
+  ...organizer, role_assignment_id: "event-responsible", role: "subevent_leader",
+  capabilities: ["view_merits", "create_volunteer_merit"],
+};
+const block: Block = {
+  ...demo.blocks[0], block_id: master.scope_id!, name: "Мой блок",
+  master: { ...demo.blocks[0].master!, user: person },
+  capabilities: ["view_tasks", "create_task", "edit_block", "view_block_kkr", "create_volunteer_merit"],
+};
+const subevent: Subevent = {
+  ...demo.subevents[0], subevent_id: responsible.scope_id!, title: "Моя команда",
+  leaders: [{ ...demo.subevents[0].leaders[0], user: person }],
+  organizer_user_ids: [], working_access: true,
+  capabilities: ["view_tasks", "view_meeting", "create_report", "edit_subevent", "manage_organizers", "create_task"],
+};
+const foreignBlock: Block = {
+  ...block, block_id: "block-foreign", name: "Чужой блок", master: demo.blocks[0].master,
+};
+const foreignSubevent: Subevent = {
+  ...subevent, subevent_id: "subevent-foreign", title: "Чужая команда", leaders: demo.subevents[0].leaders,
+};
+const teams: SiteTourLeadershipTeam[] = [
+  { kind: "block", team: foreignBlock },
+  { kind: "subevent", team: foreignSubevent },
+  { kind: "event", team: { ...demo.events[0], capabilities: ["view_tasks", "create_subevent"] } },
+  { kind: "block", team: block },
+  { kind: "subevent", team: subevent },
+];
+const blockRequests: Workday["approvals"] = [
+  { kind: "block_requests", title: "Заявки в блоки", count: 2, to: "/blocks/requests" },
+];
+const blockGroup = "Управление блоком";
+const eventGroup = "Управление мероприятиями";
+const adminGroup = "Администрирование";
+const sensitiveGroups = [blockGroup, eventGroup, adminGroup];
+
+function activeSession(assignments: RoleAssignment[], capabilities = ["read"]): Session {
+  return { ...demo.session, assignments, capabilities, service_account: false };
+}
+
+function groupSteps(steps: readonly SiteTourStep[], title: string) {
+  return getSiteTourGroups(steps).find(group => group.title === title)?.steps.map(item => item.step) ?? [];
+}
+
+function scopesFrom(steps: readonly SiteTourStep[]) {
+  return steps.flatMap(step => {
+    const url = new URL(step.to, "https://profkom.test");
+    const scope = url.searchParams.get("scope_id");
+    return scope ? [scope] : [];
+  });
+}
+
+describe("role-specific site tour", () => {
+  it.each([
+    ["activist", []],
+    ["organizer", [organizer]],
+  ] satisfies [string, RoleAssignment[]][])("offers the common steps to an %s without approval or leadership actions", (_, assignments) => {
+    const scopedTeams = teams.filter(({ team }) => team !== block && team !== subevent);
+    const participation: Participation = {
+      blocks: [{ block_id: block.block_id, name: block.name, roles: ["member"] }],
+      events: assignments.length ? [{
+        event_id: subevent.event_id, title: demo.events[0].title, season_id: demo.events[0].season_id, roles: ["organizer"],
+      }] : [],
+    };
+    if (assignments.length) scopedTeams.push({
+      kind: "subevent",
+      team: { ...subevent, leaders: demo.subevents[0].leaders, organizer_user_ids: [userId], capabilities: ["view_tasks", "view_meeting", "view_reports"] },
+    });
+    const steps = buildSiteTourSteps(activeSession(assignments), { approvals: [], participation, teams: scopedTeams });
+    const titles = steps.map(step => step.title);
+    expect(titles).toEqual(expect.arrayContaining(["Рабочее пространство", "Сегодня", "Мои команды", "Трекер"]));
+    expect(titles.includes("Задачи подмероприятия")).toBe(assignments.length > 0);
+    expect(titles).not.toContain("Требует решения");
+    expect(titles).not.toContain("Новая задача");
+    for (const group of sensitiveGroups) expect(groupSteps(steps, group)).toEqual([]);
+    expect(scopesFrom(steps)).not.toContain(foreignSubevent.subevent_id);
+    expect(scopesFrom(steps)).not.toContain(foreignBlock.block_id);
+  });
+
+  it("only adds the common creation demo after creation access is confirmed", () => {
+    const session = activeSession([], ["read", "create_task"]);
+    expect(buildSiteTourSteps(session).some(step => step.title === "Новая задача")).toBe(false);
+    const steps = buildSiteTourSteps(session, { canCreateTask: true });
+    expect(steps.find(step => step.title === "Новая задача")?.to).toMatch(/^\/tasks\/new(?:\?|$)/);
+  });
+
+  it("gives a master links for the assigned block and only shows current decisions", () => {
+    const session = activeSession([master], ["read", "view_block_requests"]);
+    const participation: Participation = {
+      blocks: [
+        { block_id: foreignBlock.block_id, name: foreignBlock.name, roles: ["member"] },
+        { block_id: block.block_id, name: block.name, roles: ["master"] },
+      ], events: [],
+    };
+    const steps = buildSiteTourSteps(session, { approvals: blockRequests, participation, teams });
+    const management = groupSteps(steps, blockGroup);
+    expect(management.map(step => step.to)).toEqual(expect.arrayContaining([
+      "/blocks/block-mine", "/tasks?scope_kind=block&scope_id=block-mine", "/blocks/block-mine/kkr",
+    ]));
+    expect(new Set(scopesFrom(management))).toEqual(new Set([block.block_id]));
+    expect(management.map(step => step.to).join(" ")).not.toContain(foreignBlock.block_id);
+    expect(groupSteps(steps, eventGroup)).toEqual([]);
+    expect(groupSteps(steps, adminGroup)).toEqual([]);
+    expect(steps.filter(step => step.title === "Требует решения")).toHaveLength(1);
+    const emptyRequests = blockRequests.map(request => ({ ...request, count: 0 }));
+    expect(buildSiteTourSteps(session, { approvals: emptyRequests, participation, teams }).find(step => step.title === "Требует решения")).toBeUndefined();
+  });
+
+  it("does not offer block KKR when the selected block does not grant it", () => {
+    const steps = buildSiteTourSteps(activeSession([master]), { teams: [
+      { kind: "block", team: { ...block, capabilities: ["view_tasks"] } },
+      { kind: "block", team: foreignBlock },
+    ] });
+    expect(steps.some(step => step.to === "/tasks?scope_kind=block&scope_id=block-mine")).toBe(true);
+    expect(steps.some(step => step.title === "ККР блока")).toBe(false);
+  });
+
+  it("gives a responsible person links for the assigned subevent only", () => {
+    const steps = buildSiteTourSteps(activeSession([responsible]), { teams });
+    const management = groupSteps(steps, eventGroup);
+    expect(management.map(step => step.to)).toEqual(expect.arrayContaining([
+      "/subevents/subevent-mine", "/tasks?scope_kind=subevent&scope_id=subevent-mine",
+    ]));
+    expect(new Set(scopesFrom(management))).toEqual(new Set([subevent.subevent_id]));
+    expect(management.flatMap(step => step.points).join(" ")).toContain("Изменить состав организаторов");
+    expect(management.map(step => step.to).join(" ")).not.toContain(foreignSubevent.subevent_id);
+    expect(groupSteps(steps, blockGroup)).toEqual([]);
+    expect(groupSteps(steps, adminGroup)).toEqual([]);
+  });
+
+  it("merges distinct scopes for a multi-role account without repeating team actions", () => {
+    const deputy: RoleAssignment = {
+      ...master, role_assignment_id: "office-deputy", role: "deputy_master",
+    };
+    const context = { teams };
+    const steps = buildSiteTourSteps(activeSession([organizer, deputy, responsible, master]), context);
+    const managed = [...groupSteps(steps, blockGroup), ...groupSteps(steps, eventGroup)];
+    expect(managed.length).toBeGreaterThan(0);
+    expect(new Set(managed.map(({ title, to }) => `${title}|${to}`)).size).toBe(managed.length);
+    expect(steps.filter(step => step.title === "Задачи подмероприятия")).toHaveLength(1);
+    expect(new Set(scopesFrom(managed))).toEqual(new Set([block.block_id, subevent.subevent_id]));
+    expect(groupSteps(steps, blockGroup)).toEqual(groupSteps(buildSiteTourSteps(activeSession([master]), context), blockGroup));
+    expect(groupSteps(steps, eventGroup)).toEqual(groupSteps(buildSiteTourSteps(activeSession([responsible]), context), eventGroup));
+  });
+
+  it("only exposes the administrative action covered by the account's capability", () => {
+    const registrations = activeSession([], ["read", "review_registrations"]);
+    expect(groupSteps(buildSiteTourSteps(registrations), adminGroup).map(step => step.to)).toEqual(["/admin/registrations"]);
+    const kkr = activeSession([], ["read", "view_kkr", "view_summary"]);
+    expect(groupSteps(buildSiteTourSteps(kkr), adminGroup).map(step => step.to)).toEqual(["/seasons"]);
+  });
+});
+
+it("keeps the production launcher restricted to a working service account", () => {
+  const chairman = { ...createFixtures("chair").session, service_account: false, site_tour_pending: true };
+  const root: Session = { ...activeSession([]), user_id: 91017, service_account: true };
+  expect(canUseSiteTour(activeSession([master, responsible]))).toBe(false);
+  expect(canUseSiteTour(chairman)).toBe(false);
+  expect(canUseSiteTour(root)).toBe(true);
+  expect(canUseSiteTour({ ...root, account_state: "archived" })).toBe(false);
+});
