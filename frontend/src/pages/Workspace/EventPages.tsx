@@ -132,9 +132,10 @@ function LeadersEditor({ owner, kind, onSaved }: { owner: Event | Subevent; kind
 function subeventRoles(sub: Subevent, userId: number | undefined): ParticipationRole[] {
   if (userId === undefined) return [];
   const roles: ParticipationRole[] = [];
-  if (sub.leaders.some(leader => leader.user.user_id === userId)) roles.push("subevent_leader");
+  const responsible = sub.leaders.some(leader => leader.user.user_id === userId);
+  if (responsible) roles.push("subevent_leader");
   if (sub.leaders.some(leader => leader.deputy_user_ids.includes(userId))) roles.push("subevent_deputy");
-  if (sub.organizer_user_ids.includes(userId)) roles.push("organizer");
+  if (!responsible && sub.organizer_user_ids.includes(userId)) roles.push("organizer");
   if (sub.hr?.user_id === userId) roles.push("subevent_hr");
   return roles;
 }
@@ -237,7 +238,13 @@ export function SubeventPage() {
   // The directory is read for an open organizer/HR editor or a response without organizer references (PF-13).
   const people = usePeopleOptions({ includeNonMembers: true, enabled: editor === "organizers" || editor === "hr" || (!!sub && !sub.organizers) });
   if (query.error && !sub) return <MissingEvent title="Подмероприятие" error={query.error} retry={() => void query.refetch()} />;
-  const organizers = sub?.organizers ?? sub?.organizer_user_ids.flatMap(uid => { const user = people.options.find(item => item.value === String(uid))?.user;return user ? [user] : []; }) ?? [];
+  const responsibleIds = new Set(sub?.leaders.map(leader => leader.user.user_id));
+  const organizerIds = sub?.organizer_user_ids.filter(uid => !responsibleIds.has(uid)) ?? [];
+  const organizers = sub?.organizers?.filter(user => user.user_id === null || !responsibleIds.has(user.user_id))
+    ?? organizerIds.flatMap(uid => {
+      const user = people.options.find(item => item.value === String(uid))?.user;
+      return user ? [user] : [];
+    });
   // Editing and the team's work links form one row under the header text, so the title keeps the full width.
   const actions = [
     working && reportsLink && <RouteLink key="reports" to={`/reports?owner_kind=subevent&owner_id=${encodeURIComponent(id)}`}>Отчёты</RouteLink>,
@@ -257,6 +264,20 @@ export function SubeventPage() {
       <div className={e.teamPart}><div className={e.sectionHeading}><h3>HR подмероприятия</h3>{can(sub, "assign_subevent_hr") && <button type="button" className={e.iconButton} aria-label="Изменить HR подмероприятия" onClick={() => setEditor("hr")}><Glyph name="edit" /></button>}</div><div className={s.row}>{sub.hr ? <UserChip user={sub.hr} /> : <span className={s.muted}>HR не назначен</span>}</div></div>
     </Card>
     {working && <HistoryDisclosure kind="subevent" id={id} />}
-    {editor && <UnsavedChangesScope><TrackerTaskDialog title={editor === "leaders" ? "Ответственные" : editor === "hr" ? "HR подмероприятия" : "Организаторы"} onClose={() => setEditor(null)}>{editor === "leaders" ? <LeadersEditor owner={sub} kind="subevents" onSaved={() => setEditor(null)} /> : <ActionForm revision={sub.revision} record={`subevent:${id}`} changeRequired={[editor === "hr" ? "user" : "users"]} fields={[editor === "hr" ? { name: "user", label: "HR подмероприятия", type: "select", entity: "person", options: people.options, value: sub.hr?.user_id == null ? "" : String(sub.hr.user_id) } : { name: "users", label: "Организаторы", type: "multi", options: people.options, value: sub.organizer_user_ids.map(String) }]} onConflict={refresh} onSubmit={async (values, revision) => { const saved = await perform(() => editor === "hr" ? eventsApi.assignSubeventHr(id, { expected_revision: revision!, user_id: text(values, "user") ? Number(text(values, "user")) : null }) : eventsApi.organizers(id, ids(values, "users"), { expected_revision: revision! }));setEditor(null);return saved; }} />}</TrackerTaskDialog></UnsavedChangesScope>}
+    {editor && <UnsavedChangesScope><TrackerTaskDialog title={editor === "leaders" ? "Ответственные" : editor === "hr" ? "HR подмероприятия" : "Организаторы"} onClose={() => setEditor(null)}>
+      {editor === "leaders" ? <LeadersEditor owner={sub} kind="subevents" onSaved={() => setEditor(null)} />
+        : <ActionForm revision={sub.revision} record={`subevent:${id}`} changeRequired={[editor === "hr" ? "user" : "users"]}
+          fields={[editor === "hr"
+            ? { name: "user", label: "HR подмероприятия", type: "select", entity: "person", options: people.options, value: sub.hr?.user_id == null ? "" : String(sub.hr.user_id) }
+            : { name: "users", label: "Организаторы", type: "multi", options: people.options.filter(option => !responsibleIds.has(Number(option.value))), value: organizerIds.map(String) }]}
+          onConflict={refresh} onSubmit={async (values, revision) => {
+            const expected_revision = revision!;
+            const saved = await perform(() => editor === "hr"
+              ? eventsApi.assignSubeventHr(id, { expected_revision, user_id: text(values, "user") ? Number(text(values, "user")) : null })
+              : eventsApi.organizers(id, ids(values, "users").filter(uid => !responsibleIds.has(uid)), { expected_revision }));
+            setEditor(null);
+            return saved;
+          }} />}
+    </TrackerTaskDialog></UnsavedChangesScope>}
   </div>}</QueryState></section>;
 }

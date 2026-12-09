@@ -2830,7 +2830,7 @@ def set_block_leader(block_id: str, payload: BlockLeaderIn, cur: User = Depends(
     with db._session() as session:
         meta=meta_for(session,name)
         version(meta,payload.expected_revision)
-        db.set_block_leader(name,payload.user_id)
+        db.set_block_leader(name, payload.user_id, actor_user_id=cur.user_id)
         meta.revision+=1
         session.commit()
     return get_card(block_id,cur.user_id)

@@ -2658,8 +2658,11 @@ class _SeasonSummaryData:
         return meta
 
 
-def _calculate_master_bonuses_for_session(session: Session, season_id: str, *, prepared=None) -> list[MasterBonusDC]:
-    blocks = prepared.blocks if prepared is not None else session.query(BlockORM).all()
+def _calculate_master_bonuses_for_session(session: Session, season_id: str, *, prepared=None, block=None) -> list[MasterBonusDC]:
+    if block is not None:
+        blocks = [block]
+    else:
+        blocks = prepared.blocks if prepared is not None else session.query(BlockORM).all()
     bonuses = []
     for b in blocks:
         master_uid = b.master_user_id
@@ -5094,15 +5097,20 @@ class Database:
                 RoleAssignmentORM.role == "subevent_leader",
             ).all()
             existing_by_uid = {r.user_id: r for r in existing}
-            if set(user_ids) == set(existing_by_uid):
+            incoming = set(user_ids)
+            outgoing = set(existing_by_uid) - incoming
+            organizers = _subevent_organizer_ids(sub)
+            former_leaders = sorted(outgoing - set(organizers))
+            people = [uid for uid in organizers if uid not in incoming] + former_leaders
+            if incoming == set(existing_by_uid) and people == organizers:
                 return _subevent_orm_to_dc(session, sub)
 
-            for uid, r in existing_by_uid.items():
-                if uid not in user_ids:
-                    session.query(RoleAssignmentORM).filter(
-                        RoleAssignmentORM.principal_assignment_id == r.role_assignment_id
-                    ).delete(synchronize_session=False)
-                    session.delete(r)
+            for uid in outgoing:
+                r = existing_by_uid[uid]
+                session.query(RoleAssignmentORM).filter(
+                    RoleAssignmentORM.principal_assignment_id == r.role_assignment_id
+                ).delete(synchronize_session=False)
+                session.delete(r)
 
             for uid in user_ids:
                 if uid not in existing_by_uid:
@@ -5123,6 +5131,8 @@ class Database:
                         created_at=datetime.now(timezone.utc).isoformat(),
                     ))
 
+            if people != organizers:
+                sub.organizer_user_ids_json = json.dumps(people)
             sub.revision += 1
             from participation import record_roster
             record_roster(session,"subevent",subevent_id)
@@ -5147,11 +5157,13 @@ class Database:
             for uid in user_ids:
                 _roster_candidate(session, uid)
 
-            old_list = []
-            try:
-                old_list = list(json.loads(sub.organizer_user_ids_json or "[]"))
-            except Exception:
-                pass
+            overlap = session.query(RoleAssignmentORM.user_id).filter_by(
+                scope_kind="subevent", scope_id=subevent_id, role="subevent_leader",
+            ).filter(RoleAssignmentORM.user_id.in_(user_ids)).first()
+            if overlap:
+                raise Conflict("Действующий ответственный уже руководит подмероприятием", "active_subevent_leader")
+
+            old_list = _subevent_organizer_ids(sub)
             # The same ordered roster is a no-op: no new revision for other open forms.
             if old_list == list(user_ids):
                 return _subevent_orm_to_dc(session, sub)
@@ -5174,8 +5186,9 @@ class Database:
             session.commit()
             return _subevent_orm_to_dc(session, sub)
 
-    def set_block_leader(self, block_name: str, user_id: int, expected_revision: Optional[int] = None) -> BlockDC:
-        with self._session() as session:
+    def set_block_leader(self, block_name: str, user_id: int, expected_revision: Optional[int] = None, *,
+                         actor_user_id: Optional[int] = None) -> BlockDC:
+        with self.atomic(), self._session() as session:
             from block_lifecycle import require_active
             require_active(session, block_name)
             b = session.get(BlockORM, block_name)
@@ -5188,6 +5201,9 @@ class Database:
                 RoleAssignmentORM.scope_id == block_name,
                 RoleAssignmentORM.role == "master",
             ).first()
+            previous_ids = {b.master_user_id}
+            if old_a:
+                previous_ids.add(old_a.user_id)
             if old_a and old_a.user_id != user_id:
                 session.query(RoleAssignmentORM).filter(
                     RoleAssignmentORM.principal_assignment_id == old_a.role_assignment_id
@@ -5212,6 +5228,8 @@ class Database:
                     scope_id=block_name,
                     revision=1,
                 ))
+            from membership import meta_for, transfer_master_membership
+            transfer_master_membership(session, meta_for(session, block_name).block_id, previous_ids, user_id, actor_user_id)
             from participation import record_roster
             record_roster(session,"block",block_name)
             session.commit()
@@ -7558,13 +7576,18 @@ def _event_orm_to_dc(session: Session, orm: EventORM) -> EventDC:
     )
 
 
+def _subevent_organizer_ids(orm: SubeventORM) -> list[int]:
+    try:
+        ids = json.loads(orm.organizer_user_ids_json or "[]")
+    except (TypeError, ValueError):
+        return []
+    return ids if isinstance(ids, list) else []
+
+
 def _subevent_orm_to_dc(session: Session, orm: SubeventORM) -> SubeventDC:
     leaders = _load_leaders(session, "subevent", orm.subevent_id, "subevent_leader")
-    org_ids = []
-    try:
-        org_ids = json.loads(orm.organizer_user_ids_json or "[]")
-    except Exception:
-        pass
+    leader_ids = {leader.user.user_id for leader in leaders}
+    org_ids = [uid for uid in _subevent_organizer_ids(orm) if uid not in leader_ids]
     return SubeventDC(
         subevent_id=orm.subevent_id,
         event_id=orm.event_id,

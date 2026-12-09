@@ -62,6 +62,61 @@ def test_block_master_changes_only_local_category_in_both_directions(client, tea
     assert db.get_user(member.user_id).category == "junior"
 
 
+def test_master_appointment_exchanges_composition_with_the_former_master(client, team, superuser, make_user):
+    t = team
+    bid = t["ids"]["IT"]
+    path = f"/api/blocks/{bid}"
+    incoming, ordinary_deputy = t["user"], make_user()
+    former_master = t["master"]
+    for participant in (incoming, ordinary_deputy):
+        application = join(client, participant, bid)
+        application = command(client, application, "hr-approve", t["hr"]).json()
+        assert command(client, application, "block-approve", former_master).status_code == 200
+
+    before = client.get(path, headers=superuser.headers).json()
+    assert {row["user"]["user_id"]: row["block_category"] for row in before["members"]} == {
+        incoming.user_id: "junior", ordinary_deputy.user_id: "junior",
+    }
+    body = {"expected_revision": before["revision"], "user_id": incoming.user_id}
+    promoted = client.put(path + "/leader", headers=superuser.headers, json=body)
+    assert promoted.status_code == 200, promoted.text
+    leader = promoted.json()["master"]
+    assert leader["user"]["user_id"] == incoming.user_id
+    assert client.put(path + "/leader", headers=superuser.headers, json=body).status_code == 409
+
+    deputy = client.put(f"/api/role-assignments/{leader['role_assignment_id']}/deputies", headers=incoming.headers,
+                        json={"expected_revision": leader["revision"], "user_ids": [ordinary_deputy.user_id]})
+    assert deputy.status_code == 200, deputy.text
+    direct = client.get(path, headers=superuser.headers).json()
+    cards = client.get("/api/blocks", headers=superuser.headers).json()
+    listed = next(row for row in cards if row["block_id"] == bid)
+    for card in (promoted.json(), direct, listed):
+        assert {row["user"]["user_id"]: row["block_category"] for row in card["members"]} == {
+            former_master.user_id: "member", ordinary_deputy.user_id: "junior",
+        }
+    assert direct["master"]["deputy_user_ids"] == [ordinary_deputy.user_id]
+
+    for person, expected in ((incoming, ["master"]), (former_master, ["member"]),
+                             (ordinary_deputy, ["deputy_master", "member"])):
+        response = client.get(f"/api/participants/{person.user_id}/participation", headers=superuser.headers)
+        assert response.status_code == 200, response.text
+        assert next(row for row in response.json()["blocks"] if row["block_id"] == bid)["roles"] == expected
+    assert not db.is_block_member(incoming.user_id, "IT")
+    assert db.is_block_member(former_master.user_id, "IT")
+    with db._session() as session:
+        old = session.query(MembershipORM).filter_by(user_id=incoming.user_id, block_id=bid).one()
+        assert old.category == "junior" and old.left_at is not None
+        assert session.query(MembershipORM).filter_by(user_id=former_master.user_id, block_id=bid, left_at=None).one().category == "member"
+
+    replacement = client.put(path + "/leader", headers=superuser.headers,
+                             json={"expected_revision": direct["revision"], "user_id": former_master.user_id})
+    assert replacement.status_code == 200, replacement.text
+    assert replacement.json()["master"]["deputy_user_ids"] == []
+    assert {row["user"]["user_id"]: row["block_category"] for row in replacement.json()["members"]} == {
+        incoming.user_id: "member", ordinary_deputy.user_id: "junior",
+    }
+
+
 def test_two_stage_join_and_idempotent_authorized_removal(client, team):
     t = team
     u = t["user"]
