@@ -1,6 +1,5 @@
 .welcome,
 .panel {
-  --tour-panel-max: calc(100dvh - 44px);
   box-sizing: border-box;
   color: var(--on-surface);
   background: var(--surface-container);
@@ -33,6 +32,8 @@
 }
 
 .welcomeIcon > svg { width: 30px; height: 30px; }
+.complete .welcomeIcon { background: var(--accent-mint); color: var(--on-tertiary-container); }
+.complete .welcomeIcon > span { font-size: 30px; }
 
 .welcome h2,
 .panel h2 {
@@ -113,48 +114,70 @@
 }
 
 .panel {
+  --tour-margin-top: 22px;
+  --tour-margin-bottom: 22px;
+  --tour-available-height: calc(100dvh - var(--tour-margin-top) - var(--tour-margin-bottom));
   position: absolute;
   inset-inline-end: 22px;
-  inset-block-end: 22px;
+  inset-block-end: var(--tour-margin-bottom);
   display: flex;
   flex-direction: column;
   width: min(440px, calc(100vw - 28px));
-  max-height: var(--tour-panel-max);
+  max-height: var(--tour-available-height);
   overflow: hidden;
   border-radius: 18px;
   padding: 19px;
   pointer-events: auto;
 }
 
-.panelTop { inset-block-start: 22px; inset-block-end: auto; }
+.panelTop { inset-block-start: var(--tour-margin-top); inset-block-end: auto; }
 
 .stepHeader {
   display: flex;
   align-items: center;
   flex: none;
-  gap: 12px;
+  gap: 9px;
 }
 
-.stepLabel {
+.stepPicker {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 40%, transparent);
+  border-radius: 12px;
+  background: var(--surface-container-low);
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+
+.stepPicker:hover,
+.stepPicker[aria-expanded="true"] { background: var(--surface-container-high); }
+.stepPicker:disabled { opacity: .58; cursor: wait; }
+.stepPicker > span:first-child { color: var(--accent-yellow); }
+.stepPicker > span:last-child { margin-inline-start: auto; color: var(--secondary); }
+
+.pickerCaption {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
   color: var(--accent-yellow);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 650;
 }
 
-.stepSelect {
-  margin-inline-start: auto;
-  min-width: 0;
-  max-width: 115px;
-  padding: 5px 7px;
-  border: 1px solid var(--outline-variant);
-  border-radius: 8px;
+.pickerCaption strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--on-surface);
-  background: var(--surface-container);
-  font: inherit;
-  font-size: 13px;
+  font-size: 15px;
 }
 
-.stepSelect:focus-visible { outline: 2px solid var(--accent-yellow); outline-offset: 3px; }
+.stepHeader .close { flex: 0 0 34px; }
 
 .progress {
   display: block;
@@ -180,6 +203,58 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
+
+.stepMenu {
+  padding-inline-end: 4px;
+}
+
+.stepGroup + .stepGroup {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--outline-variant) 30%, transparent);
+}
+
+.stepGroup h3 {
+  margin: 0 8px 4px;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.stepGroup ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stepGroup button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--on-surface);
+  background: transparent;
+  text-align: start;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.stepGroup button:hover { background: var(--surface-container-high); }
+.stepGroup button[aria-current="step"] {
+  border-color: color-mix(in srgb, var(--accent-yellow) 38%, transparent);
+  color: var(--accent-yellow);
+  background: color-mix(in srgb, var(--accent-yellow) 10%, var(--surface-container));
+  font-weight: 650;
+}
+.stepGroup button:focus-visible { outline-offset: -2px; }
 
 .points {
   display: grid;
@@ -208,8 +283,13 @@
 .panel .error { margin-top: 12px; color: var(--error-container); font-size: 14px; }
 
 @media (max-width: 700px) {
-  .panel { --tour-panel-max: 54dvh; inset-inline-end: 14px; inset-block-end: max(14px, env(safe-area-inset-bottom)); padding: 15px; }
-  .panelTop { inset-block-start: max(14px, env(safe-area-inset-top)); inset-block-end: auto; }
+  .panel {
+    --tour-margin-top: max(14px, env(safe-area-inset-top));
+    --tour-margin-bottom: max(14px, env(safe-area-inset-bottom));
+    inset-inline-end: 14px;
+    max-height: min(var(--tour-available-height), max(62dvh, 310px));
+    padding: 15px;
+  }
   .panel h2 { font-size: 21px; }
   .panel p { font-size: 14px; }
   .panel .actions { margin-top: 10px; }
