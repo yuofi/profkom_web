@@ -8,7 +8,8 @@ import { isDemoMode } from "../../utils/demoData";
 import { sessionIdentity, useSession } from "../../utils/session";
 import { useConfirmedNavigation } from "./unsavedChangesHooks";
 import { Glyph } from "./WorkspaceUI";
-import { followSiteTourLink, getSiteTourGroups, serviceAccountTourSteps, siteTourSteps, siteTourView } from "./siteTourSteps";
+import { useSiteTourAudience } from "./siteTourAudience";
+import { followSiteTourLink, getSiteTourGroups, type SiteTourStep, siteTourView } from "./siteTourSteps";
 import { canUseSiteTour, SITE_TOUR_REQUEST_EVENT } from "./siteTourLaunch";
 import styles from "./SiteTour.module.css";
 
@@ -115,8 +116,8 @@ function SaveError() {
   return <p className={styles.error} role="alert">Не удалось сохранить прохождение. Попробуй закрыть гайд ещё раз.</p>;
 }
 
-function TourDialog({ completed, onContinue, onClose, saving, saveError }: SaveState & {
-  completed: boolean; onContinue: () => void; onClose: () => void;
+function TourDialog({ completed, preparing = false, onContinue, onClose, saving, saveError }: SaveState & {
+  completed: boolean; preparing?: boolean; onContinue: () => void; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -142,18 +143,20 @@ function TourDialog({ completed, onContinue, onClose, saving, saveError }: SaveS
       <button className={styles.secondary} type="button" onClick={completed ? onContinue : onClose} disabled={saving}>
         {completed ? "К последнему шагу" : "Позже"}
       </button>
-      <button className={styles.primary} type="button" onClick={completed ? onClose : onContinue} disabled={saving}>
-        {completed ? <>Закрыть гайд <Glyph name="check" /></> : <>Начать гайд <Glyph name="arrow_back" className={styles.forward} /></>}
+      <button className={styles.primary} type="button" onClick={completed ? onClose : onContinue} disabled={saving || preparing}>
+        {completed ? <>Закрыть гайд <Glyph name="check" /></> :
+          preparing ? "Подбираем разделы…" : <>Начать гайд <Glyph name="arrow_back" className={styles.forward} /></>}
       </button>
     </footer>
   </dialog>;
 }
 
 function TourStep({ index, steps, go, close, saving, saveError }: SaveState & {
-  index: number; steps: typeof siteTourSteps; go: (index: number) => void; close: () => void;
+  index: number; steps: readonly SiteTourStep[]; go: (index: number) => void; close: () => void;
 }) {
   const location = useLocation();
   const step = steps[index];
+  const activeKey = stepKey(step);
   const last = index === steps.length - 1;
   const view = siteTourView(step, location);
   const panel = useRef<HTMLElement>(null);
@@ -174,7 +177,7 @@ function TourStep({ index, steps, go, close, saving, saveError }: SaveState & {
       restoreMenuFocus.current = false;
       menuButton.current?.focus({ preventScroll: true });
     } else heading.current?.focus({ preventScroll: true });
-  }, [index, menuOpen]);
+  }, [activeKey, menuOpen]);
 
   const dismissMenu = () => {
     restoreMenuFocus.current = true;
@@ -215,7 +218,7 @@ function TourStep({ index, steps, go, close, saving, saveError }: SaveState & {
         {getSiteTourGroups(steps).map(group => <section key={group.id} className={styles.stepGroup}>
           <h3>{group.title}</h3>
           <ul>
-            {group.steps.map(({ step: item, index: position }) => <li key={item.title}>
+            {group.steps.map(({ step: item, index: position }) => <li key={stepKey(item)}>
               <button type="button" ref={position === index ? selectedStep : undefined} aria-current={position === index ? "step" : undefined}
                 onClick={() => {
                   if (position === index) dismissMenu();
@@ -226,7 +229,7 @@ function TourStep({ index, steps, go, close, saving, saveError }: SaveState & {
             </li>)}
           </ul>
         </section>)}
-      </nav> : <div className={styles.panelBody} key={index} data-site-tour-body="" tabIndex={0}>
+      </nav> : <div className={styles.panelBody} key={activeKey} data-site-tour-body="" tabIndex={0}>
         <h2 id={titleId} ref={heading} tabIndex={-1}>{step.title}</h2>
         <p>{step.body}</p>
         <ul className={styles.points}>{step.points.map(point => <li key={point}>{point}</li>)}</ul>
@@ -253,17 +256,22 @@ export function SiteTourLauncher({ className, paused }: { className: string; pau
   return <SiteTour key={sessionIdentity(session)} session={session} className={className} paused={paused} />;
 }
 
+function stepKey(step: SiteTourStep) {
+  return `${step.title}:${step.to}`;
+}
+
+type TourPosition = "welcome" | "complete" | { stepKey: string } | null;
+
 function SiteTour({ session, className, paused }: { session: Session; className: string; paused: boolean }) {
-  const steps = session.service_account ? serviceAccountTourSteps : siteTourSteps;
   const query = useQueryClient();
   const navigate = useConfirmedNavigation();
   const location = useLocation();
   const { pathname, search, hash } = location;
-  const [current, setCurrent] = useState<number | null>(null);
+  const [current, setCurrent] = useState<TourPosition>(null);
   const [dismissed, setDismissed] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const details = useRef(new Map<number, string>());
+  const details = useRef(new Map<string, string>());
   const identity = sessionIdentity(session);
   const { mutate: acknowledge, isPending: saving, isError: saveError, reset } = useMutation({
     mutationFn: sessionApi.acknowledgeSiteTour,
@@ -276,37 +284,41 @@ function SiteTour({ session, className, paused }: { session: Session; className:
   const restart = useCallback(() => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     details.current.clear();
-    setCurrent(-1);
+    setCurrent("welcome");
   }, []);
   useEffect(() => {
     window.addEventListener(SITE_TOUR_REQUEST_EVENT, restart);
     return () => window.removeEventListener(SITE_TOUR_REQUEST_EVENT, restart);
   }, [restart]);
 
-  // Keep the text in sync both for a tour transition and when the reader follows the real link.
-  if (current !== null && current >= 0 && current + 1 < steps.length &&
-      !siteTourView(steps[current], location) && siteTourView(steps[current + 1], location)) {
-    setCurrent(current + 1);
+  const demoPending = isDemoMode && session.site_tour_pending === true;
+  const open = paused ? null : current ?? (!dismissed && demoPending ? "welcome" : null);
+  const { steps, loading } = useSiteTourAudience(session, open !== null);
+  const position = current && typeof current === "object" ? steps.findIndex(step => stepKey(step) === current.stepKey) : -1;
+
+  // When the reader opens a real link, show the next matching step.
+  if (position >= 0 && position + 1 < steps.length &&
+      !siteTourView(steps[position], location) && siteTourView(steps[position + 1], location)) {
+    setCurrent({ stepKey: stepKey(steps[position + 1]) });
   }
 
-  const demoPending = isDemoMode && session.site_tour_pending === true;
-  const open = paused ? null : current ?? (!dismissed && demoPending ? -1 : null);
   const go = (index: number) => {
-    if (current !== null && current >= 0 && current < steps.length) {
-      const previous = steps[current];
-      if (pathname + search !== previous.to && siteTourView(previous, location)) {
-        details.current.set(current, pathname + search + hash);
+    const address = pathname + search + hash;
+    if (position >= 0) {
+      const previous = steps[position];
+      if (address !== previous.to && siteTourView(previous, location)) {
+        details.current.set(stepKey(previous), address);
       }
     }
-    if (index === steps.length) { setCurrent(index);return; }
+    if (index === steps.length) { setCurrent("complete");return; }
     const step = steps[index];
+    const key = stepKey(step);
     const followed = followSiteTourLink(step, pathname);
-    const remembered = details.current.get(index);
+    const remembered = details.current.get(key);
     const destination = remembered ?? followed ?? step.to;
-    const samePage = pathname + search + hash === destination;
-    const alternateView = !followed && pathname !== step.to.split("?")[0] && siteTourView(step, location);
-    if (samePage || alternateView) setCurrent(index);
-    else navigate(destination, () => setCurrent(index));
+    const alternateView = !followed && pathname !== step.to.split(/[?#]/, 1)[0] && siteTourView(step, location);
+    if (address === destination || alternateView) setCurrent({ stepKey: key });
+    else navigate(destination, () => setCurrent({ stepKey: key }));
   };
   const dismiss = () => {
     setDismissed(true);
@@ -321,7 +333,7 @@ function SiteTour({ session, className, paused }: { session: Session; className:
     if (saving) return;
     if (demoPending) {
       // Keep the welcome visible while saving, even if a session refresh reaches us first.
-      if (current === null) setCurrent(-1);
+      if (current === null) setCurrent("welcome");
       acknowledge(undefined, { onSuccess: dismiss });
     } else dismiss();
   };
@@ -330,9 +342,10 @@ function SiteTour({ session, className, paused }: { session: Session; className:
       title="Интерактивный гайд" aria-expanded={open !== null} onClick={restart}>
       <TourStar />
     </button>
-    {open !== null && createPortal(open < 0 || open === steps.length
-      ? <TourDialog completed={open === steps.length} onContinue={() => go(open < 0 ? 0 : steps.length - 1)}
+    {open !== null && createPortal(open === "welcome" || open === "complete"
+      ? <TourDialog completed={open === "complete"} preparing={open === "welcome" && loading}
+          onContinue={() => go(open === "welcome" ? 0 : steps.length - 1)}
           onClose={close} saving={saving} saveError={saveError} />
-      : <TourStep index={open} steps={steps} go={go} close={close} saving={saving} saveError={saveError} />, document.body)}
+      : <TourStep index={Math.max(0, position)} steps={steps} go={go} close={close} saving={saving} saveError={saveError} />, document.body)}
   </>;
 }
