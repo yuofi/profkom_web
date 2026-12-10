@@ -897,7 +897,7 @@ def task_page(uid,*,queue_id=None,season_id=None,scope_kind=None,scope_id=None,m
                 return min(start, item.deadline_at, key=_moment)
             return start
         if date_to:rows=[t for t in rows if planning_start(t) and _moment(planning_start(t)) < _moment(date_to)]
-        if unfinished:rows=[t for t in rows if t.status in PUBLIC_ACTIVE and t.task_type != BACKLOG]
+        if unfinished:rows=[t for t in rows if t.status in PUBLIC_ACTIVE]
         if overdue:
             current=datetime.now(timezone.utc)
             rows=[t for t in rows if t.status in PUBLIC_ACTIVE and t.deadline_at and datetime.fromisoformat(t.deadline_at.replace('Z','+00:00'))<current]

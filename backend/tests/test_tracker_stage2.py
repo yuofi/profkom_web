@@ -466,6 +466,33 @@ def test_backlog_keeps_checklist_without_work_accounting_or_conversion(client, w
     assert private() == before
 
 
+def test_unfinished_tracker_includes_open_backlog_only(client, work):
+    headers = work['master'].headers
+    backlog = {
+        status: second(client, work, task_type='backlog', assignees=[], deadline_at=None)
+        for status in ('open', 'closed', 'cancelled')
+    }
+    for status in ('closed', 'cancelled'):
+        task = backlog[status]
+        response = client.post(f"/api/tasks/{task['task_id']}/status", headers=headers, json={
+            'expected_revision': task['revision'],
+            'status': status,
+        })
+        assert response.status_code == 200, response.text
+
+    def task_ids(**params):
+        response = client.get('/api/tasks', headers=headers, params={
+            'queue_id': work['task']['queue']['queue_id'], **params,
+        })
+        assert response.status_code == 200, response.text
+        return {task['task_id'] for task in response.json()['items']}
+
+    open_id = backlog['open']['task_id']
+    assert task_ids(unfinished=True) == {work['task']['task_id'], open_id}
+    assert task_ids(unfinished=True, task_type='backlog') == {open_id}
+    assert task_ids(overdue=True, task_type='backlog') == set()
+
+
 @pytest.mark.parametrize('field', ['assignees', 'deadline_at', 'starts_at', 'historical_entry'])
 def test_backlog_creation_rejects_work_fields_atomically(client, work, field):
     payload = {**work['payload'], 'task_type': 'backlog', 'assignees': [], 'deadline_at': None}
