@@ -9,6 +9,7 @@ import { sessionIdentity, useSession } from "../../utils/session";
 import { useConfirmedNavigation } from "./unsavedChangesHooks";
 import { Glyph } from "./WorkspaceUI";
 import { useSiteTourAudience } from "./siteTourAudience";
+import { SITE_TOUR_PREVIEW_ROLES, type SiteTourPreviewRole } from "./siteTourPreview";
 import { followSiteTourLink, getSiteTourGroups, type SiteTourStep, siteTourView } from "./siteTourSteps";
 import { canUseSiteTour, SITE_TOUR_REQUEST_EVENT } from "./siteTourLaunch";
 import styles from "./SiteTour.module.css";
@@ -111,13 +112,14 @@ function useSpotlight(selector: string | undefined, address: string, panel: RefO
 }
 
 type SaveState = { saving: boolean; saveError: boolean };
+type RolePreview = { role: SiteTourPreviewRole; change: (role: SiteTourPreviewRole) => void };
 
 function SaveError() {
   return <p className={styles.error} role="alert">Не удалось сохранить прохождение. Попробуй закрыть гайд ещё раз.</p>;
 }
 
-function TourDialog({ completed, preparing = false, onContinue, onClose, saving, saveError }: SaveState & {
-  completed: boolean; preparing?: boolean; onContinue: () => void; onClose: () => void;
+function TourDialog({ completed, preparing = false, onContinue, onClose, saving, saveError, preview }: SaveState & {
+  completed: boolean; preparing?: boolean; onContinue: () => void; onClose: () => void; preview?: RolePreview;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -131,13 +133,25 @@ function TourDialog({ completed, preparing = false, onContinue, onClose, saving,
     return () => { if (typeof node.close === "function" && node.open) node.close(); };
   }, []);
 
-  return <dialog ref={dialog} className={`${styles.welcome} ${completed ? styles.complete : ""}`} aria-labelledby={title}
+  const appearance = completed ? styles.complete : preview ? styles.previewWelcome : "";
+  return <dialog ref={dialog} className={`${styles.welcome} ${appearance}`} aria-labelledby={title}
     onCancel={event => { event.preventDefault();onClose(); }}>
     {!completed && <button className={styles.close} type="button" aria-label="Закрыть гайд" onClick={onClose} disabled={saving}><Glyph name="close" /></button>}
     <span className={styles.welcomeIcon} aria-hidden="true">{completed ? <Glyph name="check" /> : <TourStar />}</span>
     <h2 id={title} ref={heading} tabIndex={-1}>{completed ? "Гайд пройден" : "Знакомство с сайтом Профкома"}</h2>
-    <p>{completed ? "Если захочешь вернуться к гайду, открой его по звезде." :
-      "Посмотри, с чего начать день, кто работает в твоих командах и где обсуждают задачи. Гайд откроет нужные разделы прямо на сайте."}</p>
+    <p>{completed ? "Если захочешь вернуться к гайду, открой его по звезде." : preview
+      ? "Список шагов зависит от выбранной роли. Страницы открываются с правами root."
+      : "Посмотри, с чего начать день, кто работает в твоих командах и где обсуждают задачи. Гайд откроет нужные разделы прямо на сайте."}</p>
+    {!completed && preview && <fieldset className={styles.rolePicker} disabled={saving}>
+      <legend>Роль для просмотра</legend>
+      <div className={styles.roleOptions}>
+        {SITE_TOUR_PREVIEW_ROLES.map(option => <label key={option.value} className={styles.roleOption}>
+          <input type="radio" name={`${title}-role`} value={option.value} checked={preview.role === option.value}
+            onChange={() => preview.change(option.value)} />
+          <span>{option.label}</span>
+        </label>)}
+      </div>
+    </fieldset>}
     {saveError && <SaveError />}
     <footer className={styles.actions}>
       <button className={styles.secondary} type="button" onClick={completed ? onContinue : onClose} disabled={saving}>
@@ -151,8 +165,9 @@ function TourDialog({ completed, preparing = false, onContinue, onClose, saving,
   </dialog>;
 }
 
-function TourStep({ index, steps, go, close, saving, saveError }: SaveState & {
+function TourStep({ index, steps, go, close, saving, saveError, preview }: SaveState & {
   index: number; steps: readonly SiteTourStep[]; go: (index: number) => void; close: () => void;
+  preview?: { label: string; choose: () => void };
 }) {
   const location = useLocation();
   const step = steps[index];
@@ -213,6 +228,10 @@ function TourStep({ index, steps, go, close, saving, saveError }: SaveState & {
         </button>
         <button className={styles.close} type="button" aria-label="Закрыть гайд" onClick={close} disabled={saving}><Glyph name="close" /></button>
       </div>
+      {preview && <button className={styles.roleSwitch} type="button" onClick={preview.choose} disabled={saving}>
+        <span>Роль для просмотра <strong>{preview.label}</strong></span>
+        <span>Сменить</span>
+      </button>}
       <progress className={styles.progress} aria-label="Прогресс гайда" value={index + 1} max={steps.length} />
       {menuOpen ? <nav className={`${styles.panelBody} ${styles.stepMenu}`} id={menuId} aria-label="Разделы гайда">
         {getSiteTourGroups(steps).map(group => <section key={group.id} className={styles.stepGroup}>
@@ -269,6 +288,7 @@ function SiteTour({ session, className, paused }: { session: Session; className:
   const { pathname, search, hash } = location;
   const [current, setCurrent] = useState<TourPosition>(null);
   const [dismissed, setDismissed] = useState(false);
+  const [previewRole, setPreviewRole] = useState<SiteTourPreviewRole>("root");
   const button = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const details = useRef(new Map<string, string>());
@@ -293,7 +313,13 @@ function SiteTour({ session, className, paused }: { session: Session; className:
 
   const demoPending = isDemoMode && session.site_tour_pending === true;
   const open = paused ? null : current ?? (!dismissed && demoPending ? "welcome" : null);
-  const { steps, loading } = useSiteTourAudience(session, open !== null);
+  const preview = session.service_account === true ? { role: previewRole, change: setPreviewRole } : undefined;
+  const previewLabel = preview && SITE_TOUR_PREVIEW_ROLES.find(option => option.value === preview.role)?.label;
+  const chooseRole = () => {
+    details.current.clear();
+    setCurrent("welcome");
+  };
+  const { steps, loading } = useSiteTourAudience(session, open !== null, preview?.role);
   const position = current && typeof current === "object" ? steps.findIndex(step => stepKey(step) === current.stepKey) : -1;
 
   // When the reader opens a real link, show the next matching step.
@@ -345,7 +371,8 @@ function SiteTour({ session, className, paused }: { session: Session; className:
     {open !== null && createPortal(open === "welcome" || open === "complete"
       ? <TourDialog completed={open === "complete"} preparing={open === "welcome" && loading}
           onContinue={() => go(open === "welcome" ? 0 : steps.length - 1)}
-          onClose={close} saving={saving} saveError={saveError} />
-      : <TourStep index={Math.max(0, position)} steps={steps} go={go} close={close} saving={saving} saveError={saveError} />, document.body)}
+          onClose={close} saving={saving} saveError={saveError} preview={preview} />
+      : <TourStep index={Math.max(0, position)} steps={steps} go={go} close={close} saving={saving} saveError={saveError}
+          preview={previewLabel ? { label: previewLabel, choose: chooseRole } : undefined} />, document.body)}
   </>;
 }

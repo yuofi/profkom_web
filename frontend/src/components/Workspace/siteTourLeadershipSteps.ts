@@ -6,6 +6,7 @@ import { can } from "../../utils/session";
 import type { SiteTourStep } from "./siteTourSteps";
 
 type ScopedAssignment = { assignmentCapabilities?: readonly string[] };
+export type SiteTourTeamRole = "leader" | "deputy" | "hr";
 export type SiteTourLeadershipTeam = ScopedAssignment & (
   | { kind: "block"; team: Block }
   | { kind: "event"; team: Event }
@@ -16,6 +17,11 @@ const blockActions = 'main [aria-label="Действия блока"]';
 const taskFilters = 'main [aria-label="Активные фильтры"]';
 const pageHeading = "main h1";
 const taskTitles = { block: "Новая задача блока", event: "Новая задача мероприятия", subevent: "Новая задача подмероприятия" };
+const roleTitles = {
+  block: { leader: "Управление блоком", deputy: "Заместитель мастера", hr: "HR блока" },
+  event: { leader: "Команда мероприятия", deputy: "Заместитель главорга", hr: "Команда мероприятия" },
+  subevent: { leader: "Команда подмероприятия", deputy: "Заместитель ответственного", hr: "HR подмероприятия" },
+};
 
 function taskSteps(scope: ScopeRef & { kind: keyof typeof taskTitles }, title: string, entry: string, team: Block | Event | Subevent): SiteTourStep[] {
   const mayCreate = can(team, "create_task");
@@ -69,7 +75,7 @@ function volunteerStep(kind: "block" | "subevent", id: string): SiteTourStep {
   };
 }
 
-function blockSteps(scope: Extract<SiteTourLeadershipTeam, { kind: "block" }>, viewBlockRequests: boolean): SiteTourStep[] {
+function blockSteps(scope: Extract<SiteTourLeadershipTeam, { kind: "block" }>, role: SiteTourTeamRole, viewBlockRequests: boolean): SiteTourStep[] {
   const { team } = scope;
   const id = team.block_id;
   const points = ["В карточке видны мастер, заместители, HR и состав блока."];
@@ -89,11 +95,11 @@ function blockSteps(scope: Extract<SiteTourLeadershipTeam, { kind: "block" }>, v
         can(team, "remove_member") && "удалить его из блока"].filter(Boolean);
       points.push(`В составе блока можно ${actions.join(" или ")}.`);
     }
-    if (viewBlockRequests) points.push("В разделе «Блоки» открой «Заявки в блоки». Заявки передаются блоку после этапа HR.");
+    if (role !== "hr" && viewBlockRequests) points.push("В разделе «Блоки» открой «Заявки в блоки». Заявки передаются блоку после этапа HR.");
   }
   const steps: SiteTourStep[] = [{
     group: "teams",
-    title: "Управление блоком",
+    title: roleTitles.block[role],
     body: `Это рабочая страница блока «${team.name}».`,
     points,
     to: getBlockRoute(id),
@@ -116,7 +122,7 @@ function blockSteps(scope: Extract<SiteTourLeadershipTeam, { kind: "block" }>, v
   return steps;
 }
 
-function eventSteps(scope: Exclude<SiteTourLeadershipTeam, { kind: "block" }>): SiteTourStep[] {
+function eventSteps(scope: Exclude<SiteTourLeadershipTeam, { kind: "block" }>, role: SiteTourTeamRole): SiteTourStep[] {
   const { kind, team } = scope;
   const sub = kind === "subevent";
   const { scope: address, overview, settings } = eventRoutes(team);
@@ -127,7 +133,7 @@ function eventSteps(scope: Exclude<SiteTourLeadershipTeam, { kind: "block" }>): 
   if (sub && can(team, "manage_organizers")) points.push("Состав можно поменять через «Изменить состав организаторов».");
   const steps: SiteTourStep[] = [{
     group: "teams",
-    title: sub ? "Команда подмероприятия" : "Команда мероприятия",
+    title: roleTitles[kind][role],
     body: `Это рабочая страница «${team.title}».`,
     points,
     to: overview,
@@ -182,7 +188,35 @@ function eventSteps(scope: Exclude<SiteTourLeadershipTeam, { kind: "block" }>): 
 
 export function getSiteTourLeadershipSteps(
   scope: SiteTourLeadershipTeam,
-  { viewBlockRequests = false }: { viewBlockRequests?: boolean } = {},
+  { role = "leader", viewBlockRequests = false }: { role?: SiteTourTeamRole; viewBlockRequests?: boolean } = {},
 ): SiteTourStep[] {
-  return scope.kind === "block" ? blockSteps(scope, viewBlockRequests) : eventSteps(scope);
+  return scope.kind === "block" ? blockSteps(scope, role, viewBlockRequests) : eventSteps(scope, role);
+}
+
+/** When the preview has no matching example, use the public catalogue to explain the role. */
+export function genericSiteTourLeadershipStep(kind: SiteTourLeadershipTeam["kind"], role: SiteTourTeamRole): SiteTourStep {
+  if (kind === "block") {
+    return {
+      group: "blockLeadership",
+      title: roleTitles.block[role],
+      to: "/blocks",
+      anchor: 'main ul[aria-label="Блоки Профкома"]',
+      body: "Рабочие ссылки находятся в карточке твоего блока.",
+      points: role === "hr"
+        ? ["Через «Задачи блока» можно назначать работу и заполнять ККР после закрытия задачи."]
+        : ["В «Задачах блока» можно распределять работу, а в «ККР блока» — смотреть начисления за сезон."],
+    };
+  }
+  return {
+    group: "eventLeadership",
+    title: roleTitles[kind][role],
+    to: "/events",
+    anchor: 'main [aria-label="Лента мероприятий"]',
+    body: kind === "subevent"
+      ? "Рабочая страница открывается из списка подмероприятий внутри мероприятия."
+      : "Рабочие ссылки находятся в карточке твоего мероприятия.",
+    points: role === "hr"
+      ? ["Через вкладку «Задачи» можно назначать работу и заполнять начисления после закрытия задачи."]
+      : ["Через вкладку «Задачи» можно распределять работу команды. Остальные действия собраны в карточке."],
+  };
 }
