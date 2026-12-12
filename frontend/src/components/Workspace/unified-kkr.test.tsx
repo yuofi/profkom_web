@@ -41,6 +41,47 @@ const groups=()=>[...page!.container.querySelectorAll<HTMLElement>('[role="radio
 const chosen=(group=groups()[0])=>group.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value??'';
 async function rate(group:HTMLElement,value:string){const radio=group.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)!;await act(async()=>radio.click());}
 async function fill(){for(const group of groups())await rate(group,'1');}
+it('explains a late zero, previews and saves only the corrected executor with a reason', async () => {
+ const seed = fixture();
+ seed.completion_min = '2026-11-09T08:00:00Z';
+ seed.closed_at = '2026-12-12T10:00:00Z';
+ seed.completion_at = '2026-12-09T21:15:00Z';
+ seed.capabilities.push('edit_assessment_completion');
+ seed.assignments = seed.assignments.map(row => ({...row, evaluation:1.5, score:0, late_zero_days:26, effective_completed_at:seed.completion_at!}));
+ const preview = vi.spyOn(kkrApi,'previewBatch').mockResolvedValue({assignments:seed.assignments.map((row,i) =>
+  ({assignment_id:row.assignment_id, score:i ? 0 : 2, late_zero_days:i ? 26 : null}))});
+ const save = vi.spyOn(kkrApi,'saveBatch').mockImplementation(answer(seed));
+ await mount(seed);
+ const rows = executors()!.querySelectorAll('li');
+ expect(rows[0].textContent).toContain('Просрочка 26 дней. Коэффициент срока ×0');
+ await click('Исправить дату');
+ const date = rows[0].querySelector<HTMLInputElement>('input[type="date"]')!;
+ expect(date.value).toBe('2026-12-10');
+ await change(date,'2026-11-14');
+ expect(date.min).toBe('2026-11-09');
+ expect(date.max).toBe('2026-12-12');
+ await waitForPage(page!,()=>rows[0].querySelector('output')?.textContent==='2');
+ expect(rows[0].textContent).not.toContain('Просрочка');
+ expect(rows[1].textContent).toContain('Просрочка 26 дней');
+ expect(preview.mock.calls[0][1].assignments[0].effective_completed_at).toBe('2026-11-13T21:00:00.000Z');
+ expect(preview.mock.calls[0][1].assignments[1]).not.toHaveProperty('effective_completed_at');
+ const reason = page!.container.querySelector<HTMLTextAreaElement>('[name="completion_reason"]')!;
+ expect(reason.required).toBe(true);
+ await submit(date.closest('form')!);
+ expect(save).not.toHaveBeenCalled();
+ await change(reason,'Сдали вовремя');
+ await click('Сохранить ККР');
+ expect(save).toHaveBeenCalledTimes(1);
+ expect(save.mock.calls[0][1]).toMatchObject({...preview.mock.calls[0][1], reason:'Сдали вовремя'});
+ expect(page!.container.querySelector('[name="completion_reason"]')).toBeNull();
+});
+it('allows viewing a corrected day without granting a date editor to other assessors', async () => {
+ const seed = fixture();
+ seed.assignments[0] = {...seed.assignments[0],evaluation:1,effective_completed_at:'2026-10-13T21:00:00Z'};
+ await mount(seed);
+ expect(executors()!.textContent).toMatch(/Выполнено 14\sокт/);
+ expect(buttons('Исправить дату')).toBeUndefined();
+});
 it('corrects the common task start with its reason and leaves the deadline input unchanged', async () => {
  const initial = {...createFixtures('chair').inputs, starts_at: '2026-10-19T07:00:00Z', public_revision:4, revision:2};
  vi.spyOn(tasksApi,'inputs').mockResolvedValue(initial);

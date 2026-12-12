@@ -33,6 +33,8 @@ export function UnifiedKkrEditor({task,onClose}: {task:Task;onClose?:()=>void}) 
   return <QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>{query.data&&<BatchEditor task={task} saved={query.data} onClose={onClose} target={task.scope.kind==='queue'?{kind:'chair',id:null}:{kind:task.scope.kind,id:task.scope.id}}/>}</QueryState>;
 }
 function accountingCommand(batch: AccountingBatch, baseline: AccountingBatch): AccountingSave {
+  const original = new Map(baseline.assignments.map(row => [row.assignment_id, row.effective_completed_at]));
+  const corrections = can(baseline, 'edit_assessment_completion');
   return {
     expected_public_revision: baseline.public_revision,
     expected_revision: baseline.revision,
@@ -43,7 +45,10 @@ function accountingCommand(batch: AccountingBatch, baseline: AccountingBatch): A
       hours: row.hours,
       evaluation: row.evaluation,
       excluded: row.excluded,
-      ...(batch.historical_entry && row.effective_completed_at ? { effective_completed_at: row.effective_completed_at } : {}),
+      ...(row.effective_completed_at && (batch.historical_entry || (
+        corrections && !row.excluded && (row.evaluation === 1 || row.evaluation === 1.5)
+        && row.effective_completed_at !== original.get(row.assignment_id)
+      )) ? { effective_completed_at: row.effective_completed_at } : {}),
     })),
   };
 }
@@ -74,9 +79,15 @@ function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatc
     retry: false,
   });
   const scoreRows = scoresChanged ? (showPreview && !preview.isError ? preview.data?.assignments ?? [] : []) : draft.assignments;
-  const scores = new Map(scoreRows.map(row => [row.assignment_id, row.score]));
+  const scores = new Map(scoreRows.map(row => [row.assignment_id, row]));
+  const correctingDate = !baseline.historical_entry && command.assignments.some(row => row.effective_completed_at);
+  const needsReason = saved.season_closed || correctingDate;
   const save=async(withoutTemplate=false)=>{
     if(busy||!editable||stale)return false;
+    if (needsReason && !reason.trim()) {
+      setError('Укажите причину исправления.');
+      return false;
+    }
     const applied=withoutTemplate?null:template;
     if(withoutTemplate)setTemplate(null);
     setError('');setNotice('');setRefusal('');setBusy(true);
@@ -85,7 +96,7 @@ function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatc
       const comments = new Map(draft.assignments.map(row => [row.assignment_id, row.comment]));
       const value = await kkrApi.saveBatch(taskId, {
         ...command,
-        reason: reason || undefined,
+        reason: needsReason ? reason.trim() : undefined,
         ...(applied ? { template_selection: applied } : {}),
         assignments: command.assignments.map(row => {
           const comment = comments.get(row.assignment_id);
@@ -93,7 +104,7 @@ function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatc
         }),
       });
       setDraft(value);setBaseline(value);setReason('');setTemplate(null);client.setQueryData(['accounting-batch',taskId],value);
-      await Promise.all([client.invalidateQueries({queryKey:['summary']}),client.invalidateQueries({queryKey:['assessments']}),client.invalidateQueries({queryKey:['season-statistics']}),client.invalidateQueries({queryKey:['kkr-control']}),client.invalidateQueries({queryKey:['kkr-history']}),client.invalidateQueries({queryKey:['block-kkr']})]);
+      await Promise.all([client.invalidateQueries({queryKey:['summary']}),client.invalidateQueries({queryKey:['assessments']}),client.invalidateQueries({queryKey:['season-statistics']}),client.invalidateQueries({queryKey:['kkr-control']}),client.invalidateQueries({queryKey:['kkr-history']}),client.invalidateQueries({queryKey:['block-kkr']}),client.invalidateQueries({queryKey:['history','assignment']}),client.invalidateQueries({queryKey:['summaryVersions']})]);
       setNotice('ККР сохранён');return true;
     } catch(e){setError(userMessage(e));if(templateRefused(e))setRefusal(normalizeApiError(e).code);return false;} finally {setBusy(false);}
   };
@@ -116,15 +127,19 @@ function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatc
   // The outcome of a save stands above the bar: the window scrolls to it when the bar was pressed further up.
   useEffect(()=>{if(notice||error)message.current?.scrollIntoView?.({block:'nearest'});},[notice,error]);
   return <section className={u.batch}><form id={formId} className={s.unified} onSubmit={event=>{event.preventDefault();void save();}}>
-    {saved.historical_entry ? <p className={w.muted}>Задача внесена задним числом. Укажите фактическую дату завершения для каждого исполнителя с положительной оценкой.</p> : <p className={w.muted}>Дата выполнения для ККР: {displayTaskDate(saved.completion_at ?? saved.closed_at, true)}{!saved.closed_at?' · У прежней закрытой задачи дата закрытия не зафиксирована. Сохраняется известная расчётная дата.':''}</p>}
+    {saved.historical_entry ? <p className={w.muted}>Задача внесена задним числом. Укажите фактическую дату завершения для каждого исполнителя с положительной оценкой.</p> : <p className={w.muted}>Дата выполнения по умолчанию — {displayTaskDate(saved.completion_at ?? saved.closed_at, true)}.{!saved.closed_at?' У прежней закрытой задачи дата закрытия не зафиксирована. Сохраняется известная расчётная дата.':can(saved,'edit_assessment_completion')?' Если работу отметили позже, исправьте дату у исполнителя. Дедлайн задачи сохранится.':''}</p>}
     {saved.season_closed&&<p className={w.warning}>Закрытый сезон: исправление создаст новую версию итогов. Укажите причину.</p>}
     {stale&&<p className={w.warning}>Данные изменились. <button type="button" className={w.button} onClick={()=>{setDraft(saved);setBaseline(saved);setReason('');}}>Загрузить сохранённые</button></p>}
     {editable&&offered.length>0&&<label className={`${w.field} ${s.templateField}`}>Применить шаблон<select aria-label="Шаблон ККР" value={template?.template_id??''} disabled={busy||stale} onChange={event=>{const chosen=offered.find(item=>item.template_id===event.target.value);if(!chosen){setTemplate(null);return;}setBusy(true);setRefusal('');void apply(chosen).catch(e=>setError(userMessage(e))).finally(()=>setBusy(false));}}><option value="">Выберите шаблон</option>{offered.map(item=><option key={item.template_id} value={item.template_id}>{item.values.title}</option>)}</select></label>}
     <CriteriaGroup seasonId={seasonId} legend="Общие признаки задачи" disabled={!editable||busy||stale} checked={key=>draft.criteria[key]} onChange={(key,on)=>setDraft(value=>({...value,criteria:{...value.criteria,[key]:on}}))}/>
-    <KkrExecutors rows={draft.assignments} scores={scores} historical={saved.historical_entry ? {min:saved.assigned_at,max:saved.closed_at ?? new Date().toISOString()} : undefined} disabled={!editable||busy||stale} onPatch={patch}
+    <KkrExecutors rows={draft.assignments} scores={scores} baseline={baseline}
+      historical={saved.historical_entry ? {min:saved.assigned_at,max:saved.closed_at ?? new Date().toISOString()} : undefined} disabled={!editable||busy||stale} onPatch={patch}
       onFill={editable ? (hours,evaluation)=>setDraft(value=>({...value,assignments:value.assignments.map(row=>row.excluded ? row : {...row,hours,evaluation})})) : undefined} />
     {showPreview && preview.isError && <p className={w.error} role="status">Не удалось показать расчёт ККР. <button type="button" className={w.button} onClick={() => void preview.refetch()}>Повторить расчёт</button></p>}
-    {saved.season_closed&&editable&&<label className={w.field}>Причина исправления<textarea required value={reason} disabled={busy} onChange={event=>setReason(event.target.value)}/></label>}
+    {needsReason&&editable&&<label className={w.field}>Причина исправления{correctingDate && ' даты выполнения'}
+      <textarea required name="completion_reason" placeholder={correctingDate ? 'Например, отчёт сдали вовремя, но отметили позже' : undefined}
+        value={reason} disabled={busy||stale} onChange={event=>setReason(event.target.value)}/>
+    </label>}
     {(notice||error)&&<div ref={message} className={u.messages}>
       {notice&&<p role="status">{notice}</p>}
       {error&&<div className={w.error} role="alert">{error}{refusal&&editable&&<div className={w.row}>

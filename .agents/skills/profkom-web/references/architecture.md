@@ -100,6 +100,10 @@ KKR uses Moscow calendar days. The default completion date is the later of
 the deadline and the last transition to completed before closure. Closure time
 is the fallback when both are absent. Keep historical dates and explicit overrides
 according to the [accounting contract](../../../../backend/docs/TRACKER_WORKFLOW.md#private-accounting-and-revisions).
+For ordinary closed tasks, `task.completion.edit` is the separate per-assignee
+KKR date right of existing date editors and the owning block's master/deputies
+in non-closed seasons. Enforce it in the batch, require an audited reason on
+save and preserve stored corrections on later edits. Keep public deadline rights separate.
 
 New queues are created only by scoped leaders/deputies or chair/deputies and always
 bind to block, event, subevent or stable chair-work source `chair`. Explicit approved

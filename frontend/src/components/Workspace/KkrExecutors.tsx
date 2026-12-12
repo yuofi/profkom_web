@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { AccountingRow } from "../../utils/api/kkr.api";
+import type { AccountingBatch, AccountingRow, AccountingScore } from "../../utils/api/kkr.api";
+import { can } from "../../utils/session";
 import { formatHours, parseHours } from "../../utils/kkrAccounting";
 import { metricValue } from "../../pages/Workspace/seasonAnalyticsView";
-import { moscowInput, toUtc } from "../../utils/dates";
+import { displayTaskDate, moscowInput, taskDateDraft, toTaskDateUtc, toUtc } from "../../utils/dates";
 import { UserChip } from "./UserChip";
 import k from "./KkrExecutors.module.css";
 import w from "./Workspace.module.css";
@@ -10,7 +11,8 @@ import w from "./Workspace.module.css";
 type Evaluation = Exclude<AccountingRow["evaluation"], null>;
 interface Props {
   rows: AccountingRow[];
-  scores: ReadonlyMap<string, number | null>;
+  scores: ReadonlyMap<string, AccountingScore>;
+  baseline: AccountingBatch;
   disabled: boolean;
   historical?: { min: string; max: string };
   onPatch: (id: string, values: Partial<AccountingRow>) => void;
@@ -27,8 +29,9 @@ const evaluations: { value: Evaluation; label: string; done: boolean }[] = [
  * One row per executor under the shared headers. A narrow window stacks the editable fields.
  * The score belongs to the displayed draft and is supplied by the accounting API.
  */
-export function KkrExecutors({ rows, scores, disabled, historical, onPatch, onFill }: Props) {
+export function KkrExecutors({ rows, scores, baseline, disabled, historical, onPatch, onFill }: Props) {
   const [hoursRevision, setHoursRevision] = useState(0);
+  const savedDates = new Map(baseline.assignments.map(row => [row.assignment_id, row.effective_completed_at]));
   return <div className={k.executors}>
     {onFill && rows.length > 1 && <FillExecutors count={rows.filter(row => !row.excluded).length} disabled={disabled} onFill={(hours, evaluation) => {
       onFill(hours, evaluation);
@@ -36,7 +39,9 @@ export function KkrExecutors({ rows, scores, disabled, historical, onPatch, onFi
       setHoursRevision(revision => revision + 1);
     }} />}
     <div className={k.head} aria-hidden="true"><span>Исполнитель</span><span>Часы</span><span>Оценка</span><span>Комментарий</span><span>Учёт</span><span>ККР</span></div>
-    <ul aria-label="Исполнители">{rows.map(row => <Executor key={row.assignment_id} row={row} score={scores.get(row.assignment_id) ?? null} disabled={disabled} historical={historical} onPatch={onPatch} hoursRevision={row.excluded ? 0 : hoursRevision} />)}</ul>
+    <ul aria-label="Исполнители">{rows.map(row => <Executor key={row.assignment_id} row={row}
+      result={scores.get(row.assignment_id)} baseline={baseline} savedDate={savedDates.get(row.assignment_id) ?? null}
+      disabled={disabled} historical={historical} onPatch={onPatch} hoursRevision={row.excluded ? 0 : hoursRevision} />)}</ul>
   </div>;
 }
 
@@ -73,9 +78,19 @@ function FillExecutors({ count, disabled, onFill }: { count: number; disabled: b
   </section>;
 }
 
-function Executor({ row, score, disabled, historical, onPatch, hoursRevision }: Omit<Props, "rows" | "scores" | "onFill"> & { row: AccountingRow; score: number | null; hoursRevision: number }) {
+interface ExecutorProps extends Omit<Props, "rows" | "scores" | "onFill"> {
+  row: AccountingRow;
+  result?: AccountingScore;
+  savedDate: string | null;
+  hoursRevision: number;
+}
+
+function Executor({ row, result, baseline, savedDate, disabled, historical, onPatch, hoursRevision }: ExecutorProps) {
   const name = row.assignee.display_name, off = disabled || row.excluded;
   const patch = (values: Partial<AccountingRow>) => onPatch(row.assignment_id, values);
+  const score = result?.score ?? null;
+  const days = result?.late_zero_days;
+  const credited = !row.excluded && (row.evaluation === 1 || row.evaluation === 1.5);
   return <li className={k.row} data-excluded={row.excluded || undefined}>
     <div className={k.who}><UserChip user={row.assignee} />{!row.is_current && <small>Прежний исполнитель</small>}</div>
     <label className={k.hours} data-disabled={off || undefined}>
@@ -101,14 +116,48 @@ function Executor({ row, score, disabled, historical, onPatch, hoursRevision }: 
       <span className={k.mobileLabel} aria-hidden="true">ККР</span>
       <output aria-label={`ККР: ${name}`}>{metricValue(score === 0 ? 0 : score)}</output>
     </div>
-    {historical && !row.excluded && (row.evaluation === 1 || row.evaluation === 1.5) && <label className={`${w.field} ${k.completion}`}>
+    {credited && !historical && <CompletionDate key={row.revision} row={row} baseline={baseline} savedDate={savedDate} disabled={disabled} onPatch={onPatch} />}
+    {historical && credited && <label className={`${w.field} ${k.completion}`}>
       Фактическое завершение, МСК
       <input type="datetime-local" aria-label={`Фактическое завершение: ${name}`} disabled={off} required
         min={moscowInput(historical.min)} max={moscowInput(historical.max)}
         value={row.effective_completed_at ? moscowInput(row.effective_completed_at) : ""}
         onChange={event => patch({ effective_completed_at: event.target.value ? toUtc(event.target.value) : null })} />
     </label>}
+    {credited && score === 0 && !!days && <p className={k.late} role="status">
+      Просрочка {days} {plural.select(days) === "one" ? "день" : plural.select(days) === "few" ? "дня" : "дней"}. Коэффициент срока ×0.
+    </p>}
   </li>;
+}
+
+function CompletionDate({ row, baseline, savedDate, disabled, onPatch }: Pick<ExecutorProps, "row" | "baseline" | "savedDate" | "disabled" | "onPatch">) {
+  const automatic = baseline.completion_at ?? baseline.closed_at;
+  const initial = taskDateDraft(savedDate ?? automatic, true).value;
+  const value = taskDateDraft(row.effective_completed_at ?? automatic, true).value;
+  const min = taskDateDraft(baseline.completion_min, true).value;
+  const max = taskDateDraft(baseline.closed_at, true).value;
+  const changed = initial !== value;
+  const [editing, setEditing] = useState(false);
+  const allowed = can(baseline, "edit_assessment_completion");
+  const patch = (date: string | null) => onPatch(row.assignment_id, { effective_completed_at: date });
+  if (!allowed && value === taskDateDraft(automatic, true).value) return null;
+  return <div className={k.correction}>
+    {allowed && (editing || changed) ? <>
+      <label className={w.field}>Дата выполнения, МСК
+        <input type="date" aria-label={`Дата выполнения: ${row.assignee.display_name}`} disabled={disabled}
+          min={changed || initial >= min ? min : undefined}
+          max={changed || initial <= max ? max : undefined}
+          value={value} onChange={event => {
+            const day = event.target.value;
+            patch(day && day !== initial ? toTaskDateUtc(day, true) : savedDate);
+          }} />
+      </label>
+      <button type="button" disabled={disabled} onClick={() => { patch(savedDate); setEditing(false); }}>Отменить</button>
+    </> : <>
+      <span>Выполнено {displayTaskDate(row.effective_completed_at ?? automatic, true)}</span>
+      {allowed && <button type="button" disabled={disabled} onClick={() => setEditing(true)}>Исправить дату</button>}
+    </>}
+  </div>;
 }
 
 function EvaluationInput({ label, value, disabled, required = false, onChange }: { label: string; value: Evaluation | null; disabled: boolean; required?: boolean; onChange: (value: Evaluation) => void }) {

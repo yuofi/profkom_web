@@ -113,7 +113,18 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
   const recorded = check("AccountingBatch", await kkrApi.saveBatch(task.task_id, accountingDraft));
   expect(recorded.assignments[0].comment).toBe(accountingDraft.assignments[0].comment);
   expect(recorded.assignments[0].score).toBeGreaterThan(0);
-  expect(proposed.assignments).toEqual(recorded.assignments.map(({ assignment_id, score }) => ({ assignment_id, score })));
+  expect(proposed.assignments).toEqual(recorded.assignments.map(({ assignment_id, score, late_zero_days }) =>
+    ({ assignment_id, score, late_zero_days })));
+  expect(recorded.capabilities).toContain("edit_assessment_completion");
+  const correction = {
+    ...accountingDraft, expected_revision: recorded.revision, reason: "Фактическое завершение раньше срока",
+    assignments: accountingDraft.assignments.map((row, i) => ({
+      ...row, expected_revision: recorded.assignments[i].revision, effective_completed_at: recorded.closed_at!,
+    })),
+  };
+  const corrected = check("AccountingBatch", await kkrApi.saveBatch(task.task_id, correction));
+  expect(Date.parse(corrected.assignments[0].effective_completed_at!)).toBe(Date.parse(recorded.closed_at!));
+  expect(corrected.deadline_at).toBe(recorded.deadline_at);
   const blockKkr = check("BlockKkr", await kkrApi.block(blocks.find(block => block.is_hr)!.block_id, season.season_id));
   expect(blockKkr.tasks.find(item => item.task_id === task.task_id)?.assignments).toEqual([
     { assignee: task.assignments[0].assignee, hours: 2, evaluation: 1, score: recorded.assignments[0].score },

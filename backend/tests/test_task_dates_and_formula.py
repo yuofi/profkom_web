@@ -19,6 +19,16 @@ def test_kkr_uses_inclusive_moscow_calendar_days():
     assert two_days == pytest.approx(2 * (1 + 1 / 2 ** 0.5))
 
 
+def test_late_zero_depends_on_the_season_and_moscow_days():
+    from database import kkr_day, kkr_lateness
+    deadline = "2026-11-14T20:59:00Z"
+    completed = "2026-11-16T21:00:00Z"
+    for limit, factor in ((3, 0), (6, 0.5)):
+        rules = {"late_days": limit}
+        assert kkr_lateness(kkr_day(deadline), completed, rules) == (3, factor)
+        assert calculate_kkr_score(deadline, deadline, {}, 1, 1, completed, rules=rules) == 2 * factor
+
+
 @pytest.mark.parametrize("late", [False, True])
 def test_closure_uses_later_of_deadline_and_last_completed(client, hierarchy, monkeypatch, late):
     h = hierarchy
