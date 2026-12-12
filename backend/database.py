@@ -1024,6 +1024,24 @@ def moscow_year(timestamp: str) -> int:
     return moment.astimezone(timezone(timedelta(hours=3))).year
 
 
+def kkr_day(value: str):
+    moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone(timedelta(hours=3))).date()
+
+
+def kkr_lateness(deadline_day, completed, rules):
+    """Calendar days overdue and the same factor used by the accounting editor."""
+    days = 0
+    if deadline_day and completed:
+        try:
+            days = max(0, (kkr_day(completed) - deadline_day).days)
+        except (ValueError, OverflowError, AttributeError):
+            pass  # Preserve the legacy fallback for unreadable completion dates.
+    return days, max(0.0, 1.0 - days / (rules or {}).get("late_days", 3.0))
+
+
 def calculate_kkr_score(
     assigned_at_str: str,
     deadline_at_str: str,
@@ -1039,18 +1057,12 @@ def calculate_kkr_score(
     if evaluation == 0 or evaluation == 0.0:
         return 0.0
 
-    def _moscow_day(value: str):
-        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if moment.tzinfo is None:
-            moment = moment.replace(tzinfo=timezone.utc)
-        return moment.astimezone(timezone(timedelta(hours=3))).date()
-
     rules = rules or {}
     deadline_at = None
     if deadline_at_str:
         try:
-            assigned_at = _moscow_day(assigned_at_str)
-            deadline_at = _moscow_day(deadline_at_str)
+            assigned_at = kkr_day(assigned_at_str)
+            deadline_at = kkr_day(deadline_at_str)
         except Exception:
             return 0.0
         available_days = max(1, (deadline_at - assigned_at).days + 1)
@@ -1073,16 +1085,7 @@ def calculate_kkr_score(
         return -criteria_factor * weight
 
     # Positive evaluation (1 or 1.5)
-    if effective_completed_at_str and deadline_at is not None:
-        try:
-            completed_at = _moscow_day(effective_completed_at_str)
-            overdue_days = max(0, (completed_at - deadline_at).days)
-        except Exception:
-            overdue_days = 0.0
-    else:
-        overdue_days = 0.0
-
-    deadline_factor = max(0.0, 1.0 - overdue_days / rules.get("late_days", 3.0))
+    _, deadline_factor = kkr_lateness(deadline_at, effective_completed_at_str, rules)
     multiplier = rules.get("high_evaluation_factor", 1.5) if evaluation == 1.5 else float(evaluation)
     score = deadline_factor * criteria_factor * multiplier * weight
     return score

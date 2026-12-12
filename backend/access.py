@@ -122,6 +122,8 @@ POLICY = {
     "task.inputs.edit": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY,BLOCK_HR,SUBEVENT_HR} | AREA_LEADS, "closed": CLOSED_SEASON}),
     # Issue date, deadline and completion date, once set; area leads do not move them (УВ-5)
     "task.dates.edit": ByState({"*": SUMMARY, "closed": CLOSED_SEASON}),
+    # Per-assignee KKR correction only. The public deadline is a separate right.
+    "task.completion.edit": ByState({"*": SUMMARY | BLOCK_LEADS, "closed": CLOSED_SEASON}),
     "task.deadline.extend": ByState({"*": frozenset(), "open": BLOCK_LEADS | {SUB_LEADER}}),
     "queue.view": TACHKI | {HR_MASTER, HR_DEPUTY, QUEUE_HOLDER},
     "queue.create": TACHKI | BLOCK_LEADS | EVENT_LEADS | SUB_LEADS,

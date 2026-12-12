@@ -108,6 +108,18 @@ the deadline and the last recorded transition to `completed`. If both are absent
 the recorded closure supplies the date. Deadline-free tasks receive no urgency
 premium or lateness penalty.
 
+On ordinary closed tasks, `edit_assessment_completion` allows per-assignee
+`effective_completed_at` corrections through the batch only. The block master
+and deputies gain this right in their own non-closed season scope. Existing
+date editors retain their season restrictions. This grants no public date edits.
+For credited work (1 or 1.5), the Moscow day must fall between `completion_min`
+(planned start or creation) and closure, inclusive. Saving a correction requires
+a reason in the private assignment audit. Without an explicit value, preview
+and save both keep the stored date before falling back to the automatic date.
+Historical entries retain their original timestamp rules. A nonzero-hours
+positive evaluation with a zero lateness factor and zero score includes
+`late_zero_days` in the private batch and preview. Other rows return null.
+
 `AssessmentInputs.revision`/`workflow_revision` and
 `TaskTracker.assessment_revision` version private fields. A real visible deadline
 change also advances the public task revision/history. Closed corrections use a
