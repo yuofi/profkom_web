@@ -5,6 +5,7 @@ import type { Workday } from "../../utils/api/workspace.api";
 import { buildSiteTourSteps } from "./siteTourAudience";
 import type { SiteTourLeadershipTeam } from "./siteTourLeadershipSteps";
 import { canUseSiteTour } from "./siteTourLaunch";
+import { buildSiteTourPreview } from "./siteTourPreview";
 import { getSiteTourGroups, type SiteTourStep } from "./siteTourSteps";
 
 const demo = createFixtures("organizer");
@@ -162,6 +163,57 @@ describe("role-specific site tour", () => {
     expect(new Set(scopesFrom(managed))).toEqual(new Set([block.block_id, subevent.subevent_id]));
     expect(groupSteps(steps, blockGroup)).toEqual(groupSteps(buildSiteTourSteps(activeSession([master]), context), blockGroup));
     expect(groupSteps(steps, eventGroup)).toEqual(groupSteps(buildSiteTourSteps(activeSession([responsible]), context), eventGroup));
+  });
+
+  it("adds the real curator roles from team cards while keeping leadership from other teams", () => {
+    const curatorCaps = ["view_tasks", "create_task", "edit_assessment_inputs"];
+    const curatedBlock = { ...foreignBlock, hr: person, capabilities: curatorCaps };
+    const curatedSubevent = { ...foreignSubevent, hr: person, capabilities: curatorCaps };
+    const steps = buildSiteTourSteps(activeSession([master], ["view_block_requests"]), { teams: [
+      { kind: "block", team: block },
+      { kind: "block", team: curatedBlock },
+      { kind: "subevent", team: curatedSubevent },
+    ] });
+    const blocks = groupSteps(steps, blockGroup);
+    const events = groupSteps(steps, eventGroup);
+    expect(blocks.find(step => step.title === "HR блока")?.to).toBe("/blocks/block-foreign");
+    expect(events.find(step => step.title === "HR подмероприятия")?.to).toBe("/subevents/subevent-foreign");
+    expect(blocks.filter(step => step.title === "ККР блока").map(step => step.to)).toEqual(["/blocks/block-mine/kkr"]);
+    expect(blocks.find(step => step.title === "HR блока")?.points.join(" ")).not.toContain("Заявки в блоки");
+    expect(events.flatMap(step => step.points).join(" ")).toContain("Учёт работы и ККР");
+    expect(events.some(step => /созвон|отчёт/i.test(step.title))).toBe(false);
+    expect(groupSteps(steps, adminGroup)).toEqual([]);
+  });
+
+  it("uses the chosen virtual curator's capabilities on the example and keeps root-only steps out", () => {
+    const actual: Session = { ...activeSession([responsible], ["review_registrations", "view_leadership", "view_kkr", "view_summary"]),
+      service_account: true };
+    const preview = buildSiteTourPreview(actual, "block_hr", { blocks: [{ ...block, is_hr: false }] });
+    const steps = buildSiteTourSteps(preview.session, { ...preview.context, previewRole: "block_hr" });
+    const work = groupSteps(steps, blockGroup);
+    expect(work.find(step => step.title === "HR блока")?.to).toBe("/blocks/block-mine");
+    expect(work.some(step => step.title === "ККР блока")).toBe(false);
+    expect(groupSteps(steps, eventGroup)).toEqual([]);
+    expect(groupSteps(steps, adminGroup)).toEqual([]);
+    const profile = steps.find(step => step.title === "Мой профиль");
+    expect(profile?.points.join(" ")).toContain("«Редактировать свои данные» открывает форму профиля");
+    expect(profile?.points.join(" ")).not.toContain("Дальше откроем");
+    expect(steps.find(step => step.title === "Данные профиля")).toMatchObject({
+      to: "/profile", prompt: "В предпросмотре поля формы участника описаны в этом шаге.",
+    });
+    expect(steps.find(step => step.title === "Настройки профиля")).toMatchObject({ to: "/profile/settings", anchor: "main h1" });
+    expect(buildSiteTourSteps(actual).find(step => step.title === "Данные профиля")?.to).toBe("/profile/edit");
+  });
+
+  it("shows a real catalogue and role explanation when preview has no scoped example", () => {
+    const actual: Session = { ...activeSession([]), service_account: true };
+    const preview = buildSiteTourPreview(actual, "deputy_subevent_leader");
+    const steps = buildSiteTourSteps(preview.session, { ...preview.context, previewRole: "deputy_subevent_leader" });
+    expect(groupSteps(steps, eventGroup)).toEqual([
+      expect.objectContaining({ title: "Заместитель ответственного", to: "/events" }),
+    ]);
+    expect(scopesFrom(steps)).toEqual([]);
+    expect(groupSteps(steps, adminGroup)).toEqual([]);
   });
 
   it("only exposes the administrative action covered by the account's capability", () => {
