@@ -206,7 +206,7 @@ def summary(block_id, season_id, user_id):
     with db._session() as session:
         name = legacy_name(block_id)
         if not access.allowed(user_id, "block.kkr.view", "block", name):
-            raise Forbidden("Only this block's master and deputies may view its accounting")
+            raise Forbidden("Only this block's master, deputies and HR curator may view its accounting")
         block = session.get(BlockORM, name)
         season = session.get(SeasonORM, season_id)
         if block is None or season is None:

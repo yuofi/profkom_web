@@ -39,6 +39,10 @@ def inputs_path(w):
     return '/api/assignments/'+w['task']['assignments'][0]['assignment_id']+'/assessment-inputs'
 
 
+def block_kkr_path(w, block_id=None):
+    return f"/api/blocks/{block_id or w['block']['block_id']}/kkr?season_id={w['season']['season_id']}"
+
+
 def volunteer(w, recipient):
     now = datetime.now(timezone.utc)
     return {'source_kind': 'block_volunteer', 'season_id': w['season']['season_id'], 'scope': w['payload']['scope'],
@@ -52,15 +56,16 @@ def test_curator_exact_typed_scope_caps_do_not_grant_guide_membership_or_global_
     actor = curator['actor'];bid = work['block']['block_id']
     card = require(client.get('/api/blocks/'+bid, headers=actor.headers))
     assert card['hr']['user_id'] == actor.user_id
-    assert {'view_tasks', 'create_task', 'view_assessment_inputs', 'edit_assessment_inputs', 'view_unresolved_assignments'} <= set(card['capabilities'])
+    assert {'view_tasks', 'create_task', 'view_assessment_inputs', 'edit_assessment_inputs', 'view_unresolved_assignments', 'view_block_kkr'} <= set(card['capabilities'])
     assert 'create_volunteer_merit' not in card['capabilities']
     assert not {'edit_block', 'remove_member', 'manage_leaders', 'assign_block_hr'} & set(card['capabilities'])
     assert access.BLOCK_HR in access.relations(actor.user_id, 'block', bid)
     assert access.BLOCK_HR not in access.relations(curator['legacy'].user_id, 'block', bid)
+    assert client.get(block_kkr_path(work), headers=curator['legacy'].headers).status_code == 403
     assert actor.user_id not in {m['user']['user_id'] for m in card['members']}
     assert card['master']['user']['user_id'] != actor.user_id
     session = require(client.get('/api/session', headers=actor.headers))
-    assert not {'view_kkr', 'view_summary', 'view_block_requests', 'assign_block_hr', 'review_registrations', 'create_chair_merit'} & set(session['capabilities'])
+    assert not {'view_kkr', 'view_block_kkr', 'view_summary', 'view_block_requests', 'assign_block_hr', 'review_registrations', 'create_chair_merit'} & set(session['capabilities'])
     for path in ['/api/assessments', '/api/seasons/'+work['season']['season_id']+'/summary', '/api/seasons/'+work['season']['season_id']+'/analytics']:
         assert client.get(path, headers=actor.headers).status_code == 403
     for action in ['block.review_hr_stage', 'block.review_block_stage', 'block.edit', 'block.remove_member']:
@@ -86,6 +91,11 @@ def test_curator_evaluates_existing_member_and_creates_assigned_work_without_pub
     with db._session() as session:
         contribution = session.query(ContributionORM).filter_by(assignment_id=task['assignments'][0]['assignment_id']).one()
         assert contribution.user_id == w['member'].user_id and contribution.score > 0
+        score = contribution.score
+    summary = require(client.get(block_kkr_path(w), headers=actor.headers))
+    person = next(row for row in summary['people'] if row['user']['user_id'] == w['member'].user_id)
+    assert person['task_score'] == score
+    assert [(row['task_id'], row['total_score']) for row in summary['tasks']] == [(task['task_id'], score)]
     assert client.get(path, headers=w['member'].headers).status_code == 403
     created = require(client.post('/api/tasks', headers=actor.headers, json={**w['payload'], 'title': 'Новая работа участника от HR'}))
     assert created['assignees'][0]['user_id'] == w['member'].user_id
@@ -109,6 +119,8 @@ def test_curator_can_read_own_block_volunteer_but_only_chair_can_fill_it(client,
     assert record['title'] == 'Уточненная работа'
     make_block(name='Другой синтетический блок')
     other = next(b for b in require(client.get('/api/blocks', headers=superuser.headers)) if b['name'] == 'Другой синтетический блок')
+    assert 'view_block_kkr' not in require(client.get('/api/blocks/'+other['block_id'], headers=actor.headers))['capabilities']
+    assert client.get(block_kkr_path(work, other['block_id']), headers=actor.headers).status_code == 403
     before = private_snapshot()
     assert client.post('/api/merits', headers=actor.headers, json={**body, 'scope': {'kind': 'block', 'id': other['block_id']}}).status_code == 403
     assert client.post('/api/merits', headers=actor.headers, json={k: v for k, v in {**body, 'source_kind': 'chair_merit'}.items() if k != 'scope'}).status_code == 403
@@ -118,6 +130,8 @@ def test_curator_can_read_own_block_volunteer_but_only_chair_can_fill_it(client,
 
 def test_curator_loses_scope_on_reassignment_without_rewriting_membership_or_private_ledger(client, work, curator, superuser):
     old, new = curator['actor'], curator['replacement'];bid = work['block']['block_id']
+    path = block_kkr_path(work)
+    require(client.get(path, headers=old.headers))
     before_old = require(client.get('/api/session', headers=old.headers))['access_revision']
     before_new = require(client.get('/api/session', headers=new.headers))['access_revision']
     before = private_snapshot();members = [m['user']['user_id'] for m in curator['block']['members']]
@@ -127,9 +141,13 @@ def test_curator_loses_scope_on_reassignment_without_rewriting_membership_or_pri
     assert require(client.get('/api/session', headers=new.headers))['access_revision'] != before_new
     assert client.get(inputs_path(work), headers=old.headers).status_code == 404
     assert client.get('/api/tasks/'+work['task']['task_id'], headers=old.headers).status_code == 404
+    assert client.get(path, headers=old.headers).status_code == 403
+    assert 'view_block_kkr' not in require(client.get('/api/blocks/'+bid, headers=old.headers))['capabilities']
     require(client.get(inputs_path(work), headers=new.headers))
+    require(client.get(path, headers=new.headers))
     card = assign(client, bid, None, superuser);assert card['hr'] is None
     assert client.get(inputs_path(work), headers=new.headers).status_code == 404
+    assert client.get(path, headers=new.headers).status_code == 403
     assert private_snapshot() == before
 
 

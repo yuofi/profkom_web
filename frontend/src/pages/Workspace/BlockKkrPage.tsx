@@ -74,7 +74,7 @@ export function BlockKkrPage() {
     return <Navigate replace to={{ pathname: getBlockKkrRoute(block.data.block_id), search: params.toString() }} />;
   }
   if (block.data && !block.error && !allowed) {
-    return <DeniedPage title={title} back={back}>ККР блока доступен мастеру и его заместителям.</DeniedPage>;
+    return <DeniedPage title={title} back={back}>ККР блока доступен мастеру, его заместителям и HR этого блока.</DeniedPage>;
   }
   const tabLink = (nextView: string) => {
     const next = new URLSearchParams(params);
