@@ -159,7 +159,7 @@ POLICY = {
     "block.rename": TACHKI,
     "block.remove_member": TACHKI | {HR_MASTER,HR_DEPUTY} | BLOCK_LEADS,  # A-ROL-2
     "block.member_category": BLOCK_LEADS,
-    "block.kkr.view": BLOCK_LEADS,
+    "block.kkr.view": BLOCK_LEADS | {BLOCK_HR},
     "block.override_roster": {SERVICE_ACCOUNT},
     "block.manage_leader": TACHKI,
     "block.hr.assign": TACHKI | {HR_MASTER},

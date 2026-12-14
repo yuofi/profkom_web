@@ -413,6 +413,7 @@ export function installMockTransport(
           (b) =>
             b.block_id === task.scope.id &&
             (b.members.some((m) => m.user.user_id === state.session.user_id) ||
+              b.hr?.user_id === state.session.user_id ||
               b.master?.user.user_id === state.session.user_id ||
               b.master?.deputy_user_ids.includes(state.session.user_id)),
         );
@@ -2466,8 +2467,18 @@ export function installMockTransport(
       return [200, materialView(material)];
     }
     const lifecycleReply = blockLifecycle.handle(path, method, data);if (lifecycleReply) return lifecycleReply;
-    const canReadBlockKkr = (block: Block) => state.session.service_account || block.master?.user.user_id === state.session.user_id || !!block.master?.deputy_user_ids.includes(state.session.user_id);
-    if (path === "/blocks") return [200, clone(state.blocks.filter(block => url.searchParams.get("include_archived") === "true" || !block.archived_at).map(blockLifecycle.decorate))];
+    const canReadBlockKkr = (block: Block) => state.session.service_account ||
+      block.hr?.user_id === state.session.user_id ||
+      block.master?.user.user_id === state.session.user_id ||
+      !!block.master?.deputy_user_ids.includes(state.session.user_id);
+    const withBlockKkrCapability = (block: Block): Block => {
+      const capabilities = block.capabilities.filter(capability => capability !== "view_block_kkr");
+      if (canReadBlockKkr(block)) capabilities.push("view_block_kkr");
+      return { ...block, capabilities };
+    };
+    if (path === "/blocks") return [200, clone(state.blocks
+      .filter(block => url.searchParams.get("include_archived") === "true" || !block.archived_at)
+      .map(blockLifecycle.decorate).map(withBlockKkrCapability))];
     if (parts[0] === "blocks" && parts[2] === "hr" && method === "put") {
       const block = state.blocks.find(item => item.block_id === parts[1]);
       if (!block) return fail(404, "not_found", "Блок недоступен");
@@ -2537,12 +2548,11 @@ export function installMockTransport(
       }
       // Like GET /blocks/{id}: the guide link opens only for a reader of the guide (GL-10).
       if (method === "get") {
-        const card = clone(block);
+        const card = withBlockKkrCapability(clone(block));
         const guide = state.materials.find(material => material.material_id === block.guide_material_id);
         card.capabilities = card.capabilities.filter(capability => capability !== "read_guide");
         if (guide && readsMaterial(guide)) card.capabilities.push("read_guide");
         if (state.session.service_account && !block.archived_at) card.capabilities.push("override_roster");
-        if (canReadBlockKkr(block)) card.capabilities = [...new Set([...card.capabilities, "view_block_kkr"])];
         if (!block.archived_at && (state.session.service_account || block.master?.user.user_id === state.session.user_id || block.master?.deputy_user_ids.includes(state.session.user_id))) card.capabilities.push("edit_member_category");
         return [200, card.master ? { ...card, master: withDeputies({ leaders: [card.master] }, url).leaders[0] } : card];
       }

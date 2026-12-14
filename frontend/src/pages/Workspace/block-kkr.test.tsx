@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
 import { change, mountWorkspace, waitForPage } from "../../test/workspace";
 import { kkrApi } from "../../utils/api/kkr.api";
+import { membershipApi } from "../../utils/api/membership.api";
 import { BlockKkrPage } from "./BlockKkrPage";
 import { BlockPage } from "./MembershipPages";
 
@@ -83,4 +84,45 @@ it("keeps the summary private on a direct link for a block member", async () => 
   await waitForPage(page, () => page!.container.textContent?.includes("доступен мастеру") ?? false);
   expect(load).not.toHaveBeenCalled();
   expect(page.container.querySelector("table")).toBeNull();
+});
+
+it("opens both KKR tabs for the designated HR and keeps other blocks private", async () => {
+  mock = installMockTransport("organizer", { delay: 0 });
+  const { state } = mock;
+  const [block] = state.blocks;
+  const curator = state.people.find(person => person.user_id === state.session.user_id)!;
+  const otherCurator = state.people.find(person => person.user_id !== curator.user_id)!;
+  block.hr = curator;
+  block.members = block.members.filter(member => member.user.user_id !== curator.user_id);
+  const foreign = { ...block, block_id: "block-foreign", name: "Чужой блок", hr: otherCurator };
+  state.blocks.push(foreign);
+  const season = state.seasons.find(item => item.is_current)!;
+  const [task] = state.tasks;
+  Object.assign(task, { title: "Задача блока с ККР", scope: { kind: "block", id: block.block_id },
+    season_id: season.season_id, status: "closed" });
+  const accounting = state.assessments.find(item => item.assignment_id === task.assignments[0].assignment_id)!;
+  Object.assign(accounting, { hours: 2, evaluation: 1, workflow_status: "accepted" });
+  const catalogue = await membershipApi.blocks();
+  expect(catalogue.filter(item => item.capabilities.includes("view_block_kkr")).map(item => item.block_id))
+    .toEqual([block.block_id]);
+  const load = vi.spyOn(kkrApi, "block");
+  page = await mountWorkspace(routes, { path: `/blocks/${block.block_id}`, role: "organizer" });
+  await waitForPage(page, () => !!label("ККР блока"));
+  expect(label("Задачи блока").nextElementSibling).toBe(label("ККР блока"));
+  await open(label("ККР блока"));
+  expect(label("По людям").getAttribute("aria-current")).toBe("page");
+  expect(page.container.querySelector('table[aria-label="ККР по людям"]')).not.toBeNull();
+  await open(label("По задачам"));
+  expect(label("По задачам").getAttribute("aria-current")).toBe("page");
+  expect(page.container.textContent).toContain(task.title);
+  expect(load).toHaveBeenLastCalledWith(block.block_id, season.season_id);
+
+  await page.cleanup();
+  load.mockClear();
+  page = await mountWorkspace(routes, { path: `/blocks/${foreign.block_id}/kkr`, role: "organizer" });
+  await waitForPage(page, () => page!.container.textContent?.includes("ККР блока доступен мастеру") ?? false);
+  expect(label("По людям")).toBeUndefined();
+  expect(label("По задачам")).toBeUndefined();
+  expect(load).not.toHaveBeenCalled();
+  await expect(kkrApi.block(foreign.block_id, season.season_id)).rejects.toMatchObject({ status: 403 });
 });
