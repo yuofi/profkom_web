@@ -1,4 +1,4 @@
-.tree { min-width:0;--branch:color-mix(in srgb,var(--section,var(--accent-peach)) 40%,var(--surface-container)); }
+.tree { container-type:inline-size;min-width:0;--branch:color-mix(in srgb,var(--section,var(--accent-peach)) 40%,var(--surface-container)); }
 .toolbar { display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;min-width:0; }
 .search { display:grid;gap:7px;flex:1 1 300px;min-width:0;max-width:600px;font-size:12px;color:var(--on-surface-variant); }
 .search input { width:100%;min-width:0;box-sizing:border-box;min-height:40px;padding:9px 12px;border:1px solid var(--outline-variant);border-radius:9px;background:var(--surface-container-low);color:var(--on-surface);font:inherit;font-size:14px; }
@@ -27,6 +27,45 @@
 .branches>li:last-child { border-left-color:transparent; }
 .branches>li:last-child::after { content:"";position:absolute;left:-1px;top:0;height:35px;border-left:1px solid var(--branch);pointer-events:none; }
 .blockHeading { display:grid;grid-template-columns:32px minmax(0,max-content) minmax(0,auto);align-items:center;gap:10px;min-width:0; }
+.blockHeading[data-viewer-role] {
+  position:relative;
+  isolation:isolate;
+  grid-template-columns:32px minmax(0,max-content) minmax(0,1fr) max-content;
+}
+.blockHeading[data-viewer-role="master"] { --role-color:var(--accent-gold); }
+.blockHeading[data-viewer-role="deputy"] { --role-color:var(--accent-lilac); }
+.blockHeading[data-viewer-role="hr"] { --role-color:var(--accent-sky); }
+.blockHeading[data-viewer-role="member"] { --role-color:var(--accent-mint); }
+.blockHeading[data-viewer-role="junior"] { --role-color:var(--accent-peach); }
+/* Fade to the midpoint of the full tree, including the branch indentation. */
+.blockHeading[data-viewer-role]::before {
+  content:"";
+  position:absolute;
+  pointer-events:none;
+  z-index:-1;
+  inset:-5px 1px -5px auto;
+  width:calc(50cqi - 1px);
+  background:linear-gradient(270deg, color-mix(in srgb,var(--role-color) 11%,transparent), color-mix(in srgb,var(--role-color) 5%,transparent) 46%, transparent);
+  border-radius:0 10px 10px 0;
+}
+.roleBadge {
+  grid-column:4;
+  grid-row:1;
+  justify-self:end;
+  margin-right:10px;
+  display:inline-flex;
+  box-sizing:border-box;
+  min-height:23px;
+  padding:3px 8px;
+  align-items:center;
+  font-size:12px;
+  line-height:1.25;
+  font-weight:550;
+  border-radius:6px;
+  background:color-mix(in srgb,var(--role-color) 9%,var(--surface-container-low));
+  color:color-mix(in oklab,var(--role-color) 76%,var(--on-surface-variant));
+  white-space:nowrap;
+}
 .headingMeta { display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0; }
 .blockHeading>span { max-width:100%;min-width:0; }
 .toggle { display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;box-sizing:border-box;padding:6px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--on-surface);cursor:pointer;align-self:start; }
@@ -54,6 +93,16 @@
   .branches { padding-left:10px; }.branches>li { padding-left:16px;padding-top:17px; }.branches>li::before { width:10px;top:34px; }.branches>li:last-child::after { height:34px; }
   .blockBody { padding-left:5px; }.leaderRow { gap:6px; }.leaderRow>h3 { flex-basis:100%; }
   .blockHeading { grid-template-columns:40px minmax(0,1fr);gap:5px; }.blockHeading>.headingMeta { grid-column:2;padding-left:3px;gap:8px; }.toggle { width:40px;height:40px; }
+  .blockHeading[data-viewer-role] { grid-template-columns:40px minmax(0,1fr) max-content; }
+  .blockHeading[data-viewer-role]::before { inset:0 1px auto auto;height:40px; }
+  .blockHeading[data-viewer-role]>.headingMeta { grid-column:2 / -1;grid-row:2; }
+  .roleBadge { grid-column:3;margin-right:8px; }
   .members>.branches>.member { padding-left:16px;gap:5px; }.members>.branches>.member::before { width:10px; }
+}
+@media(max-width:374px) {
+  .roleBadge { margin-right:3px;font-size:11px;padding-inline:5px; }
+}
+@media(max-width:344px) {
+  .blockHeading>.roleBadge { white-space:normal;max-width:76px;text-align:right;text-wrap:balance;padding-inline:4px; }
 }
 @media(prefers-reduced-motion:reduce) { .toggle svg { transition:none; } }
