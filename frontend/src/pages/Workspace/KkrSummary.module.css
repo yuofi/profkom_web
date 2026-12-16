@@ -12,6 +12,9 @@
 .table thead { color: var(--on-surface-variant); font-size: 13px; }
 .table td, .table thead th:not(:first-child) { text-align: right; }
 .table th:first-child { width: 42%; overflow-wrap: anywhere; }
+.peopleContainer { container-type: inline-size; min-width: 0; }
+.peopleTable thead th { overflow-wrap: normal; }
+.peopleTable th:first-child { width: 30%; }
 .person small { display: block; color: var(--on-surface-variant); margin-top: 3px; }
 .total { font-weight: 650; }
 .tasks { padding: 0; margin: 0; list-style: none; display: grid; gap: 14px; }
@@ -28,10 +31,13 @@
   .table th, .table td { padding: 9px 5px; }
   .task { padding: 5px; }
   .taskHeading { padding: 9px 5px; }
+}
+
+@container (max-width: 720px) {
   .peopleTable, .peopleTable tbody { display: grid; gap: 10px; }
   .peopleTable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .peopleTable tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border: 1px solid var(--outline-variant); border-radius: 12px; padding: 10px; }
-  .peopleTable tbody th { width: auto; grid-column: 1 / -1; }
-  .peopleTable tbody th, .peopleTable tbody td { border: 0; text-align: left; }
+  .peopleTable tbody th:first-child { width: auto; grid-column: 1 / -1; }
+  .peopleTable tbody th, .peopleTable tbody td { padding: 6px 5px; border: 0; text-align: left; }
   .peopleTable td::before { content: attr(data-label); display: block; color: var(--on-surface-variant); font-size: 12px; font-weight: 400; }
 }

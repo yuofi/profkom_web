@@ -104,7 +104,7 @@ function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatc
         }),
       });
       setDraft(value);setBaseline(value);setReason('');setTemplate(null);client.setQueryData(['accounting-batch',taskId],value);
-      await Promise.all([client.invalidateQueries({queryKey:['summary']}),client.invalidateQueries({queryKey:['assessments']}),client.invalidateQueries({queryKey:['season-statistics']}),client.invalidateQueries({queryKey:['kkr-control']}),client.invalidateQueries({queryKey:['kkr-history']}),client.invalidateQueries({queryKey:['block-kkr']}),client.invalidateQueries({queryKey:['history','assignment']}),client.invalidateQueries({queryKey:['summaryVersions']})]);
+      await Promise.all([client.invalidateQueries({queryKey:['summary']}),client.invalidateQueries({queryKey:['assessments']}),client.invalidateQueries({queryKey:['season-statistics']}),client.invalidateQueries({queryKey:['kkr-control']}),client.invalidateQueries({queryKey:['kkr-history']}),client.invalidateQueries({queryKey:keys.blockKkr}),client.invalidateQueries({queryKey:keys.eventKkr}),client.invalidateQueries({queryKey:['history','assignment']}),client.invalidateQueries({queryKey:['summaryVersions']})]);
       setNotice('ККР сохранён');return true;
     } catch(e){setError(userMessage(e));if(templateRefused(e))setRefusal(normalizeApiError(e).code);return false;} finally {setBusy(false);}
   };
@@ -221,6 +221,7 @@ function AccountingDateForm({ inputs, refresh }: { inputs: TaskInputs; refresh: 
         client.invalidateQueries({ queryKey: ["summaryVersions"] }),
         client.invalidateQueries({ queryKey: ["season-statistics"] }),
         client.invalidateQueries({ queryKey: keys.blockKkr }),
+        client.invalidateQueries({ queryKey: keys.eventKkr }),
       ]);
       return { revisionKey: dateRevision(saved) };
     }}

@@ -4030,6 +4030,8 @@ block_lifecycle.register_worker(app)
 
 import block_kkr
 block_kkr.register_routes(router)
+import event_kkr
+event_kkr.register_routes(router)
 
 app.include_router(router)
 # The HereBot service routes: a service token instead of a user session (backend/docs/BOT_API.md).

@@ -66,6 +66,9 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
   const event = check("Event", await eventsApi.create({ season_id: season.season_id, title: "Wire event", description: richText() }));
   await eventsApi.leaders("events", event.event_id, [chair.user_id], { expected_revision: event.revision });
   const sub = check("Subevent", await eventsApi.createSubevent(event.event_id, { title: "Wire subevent", description: richText() }));
+  const eventKkr = check("EventKkr", await kkrApi.event("event", event.event_id));
+  expect(eventKkr.people.find(row => row.user.user_id === chair.user_id)?.roles).toContain("event_leader");
+  check("EventKkr", await kkrApi.event("subevent", sub.subevent_id));
   (await eventsApi.series()).items.forEach(s => check("ReportSeries", s));
   // The series field of a new event and of a new subevent in one read each (PB-11).
   expect((await eventsApi.continuableSeries()).items.map(s => check("ContinuableSeries", s).series_id)).toContain(event.report_series_id);

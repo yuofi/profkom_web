@@ -41,14 +41,14 @@ export function eventRoutes(item: EventAddress) {
   const sub = item.subevent_id;
   const scope: EventScopeAddress = sub ? { kind: "subevent", id: sub } : { kind: "event", id: item.event_id };
   const overview = sub ? getSubeventRoute(scope.id) : getEventRoute(scope.id);
-  return { scope, overview, team: `${overview}#${eventTeamAnchor}`, tasks: getEventTasksRoute(scope),
+  return { scope, overview, kkr: `${overview}/kkr`, team: `${overview}#${eventTeamAnchor}`, tasks: getEventTasksRoute(scope),
     settings: sub ? getSubeventEditRoute(scope.id) : getEventEditRoute(scope.id) };
 }
 
 export function isEventTabAddress(item: EventAddress, address: unknown): address is string {
   if (typeof address !== "string") return false;
   const routes = eventRoutes(item);
-  if (address === routes.overview || address === routes.team) return true;
+  if (address === routes.overview || address === routes.team || address === routes.kkr) return true;
   if (routes.scope.kind === "event" && address === `${routes.overview}#${eventSubeventsAnchor}`) return true;
   if (!address.startsWith("/tasks?")) return false;
   const params = new URLSearchParams(address.slice("/tasks?".length).split("#")[0]);
