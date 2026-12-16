@@ -85,8 +85,8 @@ POLICY = {
     "season.close": {CHAIR},
     "season.correct": TACHKI,  # moving objects between seasons
     # Events and subevents
-    "event.kkr.view": TACHKI | EVENT_LEADS,
-    "subevent.kkr.view": TACHKI | EVENT_LEADS | SUB_LEADS | {SUBEVENT_HR},
+    "event.kkr.view": TACHKI | EVENT_LEADS | {HR_MASTER},
+    "subevent.kkr.view": TACHKI | EVENT_LEADS | SUB_LEADS | {HR_MASTER, SUBEVENT_HR},
     "event.create": TACHKI,
     "event.edit": TACHKI | EVENT_LEADS,  # not the HR master (УВ-4)
     "event.manage_leaders": TACHKI,
@@ -161,7 +161,7 @@ POLICY = {
     "block.rename": TACHKI,
     "block.remove_member": TACHKI | {HR_MASTER,HR_DEPUTY} | BLOCK_LEADS,  # A-ROL-2
     "block.member_category": BLOCK_LEADS,
-    "block.kkr.view": BLOCK_LEADS | {BLOCK_HR},
+    "block.kkr.view": BLOCK_LEADS | {HR_MASTER, BLOCK_HR},
     "block.override_roster": {SERVICE_ACCOUNT},
     "block.manage_leader": TACHKI,
     "block.hr.assign": TACHKI | {HR_MASTER},
