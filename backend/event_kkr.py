@@ -73,7 +73,7 @@ def _team(session, scopes, children):
 
 def summary(kind, identifier, uid):
     if not access.allowed(uid, f"{kind}.kkr.view", kind, identifier):
-        raise Forbidden("Event accounting is restricted to this team's leaders and curator")
+        raise Forbidden("No access to KKR for this event or subevent")
     with db._session() as session:
         parent = kind == "event"
         if parent:

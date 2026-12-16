@@ -715,12 +715,12 @@ def test_closed_season_task_edit(org):
 
 def test_closed_season_offers_no_roster_or_merit_actions(org):
     """FIX_PLAN 3.4 (A-ROL-11): a closed season's rosters are immutable, so no capability promises a change."""
-    for role in ("chair", "head1"):
-        event = org.raw("GET", f"/events/{org.ids['past_event']}", who=role)[1]
-        assert event["capabilities"] == (["view_event_kkr"] if role == "head1" else []), role
-        assert all(x["capabilities"] == [] for x in event["leaders"]), role
-    sub = org.raw("GET", f"/subevents/{org.ids['past_sub']}")[1]
-    assert sub["capabilities"] == [] and all(x["capabilities"] == [] for x in sub["leaders"])
+    for role in ("chair", "deputy", "head1"):
+        for path in (f"/events/{org.ids['past_event']}", f"/subevents/{org.ids['past_sub']}"):
+            card = org.req("GET", path, who=role)
+            assert card["capabilities"] == ["view_event_kkr"], (path, role)
+            assert all(x["capabilities"] == [] for x in card["leaders"]), (path, role)
+            assert org.raw("GET", path + "/kkr", who=role)[0] == 200, (path, role)
     leader = org.raw("GET", f"/events/{org.ids['past_event']}")[1]["leaders"][0]
     status, _ = org.raw("PUT", f"/role-assignments/{leader['role_assignment_id']}/deputies",
                         {"user_ids": [], "expected_revision": leader["revision"]})

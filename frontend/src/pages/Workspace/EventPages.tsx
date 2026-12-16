@@ -17,7 +17,7 @@ import { reportsApi } from "../../utils/api/reports.api";
 import { workspaceApi } from "../../utils/api/workspace.api";
 import type { Event, Subevent, ParticipationRole } from "../../utils/api/contract";
 import { can, useSession } from "../../utils/session";
-import { eventSubeventsAnchor, eventTeamAnchor, getEventRoute, getEventCreateRoute, getSubeventCreateRoute, getSubeventRoute } from "../../utils/routes";
+import { eventRoutes, eventSubeventsAnchor, eventTeamAnchor, getEventRoute, getEventCreateRoute, getSubeventCreateRoute, getSubeventRoute } from "../../utils/routes";
 import { usePeopleOptions, useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import s from "../../components/Workspace/Workspace.module.css";
 import e from "./EventEditor.module.css";
@@ -261,7 +261,16 @@ export function EventPage() {
   }).sort((left, right) => Date.parse(left.subevent.starts_at!) - Date.parse(right.subevent.starts_at!)).slice(0, 4);
   if (query.error && !event) return <MissingEvent title="Мероприятие" error={query.error} retry={() => void query.refetch()} />;
   return <section className={s.page}><QueryState keepDataOnError={!!query.data} loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>{event && <div className={`${s.stack} ${e.pageStack}`}>
-    <BrandedHeader className={e.eventHeader}><div className={e.headerMain}><SectionHomeLink to="/events" label="Мероприятия" /><h1 className={s.title}>{eventLogo(event.title) && <img src={eventLogo(event.title)!} alt="" className={e.titleLogo} />}{event.title}</h1><p className={e.period}>{eventPeriod(event)}</p>{event.is_closed && <Badge>Мероприятие закрыто</Badge>}<EventTabs item={event} current="overview" /></div>{(can(event, "manage_chat") || can(event, "close_event") || can(event, "reopen_event")) && <div className={`${s.row} ${e.headerActions}`} role="group" aria-label="Действия мероприятия">{can(event, "manage_chat") && <TaskChatSettingsAction scope={{ kind: "event", id: event.event_id }} />}{(can(event, "close_event") || can(event, "reopen_event")) && <button type="button" className={s.button} disabled={statePending} onClick={() => void changeClosed()}>{event.is_closed ? "Открыть мероприятие" : "Закрыть мероприятие"}</button>}</div>}</BrandedHeader>
+    <BrandedHeader className={e.eventHeader}>
+      <div className={e.headerMain}><SectionHomeLink to="/events" label="Мероприятия" /><h1 className={s.title}>{eventLogo(event.title) && <img src={eventLogo(event.title)!} alt="" className={e.titleLogo} />}{event.title}</h1><p className={e.period}>{eventPeriod(event)}</p>{event.is_closed && <Badge>Мероприятие закрыто</Badge>}<EventTabs item={event} current="overview" /></div>
+      {(can(event, "view_event_kkr") || can(event, "manage_chat") || can(event, "close_event") || can(event, "reopen_event")) && (
+        <div className={`${s.row} ${e.headerActions}`} role="group" aria-label="Действия мероприятия">
+          {can(event, "view_event_kkr") && <RouteLink to={eventRoutes(event).kkr}>ККР по людям</RouteLink>}
+          {can(event, "manage_chat") && <TaskChatSettingsAction scope={{ kind: "event", id: event.event_id }} />}
+          {(can(event, "close_event") || can(event, "reopen_event")) && <button type="button" className={s.button} disabled={statePending} onClick={() => void changeClosed()}>{event.is_closed ? "Открыть мероприятие" : "Закрыть мероприятие"}</button>}
+        </div>
+      )}
+    </BrandedHeader>
     {stateError && <p role="alert">Не удалось изменить состояние мероприятия. Обновите страницу и повторите попытку.</p>}
     <Card><div className={e.seasonLabel}><Badge>{seasons.data?.items.find(season => season.season_id === event.season_id)?.title ?? "Сезон"}</Badge>{can(session, "correct_season") && <button type="button" className={e.iconButton} aria-label="Изменить сезон мероприятия" onClick={() => setEditor("season")}><Glyph name="edit" /></button>}</div><Markdown content={event.description} /><div className={s.row}>{can(event, "create_head_merit") && <RouteLink to={`/seasons/${encodeURIComponent(event.season_id)}/merits?source_kind=head_merit&scope_id=${encodeURIComponent(id)}`}>Учесть особую заслугу</RouteLink>}{reportsLink && <RouteLink to={`/reports?owner_kind=event&owner_id=${encodeURIComponent(id)}`}>Отчёты</RouteLink>}{can(event, "view_meeting") && <RouteLink to={`/meetings/event/${encodeURIComponent(id)}`}>Созвон руководителей</RouteLink>}</div></Card>
     {/* The heads are the event's team, in a card of their own above the subevents (D-04). */}
@@ -296,6 +305,7 @@ export function SubeventPage() {
     });
   // Editing and the team's work links form one row under the header text, so the title keeps the full width.
   const actions = [
+    working && sub && can(sub, "view_event_kkr") && <RouteLink key="kkr" to={eventRoutes(sub).kkr}>ККР по людям</RouteLink>,
     working && reportsLink && <RouteLink key="reports" to={`/reports?owner_kind=subevent&owner_id=${encodeURIComponent(id)}`}>Отчёты</RouteLink>,
     working && can(sub, "view_meeting") && <RouteLink key="meeting" to={`/meetings/subevent/${encodeURIComponent(id)}`}>Созвон</RouteLink>,
     working && can(sub, "create_volunteer_merit") && <RouteLink key="merit" to={`/merits?source_kind=subevent_volunteer&scope_id=${encodeURIComponent(id)}`}>Учесть волонтёрскую работу</RouteLink>,

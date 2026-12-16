@@ -46,31 +46,39 @@ it("real HTTP: public child announcements and cross-month calendar do not open p
   expect(page.container.querySelector(`a[href="/events/${event.event_id}"]`)).toBeNull();
 });
 
-it("real HTTP: both KKR tabs follow the current leader's scope and disappear on revocation", async () => {
+it("real HTTP: KKR header actions follow chair, event lead and assigned HR permissions and revocation", async () => {
   const leader = await liveParticipant("event-kkr");
+  const curator = await liveParticipant("subevent-hr");
   await liveLogin();
   const season = await openSeason();
   const event = await eventsApi.create({ season_id: season.season_id, title: "ККР фестиваля", description: richText() });
   const result = await eventsApi.leaders("events", event.event_id, [leader.user_id], { expected_revision: event.revision });
   const sub = await eventsApi.createSubevent(event.event_id, { title: "Выставка", description: richText() });
+  await eventsApi.assignSubeventHr(sub.subevent_id, { expected_revision: sub.revision, user_id: curator.user_id });
   const routes = <Routes>
     <Route path="/events/:id" element={<EventPage />} />
     <Route path="/events/:id/kkr" element={<EventKkrPage kind="event" />} />
     <Route path="/subevents/:id" element={<SubeventPage />} />
     <Route path="/subevents/:id/kkr" element={<EventKkrPage kind="subevent" />} />
   </Routes>;
-  const session = await liveLogin(leader.email);
-  const eventPath = `/events/${event.event_id}`;
-  for (const path of [eventPath, `/subevents/${sub.subevent_id}`]) {
+  const eventPath = `/events/${event.event_id}`, subPath = `/subevents/${sub.subevent_id}`;
+  for (const [email, path] of [
+    [leader.email, eventPath], [leader.email, subPath],
+    [undefined, eventPath], [undefined, subPath], // chair
+    [curator.email, subPath],
+  ] as const) {
+    const session = await liveLogin(email);
     page = await mountWorkspace(routes, { path, session });
     const tab = () => page!.container.querySelector<HTMLAnchorElement>(`a[href="${path}/kkr"]`);
     await waitForPage(page, () => !!tab());
+    expect(tab()!.closest('header [role="group"]')).not.toBeNull();
+    expect(page.container.querySelectorAll(`a[href="${path}/kkr"]`)).toHaveLength(1);
     expect(tab()!.textContent).toBe("ККР по людям");
     await act(async () => tab()!.click());
     await waitForPage(page, () => tab()?.getAttribute("aria-current") === "page" &&
-      !!page?.container.textContent?.includes(path === eventPath ? "Итого ККР" : "начислений пока нет"));
+      !!page?.container.textContent?.includes("Итого ККР"));
     if (path === eventPath) {
-      expect(page.container.querySelector("tbody tr")?.textContent).toContain("Главорг");
+      expect(page.container.querySelector("tbody")?.textContent).toContain("Главорг");
       expect(page.container.querySelector("tbody td:last-child")?.textContent).toBe("0");
     }
     await page.cleanup();
