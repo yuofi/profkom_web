@@ -34,11 +34,24 @@ def test_access_and_current_team_including_zeroes(client, setup_event, superuser
     card = ok(client.get(sub, headers=superuser.headers))
     assigned = ok(client.put(sub + "/hr", headers=superuser.headers,
                              json={"expected_revision": card["revision"], "user_id": hr.user_id}))
-    for actor in (head, head_dep, lead, lead_dep, hr, w["organizer"], w["outsider"], superuser):
-        for path, permitted in [(parent, actor in (head, head_dep)), (sub, actor in (head, head_dep, lead, lead_dep, hr))]:
+    chair_deputy = make_user()
+    leadership = ok(client.get("/api/leadership", headers=superuser.headers))
+    leadership = ok(client.put("/api/leadership/deputies", headers=superuser.headers, json={
+        "user_ids": [chair_deputy.user_id], "expected_revision": leadership["revision"],
+    }))
+    parent_readers = (superuser, chair_deputy, head, head_dep)
+    sub_readers = (*parent_readers, lead, lead_dep, hr)
+    for actor in (*sub_readers, w["organizer"], w["outsider"]):
+        for path, permitted in [(parent, actor in parent_readers), (sub, actor in sub_readers)]:
             card = ok(client.get(path, headers=actor.headers))
             assert ("view_event_kkr" in card["capabilities"]) == permitted
             assert client.get(path + "/kkr", headers=actor.headers).status_code == (200 if permitted else 403)
+    ok(client.put("/api/leadership/deputies", headers=superuser.headers, json={
+        "user_ids": [], "expected_revision": leadership["revision"],
+    }))
+    for path in (parent, sub):
+        assert "view_event_kkr" not in ok(client.get(path, headers=chair_deputy.headers))["capabilities"]
+        assert client.get(path + "/kkr", headers=chair_deputy.headers).status_code == 403
     rows = people(client, parent, head_dep)
     assert rows[head.user_id]["roles"] == ["event_leader"]
     assert rows[head_dep.user_id]["roles"] == ["event_deputy"]

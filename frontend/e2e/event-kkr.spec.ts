@@ -1,11 +1,12 @@
 import { test, expect } from "./fixtures";
 import { createFixtures } from "../src/mocks/fixtures";
 
-test("ККР по людям — общая сводка и вкладка ответственного", async ({ page, external }, info) => {
+test("ККР по людям — кнопки в шапках мероприятия и подмероприятия", async ({ page, external }, info) => {
   const fixtures = createFixtures("leader");
-  const caps = ["view_tasks", "view_event_kkr", "edit_event", "edit_subevent"];
-  const event = { ...fixtures.events[0], title: "День математика", capabilities: caps };
-  const sub = { ...fixtures.subevents[0], title: "Математическая регата", event_title: event.title,
+  const caps = ["view_tasks", "view_event_kkr", "edit_event", "edit_subevent",
+    "manage_chat", "close_event", "create_volunteer_merit", "view_meeting", "create_report"];
+  const event = { ...fixtures.events[0], title: "День Математика 2026", capabilities: caps };
+  const sub = { ...fixtures.subevents[0], title: "Лекции", event_title: event.title,
     event_id: event.event_id, working_access: true, capabilities: caps };
   const parent = `/events/${event.event_id}`, child = `/subevents/${sub.subevent_id}`;
   const empty = { items: [], next_cursor: null };
@@ -29,6 +30,14 @@ test("ККР по людям — общая сводка и вкладка от�
   for (const path of [parent, child]) {
     await page.goto(path);
     const tab = page.getByRole("link", { name: "ККР по людям", exact: true });
+    const actions = page.locator("header").getByRole("group", {
+      name: path === parent ? "Действия мероприятия" : "Действия подмероприятия", exact: true,
+    });
+    await expect(actions.getByRole("link", { name: "ККР по людям", exact: true })).toBeVisible();
+    await expect(tab).toHaveCount(1);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(path === parent ? "event-header.png" : "subevent-header.png") });
     await tab.click();
     await expect(tab).toHaveAttribute("aria-current", "page");
     const table = page.getByRole("table", { name: "ККР по людям" });

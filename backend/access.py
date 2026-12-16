@@ -85,8 +85,8 @@ POLICY = {
     "season.close": {CHAIR},
     "season.correct": TACHKI,  # moving objects between seasons
     # Events and subevents
-    "event.kkr.view": EVENT_LEADS,
-    "subevent.kkr.view": EVENT_LEADS | SUB_LEADS | {SUBEVENT_HR},
+    "event.kkr.view": TACHKI | EVENT_LEADS,
+    "subevent.kkr.view": TACHKI | EVENT_LEADS | SUB_LEADS | {SUBEVENT_HR},
     "event.create": TACHKI,
     "event.edit": TACHKI | EVENT_LEADS,  # not the HR master (УВ-4)
     "event.manage_leaders": TACHKI,

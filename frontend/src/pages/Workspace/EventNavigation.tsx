@@ -34,7 +34,7 @@ export function EventTabs({ item, current, returnTo }: { item: EventItem; curren
   return <nav className={s.tabs} aria-label="Вкладки мероприятия">
     <Link to={routes.overview} aria-current={current === "overview" && !team ? "page" : undefined}>Обзор</Link>
     {maySeeTasks && <Link to={tasks} aria-current={current === "tasks" ? "page" : undefined}>Задачи</Link>}
-    {can(item, "view_event_kkr") && <Link to={routes.kkr} aria-current={current === "kkr" ? "page" : undefined}>ККР по людям</Link>}
+    {current !== "overview" && can(item, "view_event_kkr") && <Link to={routes.kkr} aria-current={current === "kkr" ? "page" : undefined}>ККР по людям</Link>}
     <Link to={routes.team} aria-current={team ? "location" : undefined}>Команда</Link>
     {mayEdit && <Link to={routes.settings} aria-current={current === "settings" ? "page" : undefined}
       replace={current === "settings"} state={current === "settings" ? state : { returnTo: address }}>Настройки</Link>}
