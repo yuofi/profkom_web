@@ -2,7 +2,7 @@ type Edit = { value: string; start: number };
 type Item = { indent: string; number: string; delimiter: string; prefixLength: number };
 type Line = { text: string; start: number; item: Item | null };
 
-function orderedLines(value: string): Line[] {
+function listLines(value: string, bullets = false): Line[] {
   let start = 0;
   let fence = "";
   return value.split("\n").map(text => {
@@ -19,6 +19,9 @@ function orderedLines(value: string): Line[] {
       if (marker) {
         const [prefix, indent, number, delimiter] = marker;
         item = { indent, number, delimiter, prefixLength: prefix.length };
+      } else if (bullets) {
+        const bullet = text.match(/^( {0,3})([-*+])(?:[ \t]+|$)/);
+        if (bullet) item = { indent: bullet[1], number: "", delimiter: bullet[2], prefixLength: bullet[0].length };
       }
     }
     const line = { text, start, item };
@@ -63,8 +66,10 @@ function numberItems(lines: Line[], firstNumber: number, edit: Edit): Edit {
   return { value, start };
 }
 
-export function continueOrderedList(value: string, start: number, end: number): Edit | null {
-  const lines = orderedLines(value);
+export type ListMode = "ordered" | "all";
+
+export function continueMarkdownList(value: string, start: number, end: number, mode: ListMode = "ordered"): Edit | null {
+  const lines = listLines(value, mode === "all");
   const index = lineAt(lines, start);
   const line = lines[index];
   if (!line?.item) return null;
@@ -74,23 +79,24 @@ export function continueOrderedList(value: string, start: number, end: number): 
   const lineEnd = line.start + line.text.length;
   if (start < bodyStart || end > lineEnd) return null;
 
-  const original = siblings(lines, index);
-  const firstNumber = Number(original[0].item!.number);
+  const original = number ? siblings(lines, index) : [];
   if (!(value.slice(bodyStart, start) + value.slice(end, lineEnd)).trim()) {
     // Leave a paragraph break after a preceding item so new text is outside its list.
     const gap = line.start > 0 && value[line.start - 2] !== "\n" ? "\n" : "";
     const next = value.slice(0, line.start) + gap + value.slice(lineEnd);
-    const nextLines = orderedLines(next);
+    if (!number) return { value: next, start: line.start + gap.length };
+    const nextLines = listLines(next);
     const shift = gap.length - line.text.length;
     const survivors = new Set(original.filter(sibling => sibling !== line)
       .map(sibling => sibling.start < line.start ? sibling.start : sibling.start + shift));
     return numberItems(nextLines.filter(sibling => sibling.item && survivors.has(sibling.start)),
-      firstNumber, { value: next, start: line.start + gap.length });
+      Number(original[0].item!.number), { value: next, start: line.start + gap.length });
   }
 
-  const marker = `\n${indent}${Number(number) + 1}${delimiter} `;
+  const marker = `\n${indent}${number ? Number(number) + 1 : ""}${delimiter} `;
   const next = value.slice(0, start) + marker + value.slice(end);
-  return numberItems(siblings(orderedLines(next), index), firstNumber, { value: next, start: start + marker.length });
+  const edit = { value: next, start: start + marker.length };
+  return number ? numberItems(siblings(listLines(next), index), Number(original[0].item!.number), edit) : edit;
 }
 
 export function formatOrderedListInput(previous: string, value: string, start: number, inputType: string): Edit | null {
@@ -104,7 +110,7 @@ export function formatOrderedListInput(previous: string, value: string, start: n
     const lineStart = caret > 0 ? previous.lastIndexOf("\n", caret - 1) + 1 : 0;
     const leading = previous.slice(lineStart, caret);
     if (!/^ {0,3}1[.)]$/.test(leading) || /^\s/.test(entry) || (leading.endsWith(".") && /^\d/.test(entry))) return null;
-    const lines = orderedLines(previous);
+    const lines = listLines(previous);
     const line = lines[lineAt(lines, caret)];
     if (!line?.item || caret !== line.start + line.text.length) return null;
     return { value: value.slice(0, caret) + " " + value.slice(caret), start: start + 1 };
@@ -112,7 +118,7 @@ export function formatOrderedListInput(previous: string, value: string, start: n
 
   const removed = previous.length - value.length;
   if (!inputType.startsWith("delete") || removed <= 0) return null;
-  const lines = orderedLines(previous);
+  const lines = listLines(previous);
   const end = start + removed;
   const index = lines.findIndex(line =>
     line.item && line.start < end && line.start + line.item.prefixLength > start);
@@ -121,7 +127,7 @@ export function formatOrderedListInput(previous: string, value: string, start: n
   const original = siblings(lines, index);
   const survivors = new Set(original.filter(line => line.start < start || line.start >= end)
     .map(line => line.start >= end ? line.start - removed : line.start));
-  const remaining = orderedLines(value).filter(line => line.item && survivors.has(line.start));
+  const remaining = listLines(value).filter(line => line.item && survivors.has(line.start));
   const edit = numberItems(remaining, Number(original[0].item!.number), { value, start });
   return edit.value === value ? null : edit;
 }

@@ -4,7 +4,8 @@ import { Glyph } from "./WorkspaceUI";
 import { editorShortcut } from "../../utils/editorShortcuts";
 import { INLINE_IMAGE_ACCEPT } from "../../utils/filePolicy";
 import { insertMarkdown, transformMarkdownLines } from "../../utils/markdown";
-import { continueOrderedList, formatOrderedListInput } from "../../utils/orderedMarkdownList";
+import { useMarkdownLists } from "./useMarkdownLists";
+import type { ListMode } from "../../utils/orderedMarkdownList";
 import { FormattingTool as EditorTool, FormattingMenu, EditorIcon } from "./MarkdownTools";
 import editor from "./MarkdownEditor.module.css";
 import type { UserRef } from "../../utils/api/contract";
@@ -27,7 +28,7 @@ export interface MarkdownEditorProps {
   context?: "material" | "comment" | "result" | "task";
   placeholder?: string;
   disabled?: boolean;
-  orderedLists?: boolean;
+  autoLists?: ListMode;
   /** A cohesive comment frame; other editor contexts keep their established layout. */
   variant?: "default" | "comment";
   footer?: ReactNode;
@@ -48,7 +49,7 @@ export interface MarkdownEditorProps {
 export function MarkdownEditor({
   value, onChange, ref, label = "Содержимое в Markdown", name, rows = 18,
   context = "material", placeholder, disabled = false, variant = "default", footer, mentionUsers,
-  required, invalid, describedBy, renderInsertTools, renderPreview, onImageFiles, orderedLists = false,
+  required, invalid, describedBy, renderInsertTools, renderPreview, onImageFiles, autoLists,
 }: MarkdownEditorProps) {
   const input = useRef<HTMLTextAreaElement>(null), fieldId = useId(), Field = variant === "comment" ? "label" : "div";
   const imageInput = useRef<HTMLInputElement>(null);
@@ -56,7 +57,7 @@ export function MarkdownEditor({
   const imageCaret = useRef<typeof selection.current>(null);
   const handlesImages = !!onImageFiles;
   const beforeInput = useRef<Snapshot | null>(null);
-  const plainLineBreak = useRef(false);
+  const lists = useMarkdownLists(value, autoLists);
   const undo = useRef<Snapshot[]>([]);
   const redo = useRef<Snapshot[]>([]);
   const [preview, setPreview] = useState(false), [stacks, setStacks] = useState({ undo: false, redo: false });
@@ -266,18 +267,10 @@ export function MarkdownEditor({
           } : undefined}
           onChange={(event) => {
             const node = event.currentTarget;
-            const native = event.nativeEvent as InputEvent;
             const old = beforeInput.current ?? snapshot();
             remember(undo.current, old); redo.current = [];
-            const skipContinuation = plainLineBreak.current;
-            plainLineBreak.current = false;
-            if (orderedLists && !native.isComposing) {
-              // Some virtual keyboards send an input event without an Enter keydown.
-              const next = native.inputType === "insertLineBreak" && !skipContinuation && beforeInput.current
-                ? continueOrderedList(value, old.start, old.end)
-                : formatOrderedListInput(value, node.value, node.selectionStart, native.inputType ?? "");
-              if (next) { emit(next.value, next.start);return; }
-            }
+            const next = lists.change(event);
+            if (next) { emit(next.value, next.start);return; }
             track();
             beforeInput.current = null;
             if (handlesImages) {
@@ -288,17 +281,11 @@ export function MarkdownEditor({
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229;
             if (!disabled && !composing) {
-              if (orderedLists && event.key === "Enter") {
-                plainLineBreak.current = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
-                if (!plainLineBreak.current) {
-                  const old = snapshot();
-                  const next = continueOrderedList(old.value, old.start, old.end);
-                  if (next) {
-                    event.preventDefault();
-                    remember(undo.current, old);redo.current = [];
-                    emit(next.value, next.start);return;
-                  }
-                }
+              const next = lists.keyDown(event);
+              if (next) {
+                event.preventDefault();
+                remember(undo.current, snapshot());redo.current = [];
+                emit(next.value, next.start);return;
               }
               const digit = event.code?.match(/^Digit([0-6])$/)?.[1] ?? (/^[0-6]$/.test(event.key) ? event.key : undefined);
               if ((event.metaKey || event.ctrlKey) && event.altKey && digit !== undefined) { event.preventDefault();heading(Number(digit));return; }
@@ -314,7 +301,7 @@ export function MarkdownEditor({
             if (key === "z") restore(event.shiftKey ? "redo" : "undo");
             if (key === "y") restore("redo");
           }}
-          onKeyUp={orderedLists ? event => { if (event.key === "Enter") plainLineBreak.current = false; } : undefined} />
+          onKeyUp={lists.keyUp} />
       </Field>}
       {onImageFiles && !preview && <input ref={imageInput} type="file" hidden multiple accept={INLINE_IMAGE_ACCEPT} onChange={event => {
         const files = Array.from(event.currentTarget.files ?? []);
