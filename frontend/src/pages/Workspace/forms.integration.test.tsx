@@ -290,13 +290,19 @@ it("2.12 УВ-5: a scoped lead fills common accounting criteria after closure an
   const lead=await liveParticipant('dates-lead'),org=await liveParticipant('dates-org');
   const {sub,task}=await subeventTask([org],'Задача с датами');await eventsApi.leaders('subevents',sub.subevent_id,[lead.user_id],{expected_revision:(await eventsApi.subevent(sub.subevent_id)).revision});
   await tasksApi.changeStatus(task.task_id,{expected_revision:(await tasksApi.get(task.task_id)).revision,status:'closed'});
-  await liveLogin(lead.email);await taskPage(task.task_id);await until(()=>[...page!.container.querySelectorAll('button')].some(button=>button.textContent==='Оценить работу'));await act(async()=>[...page!.container.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Оценить работу')!.click());await until(()=>!!page!.container.querySelector('dialog [role="radiogroup"]'));
+  const openCard = async (label: string) => {
+    const card = () => page!.container.querySelector<HTMLButtonElement>(`section[aria-label="Учёт работы и ККР"] button[aria-label="${label}"]`);
+    await until(() => !!card());
+    await act(async () => card()!.click());
+    await until(() => !!page!.container.querySelector('dialog [role="radiogroup"]'));
+  };
+  await liveLogin(lead.email);await taskPage(task.task_id);await openCard("Заполнить ККР");
   expect(page!.container.querySelector('[name="deadline_at"]')).toBeNull();expect(page!.container.querySelector('[name="assigned_at"]')).toBeNull();
   const creative=page!.container.querySelector<HTMLInputElement>('input[type="checkbox"][name="creative"]')!;await act(async()=>creative.click());
   await evaluate(page!.container,'1');
   expect(page!.container.textContent).not.toContain('Исправить дату');
   await submit(page!.container.querySelector<HTMLFormElement>('form:has([role="radiogroup"])')!);await until(()=>!!page!.container.textContent?.includes('ККР сохранён'));expect((await tasksApi.inputs(task.task_id)).criteria.creative).toBe(true);await page!.cleanup();page=undefined;
-  await liveLogin();await taskPage(task.task_id);await until(()=>[...page!.container.querySelectorAll('button')].some(button=>button.textContent==='Оценить работу'));await act(async()=>[...page!.container.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Оценить работу')!.click());await until(()=>!!page!.container.querySelector('dialog [role="radiogroup"]'));
+  await liveLogin();await taskPage(task.task_id);await openCard("ККР заполнен. Изменить ККР");
   const dates=[...page!.container.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Изменить даты задачи')!;
   await act(async()=>{dates.open=true;dates.dispatchEvent(new Event('toggle'));});await until(()=>!!dates.querySelector('[name="deadline_at"]'));
   const moved=new Date(Math.floor((Date.now()+2*86400000)/60000)*60000);const editor=field(dates,'deadline_at').closest('form')!;
