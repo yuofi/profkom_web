@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Material, MaterialText } from "../../utils/api/contract";
 import type { JournalBlock, JournalCover, JournalDocument, JournalSection } from "../../utils/api/journal";
@@ -7,12 +7,13 @@ import { filesApi } from "../../utils/api/files.api";
 import { userMessage } from "../../utils/api/messages";
 import { fileMetadata } from "../../utils/filePolicy";
 import { duplicateJournalBlock, duplicateJournalSection, journalBlockNames, journalHistoryChange, journalHistoryStep, journalId, journalSource, moveJournalItem, newJournalBlock, newJournalSection, parseJournalDraft, type JournalHistory } from "./journalEditorModel";
+import { useMarkdownLists } from "./useMarkdownLists";
 import s from "./JournalEditor.module.css";
 import w from "./Workspace.module.css";
 
 const JournalGuide = lazy(() => import("./JournalGuide").then(module => ({ default: module.JournalGuide })));
 const blockTypes = Object.keys(journalBlockNames) as JournalBlock["type"][];
-const textHint = "Поддерживается Markdown: **выделение**, списки, таблицы и [ссылки](адрес).";
+const textHint = "Markdown поддерживает **выделение**, таблицы и [ссылки](адрес). Начните список с «1. », «1) » или «- ». Enter добавит пункт, а на пустом пункте завершит список.";
 
 export function JournalPreview({ material, source, title, onProblemSelect }: { material: Material; source: string; title: string; onProblemSelect?: (id: string | null) => void }) {
   const [attempt, setAttempt] = useState(0), [width, setWidth] = useState("full");
@@ -93,9 +94,36 @@ export function JournalEditor({ material, value, title, onChange, disabled, onBu
   </section>;
 }
 
+function MarkdownField({ id, label, value, max, onChange }: {
+  id: string; label: string; value: string; max: number; onChange: (value: string) => void;
+}) {
+  const lists = useMarkdownLists(value, "all");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const caret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (caret.current === null) return;
+    input.current?.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [value]);
+  const apply = (edit: ReturnType<typeof lists.change>) => {
+    if (!edit || edit.value.length > max) return false;
+    caret.current = edit.start;
+    onChange(edit.value);
+    return true;
+  };
+  return <textarea ref={input} id={id} aria-label={label} rows={6} value={value} maxLength={max}
+    onKeyDown={event => { if (apply(lists.keyDown(event))) event.preventDefault(); }}
+    onKeyUp={lists.keyUp}
+    onChange={event => { if (!apply(lists.change(event))) onChange(event.currentTarget.value); }} />;
+}
+
 function TextField({ label, value, onChange, multiline = false, max = 240, markdown = false }: { label: string; value: string; onChange: (value: string) => void; multiline?: boolean; max?: number; markdown?: boolean }) {
   const id = useId();
-  return <label className={w.field} htmlFor={id}>{label}{multiline ? <textarea id={id} aria-label={label} rows={6} value={value} maxLength={max} onChange={event => onChange(event.target.value)} /> : <input id={id} aria-label={label} value={value} maxLength={max} onChange={event => onChange(event.target.value)} />}{markdown && <small>{textHint}</small>}</label>;
+  if (markdown) return <label className={w.field} htmlFor={id}>{label}
+    <MarkdownField id={id} label={label} value={value} max={max} onChange={onChange} />
+    <small>{textHint}</small>
+  </label>;
+  return <label className={w.field} htmlFor={id}>{label}{multiline ? <textarea id={id} aria-label={label} rows={6} value={value} maxLength={max} onChange={event => onChange(event.target.value)} /> : <input id={id} aria-label={label} value={value} maxLength={max} onChange={event => onChange(event.target.value)} />}</label>;
 }
 function CoverFields({ cover, materialId, onChange, onBusyChange }: { cover: JournalCover | null; materialId: string; onChange: (value: JournalCover | null) => void; onBusyChange: (busy: boolean, cancel?: () => void) => void }) {
   return <><label className={w.field}>Обложка<select value={cover?.kind ?? "none"} onChange={event => onChange(event.target.value === "none" ? null : event.target.value === "poster" ? { kind: "poster", eyebrow: "В двух словах", title: "", caption: "", tone: "yellow" } : { kind: "image", file_id: "", alt: "", caption: "", width: 1280, height: 720 })}><option value="none">Без обложки</option><option value="poster">Цветная карточка</option><option value="image">Изображение</option></select></label>
@@ -107,7 +135,7 @@ function BlockFields({ block, materialId, onChange, onBusyChange }: { block: Jou
   const body = (label: string, value: string, onChange: (value: string) => void) => <TextField label={label} value={value} onChange={onChange} multiline max={8192} markdown />;
   switch (block.type) {
     case "text": return body("Текст блока", block.body, value => onChange({ ...block, body: value }));
-    case "legacy": return <><p className={s.hint}>Исходный Markdown и HTML-вставки сохранены целиком. Сложное оформление редактируется здесь; проверяйте результат в предпросмотре.</p><TextField label="Исходник прежних вставок" value={block.body} onChange={body => onChange({ ...block, body })} multiline max={131072} /></>;
+    case "legacy": return <><p className={s.hint}>Исходный Markdown и HTML-вставки сохранены целиком. Сложное оформление редактируется здесь; проверяйте результат в предпросмотре.</p><TextField label="Исходник прежних вставок" value={block.body} onChange={body => onChange({ ...block, body })} multiline max={131072} markdown /></>;
     case "note": return <><TextField label="Заголовок плашки" value={block.title} onChange={title => onChange({ ...block, title })} /><label className={w.field}>Оформление плашки<select value={block.tone} onChange={event => onChange({ ...block, tone: event.target.value as typeof block.tone })}><option value="neutral">Спокойное</option><option value="info">Информация · небесное</option><option value="success">Подсказка · мятное</option><option value="warning">Внимание · персиковое</option></select></label>{body("Текст плашки", block.body, value => onChange({ ...block, body: value }))}</>;
     case "comparison": return <><TextField label="Левая подпись" value={block.before_label} onChange={before_label => onChange({ ...block, before_label })} max={120} />{body("Левая часть сравнения", block.before, before => onChange({ ...block, before }))}<TextField label="Правая подпись" value={block.after_label} onChange={after_label => onChange({ ...block, after_label })} max={120} />{body("Правая часть сравнения", block.after, after => onChange({ ...block, after }))}</>;
     case "facts": return <>{block.items.map((item, index) => <fieldset className={s.item} key={index}><legend>Карточка {index + 1}</legend><TextField label={`Подпись карточки ${index + 1}`} value={item.label} onChange={label => onChange({ ...block, items: block.items.map((value, ordinal) => ordinal === index ? { ...value, label } : value) })} max={120} />{body(`Текст карточки ${index + 1}`, item.body, body => onChange({ ...block, items: block.items.map((value, ordinal) => ordinal === index ? { ...value, body } : value) }))}<ItemControls index={index} length={block.items.length} minimum={2} onMove={to => onChange({ ...block, items: moveJournalItem(block.items, index, to) })} onDelete={() => onChange({ ...block, items: block.items.filter((_, ordinal) => ordinal !== index) })} /></fieldset>)}<button type="button" className={w.button} disabled={block.items.length >= 4} onClick={() => onChange({ ...block, items: [...block.items, { label: "", body: "" }] })}>Добавить карточку</button></>;

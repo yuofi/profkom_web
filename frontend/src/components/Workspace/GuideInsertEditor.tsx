@@ -76,7 +76,7 @@ export function GuideInsertEditor({ material, value, format, onChange, onFormatC
 }) {
   const canInsert = material.capabilities.includes("edit_html_material");
   return <div className={s.editor}>
-    <MarkdownEditor name="body" label="Текст материала" value={value} onChange={onChange} rows={20} disabled={disabled} context="material"
+    <MarkdownEditor name="body" label="Текст материала" value={value} onChange={onChange} rows={20} disabled={disabled} context="material" autoLists="all"
       renderInsertTools={canInsert ? ({ insert }) => <GuideInsertTools material={material} source={value} format={format} disabled={disabled} onBusyChange={onBusyChange} onInsert={html => { onFormatChange("markdown-embeds-v1");insert(`\n\n${html}\n\n`); }} /> : undefined}
       renderPreview={() => <GuideSourcePreview material={material} content={{ format, body: value }} />} />
     {format === "markdown-embeds-v1" && <p className={s.hint}>Оформленные вставки включены. Обычный текст редактируется как раньше; код вставок обозначен <code>profkom-html id=…</code>. Проверка и предпросмотр не публикуют гайд.</p>}
