@@ -717,7 +717,7 @@ def test_closed_season_offers_no_roster_or_merit_actions(org):
     """FIX_PLAN 3.4 (A-ROL-11): a closed season's rosters are immutable, so no capability promises a change."""
     for role in ("chair", "head1"):
         event = org.raw("GET", f"/events/{org.ids['past_event']}", who=role)[1]
-        assert event["capabilities"] == [], role
+        assert event["capabilities"] == (["view_event_kkr"] if role == "head1" else []), role
         assert all(x["capabilities"] == [] for x in event["leaders"]), role
     sub = org.raw("GET", f"/subevents/{org.ids['past_sub']}")[1]
     assert sub["capabilities"] == [] and all(x["capabilities"] == [] for x in sub["leaders"])

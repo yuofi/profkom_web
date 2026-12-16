@@ -92,12 +92,18 @@ def snapshot_facts(session, season_id):
     participant_ids = {row.assignee_user_id: anonymous.get(row.assignee_user_id) or "participant-" + str(row.assignee_user_id) for row in assignments}
     facts = _facts(session, tasks, assignments, contributions, merits, participant_ids, _block_maps(session)[0])
     by_assignment = {row.assignment_id: row for row in assignments}
-    facts["block_assessments"] = {
-        credit.contribution_id: dict(assignment_id=assignment.assignment_id, hours=assignment.hours,
-                                     evaluation=assignment.evaluation)
-        for credit in contributions if credit.source_kind == "block_task" and credit.score is not None
-        if (assignment := by_assignment.get(credit.assignment_id)) is not None
-    }
+    # Keep the existing block key readable by earlier releases. Accepted assignments
+    # alone omit zero and negative evaluations, whose hours must also stay frozen.
+    facts["block_assessments"] = {}
+    facts["event_assessments"] = {}
+    for credit in contributions:
+        if credit.source_kind not in ("block_task", "event_task", "subevent_task") or credit.score is None:
+            continue
+        assignment = by_assignment.get(credit.assignment_id)
+        if assignment is not None:
+            key = "block_assessments" if credit.source_kind == "block_task" else "event_assessments"
+            facts[key][credit.contribution_id] = dict(assignment_id=assignment.assignment_id,
+                                                      hours=assignment.hours, evaluation=assignment.evaluation)
     return facts
 
 

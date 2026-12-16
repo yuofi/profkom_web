@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
+import { act } from "react";
 import { Route, Routes } from "react-router-dom";
 import { liveLogin, liveParticipant } from "../../test/liveApi";
 import { mountWorkspace, waitForPage } from "../../test/workspace";
@@ -9,14 +10,25 @@ import { workspaceApi } from "../../utils/api/workspace.api";
 import { richText } from "../../utils/api/contract";
 import { moscowDay } from "../../utils/calendar";
 import { CalendarPage } from "./WorkspacePages";
-import { SubeventPage } from "./EventPages";
+import { EventKkrPage, EventPage, SubeventPage } from "./EventPages";
 let page: Awaited<ReturnType<typeof mountWorkspace>> | undefined;
 afterEach(async()=>{await page?.cleanup();page=undefined;});
 
+async function openSeason() {
+  const available = (await seasonsApi.list()).items;
+  const current = available.find(item => item.state === "open");
+  if (current) return current;
+  const planned = available.find(item => item.state === "planned") ?? await seasonsApi.create({
+    title: "Public event HTTP", type: "summer_autumn", starts_at: new Date(Date.now() - 86400000).toISOString(),
+    ends_at: new Date(Date.now() + 45 * 86400000).toISOString(),
+  });
+  const result = await seasonsApi.command(planned.season_id, "open", { expected_revision: planned.revision });
+  return "season" in result ? result.season : result;
+}
+
 it("real HTTP: public child announcements and cross-month calendar do not open private team data", async()=>{
   const outsider=await liveParticipant("public-event-visitor");await liveLogin();
-  const available=(await seasonsApi.list()).items;let season=available.find(item=>item.state==="open");
-  if(!season){const planned=available.find(item=>item.state==="planned")??await seasonsApi.create({title:"Public event HTTP",type:"summer_autumn",starts_at:new Date(Date.now()-86400000).toISOString(),ends_at:new Date(Date.now()+45*86400000).toISOString()});const opened=await seasonsApi.command(planned.season_id,"open",{expected_revision:planned.revision});season="season"in opened?opened.season:opened;}
+  const season = await openSeason();
   const today=moscowDay(new Date().toISOString()),month=today.slice(0,7),monthStart=new Date(`${month}-01T00:00:00+03:00`),start=new Date(monthStart.getTime()-86400000).toISOString(),end=new Date(monthStart.getTime()+2*86400000+12*3600000).toISOString();
   const event=await eventsApi.create({season_id:season.season_id,title:"HTTP multi-day public event",description:richText("Public event"),starts_at:start,ends_at:end});
   const child=await eventsApi.createSubevent(event.event_id,{title:"HTTP safe announcement",description:richText("PRIVATE TEAM TEXT"),announcement:richText("Анонс для всех активистов"),starts_at:start,ends_at:end});
@@ -32,4 +44,42 @@ it("real HTTP: public child announcements and cross-month calendar do not open p
   expect(page.container.querySelector(`[aria-label="${month}-02"]`)?.textContent).toContain(child.title);
   expect(page.container.querySelector(`[aria-label="${month}-04"]`)?.textContent).not.toContain(child.title);
   expect(page.container.querySelector(`a[href="/events/${event.event_id}"]`)).toBeNull();
+});
+
+it("real HTTP: both KKR tabs follow the current leader's scope and disappear on revocation", async () => {
+  const leader = await liveParticipant("event-kkr");
+  await liveLogin();
+  const season = await openSeason();
+  const event = await eventsApi.create({ season_id: season.season_id, title: "ККР фестиваля", description: richText() });
+  const result = await eventsApi.leaders("events", event.event_id, [leader.user_id], { expected_revision: event.revision });
+  const sub = await eventsApi.createSubevent(event.event_id, { title: "Выставка", description: richText() });
+  const routes = <Routes>
+    <Route path="/events/:id" element={<EventPage />} />
+    <Route path="/events/:id/kkr" element={<EventKkrPage kind="event" />} />
+    <Route path="/subevents/:id" element={<SubeventPage />} />
+    <Route path="/subevents/:id/kkr" element={<EventKkrPage kind="subevent" />} />
+  </Routes>;
+  const session = await liveLogin(leader.email);
+  const eventPath = `/events/${event.event_id}`;
+  for (const path of [eventPath, `/subevents/${sub.subevent_id}`]) {
+    page = await mountWorkspace(routes, { path, session });
+    const tab = () => page!.container.querySelector<HTMLAnchorElement>(`a[href="${path}/kkr"]`);
+    await waitForPage(page, () => !!tab());
+    expect(tab()!.textContent).toBe("ККР по людям");
+    await act(async () => tab()!.click());
+    await waitForPage(page, () => tab()?.getAttribute("aria-current") === "page" &&
+      !!page?.container.textContent?.includes(path === eventPath ? "Итого ККР" : "начислений пока нет"));
+    if (path === eventPath) {
+      expect(page.container.querySelector("tbody tr")?.textContent).toContain("Главорг");
+      expect(page.container.querySelector("tbody td:last-child")?.textContent).toBe("0");
+    }
+    await page.cleanup();
+    page = undefined;
+  }
+  await liveLogin();
+  await eventsApi.leaders("events", event.event_id, [], { expected_revision: result.revision });
+  const former = await liveLogin(leader.email);
+  page = await mountWorkspace(routes, { path: eventPath + "/kkr", session: former });
+  await waitForPage(page, () => !!page?.container.textContent?.includes("Нет доступа"));
+  expect(page.container.querySelector("table")).toBeNull();
 });

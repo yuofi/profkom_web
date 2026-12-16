@@ -20,6 +20,21 @@ export interface AccountingSave { expected_public_revision: number; expected_rev
 export interface AccountingPreview { assignments: AccountingScore[] }
 export interface KkrHistory { seasons: { season_id: string; title: string; state: string }[]; rows: { participant_id: string; user: UserRef; group_number: string | null; cells: { season_id: string; rank: number | null; total_score: number | null; decisions: Decision[]; preliminary: boolean }[] }[] }
 export interface KkrControl { control_id: string; task_id: string; title: string; source_kind: string; source_id: string; status: string; responsibles: UserRef[]; missing_count: number; missing_tasks: { task_id: string; title: string; task_key: string | null; missing_assignees: UserRef[] }[] }
+export interface EventKkrPerson {
+  user: UserRef;
+  roles: ('event_leader' | 'event_deputy' | 'subevent_leader' | 'subevent_deputy' | 'organizer' | 'subevent_hr')[];
+  task_count: number;
+  hours: number | null;
+  task_score: number;
+  volunteer_score: number | null;
+  head_merit_score: number | null;
+  total_score: number;
+}
+export interface EventKkr {
+  season_id: string;
+  includes_volunteering: boolean;
+  people: EventKkrPerson[];
+}
 export interface BlockKkrPerson {
   user: UserRef;
   category: 'activist' | 'junior' | null;
@@ -44,6 +59,7 @@ export interface BlockKkr {
   tasks: BlockKkrTask[];
 }
 export const kkrApi = {
+  event: (kind: 'event' | 'subevent', id: string) => request<EventKkr>('get', `/${kind}s/${idPath(id)}/kkr`),
   block: (id: string, seasonId: string) => request<BlockKkr>('get', `/blocks/${idPath(id)}/kkr`, undefined, { season_id: seasonId }),
   batch: (id: string) => request<AccountingBatch>('get', `/tasks/${idPath(id)}/accounting-batch`),
   saveBatch: (id: string, data: AccountingSave) => request<AccountingBatch>('put', `/tasks/${idPath(id)}/accounting-batch`, data),

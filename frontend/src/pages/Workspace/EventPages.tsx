@@ -7,6 +7,10 @@ import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { text, ids } from "../../components/Workspace/formValues";
+import { eventRoleNames } from "./kkrDisplay";
+import { KkrPeopleTable } from "./KkrPeopleTable";
+import { kkrApi } from "../../utils/api/kkr.api";
+import { keys } from "../../utils/api/queryKeys";
 import { eventsApi } from "../../utils/api/events.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { reportsApi } from "../../utils/api/reports.api";
@@ -50,7 +54,6 @@ function useReportsLink(owner_kind: "event" | "subevent", owner_id: string, owne
 }
 type EventCataloguePhase = "all" | "current" | "upcoming" | "undated";
 const cataloguePhases: {value:EventCataloguePhase;label:string}[]=[{value:"all",label:"Все"},{value:"current",label:"Сейчас идут"},{value:"upcoming",label:"Ближайшие"},{value:"undated",label:"Без даты"}];
-const eventRoleNames:Partial<Record<ParticipationRole,string>>={event_leader:"Главорг",event_deputy:"Зам. главорга",subevent_leader:"Ответственный",subevent_deputy:"Зам. ответственного",organizer:"Организатор",subevent_hr:"HR подмероприятия"};
 const monthLabel=new Intl.DateTimeFormat("ru-RU",{month:"long",year:"numeric",timeZone:"Europe/Moscow"});
 const dateNumber=new Intl.DateTimeFormat("ru-RU",{day:"2-digit",timeZone:"Europe/Moscow"});
 const shortMonth=new Intl.DateTimeFormat("ru-RU",{month:"short",timeZone:"Europe/Moscow"});
@@ -183,6 +186,52 @@ function SubeventsCard({ event, rows }: { event: Event; rows: SubeventRow[] }) {
       : <Empty>Подмероприятий пока нет.</Empty>}
   </Card>;
 }
+export function EventKkrPage({ kind }: { kind: "event" | "subevent" }) {
+  const { id = "" } = useParams();
+  const parent = kind === "event";
+  const item = useQuery<Event | Subevent>({
+    queryKey: parent ? keys.event(id) : [...keys.events, "subevent", id],
+    queryFn: () => parent ? eventsApi.get(id, withDeputies) : eventsApi.subevent(id, withDeputies),
+  });
+  const allowed = !item.error && can(item.data, "view_event_kkr");
+  const summary = useQuery({
+    queryKey: [...keys.eventKkr, kind, id],
+    queryFn: () => kkrApi.event(kind, id),
+    enabled: allowed,
+  });
+  if (item.data && !item.error && !allowed) {
+    const back = { to: parent ? getEventRoute(id) : getSubeventRoute(id), label: "К обзору" };
+    return <DeniedPage title="ККР по людям" back={back}>Нет доступа к начислениям этой команды.</DeniedPage>;
+  }
+  return <section className={s.page}>
+    <QueryState loading={item.isLoading} error={item.error} retry={() => void item.refetch()}>
+      {item.data && allowed && <div className={`${s.stack} ${e.pageStack}`}>
+        <BrandedHeader className={e.eventHeader}>
+          <div className={e.headerMain}>
+            <SectionHomeLink to="/events" label="Мероприятия" />
+            <EventBreadcrumbs item={item.data} current="kkr" />
+            <h1 className={s.title}>{item.data.title}</h1>
+            <p className={e.period}>{eventPeriod(item.data)}</p>
+            <EventTabs item={item.data} current="kkr" />
+          </div>
+        </BrandedHeader>
+        <Card title="ККР по людям">
+          <QueryState loading={summary.isLoading} error={summary.error} retry={() => void summary.refetch()}>
+            {summary.data && !summary.error && <>
+              <p className={s.muted}>{parent
+                ? "Включены задачи мероприятия и всех подмероприятий, волонтёрская работа и особые заслуги."
+                : summary.data.includes_volunteering
+                  ? "Включены задачи и волонтёрская работа этого подмероприятия."
+                  : "В итог входят только баллы за задачи этого подмероприятия."}</p>
+              <KkrPeopleTable kind={kind} people={summary.data.people} volunteering={summary.data.includes_volunteering} />
+            </>}
+          </QueryState>
+        </Card>
+      </div>}
+    </QueryState>
+  </section>;
+}
+
 export function EventPage() {
   const { id = "" } = useParams(), { session } = useSession();
   const { perform } = useWorkspaceActions();
