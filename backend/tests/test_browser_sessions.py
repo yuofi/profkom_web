@@ -44,7 +44,7 @@ def test_cookie_is_opaque_and_private_reads_do_not_write(client, user):
     response, context = sign_in(client, user)
     token = client.cookies[browser.COOKIE]
     issued = next(header for header in response.headers.get_list("set-cookie") if header.startswith(browser.COOKIE + "="))
-    for flag in ("; HttpOnly", "; Secure", "; SameSite=lax", "; Path=/", "; Max-Age=604800"):
+    for flag in ("; HttpOnly", "; Secure", "; SameSite=lax", "; Path=/", "; Max-Age=2592000"):
         assert flag.lower() in issued.lower()
     assert "domain=" not in issued.lower()
     assert response.headers["cache-control"] == "no-store"
@@ -53,6 +53,9 @@ def test_cookie_is_opaque_and_private_reads_do_not_write(client, user):
         assert session.get(BrowserSessionORM, token) is None
         row = session.get(BrowserSessionORM, browser.digest(token))
         assert row.user_id == user.user_id and row.context_id == context
+        assert row.expires_at - row.created_at == pytest.approx(30 * 86400, abs=1e-6)
+        assert browser._live(row, row.created_at + 30 * 86400 - 1)
+        assert not browser._live(row, row.created_at + 30 * 86400)
 
     statements = []
     def record(*args):
