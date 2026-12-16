@@ -58,6 +58,8 @@ Closed summary versions freeze participants, categories, master recipients, bonu
 KKR criteria come from one table on each side: `database.KKR_CRITERIA_TABLE` (key, owner wording, multiplier; formula, defaults, readers, XLSX, history) and `frontend/src/utils/kkrCriteria.ts` (labels/order/multipliers), compared by `tests/test_kkr_criteria.py`. Every screen that ticks them (KKR window, merit form, closed-results correction, template editor) uses the one `components/Workspace/CriteriaGroup` (equal tiles, owner A1 Б); in `ActionForm` a run of checkbox fields with `compact: "criteria"` becomes that group. There are five (owner, 2026-11-08); urgency is only the automatic deadline premium of `calculate_kkr_score`. Every reader goes through `criteria_flags`: a missing key reads as false and a stored key the table does not name is ignored, so it never scores; input schemas forbid unknown keys and the accounting batch requires exactly the table's keys. A new criterion needs the table, the `Criteria` dataclass, `CriteriaSchema`, `TemplateCriteria`, the TS `Criteria`/`emptyCriteria`, the labels and the multipliers.
 
 Local KKR views share task visibility and approved snapshots in `scoped_kkr.py`.
+`HR_MASTER` can read every block, event and subevent KKR summary, including closed seasons.
+`HR_DEPUTY` alone does not grant those local views. Check the three `*.kkr.view` policies separately from `kkr.view`.
 `event_kkr.py` combines an event and its children or restricts a subevent to its own credits.
 The event card's `view_event_kkr` capability grants read access only. The merit policy
 also gates volunteer totals. See [KKR](../../../../docs/architecture/kkr.md).
