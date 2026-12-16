@@ -91,7 +91,8 @@ def issue(user_id: int, request: Request) -> tuple[str, int]:
         raise HTTPException(401, "Account unavailable")
     validate_account(user)
     now = datetime.now(timezone.utc).timestamp()
-    ttl = int(timedelta(hours=8).total_seconds() if user.is_service else timedelta(days=7).total_seconds())
+    duration = timedelta(hours=8) if user.is_service else timedelta(days=30)
+    ttl = int(duration.total_seconds())
     token = secrets.token_urlsafe(32)
     with db._session() as session:
         old_cookie = request.cookies.get(COOKIE)
