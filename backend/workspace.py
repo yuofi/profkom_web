@@ -50,6 +50,7 @@ def participation(uid):
         (access.BLOCK_MASTER, "master"),
         (access.BLOCK_DEPUTY, "deputy_master"),
         (access.BLOCK_MEMBER, "member"),
+        (access.BLOCK_HR, "block_hr"),
     )
     blocks = []
     events = []

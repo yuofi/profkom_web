@@ -73,8 +73,8 @@ def change(task_id,actor,expected_revision,command,target_uid=None):
                 from support import is_support_queue
                 queue=task_queue(session,task)
                 if queue and is_support_queue(session,queue):raise Forbidden('Support access is delegated by support leaders')
-                from tracker_collaboration import is_manager,approve_assignment_access
-                if not is_manager(session,task,actor):raise Forbidden('Сначала согласуйте доступ через призыв','task_access_approval_required')
+                from tracker_collaboration import can_invite_assignee,approve_assignment_access
+                if not can_invite_assignee(session,task,actor,queue):raise Forbidden('Сначала согласуйте доступ через призыв','task_access_approval_required')
                 approve_assignment_access(session,task,uid,actor)
                 # The notification's ACL lookup must see the newly approved grant.
                 session.flush()

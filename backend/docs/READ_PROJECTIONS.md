@@ -31,8 +31,11 @@ selection, even when only five cards are shown. Merit links require their origin
 central actions and no longer need complete member/leader DTOs.
 
 Personal participation uses the ORM event hierarchy and the actor's central
-relations directly, without constructing complete leadership cards. Notifications
-batch only the task targets actually selected by their dispatch precedence;
+relations directly, without constructing complete leadership cards. An explicit
+HR assignment adds `block_hr` to the same personal block row even without membership.
+Public profiles omit this role and skip blocks with no remaining public roles.
+
+Notifications batch only the task targets actually selected by their dispatch precedence;
 report/meeting/PGAS branches never fall through to task access. Unread flags,
 ordering, unavailable-target redaction and the support reporter exception remain
 unchanged.

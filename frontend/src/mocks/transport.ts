@@ -308,15 +308,16 @@ export function installMockTransport(
     if (first) profileFeatures.linkVk();
   };
   const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-  // Public profile projection: current team identities/roles only. Never copy
-  // task, private accounting or target-user capabilities into this resource.
-  const participantTeams = (uid: number) => ({
+  // Only personal participation includes HR curation. Public profiles keep membership roles.
+  const participantTeams = (uid: number, { includeBlockHr = false } = {}) => ({
     blocks: state.blocks.flatMap(block => {
+      if (block.archived_at) return [];
       const roles: ParticipationRole[] = [];
       const master = block.master?.user.user_id === uid;
       if (master) roles.push("master");
       if (block.master?.deputy_user_ids.includes(uid)) roles.push("deputy_master");
       if (!master && block.members.some(member => member.user.user_id === uid)) roles.push("member");
+      if (includeBlockHr && block.hr?.user_id === uid) roles.push("block_hr");
       return roles.length ? [{ block_id: block.block_id, name: block.name, roles }] : [];
     }),
     events: state.events.flatMap(event => {
@@ -1658,14 +1659,22 @@ export function installMockTransport(
           [{field: "queue_id", label: "Очередь", before: previousQueue ?? null, after: target.name}]);
         return [200, visibleTask(task)];
       }
-      const managesAccess=task.created_by?.user_id===state.session.user_id||state.queues.find(queue=>queue.queue_id===task.queue?.queue_id)?.owner?.user_id===state.session.user_id;
-      const approvesAssignee=(uid:number|null)=>managesAccess||candidateReads(uid);
+      const taskQueue = state.queues.find(queue => queue.queue_id === task.queue?.queue_id);
+      const managesAccess = task.created_by?.user_id === state.session.user_id || taskQueue?.owner?.user_id === state.session.user_id;
+      const mayInviteAssignee = () => {
+        if (taskQueue?.key === "WEBSUPPORT" || taskQueue?.key === "KKR") return false;
+        if (managesAccess) return true;
+        if (!taskQueue || taskQueue.deleted_at || !readsQueue(taskQueue)
+          || state.seasons.some(season => season.season_id === task.season_id && season.state === "closed")) return false;
+        const scope = taskQueue.scope;
+        if (scope?.kind === "block") return state.blocks.some(block => block.block_id === scope.id && leadsTeam(block.master));
+        return scope?.kind === "subevent" && state.subevents.some(sub => sub.subevent_id === scope.id && sub.leaders.some(leadsTeam));
+      };
       const candidateReads = (uid: number | null) => {
         if (!uid) return false;
-        const queue = state.queues.find(item => item.queue_id === task.queue?.queue_id);
-        if (uid === state.session.user_id || uid === task.created_by?.user_id || uid === queue?.owner?.user_id || taskGrants.get(task.task_id)?.has(uid)
-          || queueRequests.some(item => item.queue_id === queue?.queue_id && item.user.user_id === uid && item.status === "approved")) return true;
-        if (queue?.is_private) return false;
+        if (uid === state.session.user_id || uid === task.created_by?.user_id || uid === taskQueue?.owner?.user_id || taskGrants.get(task.task_id)?.has(uid)
+          || queueRequests.some(item => item.queue_id === taskQueue?.queue_id && item.user.user_id === uid && item.status === "approved")) return true;
+        if (taskQueue?.is_private) return false;
         const block = state.blocks.find(item => item.block_id === task.scope.id);
         const sub = state.subevents.find(item => item.subevent_id === task.scope.id);
         return !!(task.scope.kind === "queue" || block?.members.some(item => item.user.user_id === uid)
@@ -1674,8 +1683,9 @@ export function installMockTransport(
       };
       if(parts[2]==="mention-candidates") {
         const readersOnly = url.searchParams.get("readers_only") === "true";
+        const invites = !readersOnly && mayInviteAssignee();
         return list(clone(state.people).filter(person => !readersOnly || candidateReads(person.user_id))
-          .map(person => ({ ...person, can_assign: readersOnly || approvesAssignee(person.user_id) })));
+          .map(person => ({ ...person, can_assign: readersOnly || invites || candidateReads(person.user_id) })));
       }
       if(parts[2]==="mentions") {
         if(method==="get")return list(clone(managesAccess?mentionRequests.filter(row=>row.task_id===task.task_id):[]));
@@ -1885,9 +1895,8 @@ export function installMockTransport(
       if(parts[2]==="assignees"&&parts[4]==="add") {
         if(!task.capabilities.includes("assign_task_participants"))return denied();if(mismatch(data,task))return conflict();
         const person=state.people.find(person=>person.user_id===Number(parts[3]));if(!person)return fail(422,"invalid_input","Участник недоступен");
-        if(!approvesAssignee(person.user_id))return fail(403,"task_access_approval_required","Сначала согласуйте доступ через призыв");
         if (person.user_id !== null && !candidateReads(person.user_id)) {
-          if (task.queue?.key === "WEBSUPPORT") return denied();
+          if (!mayInviteAssignee()) return fail(403,"task_access_approval_required","Сначала согласуйте доступ через призыв");
           for (const grants of [taskGrants, assignmentGrants]) {
             const granted = grants.get(task.task_id) ?? new Set<number>();
             granted.add(person.user_id);
@@ -2976,7 +2985,7 @@ export function installMockTransport(
         },
       ];
     }
-    if (path === "/participation") return [200, participantTeams(state.session.user_id)];
+    if (path === "/participation") return [200, participantTeams(state.session.user_id, { includeBlockHr: true })];
     if (path === "/dashboard")
       return [
         200,

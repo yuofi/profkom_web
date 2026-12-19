@@ -212,6 +212,16 @@ A current reader may self-join or watch. Task editors and current assignees or w
 with independent access may manage the roster. A grant issued by assignment alone
 allows only self-management. Closed seasons retain the existing editor rules, and
 support tickets require queue access for roster management.
+
+On an existing ordinary task, the task author and queue owner may directly
+assign an active outsider. A block master, subevent lead or their deputy may
+also do this in their own team's queue while the season is not closed, including
+seasonless block tasks. The lead must independently read the queue. Both
+`mention-candidates` and the assignment command check this rule. The command
+records an approved assignment grant for this task alone. It does not grant queue
+membership or let the lead approve mention requests. The exception excludes
+support tickets and control epics. Creation keeps its own team roster rules.
+
 The add command takes `expected_revision`. The watcher picker requests
 `mention-candidates?readers_only=true`. In a private queue or WEBSUPPORT, a queue
 reader can invite an active user to one task. The explicit watcher grant opens the
