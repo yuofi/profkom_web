@@ -114,6 +114,8 @@ def nginx_conf(backend_port, port, html, ca, extra):
         ("    ssl_certificate_key /etc/nginx/ssl/privkey.pem;\n", ""),
         ("http://backend:8000/api/", f"http://127.0.0.1:{backend_port}/api/"),
         ("/usr/share/nginx/html", str(html)),
+        ("/var/log/nginx/access.log", str(html.parent / "access.log")),
+        ("/var/log/nginx/error.log", str(html.parent / "error.log")),
         ("/etc/ssl/certs/ca-certificates.crt", ca),
         ("/etc/nginx/extra/*.conf", f"{extra}/*.conf"),
     ):
@@ -169,6 +171,24 @@ def upload(client, actor, mock_s3, name):
         return fid, disposition(s.get(FileRecordORM, fid))
 
 
+def test_removed_guide_and_safe_access_log(site, tmp_path):
+    old = tmp_path / "html/md"
+    old.mkdir()
+    for name in ("KMB.md", "KMB.md.gz"):
+        (old / name).write_bytes(b"synthetic stale guide")
+        reply = httpx.get(site["url"] + "/md/" + name + "?q=marker-query",
+                          headers={"Referer": "https://example.test/marker-ref"})
+        assert reply.status_code == 410
+        assert b"synthetic stale guide" not in reply.content
+    denied = httpx.get(site["url"] + "/api/contacts?q=marker-search")
+    assert denied.status_code in {401, 403}
+    assert denied.headers.get_list("cache-control") == ["no-store"]
+    assert denied.headers["referrer-policy"] == "strict-origin"
+    lines = (tmp_path / "access.log").read_text()
+    assert "GET api " in lines and "GET page 410" in lines
+    assert "marker-" not in lines and "KMB" not in lines
+
+
 def test_nginx_serves_current_html_even_with_an_old_precompressed_index(site, tmp_path):
     current = b"<p>current shell</p>" * 40
     (tmp_path / "html/index.html").write_bytes(current)
@@ -183,7 +203,9 @@ def test_nginx_serves_the_checked_bytes_with_the_backend_headers(client, site, p
     fid, expected = upload(client, pgas_admin, mock_s3, "Заявление на ПГАС.pdf")
     url = f"{site['url']}/api/files/{fid}/content"
     r = httpx.get(url, cookies={"access_token": user.access_token},
-                  headers={"X-Session-Context": "synthetic-context", "X-Profkom-Request": "browser"})
+                  headers={"X-Session-Context": "synthetic-context", "X-Profkom-Request": "browser",
+                           "X-Private": "synthetic-header", "Referer": "https://example.test/?q=synthetic",
+                           "Origin": "https://example.test", "User-Agent": "synthetic-agent"})
     assert r.status_code == 200 and r.content == PDF
     assert r.headers.get_list("content-type") == ["application/pdf"]
     assert r.headers.get_list("content-disposition") == [expected]
@@ -197,8 +219,12 @@ def test_nginx_serves_the_checked_bytes_with_the_backend_headers(client, site, p
     [seen] = site["storage"].requests
     assert seen["path"] == f"/sealed/{fid}"
     assert not {"Cookie", "Authorization", "X-Session-Context", "X-Profkom-Request"} & set(seen["headers"])
+    assert not {"referer", "x-private", "origin", "user-agent"} & {k.lower() for k in seen["headers"]}
     # The bearer header works too, and a range reaches the storage.
-    part = httpx.get(url, headers={**user.headers, "Range": "bytes=0-3"})
+    conditions = {"If-Range": '"example"', "If-None-Match": '"other"',
+                  "If-Modified-Since": "Fri, 09 Oct 2026 10:00:00 GMT"}
+    part = httpx.get(url, headers={**user.headers, **conditions, "Range": "bytes=0-3"})
+    assert conditions.items() <= site["storage"].requests[-1]["headers"].items()
     assert part.status_code == 206 and part.content == PDF[:4]
     assert "Authorization" not in site["storage"].requests[-1]["headers"]
 
@@ -234,6 +260,19 @@ def test_nginx_gives_nothing_without_access(client, site, pgas_admin, mock_s3):
     site["storage"].refuse = True
     failed = httpx.get(url, headers=pgas_admin.headers)
     assert failed.status_code == 502 and b"AccessDenied" not in failed.content and fid.encode() not in failed.content
+
+
+def test_storage_outage_does_not_log_signed_url(client, site, user, pgas_admin, mock_s3, tmp_path, monkeypatch):
+    from utils.s3_service import s3_client
+
+    fid, _ = upload(client, pgas_admin, mock_s3, "a.pdf")
+    offline = f"http://127.0.0.1:{free_port()}/sealed/{fid}?signature=private-marker"
+    monkeypatch.setattr(s3_client, "generate_presigned_url", lambda *a, **kw: offline)
+    response = httpx.get(f"{site['url']}/api/files/{fid}/content", headers=user.headers)
+    assert response.status_code == 502
+    access = (tmp_path / "access.log").read_text()
+    assert "502" in access
+    assert "private-marker" not in access + (tmp_path / "error.log").read_text() + response.text
 
 
 def test_nginx_serves_server_local_blocks_next_to_the_site(site):

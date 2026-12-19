@@ -87,9 +87,10 @@ def _retention_policy():
     # Chat payloads contain positional VK identities; their explicit callback must
     # run before bot_api removes the authoritative account link.
     from task_chat import RETENTION_TABLES, anonymize as anonymize_chat
-    known.update(RETENTION_TABLES)
-    callbacks = [anonymize_chat]
-    external = set(RETENTION_TABLES)
+    from task_reminders import TaskReminderScheduleORM, anonymize as anonymize_reminders
+    external = set(RETENTION_TABLES) | {TaskReminderScheduleORM.__tablename__}
+    known.update(external)
+    callbacks = [anonymize_chat, anonymize_reminders]
     for models_name, service_name in CALLBACKS:
         if importlib.util.find_spec(models_name) is None:
             continue

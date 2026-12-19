@@ -95,8 +95,11 @@ def install_errors(app):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
-        if request.url.path.startswith("/api/auth/") and legacy(request.url.path):
-            # Preserve the legacy validation envelope without echoing a password or VK token.
+        if legacy(request.url.path) and (
+            request.url.path.startswith("/api/auth/")
+            or request.url.path in {"/api/contacts", "/api/contacts/filter"}
+        ):
+            # Preserve the legacy validation envelope without echoing credentials or searches.
             return JSONResponse({"detail": [{k: error[k] for k in ("type", "loc", "msg") if k in error}
                                              for error in exc.errors()]}, status_code=422)
         if legacy(request.url.path):

@@ -6,6 +6,11 @@ import { precompress, preloadFonts, smallTeamLogos } from "./scripts/buildAssets
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Only public browser settings. Vite's local proxy reads its URL on the server.
+  envPrefix: [
+    "VITE_ENVIRONMENT", "VITE_APP_ID", "VITE_REDIRECT_URL", "VITE_RELEASE_SHA",
+    "VITE_DEMO_MODE", "VITE_DEMO_ROLE",
+  ],
   plugins: [
     react(), svgr(), smallTeamLogos(), preloadFonts(), visualizer({ open: false }), precompress(),
     {

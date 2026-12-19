@@ -147,6 +147,9 @@ def test_lease_fences_manifest_and_sent_recovery(client, linked):
     with db._session() as session:
         assert session.get(Job,desc["job_id"]).state=="sent"
         assert session.query(Part).count()==2
+        job = session.get(Job, desc["job_id"])
+        assert job.payload_json == chat.RETIRED_PAYLOAD
+        assert job.recipient_user_ids_json == "[]"
 
 
 def test_unlink_stale_revision_cancels_and_code_is_one_use(client,linked):
@@ -299,8 +302,8 @@ def test_optional_intent_preserves_pre_feature_idempotency_digest(client,linked)
     import request_keys
     payload={**linked["payload"],"idempotency_key":str(uuid.uuid4())}
     model=TaskCreateIn(**payload)
-    # The legacy model also lacked the defaulted date flags added after this contract.
-    absent = {"idempotency_key", "chat_announcement", "starts_all_day", "deadline_all_day", "historical_entry"}
+    # The legacy model also lacked the optional initial link and defaulted date flags.
+    absent = {"idempotency_key", "chat_announcement", "starts_all_day", "deadline_all_day", "historical_entry", "initial_link"}
     legacy_hash=hashlib.sha256(model.model_dump_json(exclude=absent).encode()).hexdigest()
     assert request_keys.digest(model)==legacy_hash
     disabled=TaskCreateIn(**{**payload,"chat_announcement":{"enabled":False}})
@@ -590,3 +593,24 @@ def test_juniors_use_current_membership_and_block_exclusions(client, linked, ros
         **linked["payload"], "assignees": [], "idempotency_key": str(uuid.uuid4()),
         "chat_announcement": {**payload, "audience": {"mode":"juniors", "token":ctx["audience"]["token"]}}})
     assert response.status_code == 409 and response.json()["detail"]["code"] == "recipient_missing"
+
+
+def test_cleanup_retires_chat_snapshot_only_after_retry_window(client, linked):
+    task(client, linked)
+    desc = work_job(client)
+    with db._session() as session:
+        job = session.get(Job, desc["job_id"])
+        job.state = "failed"
+        session.commit()
+        chat.clean(session, chat.now())
+        session.commit()
+        session.expire_all()
+        assert json.loads(job.payload_json)["text"]
+        for _ in range(2):
+            chat.clean(session, chat.now() + chat.JOB_TTL + timedelta(minutes=1))
+            session.commit()
+            session.expire_all()
+            assert job.payload_json == chat.RETIRED_PAYLOAD
+            assert job.recipient_user_ids_json == "[]"
+            assert job.payload_hash == desc["payload_hash"]
+            assert job.state == "failed"

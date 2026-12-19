@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { BlockChip } from "../../components/Workspace/BlockChip";
 import { UserChip } from "../../components/Workspace/UserChip";
 import type { Block, Leadership, UserRef } from "../../utils/api/contract";
@@ -12,50 +13,34 @@ interface OrganizationTreeProps {
   people: UserRef[];
 }
 const normalized = (value: string) => value.toLocaleLowerCase("ru").replaceAll("ё", "е").trim();
-/** The tree's view belongs to its history entry: «Назад» returns to it, a new visit starts
- *  collapsed (PE-36). Blocks are kept by their stable ID. */
-const VIEW_PREFIX = "profkom-organization-tree:", KEPT_VIEWS = 20;
-const viewKey = (pathname: string, key: string) => `${VIEW_PREFIX}${pathname}:${key}`;
-const keptHere = new Set<string>();
-/** Every visit is a new history entry: only the latest views are kept, the oldest go. */
-function keepView(storageKey: string, view: { search: string; expanded: string[] }) {
+/** PE-36. Back navigation restores each visit in this session's in-memory cache.
+ * Signing out or changing accounts clears it along with other private data. */
+type TreeView = { key: string; search: string; expanded: string[] };
+const TREE_VIEWS = ["organizationTreeViews"];
+const KEPT_VIEWS = 20;
+
+function forgetStoredSearches() {
   try {
-    sessionStorage.setItem(storageKey, JSON.stringify({ ...view, at: Date.now() }));
-    const views: { key: string; at: number }[] = [];
-    for (let index = 0; index < sessionStorage.length; index += 1) {
-      const key = sessionStorage.key(index);
-      if (!key?.startsWith(VIEW_PREFIX) || key === storageKey) continue;
-      let at = 0;
-      try { at = Number((JSON.parse(sessionStorage.getItem(key) ?? "null") as { at?: unknown } | null)?.at) || 0; } catch { /* unreadable: oldest */ }
-      views.push({ key, at });
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith("profkom-organization-tree:")) sessionStorage.removeItem(key);
     }
-    views.sort((a, b) => b.at - a.at).slice(KEPT_VIEWS - 1).forEach(view => sessionStorage.removeItem(view.key));
-  } catch { /* no storage: the view simply is not kept */ }
-}
-function savedView(storageKey: string, key: string): { search: string; expanded: string[] } {
-  // The document's first entry has no router key: a typed address or an outside link opens it
-  // afresh, while a reload or «Назад» into the document returns to the kept view.
-  const loadedBy = (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
-  if (key === "default" && loadedBy === "navigate" && !keptHere.has(storageKey)) return { search: "", expanded: [] };
-  try {
-    const value = JSON.parse(sessionStorage.getItem(storageKey) ?? "null") as { search?: unknown; expanded?: unknown } | null;
-    return {
-      search: typeof value?.search === "string" ? value.search : "",
-      expanded: Array.isArray(value?.expanded) ? value.expanded.filter((item): item is string => typeof item === "string") : [],
-    };
-  } catch { return { search: "", expanded: [] }; }
+  } catch { /* Storage can be disabled. */ }
 }
 
-/** A readable hierarchy of ordinary lists, with the same profile/block chips as the workspace. */
 export function OrganizationTree({ blocks, leadership, people }: OrganizationTreeProps) {
   const id = useId(), searchInput = useRef<HTMLInputElement>(null);
-  const location = useLocation(), storageKey = viewKey(location.pathname, location.key);
-  const [search, setSearch] = useState(() => savedView(storageKey, location.key).search);
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set(savedView(storageKey, location.key).expanded));
+  const client = useQueryClient();
+  const { key } = useLocation();
+  const [saved] = useState(() => client.getQueryData<TreeView[]>(TREE_VIEWS)?.find(view => view.key === key));
+  const [search, setSearch] = useState(saved?.search ?? "");
+  const [expandedIds, setExpandedIds] = useState(() => new Set(saved?.expanded ?? []));
+  useEffect(forgetStoredSearches, []);
   useEffect(() => {
-    keptHere.add(storageKey);
-    keepView(storageKey, { search, expanded: [...expandedIds] });
-  }, [storageKey, search, expandedIds]);
+    client.setQueryData<TreeView[]>(TREE_VIEWS, (views = []) => [
+      { key, search, expanded: [...expandedIds] },
+      ...views.filter(view => view.key !== key),
+    ].slice(0, KEPT_VIEWS));
+  }, [client, key, search, expandedIds]);
   const terms = normalized(search).split(/\s+/).filter(Boolean), searching = terms.length > 0;
   const matches = (value: string) => terms.every(term => normalized(value).includes(term));
   const matchClass = (value: string) => searching && matches(value) ? s.searchMatch : "";

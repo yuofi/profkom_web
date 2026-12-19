@@ -19,6 +19,15 @@ it("shows an avatar and delayed authorized profile preview, then navigates throu
   expect(link.querySelector("img")).not.toBeNull();expect(document.querySelector('[role="tooltip"]')).toBeNull();
   await act(async () => { link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));await new Promise(resolve => setTimeout(resolve, 390)); });await waitForPage(page!);
   expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Профиль участника");expect(document.querySelector('[role="tooltip"] img')).not.toBeNull();
+  const reads = transport!.adapter.history.get.filter(item => item.url === "/contacts");
+  expect(reads).toHaveLength(1);
+  expect(reads[0].params).toBeUndefined();
+  expect(page!.client.getQueryData(["contacts", "one", person.user_id])).toBeUndefined();
+  const rows = page!.client.getQueryData<object[]>(["contacts"])!;
+  expect(rows.length).toBeGreaterThan(0);
+  for (const key of ["phone", "email", "tg", "vk", "location", "budget", "participation_periods"]) {
+    expect(rows[0]).not.toHaveProperty(key);
+  }
   expect(link.href).toContain(`/contacts/${person.user_id}`);
   await act(async () => link.click());await waitForPage(page!);expect(page!.container.textContent).toContain("Профиль участника");expect(document.querySelector('[role="tooltip"]')).toBeNull();
 });

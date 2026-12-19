@@ -12,19 +12,27 @@ import { useUnsavedChanges } from "./unsavedChangesHooks";
 import s from "./ProfileFeatures.module.css";
 import w from "./Workspace.module.css";
 const categories: [NotificationCategory, string][] = [["tracker", "Изменения тикетов трекера"], ["applications", "Новые и одобренные заявки"], ["pgas", "Новые документы ПГАС"]];
-const channels: [NotificationChannel, string][] = [["email", "Почта"], ["telegram", "Telegram"], ["vk", "VK"]];
+const channels: [NotificationChannel, string][] = [["email", "Почта"], ["vk", "VK"]];
 /** «не подключён» in agreement with the channel's name, for a single one. */
 const notConnected: Record<NotificationChannel, string> = { email: "не подключена", telegram: "не подключён", vk: "не подключён" };
 
-/** What each channel does now (BOT_API.md, stage 3). An older server sends no `channels`:
- *  the former line stays. The choice of a channel without sending is kept as before. */
+/** TagAll forwards VK deliveries. Preserve legacy telegram flags on save without
+ * presenting them as controls for the subscription, which belongs to TagAll. */
 function ChannelNotes({ state }: { state: PreferenceSettings["channels"] }) {
-  if (!state) return <p className={w.muted}>Отправка ещё не подключена. Выбор сохраняется для будущего подключения каналов.</p>;
+  if (!state) return <p className={w.muted}>Сайт не передал состояние каналов. Настройки можно сохранить.</p>;
   const off = channels.filter(([key]) => state[key] === "not_connected");
   const names = off.map(([, title]) => title), last = names.length - 1;
   return <div className={s.channelNotes}>
     {state.vk === "ready" && <p className={w.muted}>В VK уведомления приходят от бота сообщества: вид события, название и ссылка.</p>}
     {state.vk === "link_required" && <p className={w.muted}>Чтобы получать уведомления в VK, <Link to={`${getProfileSettingsRoute()}#${BOT_LINK_ANCHOR}`}>привяжите бота</Link>.</p>}
+    {state.vk !== "not_connected" && (
+      <p className={w.muted}>
+        Для пересылки в Telegram выберите события в столбце VK и отправьте <code>/telegram</code>{" "}
+        боту в личных сообщениях VK. После привязки TagAll может присылать и подробности изменений.
+        Чтобы отключить уведомления сайта, отправьте <code>/site_off</code> в личные сообщения TagAll.
+        Команда <code>/tg_off</code> в беседе VK отключает только упоминания из этой беседы.
+      </p>
+    )}
     {off.length > 0 && <p className={w.muted}>{off.length === 1 ? `${names[0]} пока ${notConnected[off[0][0]]}` : `${names.slice(0, last).join(", ")} и ${names[last]} пока не подключены`}: выбор сохраняется на будущее.</p>}
   </div>;
 }

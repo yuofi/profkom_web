@@ -1,0 +1,15 @@
+node_modules
+.git
+# The standard builder needs the public frontend/.env. Backend secrets live outside this context.
+.env.local
+.env.*.local
+**/*.pem
+**/*.key
+**/KMB.md
+**/KMB.md.gz
+**/КМБ.md*
+**/*.csv
+**/*.db
+**/*.sqlite*
+playwright-report
+test-results

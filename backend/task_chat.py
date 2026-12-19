@@ -34,6 +34,8 @@ FEATURE = "chat_announcements_v1"
 LEASE_SECONDS = 90
 CODE_TTL = timedelta(minutes=10)
 JOB_TTL = timedelta(hours=24)
+# Leave a typed empty recipient list for the independent account retention callback.
+RETIRED_PAYLOAD = '{"recipient_vk_ids":[]}'
 SHA = r"^[0-9a-f]{64}$"
 ERRORS = frozenset({"vk_unavailable", "vk_timeout", "chat_unavailable", "bot_removed", "bot_not_admin",
     "not_in_chat", "recipient_missing", "missing_vk", "permission_denied", "binding_changed", "task_unavailable",
@@ -356,6 +358,8 @@ def enqueue(session, task_id, uid, intent, assignee_ids, at=None):
 def invalid_reason(session, job, at):
     from task_queues import task_read
     if job.expires_at <= stamp(at): return "expired"
+    if job.payload_json == RETIRED_PAYLOAD:
+        return "payload_changed"
     task = session.get(TaskORM, job.task_id)
     if not task: return "task_unavailable"
     tracker = session.query(TaskTrackerORM).filter_by(task_id=task.task_id).first()
@@ -521,6 +525,7 @@ def apply_results(session, results, at):
             sent = session.query(Part).filter_by(announcement_id=job.announcement_id, state="sent").count()
             if sent == job.parts_total:
                 job.state, job.sent_at, job.error_code = "sent", stamp(at), None
+                job.payload_json, job.recipient_user_ids_json = RETIRED_PAYLOAD, "[]"
             elif job.state == "cancelled":
                 job.state = "partial"
             job.revision += 1
@@ -586,9 +591,19 @@ def clean(session, at):
     session.query(Audience).filter(Audience.roster_at <= stamp(at-audiences.ROSTER_TTL)).update(
         {Audience.roster_at: None, Audience.roster_json: None}, synchronize_session=False)
     has_sent_part = exists().where(Part.announcement_id == Job.announcement_id, Part.state == "sent").correlate(Job)
-    session.query(Job).filter(Job.state.in_(("pending", "sending")), Job.expires_at <= stamp(at)).update(
-        {Job.state: case((has_sent_part, "partial"), else_="cancelled"), Job.error_code: "expired",
-         Job.revision: Job.revision+1}, synchronize_session=False)
+    # Keep part hashes, receipts and the lease needed for a delayed report.
+    # Failed or partial jobs can still be retried until the original deadline.
+    expired = Job.expires_at <= stamp(at)
+    closing = Job.state.in_(("pending", "sending")) & expired
+    retire = (Job.payload_json != RETIRED_PAYLOAD) & (Job.state.in_(("sent", "cancelled")) | expired)
+    terminal = case((has_sent_part, "partial"), else_="cancelled")
+    session.query(Job).filter(closing | retire).update({
+        Job.state: case((closing, terminal), else_=Job.state),
+        Job.error_code: case((closing, "expired"), else_=Job.error_code),
+        Job.revision: case((closing, Job.revision + 1), else_=Job.revision),
+        Job.payload_json: RETIRED_PAYLOAD,
+        Job.recipient_user_ids_json: "[]",
+    }, synchronize_session=False)
 
 
 def register_routes(router):
@@ -726,6 +741,11 @@ def anonymize(session, uid, old_pid, new_pid):
         ids = json.loads(job.recipient_user_ids_json)
         payload = json.loads(job.payload_json)
         owned = job.created_by_user_id == uid
+        if job.payload_json == RETIRED_PAYLOAD:
+            if owned:
+                job.created_by_user_id = 0
+                job.revision += 1
+            continue
         mentioned = link and link.vk_user_id in payload["recipient_vk_ids"]
         if uid not in ids and not owned and not mentioned: continue
         if uid in ids:

@@ -32,6 +32,12 @@ dist-ssr
 stats.html
 certs/*
 *.pem
+*.key
+/backend/temp.txt
+KMB.md
+KMB.md.gz
+КМБ.md
+КМБ.md.gz
 profcom.session.sql
 graphify-out
 .gemini

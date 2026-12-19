@@ -97,6 +97,16 @@ def update_schedule(task_id, cur, payload):
         return projection(row)
 
 
+def anonymize(session, uid, _old_pid, _new_pid):
+    """Cancel pending actions of a purged author. Keep the fact of a past send."""
+    schedules = session.query(TaskReminderScheduleORM).filter_by(actor_user_id=uid)
+    for row in schedules:
+        if row.sent_at is None:
+            clear(row)
+        else:
+            row.actor_user_id = None
+
+
 def clear(row, *, sent_at=None):
     row.due_at = row.retry_at = None
     row.sent_at = sent_at

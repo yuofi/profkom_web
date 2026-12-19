@@ -32,7 +32,6 @@ REFRESH_URL = "/api/auth/refresh"
 PROFILE_ME_URL = "/api/profile/me"
 
 INVALID_CREDENTIALS = "Invalid credentials"
-NO_PASSWORD = "No password set for this account. Please login via VK."
 BANNED = "User is banned"
 OLD_REQUIRED = "Old password is required"
 OLD_INVALID = "Invalid old password"
@@ -286,12 +285,12 @@ def test_гигантский_пароль_не_должен_ронять_сер
 # ═════════════════════════════════════════════════════════════
 #  4. login — аккаунт без пароля, бан, порядок проверок
 # ═════════════════════════════════════════════════════════════
-def test_аккаунт_без_пароля_отправляют_в_вк(client, make_user):
-    """hashed_password пуст (VK-only) → 401 с подсказкой про VK."""
+def test_аккаунт_без_пароля_не_раскрывает_привязку_вк(client, make_user):
+    """Пустой hashed_password (VK-only) даёт ту же ошибку, что и неверный пароль."""
     actor = make_user(password=None)
     r = client.post(LOGIN_URL, json={"email": actor.email, "password": "любой"})
     assert r.status_code == 401, f"Ожидался 401, получено {r.status_code}: {r.text}"
-    assert r.json()["detail"] == NO_PASSWORD
+    assert r.json()["detail"] == INVALID_CREDENTIALS
 
 
 def test_аккаунт_без_пароля_не_пускают_и_с_пустым_паролем(client, make_user):
@@ -299,7 +298,7 @@ def test_аккаунт_без_пароля_не_пускают_и_с_пусты
     actor = make_user(password=None)
     r = client.post(LOGIN_URL, json={"email": actor.email, "password": ""})
     assert r.status_code == 401, f"Ожидался 401, получено {r.status_code}: {r.text}"
-    assert r.json()["detail"] == NO_PASSWORD
+    assert r.json()["detail"] == INVALID_CREDENTIALS
 
 
 def test_забаненный_с_верным_паролем_получает_403(client, make_user):
@@ -329,11 +328,11 @@ def test_порядок_проверок_пароль_раньше_бана(clie
 
 
 def test_порядок_проверок_отсутствие_пароля_раньше_бана(client, make_user):
-    """Забаненный VK-only аккаунт сообщает про VK, а не про бан."""
+    """Ответ скрывает и наличие VK, и бан."""
     actor = make_user(password=None, banned=True)
     r = client.post(LOGIN_URL, json={"email": actor.email, "password": "что-угодно"})
     assert r.status_code == 401, f"Ожидался 401, получено {r.status_code}: {r.text}"
-    assert r.json()["detail"] == NO_PASSWORD
+    assert r.json()["detail"] == INVALID_CREDENTIALS
 
 
 def test_порядок_проверок_email_раньше_всего(client, make_user):

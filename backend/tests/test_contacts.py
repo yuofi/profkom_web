@@ -1,13 +1,4 @@
-"""
-Тесты справочника контактов:
-
-* ``GET  /api/contacts``        — main.py:866, БЕЗ какой-либо авторизации
-* ``POST /api/contacts/filter`` — main.py:871, требует ``require_admin``
-
-Главная находка вынесена в отдельный блок тестов в начале файла:
-``GET /api/contacts`` отдаёт ПОЛНЫЙ справочник персональных данных
-(email, телефон, ВК, телеграм, место проживания) любому анониму из интернета.
-"""
+"""Authorization, compact directory rows, and full single-participant profiles."""
 from __future__ import annotations
 
 import pytest
@@ -17,7 +8,10 @@ from database import db
 CONTACTS_URL = "/api/contacts"
 FILTER_URL = "/api/contacts/filter"
 
-# Полный набор полей модели ContactInfoOut (main.py:111-113).
+SUMMARY_FIELDS = {
+    "user_id", "surname", "name", "patronymic", "group_number",
+    "blocks", "in_profcom", "photo_url",
+}
 CONTACT_OUT_FIELDS = {
     "user_id",
     "email",
@@ -91,16 +85,11 @@ def _join_blocks(make_user, block_names: list[str], **user_kwargs):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  GET /api/contacts — УТЕЧКА ПЕРСОНАЛЬНЫХ ДАННЫХ
+#  GET /api/contacts — проверка доступа
 # ═══════════════════════════════════════════════════════════════════
 
 
-def test_аноним_получает_полный_справочник_с_персональными_данными(client, anon, make_user):
-    """
-    ДОКУМЕНТИРУЕТ ДЕФЕКТ: GET /api/contacts не имеет ни одной зависимости
-    авторизации, поэтому любой анонимный запрос выгружает email, телефон,
-    ВК и телеграм всех пользователей сразу.
-    """
+def test_аноним_не_видит_ни_список_ни_отдельный_профиль(client, anon, make_user):
     victim = make_user(
         email="victim@test.ru",
         phone="+79990001122",
@@ -109,8 +98,10 @@ def test_аноним_получает_полный_справочник_с_пе
         location="Москва, Ленинский 12-34",
     )
 
-    response = client.get(CONTACTS_URL, headers=anon)
-    _assert_endpoint_secured(response)
+    for params in ({}, {"user_id": victim.user_id}):
+        response = client.get(CONTACTS_URL, headers=anon, params=params)
+        _assert_endpoint_secured(response)
+        assert victim.email not in response.text
 
 
 def test_анониму_должны_отказывать_в_справочнике_контактов(client, anon, make_user):
@@ -126,7 +117,7 @@ def test_анониму_должны_отказывать_в_справочни�
     "header_name",
     ["мусорный_токен", "просроченный_токен", "чужая_подпись", "refresh_токен", "без_схемы"],
 )
-def test_любой_невалидный_токен_не_мешает_выгрузить_справочник(
+def test_невалидный_токен_не_позволяет_выгрузить_справочник(
     client,
     make_user,
     expired_access_token,
@@ -134,10 +125,6 @@ def test_любой_невалидный_токен_не_мешает_выгру
     refresh_typed_token,
     header_name,
 ):
-    """
-    ДОКУМЕНТИРУЕТ ДЕФЕКТ: раз авторизации нет, качество токена не проверяется вообще —
-    мусор в заголовке Authorization даёт тот же полный справочник.
-    """
     actor = make_user()
     tokens = {
         "мусорный_токен": "Bearer not-a-jwt-at-all",
@@ -151,16 +138,14 @@ def test_любой_невалидный_токен_не_мешает_выгру
     _assert_endpoint_secured(response)
 
 
-def test_забаненный_пользователь_тоже_получает_справочник(client, banned_user):
-    """ДОКУМЕНТИРУЕТ ДЕФЕКТ: бан не мешает выгрузить контакты — авторизации нет."""
+def test_забаненный_пользователь_не_получает_справочник(client, banned_user):
     response = client.get(CONTACTS_URL, headers=banned_user.headers)
     _assert_endpoint_secured(response)
 
 
-def test_токен_удалённого_пользователя_не_мешает_получить_справочник(client, make_user):
-    """ДОКУМЕНТИРУЕТ ДЕФЕКТ: токен удалённого аккаунта тоже «работает»."""
+def test_токен_удалённого_пользователя_не_даёт_доступ(client, make_user):
     ghost = make_user()
-    alive = make_user()
+    make_user()
     db.delete_user(ghost.user_id)
 
     response = client.get(CONTACTS_URL, headers=ghost.headers)
@@ -172,7 +157,7 @@ def test_токен_удалённого_пользователя_не_меша�
 # ═══════════════════════════════════════════════════════════════════
 
 
-def test_справочник_возвращает_все_поля_contactinfoout(client, make_user, admin):
+def test_отдельный_профиль_возвращает_все_поля_contactinfoout(client, make_user, admin):
     """Счастливый путь: 200 и полный ContactInfoOut со всеми полями и типами."""
     target = make_user(
         email="full@test.ru",
@@ -190,9 +175,12 @@ def test_справочник_возвращает_все_поля_contactinfoou
         photo_url="https://global.s3.cloud.ru/test-bucket/avatars/x.jpg",
     )
 
-    response = client.get(CONTACTS_URL, headers=admin.headers)
+    listed = client.get(CONTACTS_URL, headers=admin.headers).json()
+    assert all(set(row) == SUMMARY_FIELDS for row in listed)
+    response = client.get(CONTACTS_URL, headers=admin.headers, params={"user_id": target.user_id})
     assert response.status_code == 200, response.text
     payload = response.json()
+    assert len(payload) == 1
     assert isinstance(payload, list), "Ответ обязан быть списком"
 
     item = next(c for c in payload if c["user_id"] == target.user_id)
@@ -249,7 +237,7 @@ def test_default_avatar_если_своего_фото_нет(client, make_user,
 def test_справочник_отдаёт_действующих_и_скрывает_забаненных(
     client, make_user, admin, superuser, banned_user
 ):
-    """Никакой фильтрации по роли или бану в списке нет."""
+    """Бан скрывает участника при любой роли читателя."""
     plain = make_user()
     payload = client.get(CONTACTS_URL, headers=admin.headers).json()
     assert _ids(payload) == {plain.user_id, admin.user_id, superuser.user_id}
@@ -387,7 +375,7 @@ def test_фильтр_с_токеном_удалённого_пользоват�
 
 
 def test_забаненный_админ_получает_403_бан_раньше_проверки_прав(client, make_user):
-    """Бан проверяется в get_current_user, то есть раньше require_admin."""
+    """Бан проверяется в get_current_user для всех ролей."""
     banned_admin = make_user(admin=True, banned=True)
     response = client.post(FILTER_URL, json={}, headers=banned_admin.headers)
     assert response.status_code == 403
@@ -408,7 +396,7 @@ def test_админ_получает_200(client, admin):
 
 
 def test_суперпользователь_получает_200(client, superuser):
-    """super_user проходит require_admin даже без admin=True."""
+    """Доступ разрешён в том числе суперпользователю без admin=True."""
     assert db.get_user(superuser.user_id).admin is False, "Фикстура не ставит admin вручную"
     response = client.post(FILTER_URL, json={}, headers=superuser.headers)
     assert response.status_code == 200, response.text
@@ -551,8 +539,8 @@ def test_пустой_фильтр_возвращает_всех(client, make_us
     assert _ids(response.json()) == {a.user_id, b.user_id, admin.user_id}
 
 
-def test_форма_ответа_фильтра_совпадает_с_contactinfoout(client, make_user, admin):
-    """Фильтр отдаёт те же ContactInfoOut, что и GET /api/contacts."""
+def test_форма_ответа_фильтра_совпадает_с_компактным_списком(client, make_user, admin):
+    """Фильтр возвращает только поля краткой карточки."""
     target = make_user(
         group_number="303",
         phone="+70000000000",
@@ -565,11 +553,44 @@ def test_форма_ответа_фильтра_совпадает_с_contactinf
     assert response.status_code == 200, response.text
     payload = response.json()
     assert len(payload) == 1
-    _assert_contact_shape(payload[0])
+    assert set(payload[0]) == SUMMARY_FIELDS
     assert payload[0]["user_id"] == target.user_id
-    assert payload[0]["phone"] == "+70000000000"
     assert payload[0]["in_profcom"] is True
-    assert payload[0]["budget"] is False
+
+
+def test_search_uses_contact_details_without_returning_them(client, user, make_user):
+    target = make_user(
+        surname="Фёдоров", name="Пётр", group_number="305", budget=False,
+        email="private-directory@example.com", phone="+79990001234",
+        tg="@fake_handle", vk="https://vk.com/fake_page", in_profcom=True,
+    )
+    for q in (
+        "private-directory@EXAMPLE.COM", "+7 (999) 000-12-34", "9990001234",
+        "@FAKE_HANDLE", "@fake_page", "петр 305 Федоров",
+    ):
+        result = client.post(FILTER_URL, headers=user.headers, json={"q": q, "budget": False})
+        assert result.status_code == 200
+        assert _ids(result.json()) == {target.user_id}
+        assert set(result.json()[0]) == SUMMARY_FIELDS
+        assert target.email not in result.text
+        assert "79990001234" not in result.text
+
+    profile = client.get(CONTACTS_URL, headers=user.headers, params={"user_id": target.user_id})
+    assert profile.status_code == 200
+    assert profile.json()[0]["email"] == target.email
+    assert profile.json()[0]["phone"] == "+79990001234"
+    assert client.post(FILTER_URL, json={"q": target.email}).status_code == 401
+    db.update_user(user.user_id, account_state="pending")
+    assert client.post(FILTER_URL, headers=user.headers, json={"q": target.email}).status_code == 403
+
+
+def test_filter_input_is_not_echoed_in_errors(client, user):
+    marker = "private-directory@example.com"
+    for payload in ({"q": [marker]}, {"q": marker * 20}, [marker]):
+        result = client.post(FILTER_URL, headers=user.headers, json=payload)
+        assert result.status_code == 422
+        assert marker not in result.text
+        assert "input" not in result.json()["detail"][0]
 
 
 def test_фильтр_по_номеру_группы(client, make_user, admin):

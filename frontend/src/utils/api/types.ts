@@ -78,6 +78,11 @@ export interface ContactInfoOut extends ContactInfoIn {
   events_roles?: string;
 }
 
+/** The directory list, pickers and previews never receive profile-only fields. */
+export type ContactSummary = Pick<ContactInfoOut,
+  "user_id" | "surname" | "name" | "patronymic" | "group_number" | "blocks" | "in_profcom" | "photo_url"
+>;
+
 export interface MeOut extends ContactInfoOut  {
     banned: boolean;
     super_user: boolean;

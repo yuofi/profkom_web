@@ -21,6 +21,11 @@ def git(*args, cwd=ROOT, **kwargs):
 def test_the_rule():
     paths = ["backend/result.csv", "a/B.CSV", "site.db", "x.sqlite3", "x.db-wal", "profcom.session.sql", "backend/app.py", "docs/db.md"]
     assert violations(paths) == paths[:6]
+    sensitive = ["backend/md/КМБ.md", "backend/md/кмб.md.gz", "backend/temp.txt", "certs/privkey.pem", "tls.key",
+                 "frontend/public/md/KMB.md", "frontend/src/scripts/md/KMB.md.gz"]
+    assert violations(sensitive) == sensitive
+    for name in ("backend/md/КМБ.md", "backend/temp.txt", "frontend/public/md/KMB.md", "frontend/src/scripts/md/KMB.md"):
+        assert not (ROOT / name).exists()
 
 
 @pytest.mark.skipif(shutil.which("git") is None or not (ROOT / ".git").exists(), reason="needs a git checkout")

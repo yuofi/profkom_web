@@ -341,3 +341,34 @@ def test_avatar_queue_owns_only_unshared_objects_and_partial_storage_retry_is_id
     assert delete_pending_objects() == 2 and set(retried) == pending - {calls[0]}
     assert delete_pending_objects() == 0
     assert purge("2023-01-01T00:00:00+00:00", False)["purged_count"] == 0
+
+
+@pytest.mark.parametrize("sent,other", [(False, False), (True, False), (False, True)])
+def test_purge_reminder_author(client, work, superuser, make_user, sent, other):
+    from database import TaskReminderScheduleORM
+
+    person = make_user(password=None)
+    task_id = work["task"]["task_id"]
+    author = work["master"].user_id if other else person.user_id
+    timestamp = "2024-06-05T09:00:00+00:00"
+    with db._session() as session:
+        session.add(TaskReminderScheduleORM(
+            task_id=task_id, actor_user_id=author, revision=2, days_before=2,
+            due_at=None if sent else timestamp, retry_at=None if sent else timestamp,
+            sent_at=timestamp if sent else None,
+        ))
+        session.commit()
+    archive(client, superuser, person)
+    at = "2023-01-01T00:00:00+00:00"
+    before = snapshot()
+    purge(at, True)
+    assert snapshot() == before
+    assert purge(at, False)["purged_count"] == 1
+    assert purge(at, False)["purged_count"] == 0
+    with db._session() as session:
+        row = session.get(TaskReminderScheduleORM, task_id)
+        assert row.actor_user_id == (author if other else None)
+        assert row.due_at == row.retry_at == (timestamp if other else None)
+        assert row.sent_at == (timestamp if sent else None)
+        assert row.days_before == (2 if sent or other else None)
+        assert row.revision == (2 if sent or other else 3)

@@ -7,7 +7,7 @@ import { focusManager } from "@tanstack/react-query";
 import { api } from "../../utils/api";
 import { createFixtures } from "../../mocks/fixtures";
 import { installMockTransport } from "../../mocks/transport";
-import { mountWorkspace, settle, change } from "../../test/workspace";
+import { mountWorkspace, settle, change, waitForPage } from "../../test/workspace";
 import { BlockRequestsPage } from "./MembershipPages";
 import { TaskPage } from "./TaskPages";
 import { DirectoryPage } from "./DirectoryPages";
@@ -231,6 +231,7 @@ it("combines contact category with search/block filters and shows an accurate em
     page.container.querySelector("input")!,
     "несуществующий участник",
   );
+  await waitForPage(page, () => page!.container.textContent?.includes("Подходящих контактов нет") ?? false);
   expect(page.container.textContent).toContain("Подходящих контактов нет");
 });
 

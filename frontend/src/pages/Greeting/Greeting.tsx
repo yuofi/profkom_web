@@ -40,7 +40,8 @@ export const GreetingPage = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   // The page a missing or ended session was sent here from (ProtectedRoute), checked (GL-13).
-  const target = returnPath((useLocation().state as { from?: unknown } | null)?.from);
+  const { state, search, hash } = useLocation();
+  const target = returnPath((state as { from?: unknown } | null)?.from);
   const { session, loading } = useSession();
 
   const gradientClipPath =
@@ -77,6 +78,9 @@ export const GreetingPage = () => {
   // Pending, rejected and temporary-password sessions keep this page (GL-26).
   if (!loading && isWorkingSession(session))
     return <Navigate to={target} replace />;
+
+  // A link opened within the SPA can arrive after the initial address cleanup.
+  if (search || hash) return <Navigate to="/auth" replace state={state} />;
 
   return (
     <div className={styles.container}>

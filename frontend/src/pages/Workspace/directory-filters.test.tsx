@@ -2,47 +2,85 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { installMockTransport } from "../../mocks/transport";
-import { mountWorkspace, settle, change, submit } from "../../test/workspace";
+import { mountWorkspace, settle, change, submit, waitForPage } from "../../test/workspace";
 import { directoryApi } from "../../utils/api/directory.api";
 import { membershipApi } from "../../utils/api/membership.api";
-import type { ContactInfoOut } from "../../utils/api/types";
+import type { ContactSummary } from "../../utils/api/types";
 import { DirectoryPage } from "./DirectoryPages";
 
 let page: Awaited<ReturnType<typeof mountWorkspace>> | undefined;
 let mock: ReturnType<typeof installMockTransport> | undefined;
 afterEach(async () => { await page?.cleanup(); page = undefined; mock?.restore(); mock = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-const person = (user_id: number, surname: string, group_number: string, budget: boolean): ContactInfoOut => ({
-  user_id, surname, name: "Тест", patronymic: "", kkr_name: surname, group_number, location: "", blocks: "",
-  phone: "", vk: "", tg: "", email: `${user_id}@example.com`, budget, in_profcom: true,
+const person = (user_id: number, surname: string, group_number: string): ContactSummary => ({
+  user_id, surname, name: "Тест", patronymic: "", group_number, blocks: "", in_profcom: true,
 });
 const select = (root: ParentNode, label: string) =>
   Array.from(root.querySelectorAll("label")).find((l) => l.textContent?.startsWith(label))!.querySelector("select")!;
 
-it("contacts find a Telegram or VK username with or without @", async () => {
+it("sends searches only in an authorized request body, with no private fields in the list or query key", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
-  vi.spyOn(directoryApi, "contacts").mockResolvedValue([
-    { ...person(201, "Синтетический", "301", true), tg: "https://t.me/fake_handle", vk: "https://vk.com/fake_page" },
-    person(202, "Другой", "301", true),
-  ]);
+  const first = mock.state.people[0];
+  const email = `member${first.user_id}@example.com`;
   page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
-  await settle(); await settle();
-  const search = page.container.querySelector<HTMLInputElement>('[placeholder="Имя, группа, почта или ник"]')!;
-  for (const query of ["@Fake_Handle", "fake_page", "@fake_page"]) {
-    await change(search, query);
+  await waitForPage(page);
+  const search = page.container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  expect(search.placeholder).toContain("телефон");
+  expect(search.autocomplete).toBe("off");
+  expect(mock.adapter.history.post.some(r => r.url === "/contacts/filter")).toBe(false);
+  await change(search, "незавершённый запрос");
+  await change(search, email);
+  await waitForPage(page);
+  const requests = mock.adapter.history.post.filter(r => r.url === "/contacts/filter");
+  expect(requests).toHaveLength(1);
+  expect(requests[0].params).toBeUndefined();
+  expect(JSON.parse(requests[0].data)).toEqual({ q: email, in_profcom: true });
+  expect(page.container.querySelectorAll('[class*="contactGrid"] h2 a')).toHaveLength(1);
+  expect(page.container.querySelector('[class*="contactGrid"] h2 a')?.getAttribute("href")).toBe(`/contacts/${first.user_id}`);
+  expect(page.container.textContent).not.toContain(email);
+  expect(JSON.stringify(page.client.getQueryCache().getAll().map(q => q.queryKey))).not.toContain(email);
+  expect(JSON.stringify(sessionStorage)).not.toContain(email);
+  expect(JSON.stringify(localStorage)).not.toContain(email);
+  expect(window.location.href).not.toContain(email);
+  expect(mock.adapter.history.get.some(r => r.url === "/contacts/emails" || r.params?.user_id)).toBe(false);
+  const phone = mock.state.profile.phone;
+  await change(search, phone);
+  await waitForPage(page);
+  expect(JSON.parse(mock.adapter.history.post.filter(r => r.url === "/contacts/filter").at(-1)!.data).q).toBe(phone);
+  expect(page.container.textContent).not.toContain(phone);
+});
+
+it("keeps a handle intact in the body and does not display a stale result after clearing", async () => {
+  mock = installMockTransport("organizer", { delay: 0 });
+  const target = person(201, "Синтетический", "301");
+  vi.spyOn(directoryApi, "contacts").mockResolvedValue([target, person(202, "Другой", "301")]);
+  const filter = vi.spyOn(directoryApi, "search").mockResolvedValue([target]);
+  page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
+  await waitForPage(page);
+  const input = page.container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  for (const q of ["@Fake_Handle", "fake_page", "@fake_page"]) {
+    await change(input, q);
+    await waitForPage(page);
+    expect(filter).toHaveBeenLastCalledWith({ q }, expect.any(AbortSignal));
     expect(page.container.textContent).toContain("Синтетический");
     expect(page.container.textContent).not.toContain("Другой");
   }
+  await change(input, "");
+  await waitForPage(page);
+  expect(page.container.textContent).toContain("Другой");
 });
 
 it("contacts filter by funding and by the course of the group", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
-  vi.spyOn(directoryApi, "contacts").mockResolvedValue([
-    person(201, "Первокурсникова", "101", true),
-    person(202, "Контрактов", "301", false),
-    person(203, "Третьекурсников", " 305", true),
-    person(204, "Безгруппов", "", true),
-  ]);
+  const all = [
+    person(201, "Первокурсникова", "101"),
+    person(202, "Контрактов", "301"),
+    person(203, "Третьекурсников", " 305"),
+    person(204, "Безгруппов", ""),
+  ];
+  vi.spyOn(directoryApi, "contacts").mockResolvedValue(all);
+  vi.spyOn(directoryApi, "search").mockImplementation(async ({ budget }) =>
+    all.filter(item => (item.user_id !== 202) === budget));
   page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
   await settle(); await settle();
   const shown = () => ["Первокурсникова", "Контрактов", "Третьекурсников", "Безгруппов"].filter((n) => page!.container.textContent!.includes(n));
@@ -50,9 +88,9 @@ it("contacts filter by funding and by the course of the group", async () => {
   const cardNames = () => Array.from(page!.container.querySelectorAll('[class*="contactGrid"] section h2 a'), link => link.textContent?.trim());
   expect(cardNames()).toEqual(["Безгруппов Тест", "Контрактов Тест", "Первокурсникова Тест", "Третьекурсников Тест"]);
   expect(Array.from(select(page.container, "Курс").options).map((o) => o.textContent)).toEqual(["Все курсы", "1 курс", "3 курс"]);
-  await change(select(page.container, "Форма обучения"), "contract");
+  await change(select(page.container, "Форма обучения"), "contract");await waitForPage(page);
   expect(shown()).toEqual(["Контрактов"]);
-  await change(select(page.container, "Форма обучения"), "budget");
+  await change(select(page.container, "Форма обучения"), "budget");await waitForPage(page);
   expect(shown()).toEqual(["Первокурсникова", "Третьекурсников", "Безгруппов"]);
   expect(cardNames()).toEqual(["Безгруппов Тест", "Первокурсникова Тест", "Третьекурсников Тест"]);
   await change(select(page.container, "Курс"), "3");
@@ -65,8 +103,8 @@ it("contacts use compact cards and separate account management", async () => {
   mock = installMockTransport("chair", { delay: 0 });
   // Archiving is a per-target capability of the category read (PE-01): known mock people.
   vi.spyOn(directoryApi, "contacts").mockResolvedValue([
-    person(101, "Первокурсникова", "101", true),
-    person(102, "Контрактов", "301", false),
+    person(101, "Первокурсникова", "101"),
+    person(102, "Контрактов", "301"),
   ]);
   page = await mountWorkspace(<DirectoryPage />, { role: "chair" });
   await settle(); await settle();
@@ -101,7 +139,7 @@ it("contacts use compact cards and separate account management", async () => {
 
 it("D-08: the profile, block links and account management stay separate controls in a sensible order", async () => {
   mock = installMockTransport("chair", { delay: 0 });
-  const member = { ...person(101, "Первокурсникова", "101", true), blocks: mock.state.blocks[0].name };
+  const member = { ...person(101, "Первокурсникова", "101"), blocks: mock.state.blocks[0].name };
   vi.spyOn(directoryApi, "contacts").mockResolvedValue([member]);
   page = await mountWorkspace(<DirectoryPage />, { role: "chair" });
   await settle(); await settle();
@@ -117,7 +155,7 @@ it("D-08: the profile, block links and account management stay separate controls
 it("D-08: only who may manage an account sees the management in the card", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
   vi.spyOn(membershipApi, "blocks").mockResolvedValue([]);
-  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(101, "Первокурсникова", "101", true), person(102, "Контрактов", "301", false)]);
+  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(101, "Первокурсникова", "101"), person(102, "Контрактов", "301")]);
   page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
   await settle(); await settle();
   const cards = () => Array.from(page!.container.querySelectorAll('[class*="contactGrid"] > section'));
@@ -136,7 +174,7 @@ it("D-08: only who may manage an account sees the management in the card", async
 it.each([[true, "40px"], [false, "48px"]])("D-08: a phone (%s) shows each contact as a list row with a %s avatar", async (phone, size) => {
   mock = installMockTransport("organizer", { delay: 0 });
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 768px)" ? phone : !phone, media: query, addEventListener() {}, removeEventListener() {} }));
-  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(201, "Первокурсникова", "101", true)]);
+  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(201, "Первокурсникова", "101")]);
   page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
   await settle(); await settle();
   const avatar = page.container.querySelector<HTMLElement>('[class*="contactGrid"] > section [class*="header"] > :first-child')!;
@@ -145,7 +183,7 @@ it.each([[true, "40px"], [false, "48px"]])("D-08: a phone (%s) shows each contac
 
 it("account management hides archiving that the server refuses and closes before its reread", async () => {
   mock = installMockTransport("chair", { delay: 0 });
-  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(101, "Обычная", "101", true), person(104, "Председатель", "301", true)]);
+  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(101, "Обычная", "101"), person(104, "Председатель", "301")]);
   const category = vi.spyOn(membershipApi, "category");
   page = await mountWorkspace(<DirectoryPage />, { role: "chair" });
   await settle(); await settle();
@@ -168,7 +206,7 @@ it("account management hides archiving that the server refuses and closes before
 
 it("account management does not blame the chair rule when the archive check could not be read (PE-01)", async () => {
   mock = installMockTransport("chair", { delay: 0 });
-  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(101, "Обычная", "101", true)]);
+  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(101, "Обычная", "101")]);
   vi.spyOn(membershipApi, "categories").mockRejectedValue(Object.assign(new Error("offline"), { status: 503 }));
   page = await mountWorkspace(<DirectoryPage />, { role: "chair" });
   await settle(); await settle();
@@ -183,7 +221,7 @@ it("account management does not blame the chair rule when the archive check coul
 it("links full block names without avatar chips and marks only the explicit master ID", async () => {
   mock = installMockTransport("chair", { delay: 0 });
   const title = "Очень длинное название блока для проверки компактной карточки и полной ссылки";
-  const master = person(201, "Одинаковая", "301", true), namesake = person(202, "Одинаковая", "301", true);
+  const master = person(201, "Одинаковая", "301"), namesake = person(202, "Одинаковая", "301");
   namesake.blocks = title;
   vi.spyOn(directoryApi, "contacts").mockResolvedValue([master, namesake]);
   vi.spyOn(membershipApi, "blocks").mockResolvedValue([{ ...mock.state.blocks[0], block_id: "stable-master-block", name: title, master: { ...mock.state.blocks[0].master!, user: { user_id: master.user_id, display_name: "Одинаковая Тест", avatar_url: null } } }]);
@@ -209,7 +247,7 @@ it("widening the window from a phone opens the collapsed filters again (PE-09)",
   mock = installMockTransport("organizer", { delay: 0 });
   let listener: ((event: MediaQueryListEvent) => void) | undefined;
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: (_: string, handler: (event: MediaQueryListEvent) => void) => { listener = handler; }, removeEventListener: () => { listener = undefined; } }));
-  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(201, "Первокурсникова", "101", true)]);
+  vi.spyOn(directoryApi, "contacts").mockResolvedValue([person(201, "Первокурсникова", "101")]);
   page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
   await settle();
   const filters = () => page!.container.querySelector<HTMLDetailsElement>('details[class*="filterDetails"]')!;
@@ -218,22 +256,23 @@ it("widening the window from a phone opens the collapsed filters again (PE-09)",
   expect(filters().open).toBe(true);
 });
 
-it("the search takes ё as е and the words in any order (PE-23)", async () => {
+it("keeps the query and allows retry when a search fails without falling back to all people", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
-  vi.spyOn(directoryApi, "contacts").mockResolvedValue([
-    { ...person(201, "Фёдоров", "101", true), name: "Пётр" },
-    { ...person(202, "Мастерова", "301", false), name: "Мария" },
-  ]);
+  const target = person(201, "Фёдоров", "101");
+  vi.spyOn(directoryApi, "contacts").mockResolvedValue([target, person(202, "Мастерова", "301")]);
+  const lookup = vi.spyOn(directoryApi, "search").mockRejectedValueOnce(new Error("Временная ошибка")).mockResolvedValue([target]);
   page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
-  await settle(); await settle();
-  const search = page.container.querySelector<HTMLInputElement>('input[type="search"]')!;
-  const shown = () => ["Фёдоров", "Мастерова"].filter((n) => page!.container.textContent!.includes(n));
-  await change(search, "федоров");
-  expect(shown()).toEqual(["Фёдоров"]);
-  await change(search, "  мария   МАСТЕРОВА ");
-  expect(shown()).toEqual(["Мастерова"]);
-  await change(search, "петр 101");
-  expect(shown()).toEqual(["Фёдоров"]);
+  await waitForPage(page);
+  const input = page.container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await change(input, "петр 101");
+  await waitForPage(page);
+  expect(page.container.textContent).not.toContain("Мастерова");
+  expect(input.value).toBe("петр 101");
+  const button = [...page.container.querySelectorAll("button")].find(b => b.textContent?.includes("Обновить данные"))!;
+  await act(async () => button.click());
+  await waitForPage(page);
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(page.container.textContent).toContain("Фёдоров");
 });
 
 it("the address list is read, not saved, and offers a copy (PE-20)", async () => {

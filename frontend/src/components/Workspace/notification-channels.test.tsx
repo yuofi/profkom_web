@@ -15,9 +15,9 @@ afterEach(async () => { await page?.cleanup();page = undefined;mock?.restore();m
 
 const READY = "В VK уведомления приходят от бота сообщества: вид события, название и ссылка.";
 const LINK = "Чтобы получать уведомления в VK, привяжите бота.";
-const OFF = "Почта и Telegram пока не подключены: выбор сохраняется на будущее.";
-const ALL_OFF = "Почта, Telegram и VK пока не подключены: выбор сохраняется на будущее.";
-const FORMER = "Отправка ещё не подключена. Выбор сохраняется для будущего подключения каналов.";
+const OFF = "Почта пока не подключена: выбор сохраняется на будущее.";
+const ALL_OFF = "Почта и VK пока не подключены: выбор сохраняется на будущее.";
+const FORMER = "Сайт не передал состояние каналов. Настройки можно сохранить.";
 const LINKED_NOTE = "Уведомления сайта приходят в VK по настройкам ниже.";
 const text = () => (page!.container.textContent ?? "").replace(/\u00a0/g, " ");
 const box = (label: string) => page!.container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
@@ -38,6 +38,10 @@ it.each([
   for (const phrase of hidden) expect(text()).not.toContain(phrase);
   expect(text()).not.toContain("Отправка ещё не подключена");
   expect(vkBoxes()).toEqual(vk);
+  expect(page.container.querySelector('input[aria-label$=": Telegram"]')).toBeNull();
+  for (const command of ["/telegram", "/site_off", "/tg_off"]) {
+    expect(text().includes(command)).toBe(bot !== "off");
+  }
   // A choice for a channel without sending is still kept: no box is locked.
   expect([...page.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter((input) => input.disabled)).toEqual([]);
   // «привяжите бота» leads to the bot block of the same page.
@@ -48,15 +52,17 @@ it.each([
 
 it("keeps the former line and the usable table for an older server without channels", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
-  const preferences: Preferences = { tracker: { email: false, telegram: false, vk: false }, applications: { email: false, telegram: false, vk: false }, pgas: { email: false, telegram: false, vk: false } };
+  const preferences: Preferences = { tracker: { email: false, telegram: false, vk: false }, applications: { email: false, telegram: false, vk: false }, pgas: { email: false, telegram: true, vk: false } };
   vi.spyOn(profileFeaturesApi, "preferences").mockResolvedValue({ revision: 1, preferences, delivery_status: "not_connected" });
   page = await mountWorkspace(<NotificationPreferences />, { session: structuredClone(mock.state.session) });
-  await waitForPage(page, () => !!box("Новые документы ПГАС: Telegram"));
+  await waitForPage(page, () => !!box("Новые документы ПГАС: Почта"));
   expect(text()).toContain(FORMER);
   for (const phrase of [READY, LINK, OFF, ALL_OFF]) expect(text()).not.toContain(phrase);
-  await act(async () => box("Новые документы ПГАС: Telegram")!.click());
+  await act(async () => box("Новые документы ПГАС: Почта")!.click());
   await submit(button("Сохранить настройки уведомлений")!.closest("form")!);
   await waitForPage(page, () => text().includes("Настройки сохранены"));
+  const sent = JSON.parse(mock.adapter.history.put.find(req => req.url === "/profile/me/notification-preferences")!.data);
+  expect(sent.preferences.pgas).toEqual({ email: true, telegram: true, vk: false });
 });
 
 it("shows the bot's line only for a working link on the settings page", async () => {

@@ -27,6 +27,6 @@ function UserPreview({ user }: { user: UserRef }) {
   const person = contacts.error && !canRetainData(contacts.error) ? undefined : contacts.data?.find(item => item.user_id === user.user_id);
   return <>
     <div className={s.identity}><ChipAvatar src={person?.photo_url ?? user.avatar_url} large /><div><strong>{person ? [person.surname, person.name, person.patronymic].filter(Boolean).join(" ") : user.display_name}</strong><small>Профиль участника</small></div></div>
-    {person ? <dl className={s.details}>{person.group_number && person.group_number !== "0" && <div><dt>Группа</dt><dd>{person.group_number}</dd></div>}{person.blocks && <div><dt>Команды</dt><dd>{person.blocks}</dd></div>}{person.location && <div><dt>Локация</dt><dd>{person.location}</dd></div>}</dl> : <p className={s.hint}>{contacts.isLoading ? "Загружаем профиль…" : "Дополнительные сведения недоступны"}</p>}
+    {person ? <dl className={s.details}>{person.group_number && person.group_number !== "0" && <div><dt>Группа</dt><dd>{person.group_number}</dd></div>}{person.blocks && <div><dt>Команды</dt><dd>{person.blocks}</dd></div>}</dl> : <p className={s.hint}>{contacts.isLoading ? "Загружаем профиль…" : "Дополнительные сведения недоступны"}</p>}
   </>;
 }

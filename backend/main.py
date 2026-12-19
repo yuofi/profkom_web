@@ -155,6 +155,19 @@ class ProfileOut(UserOut):
     tg: str
 
 
+class ContactSummary(BaseModel):
+    """Fields shared by directory cards, the team tree and participant pickers."""
+
+    user_id: int
+    surname: str
+    name: str
+    patronymic: str
+    group_number: str
+    blocks: str
+    in_profcom: bool
+    photo_url: Optional[str] = None
+
+
 class ContactInfoOut(ContactInfoIn):
     user_id: int
     photo_url: Optional[str] = None
@@ -313,6 +326,7 @@ class ProfileUpdate(BaseModel):
 
 
 class ContactFilter(BaseModel):
+    q: Optional[str] = Field(None, max_length=320)
     group_number: Optional[str] = None
     blocks: Optional[str] = None
     in_profcom: Optional[bool] = None
@@ -1502,19 +1516,19 @@ def _service_login(body: LoginIn, request: Request, issue):
 
 
 def _sign_in(body: LoginIn, request: Request, issue):
+    import login_throttle
     import service_account
+
     if service_account.login_matches(body.email):
         return _service_login(body, request, issue)
+
+    attempt = login_throttle.reserve(service_account.client_ip(request), str(body.email))
     user = db.get_user_by_email(str(body.email))
     # Its contact address is no sign-in: only ROOT_LOGIN reaches the service account.
-    if not user or service_account.is_service(user):
-        raise HTTPException(401, "Invalid credentials")
-
-    if not user.hashed_password:
-        raise HTTPException(401, "No password set for this account. Please login via VK.")
-
-    # The hash is checked outside any transaction; only issuing the tokens writes.
-    if not verify_password(body.password, user.hashed_password):
+    stored = user.hashed_password if user and not service_account.is_service(user) else None
+    # Keep bcrypt outside the write transaction, including for unavailable passwords.
+    verified = verify_password(body.password, stored or login_throttle.dummy_hash())
+    if not stored or not verified:
         raise HTTPException(401, "Invalid credentials")
 
     from auth import validate_account
@@ -1526,6 +1540,7 @@ def _sign_in(body: LoginIn, request: Request, issue):
                 or current.session_version != user.session_version):
             raise HTTPException(401, "Invalid credentials")
         validate_account(current)
+        attempt.release()
         return issue(current.user_id)
 
 
@@ -1961,10 +1976,24 @@ def exit_block(block_name: str, cur: User = Depends(get_current_user)):
 #  CONTACTS
 # ═══════════════════════════════════════════════════════════
 
-@router.get("/contacts", response_model=List[ContactInfoOut])
-def get_all_contacts(q:Optional[str]=None,group_number:Optional[str]=None,blocks:Optional[str]=None,in_profcom:Optional[bool]=None,budget:Optional[bool]=None,user_id:Optional[int]=None,cur:User=Depends(get_current_user)):
+@router.get("/contacts", response_model=list[ContactSummary] | list[ContactInfoOut])
+def get_all_contacts(
+    q: Optional[str] = None,
+    group_number: Optional[str] = None,
+    blocks: Optional[str] = None,
+    in_profcom: Optional[bool] = None,
+    budget: Optional[bool] = None,
+    user_id: Optional[int] = None,
+    cur: User = Depends(get_current_user),
+):
     from directory import contacts
-    return [ContactInfoOut(**c) for c in contacts(q,group_number,blocks,in_profcom,budget,user_id=user_id)]
+
+    # Legacy clients also send q here. The workspace uses POST /contacts/filter.
+    if user_id is not None:
+        rows = contacts(q, group_number, blocks, in_profcom, budget, user_id=user_id)
+        return [ContactInfoOut(**row) for row in rows]
+    rows = contacts(q, group_number, blocks, in_profcom, budget, summary=True)
+    return [ContactSummary(**row) for row in rows]
 
 
 # ═══════════════════════════════════════════════════════════
@@ -2147,10 +2176,12 @@ def set_deputies(payload: LeadershipDeputiesIn, cur: User = Depends(get_current_
     )
 
 
-@router.post("/contacts/filter", response_model=List[ContactInfoOut])
+@router.post("/contacts/filter", response_model=list[ContactSummary])
 def filter_contacts(filt: ContactFilter, cur: User = Depends(get_current_user)):
     from directory import contacts
-    return [ContactInfoOut(**c) for c in contacts(group_number=filt.group_number,blocks=filt.blocks,in_profcom=filt.in_profcom,budget=filt.budget)]
+
+    rows = contacts(**filt.model_dump(), summary=True)
+    return [ContactSummary(**row) for row in rows]
 
 
 # ═══════════════════════════════════════════════════════════

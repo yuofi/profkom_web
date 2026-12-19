@@ -17,7 +17,12 @@ The build embeds the browser environment marker and VK settings read in
 | `VITE_APP_ID` | VK ID application number. Match the backend's `VK_CLIENT_ID` when enabling VK login |
 | `VITE_REDIRECT_URL` | The exact redirect address registered in VK ID. For `profcom-cmc.ru` use `https://profcom-cmc.ru` |
 
-On the server the build takes these from `frontend/.env`: the Docker build copies the folder and runs `npm run build`.
+Only public settings belong in `frontend/.env`. The standard Docker builder copies
+that file and runs `npm run build`. The prebuilt image takes the resulting `dist`.
+Keep secrets in the backend environment. Vite exposes variables by prefix, so keep
+`envPrefix` narrow and access each browser variable by its literal name.
+Never enumerate `import.meta.env` or read it by a dynamic key. `VITE_BACKEND_URL`
+is read only by the local proxy and the isolated integration test runner.
 
 ## Commands
 
