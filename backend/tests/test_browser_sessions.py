@@ -1,4 +1,5 @@
 """Browser auth at the real HTTP boundary, with synthetic accounts."""
+import asyncio
 from datetime import datetime, timezone
 
 import pytest
@@ -38,6 +39,24 @@ def sign_in(client, user, context=None):
     session = client.get(SECURE + "/api/session")
     assert session.status_code == 200 and session.json()["user_id"] == user.user_id
     return response, session.json()["session_context"]
+
+
+def test_guard_verifies_browser_session_in_worker_thread(client, user, monkeypatch):
+    _, context = sign_in(client, user)
+    verify = browser.verify
+    checks = []
+
+    def recorded(token, context=None, *, check_context=False):
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        checks.append(check_context)
+        return verify(token, context, check_context=check_context)
+
+    monkeypatch.setattr(browser, "verify", recorded)
+    assert client.get(SECURE + "/api/session").status_code == 200
+    headers = {browser.CONTEXT_HEADER: context}
+    assert client.get(SECURE + "/api/tasks", headers=headers).status_code == 200
+    assert checks == [False, True]
 
 
 def test_cookie_is_opaque_and_private_reads_do_not_write(client, user):

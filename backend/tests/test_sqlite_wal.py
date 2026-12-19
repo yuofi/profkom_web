@@ -384,7 +384,10 @@ def test_a_killed_writer_loses_no_acknowledged_commit(tmp_path):
     assert len(acknowledged) > 200
 
 
-BACKUP = re.compile(r'python3 -c "(import sqlite3, sys; [^"]*\.backup\([^"]*)"')
+BACKUP = re.compile(
+    r"""^python3 - "\$\{SOURCE_DB:\?\}" "\$\{BACKUP_DB:\?\}" <<'PY'\n(.*?)^PY$""",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 def deploy_backup():
@@ -398,7 +401,7 @@ def backup(source, target):
     result = subprocess.run([sys.executable, "-c", deploy_backup(), str(source), str(target)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     with closing(sqlite3.connect(target)) as copy:
-        # A copy of a WAL database is a WAL database too (DEPLOY.md, section 7).
+        # The deployment snapshot must preserve the source's journal mode.
         assert copy.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert copy.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         return copy.execute("SELECT count(*), max(n) FROM acked").fetchone(), copy.execute("SELECT n FROM last").fetchone()[0]
