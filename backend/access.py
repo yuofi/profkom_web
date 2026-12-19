@@ -85,6 +85,8 @@ POLICY = {
     "season.close": {CHAIR},
     "season.correct": TACHKI,  # moving objects between seasons
     # Events and subevents
+    "event.kkr.view": TACHKI | EVENT_LEADS | {HR_MASTER},
+    "subevent.kkr.view": TACHKI | EVENT_LEADS | SUB_LEADS | {HR_MASTER, SUBEVENT_HR},
     "event.create": TACHKI,
     "event.edit": TACHKI | EVENT_LEADS,  # not the HR master (УВ-4)
     "event.manage_leaders": TACHKI,
@@ -110,6 +112,8 @@ POLICY = {
     "task.view": TACHKI | {HR_MASTER,HR_DEPUTY,HR_TRACKER_READER,BLOCK_HR,SUBEVENT_HR,EVENT_TEAM} | AREA_TEAM,
     "task.create": TACHKI | {HR_MASTER,HR_TRACKER_READER,BLOCK_HR,SUBEVENT_HR,EVENT_TEAM} | AREA_TEAM,
     "task.assign_others": TACHKI | AREA_LEADS | {BLOCK_HR,SUBEVENT_HR},
+    # A direct invitation shares one task. Parent event roles do not carry it.
+    "task.invite_assignee": ByState({"*": BLOCK_LEADS | SUB_LEADS, "closed": frozenset()}),
     "task.remind": TACHKI | {BLOCK_MASTER, QUEUE_OWNER},
     "kkr.formula.edit": TACHKI | {HR_MASTER},
     "task.edit": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY} | AREA_LEADS, "closed": CLOSED_SEASON}),  # public task editing
@@ -122,6 +126,8 @@ POLICY = {
     "task.inputs.edit": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY,BLOCK_HR,SUBEVENT_HR} | AREA_LEADS, "closed": CLOSED_SEASON}),
     # Issue date, deadline and completion date, once set; area leads do not move them (УВ-5)
     "task.dates.edit": ByState({"*": SUMMARY, "closed": CLOSED_SEASON}),
+    # Per-assignee KKR correction only. The public deadline is a separate right.
+    "task.completion.edit": ByState({"*": SUMMARY | BLOCK_LEADS, "closed": CLOSED_SEASON}),
     "task.deadline.extend": ByState({"*": frozenset(), "open": BLOCK_LEADS | {SUB_LEADER}}),
     "queue.view": TACHKI | {HR_MASTER, HR_DEPUTY, QUEUE_HOLDER},
     "queue.create": TACHKI | BLOCK_LEADS | EVENT_LEADS | SUB_LEADS,
@@ -157,7 +163,7 @@ POLICY = {
     "block.rename": TACHKI,
     "block.remove_member": TACHKI | {HR_MASTER,HR_DEPUTY} | BLOCK_LEADS,  # A-ROL-2
     "block.member_category": BLOCK_LEADS,
-    "block.kkr.view": BLOCK_LEADS,
+    "block.kkr.view": BLOCK_LEADS | {HR_MASTER, BLOCK_HR},
     "block.override_roster": {SERVICE_ACCOUNT},
     "block.manage_leader": TACHKI,
     "block.hr.assign": TACHKI | {HR_MASTER},
@@ -719,6 +725,7 @@ def season_caps(season, uid=None):
 
 
 EVENT_CAPS = {
+    "view_event_kkr": "event.kkr.view",
     "manage_chat": "scope.chat.manage",
     "edit_event": "event.edit",
     "close_event": "event.close",
@@ -737,8 +744,10 @@ EVENT_CAPS = {
 def event_caps(event, uid=None):
     uid = uid or actor_id.get()
     state = season_state(event.season_id)
-    if state in (None, "closed"):
+    if state is None:
         return []
+    if state == "closed":
+        return _caps({"view_event_kkr": "event.kkr.view"}, uid, "event", event.event_id, state)
     table = dict(EVENT_CAPS)  # manage_organizers on the event card: for its subevents
     if state in ("planned", "open"):
         table["create_subevent"] = "event.create_subevent"
@@ -754,6 +763,7 @@ def event_caps(event, uid=None):
 
 
 SUBEVENT_CAPS = {
+    "view_event_kkr": "subevent.kkr.view",
     "assign_subevent_hr": "subevent.hr.assign",
     "view_tasks": "task.view",
     "view_meeting": "subevent.meeting.view",
@@ -777,7 +787,7 @@ def subevent_caps(sub, uid=None):
     uid = uid or actor_id.get()
     state = season_state(_event_row(sub.event_id).season_id)
     if state == "closed":
-        return []
+        return _caps({"view_event_kkr": "subevent.kkr.view"}, uid, "subevent", sub.subevent_id, state)
     table = dict(SUBEVENT_CAPS)
     if state in ("planned", "open"):
         table["create_task"] = "task.create"

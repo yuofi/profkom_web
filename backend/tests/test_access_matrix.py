@@ -238,6 +238,35 @@ def org(client):
     _truncate()
 
 
+def test_hr_master_reads_all_kkr_without_local_appointments(org):
+    it = f"/blocks/{org.ids['it']}"
+    event = f"/events/{org.ids['event']}"
+    sub = f"/subevents/{org.ids['sa']}"
+    for path, cap, reference in (
+        (it, "view_block_kkr", "master"),
+        (event, "view_event_kkr", "head1"),
+        (sub, "view_event_kkr", "head1"),
+    ):
+        card = org.req("GET", path, who="hrmaster")
+        assert cap in card["capabilities"], path
+        assert not {"edit_block", "edit_event", "edit_subevent"} & set(card["capabilities"])
+        summary = path + "/kkr"
+        if path == it:
+            summary += f"?season_id={org.ids['current']}"
+        result = org.req("GET", summary, who="hrmaster")
+        assert result == org.req("GET", summary, who=reference)
+        assert any(person["volunteer_score"] for person in result["people"])
+        if path == event:
+            assert any(person["head_merit_score"] for person in result["people"])
+        for role in ("hrdeputy", "hract"):
+            assert cap not in org.req("GET", path, who=role)["capabilities"]
+            assert org.raw("GET", summary, who=role)[0] == 403, (path, role)
+
+    past = f"{it}/kkr?season_id={org.ids['closed']}"
+    assert org.req("GET", past, who="hrmaster") == org.req("GET", past, who="master")
+    assert org.raw("GET", past, who="hrdeputy")[0] == 403
+
+
 def test_subevent_leader_extends_only_own_task_in_open_season(org):
     task_path = f"/tasks/{org.ids['task_sub']}"
     inputs_path = task_path + "/assessment-inputs"
@@ -715,12 +744,12 @@ def test_closed_season_task_edit(org):
 
 def test_closed_season_offers_no_roster_or_merit_actions(org):
     """FIX_PLAN 3.4 (A-ROL-11): a closed season's rosters are immutable, so no capability promises a change."""
-    for role in ("chair", "head1"):
-        event = org.raw("GET", f"/events/{org.ids['past_event']}", who=role)[1]
-        assert event["capabilities"] == [], role
-        assert all(x["capabilities"] == [] for x in event["leaders"]), role
-    sub = org.raw("GET", f"/subevents/{org.ids['past_sub']}")[1]
-    assert sub["capabilities"] == [] and all(x["capabilities"] == [] for x in sub["leaders"])
+    for role in ("chair", "deputy", "hrmaster", "head1"):
+        for path in (f"/events/{org.ids['past_event']}", f"/subevents/{org.ids['past_sub']}"):
+            card = org.req("GET", path, who=role)
+            assert card["capabilities"] == ["view_event_kkr"], (path, role)
+            assert all(x["capabilities"] == [] for x in card["leaders"]), (path, role)
+            assert org.raw("GET", path + "/kkr", who=role)[0] == 200, (path, role)
     leader = org.raw("GET", f"/events/{org.ids['past_event']}")[1]["leaders"][0]
     status, _ = org.raw("PUT", f"/role-assignments/{leader['role_assignment_id']}/deputies",
                         {"user_ids": [], "expected_revision": leader["revision"]})

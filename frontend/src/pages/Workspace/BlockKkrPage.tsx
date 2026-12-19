@@ -1,42 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { DeniedPage, Empty, Page, QueryState, RouteLink } from "../../components/Workspace/WorkspaceUI";
-import { kkrApi, type BlockKkrPerson, type BlockKkrTask } from "../../utils/api/kkr.api";
+import { kkrApi, type BlockKkrTask } from "../../utils/api/kkr.api";
 import { membershipApi } from "../../utils/api/membership.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { keys } from "../../utils/api/queryKeys";
 import { getBlockKkrRoute, getBlockRoute, getTaskRoute } from "../../utils/routes";
 import { can } from "../../utils/session";
 import w from "../../components/Workspace/Workspace.module.css";
-import s from "./BlockKkrPage.module.css";
+import { amount } from "./kkrDisplay";
+import { KkrPeopleTable } from "./KkrPeopleTable";
+import s from "./KkrSummary.module.css";
 
 const views = [{ id: "people", label: "По людям" }, { id: "tasks", label: "По задачам" }] as const;
-const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
-const amount = (value: number | null) => value === null ? "—" : decimal.format(value);
-const categories = { activist: "Активист", junior: "Джун" };
-
-function PeopleTable({ people, masterId }: { people: BlockKkrPerson[]; masterId?: number | null }) {
-  if (!people.length) return <Empty>За этот сезон начислений пока нет.</Empty>;
-  return <table className={`${s.table} ${s.peopleTable}`} role="table" aria-label="ККР по людям">
-    <thead role="rowgroup"><tr role="row">
-      <th scope="col">Участник</th><th scope="col">Задачи</th><th scope="col">Часы по задачам</th>
-      <th scope="col">За задачи</th><th scope="col">За волонтёрство</th><th scope="col">Бонус мастера</th><th scope="col">Итого ККР</th>
-    </tr></thead>
-    <tbody role="rowgroup">{people.map((person, index) => {
-      const currentRole = masterId != null && person.user.user_id === masterId ? "Мастер" : person.category && categories[person.category];
-      return <tr role="row" key={person.user.user_id ?? `former-${index}`}>
-        <th scope="row" className={s.person}>{person.user.display_name}{currentRole && <small>{currentRole}</small>}</th>
-        <td data-label="Задачи">{person.task_count}</td>
-        <td data-label="Часы по задачам">{amount(person.hours)}</td>
-        <td data-label="За задачи">{amount(person.task_score)}</td>
-        <td data-label="За волонтёрство">{amount(person.volunteer_score)}</td>
-        <td data-label="Бонус мастера">{amount(person.master_bonus_score ?? 0)}</td>
-        <td data-label="Итого ККР" className={s.total}>{amount(person.total_score)}</td>
-      </tr>;
-    })}</tbody>
-  </table>;
-}
-
 function TasksTable({ tasks }: { tasks: BlockKkrTask[] }) {
   if (!tasks.length) return <Empty>За этот сезон пока нет задач с заполненным ККР.</Empty>;
   return <ul className={s.tasks}>{tasks.map(task => <li className={s.task} key={task.task_id}>
@@ -74,7 +50,7 @@ export function BlockKkrPage() {
     return <Navigate replace to={{ pathname: getBlockKkrRoute(block.data.block_id), search: params.toString() }} />;
   }
   if (block.data && !block.error && !allowed) {
-    return <DeniedPage title={title} back={back}>ККР блока доступен мастеру и его заместителям.</DeniedPage>;
+    return <DeniedPage title={title} back={back}>ККР блока доступен мастеру, его заместителям и HR этого блока.</DeniedPage>;
   }
   const tabLink = (nextView: string) => {
     const next = new URLSearchParams(params);
@@ -99,7 +75,7 @@ export function BlockKkrPage() {
           </label>
         </div>
         <QueryState loading={summary.isLoading} error={summary.error} retry={() => void summary.refetch()}>
-          {summary.data && (view === "tasks" ? <TasksTable tasks={summary.data.tasks} /> : <PeopleTable people={summary.data.people} masterId={block.data?.master?.user.user_id} />)}
+          {summary.data && (view === "tasks" ? <TasksTable tasks={summary.data.tasks} /> : <KkrPeopleTable kind="block" people={summary.data.people} masterId={block.data?.master?.user.user_id} />)}
         </QueryState>
       </section> : <Empty>Сезонов пока нет.</Empty>)}
     </QueryState>

@@ -6,13 +6,13 @@ import { eventRoutes, eventTeamAnchor, getEventRoute } from "../../utils/routes"
 import s from "./EventNavigation.module.css";
 
 type EventItem = Event | Subevent;
-type Section = "overview" | "tasks" | "settings";
+type Section = "overview" | "tasks" | "kkr" | "settings";
 export function EventBreadcrumbs({ item, current, parentTitle }: { item: EventItem; current: Section; parentTitle?: string }) {
   const { overview } = eventRoutes(item);
   const sub = "subevent_id" in item;
   if (!sub && current === "overview") return null;
   const eventTitle = parentTitle || (sub ? item.event_title : item.title) || "Главное мероприятие";
-  const currentTitle = { overview: "Подмероприятие", tasks: "Задачи мероприятия", settings: "Настройки" }[current];
+  const currentTitle = { overview: "Подмероприятие", tasks: "Задачи мероприятия", kkr: "ККР по людям", settings: "Настройки" }[current];
   return <nav className={s.crumbs} aria-label="Путь к разделу мероприятия">
     <Link to={getEventRoute(item.event_id)} title={eventTitle}>{eventTitle}</Link><span aria-hidden="true">›</span>
     {sub && current !== "overview" && <><Link to={overview} title={item.title}>{item.title}</Link><span aria-hidden="true">›</span></>}
@@ -34,6 +34,7 @@ export function EventTabs({ item, current, returnTo }: { item: EventItem; curren
   return <nav className={s.tabs} aria-label="Вкладки мероприятия">
     <Link to={routes.overview} aria-current={current === "overview" && !team ? "page" : undefined}>Обзор</Link>
     {maySeeTasks && <Link to={tasks} aria-current={current === "tasks" ? "page" : undefined}>Задачи</Link>}
+    {current !== "overview" && can(item, "view_event_kkr") && <Link to={routes.kkr} aria-current={current === "kkr" ? "page" : undefined}>ККР по людям</Link>}
     <Link to={routes.team} aria-current={team ? "location" : undefined}>Команда</Link>
     {mayEdit && <Link to={routes.settings} aria-current={current === "settings" ? "page" : undefined}
       replace={current === "settings"} state={current === "settings" ? state : { returnTo: address }}>Настройки</Link>}

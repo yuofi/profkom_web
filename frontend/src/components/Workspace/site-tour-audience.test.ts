@@ -167,7 +167,7 @@ describe("role-specific site tour", () => {
 
   it("adds the real curator roles from team cards while keeping leadership from other teams", () => {
     const curatorCaps = ["view_tasks", "create_task", "edit_assessment_inputs"];
-    const curatedBlock = { ...foreignBlock, hr: person, capabilities: curatorCaps };
+    const curatedBlock = { ...foreignBlock, hr: person, capabilities: [...curatorCaps, "view_block_kkr"] };
     const curatedSubevent = { ...foreignSubevent, hr: person, capabilities: curatorCaps };
     const steps = buildSiteTourSteps(activeSession([master], ["view_block_requests"]), { teams: [
       { kind: "block", team: block },
@@ -178,7 +178,9 @@ describe("role-specific site tour", () => {
     const events = groupSteps(steps, eventGroup);
     expect(blocks.find(step => step.title === "HR блока")?.to).toBe("/blocks/block-foreign");
     expect(events.find(step => step.title === "HR подмероприятия")?.to).toBe("/subevents/subevent-foreign");
-    expect(blocks.filter(step => step.title === "ККР блока").map(step => step.to)).toEqual(["/blocks/block-mine/kkr"]);
+    expect(blocks.filter(step => step.title.startsWith("ККР блока")).map(step => step.to)).toEqual([
+      "/blocks/block-mine/kkr", "/blocks/block-foreign/kkr",
+    ]);
     expect(blocks.find(step => step.title === "HR блока")?.points.join(" ")).not.toContain("Заявки в блоки");
     expect(events.flatMap(step => step.points).join(" ")).toContain("Учёт работы и ККР");
     expect(events.some(step => /созвон|отчёт/i.test(step.title))).toBe(false);
@@ -192,7 +194,9 @@ describe("role-specific site tour", () => {
     const steps = buildSiteTourSteps(preview.session, { ...preview.context, previewRole: "block_hr" });
     const work = groupSteps(steps, blockGroup);
     expect(work.find(step => step.title === "HR блока")?.to).toBe("/blocks/block-mine");
-    expect(work.some(step => step.title === "ККР блока")).toBe(false);
+    const kkr = work.find(step => step.title === "ККР блока");
+    expect(kkr?.to).toBe("/blocks/block-mine/kkr");
+    expect(kkr?.points.join(" ")).toMatch(/По людям.+По задачам/);
     expect(groupSteps(steps, eventGroup)).toEqual([]);
     expect(groupSteps(steps, adminGroup)).toEqual([]);
     const profile = steps.find(step => step.title === "Мой профиль");

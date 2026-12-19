@@ -324,7 +324,7 @@ it("comments switch newest/oldest order and retain the unposted Markdown draft a
 it("renders shared submissions once and leaves accounting hidden from ordinary readers", async () => {
   const task = makeTask({ capabilities: ["read_task"], submissions: [{ submission_id: "shared-result", submitted_at: "2026-10-26T11:00:00Z", submitted_by: people[0], text: richText("Общий результат"), links: [], files: [] }] });
   task.assignments = task.assignments.map(assignment => ({ ...assignment, capabilities: [] }));
-  await mountTask(task);expect(page!.container.textContent).not.toContain("Учёт работы и ККР");
+  await mountTask(task);expect(page!.container.querySelector('section[aria-label="Учёт работы и ККР"]')).toBeNull();
   await click("Вложения");expect(page!.container.textContent?.match(/Общий результат/g)).toHaveLength(1);
   expect(page!.container.querySelector('a[href="/contacts/101"]')).not.toBeNull();
   expect(page!.container.querySelector('button[aria-label="Чеклист — запланировано"]')).toBeNull();
@@ -340,26 +340,45 @@ it("removes an open description editor when editing rights are revoked", async (
   expect(page!.container.querySelector("dialog")).toBeNull();expect(page!.container.querySelector('input[name="title"]')).toBeNull();
 });
 
-it("the accounting section sums up the KKR above a wide «Оценить работу» that opens the window (owner A2)", async () => {
+it("opens the KKR dialog from the entire saved card", async () => {
   const task = makeTask({ status: "closed", capabilities: ["read_task", "view_assessment_inputs"] });
-  vi.spyOn(kkrApi, "batch").mockResolvedValue({ ...accountingBatch(task, [{ hours: 2.5, evaluation: 1.5 }, { hours: 1, excluded: true }]), criteria: { ...emptyCriteria(), unique: true, creative: true } });
+  vi.spyOn(kkrApi, "batch").mockResolvedValue({ ...accountingBatch(task, [{ hours: 2.5, evaluation: 1.5 }, { hours: 1, excluded: true }]), capabilities: ["edit_assessment_inputs"], criteria: { ...emptyCriteria(), unique: true, creative: true } });
   await mountTask(task);
   const section = page!.container.querySelector('section[aria-label="Учёт работы и ККР"]')!;
-  expect(section.querySelector("h2")?.textContent).toBe("Учёт работы и ККР");
-  expect(section.querySelector("p")?.textContent).toBe("Оценено 1 из 1 · 1 исключён · всего 2,5 ч · признаков задачи: 2 из 5");
-  const open = section.querySelector<HTMLButtonElement>("button")!;expect(open.textContent).toBe("Оценить работу");expect(open.parentElement).toBe(section);
+  const open = section.querySelector<HTMLButtonElement>("button")!;
+  expect(open.getAttribute("aria-label")).toBe("ККР заполнен. Изменить ККР");
+  expect(open.querySelector("small")?.textContent).toBe("1 оценка · 2,5 ч · 1 исключён");
   expect(page!.container.querySelector("dialog")).toBeNull();
-  await click("Оценить работу", section);await waitForPage(page!, () => !!page!.container.querySelector('dialog [role="radiogroup"]'));
+  await act(async () => open.querySelector("small")!.click());
+  await waitForPage(page!, () => !!page!.container.querySelector('dialog [role="radiogroup"]'));
   const dialog = page!.container.querySelector("dialog")!;
   expect(dialog.querySelector('[role="radiogroup"][aria-label="Оценка: Анна Смирнова"] input[value="1.5"]')).toHaveProperty("checked", true);
-  expect([...dialog.querySelectorAll("button")].map(button => button.textContent).filter(Boolean).slice(-1)).toEqual(["Закрыть"]);
+  expect([...dialog.querySelectorAll("button")].map(button => button.textContent).filter(Boolean).slice(-2)).toEqual(["Закрыть", "Сохранить ККР"]);
   await click("Закрыть", dialog);expect(page!.container.querySelector("dialog")).toBeNull();
 });
 
-it.each(["open", "closed"] as const)("accounting opens only after closure (%s)", async status => {
+it("opens a closed season for reading without offering a save", async () => {
+  const task = makeTask({ status: "closed", capabilities: ["read_task", "view_assessment_inputs"] });
+  vi.spyOn(kkrApi, "batch").mockResolvedValue({ ...accountingBatch(task, [{ hours: 0, evaluation: 0 }]), season_closed: true });
+  await mountTask(task);
+  const open = page!.container.querySelector<HTMLButtonElement>('button[aria-label="Посмотреть ККР"]')!;
+  expect(open.textContent).toContain("Сезон закрыт · 0 ч");
+  await act(async () => open.click());
+  await waitForPage(page!, () => !!page!.container.querySelector('dialog [role="radiogroup"]'));
+  expect(page!.container.querySelector("dialog")?.textContent).not.toContain("Сохранить ККР");
+});
+
+it("hides private accounting from the assignee of a closed task", async () => {
+  await mountTask(makeTask({ status: "closed", capabilities: ["read_task"] }));
+  expect(page!.container.querySelector('section[aria-label="Учёт работы и ККР"]')).toBeNull();
+  expect(kkrApi.batch).not.toHaveBeenCalled();
+});
+
+it.each(["open", "in_progress", "completed", "cancelled", "closed"] as const)("accounting opens only after closure (%s)", async status => {
   const task=makeTask({status,capabilities:["read_task","view_assessment_inputs"]});
   await mountTask(task);
-  expect(page!.container.textContent?.includes("Оценить работу")).toBe(status==="closed");
+  expect(!!page!.container.querySelector('section[aria-label="Учёт работы и ККР"] button')).toBe(status==="closed");
+  expect(kkrApi.batch).toHaveBeenCalledTimes(status === "closed" ? 1 : 0);
   expect(page!.container.querySelector('input[name="deadline"]')).toBeNull();
 });
 
@@ -893,7 +912,7 @@ it.each(["Перестать наблюдать", "крестик возле с�
   expect(cross(self.display_name)).toBeNull();
   const roster = page!.container.querySelector('[aria-label="Параметры задачи"]')!;
   expect([...roster.querySelectorAll("dt")].find(label => label.textContent === "Наблюдатели")?.nextElementSibling?.textContent).toContain(other.display_name);
-  expect(page!.container.textContent).not.toContain("Учёт работы и ККР");
+  expect(page!.container.querySelector('section[aria-label="Учёт работы и ККР"]')).toBeNull();
 });
 it("offers eligible readers in the watcher picker and updates the visible roster", async () => {
   const [assignee, watcher, candidate] = people;

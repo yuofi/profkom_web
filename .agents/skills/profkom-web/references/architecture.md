@@ -57,6 +57,13 @@ Closed summary versions freeze participants, categories, master recipients, bonu
 
 KKR criteria come from one table on each side: `database.KKR_CRITERIA_TABLE` (key, owner wording, multiplier; formula, defaults, readers, XLSX, history) and `frontend/src/utils/kkrCriteria.ts` (labels/order/multipliers), compared by `tests/test_kkr_criteria.py`. Every screen that ticks them (KKR window, merit form, closed-results correction, template editor) uses the one `components/Workspace/CriteriaGroup` (equal tiles, owner A1 Б); in `ActionForm` a run of checkbox fields with `compact: "criteria"` becomes that group. There are five (owner, 2026-11-08); urgency is only the automatic deadline premium of `calculate_kkr_score`. Every reader goes through `criteria_flags`: a missing key reads as false and a stored key the table does not name is ignored, so it never scores; input schemas forbid unknown keys and the accounting batch requires exactly the table's keys. A new criterion needs the table, the `Criteria` dataclass, `CriteriaSchema`, `TemplateCriteria`, the TS `Criteria`/`emptyCriteria`, the labels and the multipliers.
 
+Local KKR views share task visibility and approved snapshots in `scoped_kkr.py`.
+`HR_MASTER` can read every block, event and subevent KKR summary, including closed seasons.
+`HR_DEPUTY` alone does not grant those local views. Check the three `*.kkr.view` policies separately from `kkr.view`.
+`event_kkr.py` combines an event and its children or restricts a subevent to its own credits.
+The event card's `view_event_kkr` capability grants read access only. The merit policy
+also gates volunteer totals. See [KKR](../../../../docs/architecture/kkr.md).
+
 Season analytics is a read-only global summary/KKR projection. Distinct privately accepted evaluated tasks and accepted-assignment hours remain separate from all-contribution KKR, including negatives/merits/bonuses. Weeks use actual work dates in Moscow time, with unknown dates separately unallocated; this is no reconstructed historical balance. Closed seasons use the latest approved immutable snapshot. New versions embed internal analytics facts (stripped from HTTP summary DTOs); older versions are never backfilled and retain null task/hour/date gaps. Actual HR deputies share global summary/KKR analytics authority. See backend/docs/SEASON_ANALYTICS.md.
 
 Materials separate shared draft and published content. Legacy guide IDs/texts and PGAS references survive explicit adapters. Current contact writes are owner-only; former cards are independent records edited by the chair, the deputies and the HR master. Avatars use local presets or a completed owned file. Draft attachments remain private until publication.
@@ -100,6 +107,10 @@ KKR uses Moscow calendar days. The default completion date is the later of
 the deadline and the last transition to completed before closure. Closure time
 is the fallback when both are absent. Keep historical dates and explicit overrides
 according to the [accounting contract](../../../../backend/docs/TRACKER_WORKFLOW.md#private-accounting-and-revisions).
+For ordinary closed tasks, `task.completion.edit` is the separate per-assignee
+KKR date right of existing date editors and the owning block's master/deputies
+in non-closed seasons. Enforce it in the batch, require an audited reason on
+save and preserve stored corrections on later edits. Keep public deadline rights separate.
 
 New queues are created only by scoped leaders/deputies or chair/deputies and always
 bind to block, event, subevent or stable chair-work source `chair`. Explicit approved

@@ -1,0 +1,59 @@
+.card {
+  --ink: var(--primary);
+  --start: color-mix(in srgb, var(--ink) 8%, var(--surface-container-low));
+  --end: color-mix(in srgb, var(--ink) 1%, var(--surface-container-low));
+  --border: color-mix(in srgb, var(--ink) 28%, var(--surface-container-low));
+  --tint: color-mix(in srgb, var(--ink) 11%, transparent);
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: 15px;
+  padding: 16px 18px;
+  border-radius: var(--radius-large);
+  border: 1px solid var(--border);
+  background: linear-gradient(100deg, var(--start), var(--end));
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color .15s;
+}
+.card[data-state="saved"] {
+  --ink: var(--accent-mint);
+  --start: color-mix(in srgb, var(--ink) 15%, var(--background));
+  --end: color-mix(in srgb, var(--ink) 8%, var(--background));
+}
+.card[data-state="correction"] {
+  --ink: var(--accent-peach);
+  --start: color-mix(in srgb, var(--ink) 15%, var(--background));
+  --end: color-mix(in srgb, var(--ink) 8%, var(--background));
+}
+.card[data-state="readonly"], .card[data-state="excluded"] {
+  --ink: color-mix(in srgb, var(--on-surface) 24%, var(--outline-variant));
+  --border: var(--surface-variant);
+}
+.card:hover { border-color: var(--ink); }
+.card:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.copy { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
+.copy strong { font-size: 18px; font-weight: 600; line-height: 1.3; }
+.copy small { color: color-mix(in srgb, var(--on-surface) 72%, var(--start)); font-size: 14px; line-height: 1.4; text-wrap: pretty; }
+.status, .action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--tint);
+  aspect-ratio: 1;
+}
+.status { width: 46px; border-radius: 12px; }
+.status svg { width: 26px; }
+.action { margin-left: auto; width: 38px; border-radius: 50%; }
+.action svg { width: 19px; }
+.card[data-state="empty"] .action { background: var(--ink); color: var(--on-primary); }
+.card[data-state="empty"] .action svg { width: 21px; }
+@media (max-width: 860px) {
+  .card { padding: 14px 13px; gap: 11px; }
+  .status { width: 39px; border-radius: 10px; }
+  .action { width: 32px; }
+  .copy strong { font-size: 17px; }
+  .copy small { font-size: 13px; }
+}

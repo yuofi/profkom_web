@@ -43,6 +43,31 @@ def test_explicit_hr_assignment_is_audited_revisioned_and_not_membership(client,
     assert card(client, superuser)["hr"]["user_id"] == curator.user_id
 
 
+def test_curated_blocks_appear_once_on_dashboard_without_changing_public_membership(client, superuser, make_user):
+    curator = make_user()
+    db.create_block(Block(name="Target", master=""))
+    db.create_block(Block(name="Combined", master="", arr_of_human=[curator.user_id]))
+    db.create_block(Block(name="Legacy", master="", hr=curator.kkr_name))
+    for name in ("Target", "Combined"):
+        result = assign(client, superuser, card(client, superuser, name), curator.user_id)
+        assert result.status_code == 200
+
+    def roles(path, actor):
+        response = client.get(path, headers=actor.headers)
+        assert response.status_code == 200
+        return [(block["name"], block["roles"]) for block in response.json()["blocks"]]
+
+    assert roles("/api/participation", curator) == [
+        ("Combined", ["member", "block_hr"]), ("Target", ["block_hr"]),
+    ]
+    assert roles(f"/api/participants/{curator.user_id}/participation", superuser) == [
+        ("Combined", ["member"]),
+    ]
+    for name in ("Target", "Combined"):
+        assert assign(client, superuser, card(client, superuser, name), None).status_code == 200
+    assert roles("/api/participation", curator) == [("Combined", ["member"])]
+
+
 def test_hr_master_can_assign_replace_and_clear(client, superuser, make_hr, make_user):
     hr_master, _ = make_hr(block_name="HR")
     first, second = make_user(), make_user()

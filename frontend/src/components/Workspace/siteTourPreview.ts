@@ -61,7 +61,7 @@ const scopePolicies: Partial<Record<PreviewRole, ScopePolicy>> = {
   hr_deputy: deputyMaster,
   // Curators do not have a persisted assignment. A guide-only scope marker
   // lets their preview find the example without pretending root holds its HR field.
-  block_hr: { kind: "block", assignmentRole: "block_hr", teamCapabilities: curatorTasks },
+  block_hr: { kind: "block", assignmentRole: "block_hr", teamCapabilities: [...curatorTasks, "view_block_kkr"] },
   subevent_hr: { kind: "subevent", participationRole: "subevent_hr", assignmentRole: "subevent_hr", teamCapabilities: curatorTasks },
 };
 

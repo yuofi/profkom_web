@@ -108,6 +108,18 @@ the deadline and the last recorded transition to `completed`. If both are absent
 the recorded closure supplies the date. Deadline-free tasks receive no urgency
 premium or lateness penalty.
 
+On ordinary closed tasks, `edit_assessment_completion` allows per-assignee
+`effective_completed_at` corrections through the batch only. The block master
+and deputies gain this right in their own non-closed season scope. Existing
+date editors retain their season restrictions. This grants no public date edits.
+For credited work (1 or 1.5), the Moscow day must fall between `completion_min`
+(planned start or creation) and closure, inclusive. Saving a correction requires
+a reason in the private assignment audit. Without an explicit value, preview
+and save both keep the stored date before falling back to the automatic date.
+Historical entries retain their original timestamp rules. A nonzero-hours
+positive evaluation with a zero lateness factor and zero score includes
+`late_zero_days` in the private batch and preview. Other rows return null.
+
 `AssessmentInputs.revision`/`workflow_revision` and
 `TaskTracker.assessment_revision` version private fields. A real visible deadline
 change also advances the public task revision/history. Closed corrections use a
@@ -200,6 +212,16 @@ A current reader may self-join or watch. Task editors and current assignees or w
 with independent access may manage the roster. A grant issued by assignment alone
 allows only self-management. Closed seasons retain the existing editor rules, and
 support tickets require queue access for roster management.
+
+On an existing ordinary task, the task author and queue owner may directly
+assign an active outsider. A block master, subevent lead or their deputy may
+also do this in their own team's queue while the season is not closed, including
+seasonless block tasks. The lead must independently read the queue. Both
+`mention-candidates` and the assignment command check this rule. The command
+records an approved assignment grant for this task alone. It does not grant queue
+membership or let the lead approve mention requests. The exception excludes
+support tickets and control epics. Creation keeps its own team roster rules.
+
 The add command takes `expected_revision`. The watcher picker requests
 `mention-candidates?readers_only=true`. In a private queue or WEBSUPPORT, a queue
 reader can invite an active user to one task. The explicit watcher grant opens the

@@ -91,7 +91,7 @@ export function BlocksPage() {
       <QueryState keepDataOnError={ready}
         loading={query.isLoading || leadership.isLoading || people.isLoading} error={error}
         retry={() => { void query.refetch();void leadership.refetch();void people.refetch(); }}>
-        {enabled && ready && <OrganizationTree blocks={query.data!} leadership={leadership.data!} people={people.data!.map(person => ({ user_id: person.user_id, display_name: [person.surname, person.name, person.patronymic].filter(Boolean).join(" "), avatar_url: person.photo_url ?? null }))} />}
+        {enabled && ready && <OrganizationTree viewerId={session.user_id} blocks={query.data!} leadership={leadership.data!} people={people.data!.map(person => ({ user_id: person.user_id, display_name: [person.surname, person.name, person.patronymic].filter(Boolean).join(" "), avatar_url: person.photo_url ?? null }))} />}
       </QueryState>
     </Page>
   );

@@ -151,6 +151,24 @@ def is_manager(session,task,uid,facts=None):
     return is_service_id(uid) and (facts.readable(uid) if facts else db.can_read_task(uid,task,session))
 
 
+def can_invite_assignee(session, task, uid, queue):
+    """Grant an outsider access by assignment on an ordinary task only.
+
+    The caller checks support/control restrictions. Team leads do not become
+    access managers and cannot use a single-task grant to invite more people.
+    """
+    import access
+    from task_queues import can_read
+    from tracker import task_state
+
+    if is_manager(session, task, uid):
+        return True
+    if not queue or queue.deleted_at or queue.key == "KKR" or not can_read(session, queue, uid):
+        return False
+    return access.allowed(uid, "task.invite_assignee", queue.scope_kind, queue.scope_id,
+                          state=task_state(session, task))
+
+
 def _require_manager(session,task,uid,message):
     if is_manager(session,task,uid):return
     from task_queues import task_queue
@@ -297,7 +315,7 @@ def revoke(task_id,target_uid,uid):
 
 def candidates(task_id, uid, *, readers_only=False):
     """Active people for mentions and assignment. can_assign: the person already reads
-    the task, or the actor approves access (author/queue owner). Support tickets and
+    the task, or the actor may invite them as an assignee. Support tickets and
     control epics never share access by a mention, so only their readers are offered.
     The observer picker also offers guests when the caller can invite them."""
     from tracker import visible_task,is_control_task,can_invite_task_watcher
@@ -310,7 +328,7 @@ def candidates(task_id, uid, *, readers_only=False):
         queue=task_queue(session,task)
         closed=bool(queue and is_support_queue(session,queue)) or is_control_task(session,task.task_id)
         approver = (can_invite_task_watcher(session, task, uid, queue) if readers_only
-                    else not closed and is_manager(session,task,uid))
+                    else not closed and can_invite_assignee(session,task,uid,queue))
         from database import _user_ref_with_avatar
         from directory import avatar_urls
         restricted = (not approver) if readers_only else closed

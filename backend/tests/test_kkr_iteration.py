@@ -4,6 +4,7 @@ from database import db,TaskTrackerORM,BlockORM,RoleAssignmentORM,ContributionOR
 from domain_models import KkrControlEpicORM,SeasonCoefficientORM
 from test_v13_tracker import work  # noqa:F401
 from test_hr_tracker_edit import hr_roles  # noqa:F401
+from test_block_hr_access import curator  # noqa:F401
 from models import Block
 from registration import now
 
@@ -24,6 +25,100 @@ def batch(client,task,actor):
 def payload(value):
     return dict(expected_public_revision=value['public_revision'],expected_revision=value['revision'],criteria=dict(value['criteria']),
         assignments=[dict(assignment_id=row['assignment_id'],expected_revision=row['revision'],hours=2,evaluation=1,excluded=False) for row in value['assignments']])
+
+
+@pytest.mark.parametrize("role", ["master", "deputy"])
+def test_block_completion_correction_is_private_audited_and_sticky(client, work, superuser, role):
+    from database import TaskActivityORM, TaskORM, SeasonORM, kkr_day
+    actor = work["master"]
+    if role == "deputy":
+        master = client.get("/api/blocks/" + work["block"]["block_id"], headers=actor.headers).json()["master"]
+        deputy = work["outside"]
+        assert client.put(f"/api/role-assignments/{master['role_assignment_id']}/deputies",
+                          headers=actor.headers, json={"expected_revision": master["revision"],
+                                                       "user_ids": [deputy.user_id]}).status_code == 200
+        actor = deputy
+    task = work["task"]
+    tid = task["task_id"]
+    path = f"/api/tasks/{tid}/accounting-batch"
+    # Work in November was first entered in December. The recorded start is authoritative.
+    deadline = "2026-11-14T23:59:00+03:00"
+    recorded = "2026-12-09T21:15:00Z"
+    with db._session() as session:
+        t = session.get(TaskORM, tid)
+        t.created_at = t.assigned_at = "2026-12-03T08:00:00Z"
+        t.deadline_at = deadline
+        season = session.get(SeasonORM, t.season_id)
+        season.starts_at, season.ends_at = "2026-09-01T00:00:00Z", "2026-12-31T00:00:00Z"
+        meta = session.query(TaskTrackerORM).filter_by(task_id=tid).one()
+        meta.starts_at = "2026-11-09T11:00:00+03:00"
+        meta.status, meta.closed_at = "closed", "2026-12-12T10:00:00Z"
+        session.add(TaskActivityORM(task_id=tid, event_id="last-done", kind="status_changed",
+                                    created_at=recorded, to_status="completed", description="Выполнена"))
+        session.commit()
+    initial = batch(client, task, actor)
+    assert "edit_assessment_completion" in initial["capabilities"]
+    assert "edit_assessment_dates" not in initial["capabilities"]
+    data = payload(initial)
+    data["assignments"][0].update(hours=1, evaluation=1.5)
+    def preview(command):
+        response = client.post(path + "/preview", headers=actor.headers, json=command)
+        assert response.status_code == 200, response.text
+        return response.json()["assignments"][0]
+    assert preview(data)["late_zero_days"] == 26
+    for fields in ({"evaluation": 0}, {"hours": 0}, {"excluded": True}):
+        assert preview(dict(data, assignments=[data["assignments"][0] | fields]))["late_zero_days"] is None
+    initial = client.put(path, headers=actor.headers, json=data).json()
+    row = initial["assignments"][0]
+    assert row["score"] == 0 and row["late_zero_days"] == 26
+    change = payload(initial)
+    correction = change["assignments"][0]
+    correction.update(hours=1, evaluation=1.5, effective_completed_at="2026-11-13T21:00:00Z")
+    expected = preview(change)
+    assert expected["score"] > 0 and expected["late_zero_days"] is None
+    assert client.put(path, headers=actor.headers, json=change).status_code == 422
+    change["reason"] = "Сдано в срок, отметили позже"
+    for bad in ("2026-11-08T20:59:59Z", "2026-12-12T21:00:00Z"):
+        invalid = dict(change, assignments=[dict(correction, effective_completed_at=bad)])
+        assert client.put(path, headers=actor.headers, json=invalid).status_code == 422
+    assert client.put(path, headers=work["member"].headers, json=change).status_code == 403
+    assert batch(client, task, actor) == initial
+    saved = client.put(path, headers=actor.headers, json=change).json()
+    assert saved["assignments"][0]["score"] == pytest.approx(expected["score"])
+    assert saved["completion_at"] == recorded and saved["deadline_at"] == deadline
+    assert client.put(path, headers=actor.headers, json=change).status_code == 409
+    query = {"target_kind": "assignment", "target_id": row["assignment_id"]}
+    history = client.get("/api/history", params=query, headers=superuser.headers).json()
+    entry = next(item for item in history["items"] if item["reason"] == change["reason"])
+    field = next(item for item in entry["changes"] if item["field"] == "effective_completed_at")
+    assert kkr_day(field["before"]) == kkr_day(recorded) and kkr_day(field["after"]) == kkr_day(deadline)
+    assert client.get("/api/history", params=query, headers=work["member"].headers).status_code == 403
+    update = payload(saved)
+    rescore = preview(update)
+    again = client.put(path, headers=actor.headers, json=update).json()["assignments"][0]
+    assert again["score"] == pytest.approx(rescore["score"]) and again["score"] > 0
+    assert again["effective_completed_at"] == saved["assignments"][0]["effective_completed_at"]
+    with db._session() as session:
+        session.get(SeasonORM, task["season_id"]).state = "closed"
+        session.commit()
+    assert "edit_assessment_completion" not in batch(client, task, actor)["capabilities"]
+    assert client.put(path, headers=actor.headers, json=change).status_code == 403
+
+
+def test_block_curator_can_score_but_cannot_override_completion(client, work, curator):
+    task, actor = work["task"], curator["actor"]
+    closed = close_task(task)
+    path = f"/api/tasks/{task['task_id']}/accounting-batch"
+    view = batch(client, task, actor)
+    assert "edit_assessment_inputs" in view["capabilities"]
+    assert "edit_assessment_completion" not in view["capabilities"]
+    command = payload(view)
+    command["reason"] = "Попытка сменить дату"
+    command["assignments"][0]["effective_completed_at"] = closed
+    assert client.post(path + "/preview", headers=actor.headers, json=command).status_code == 403
+    assert client.put(path, headers=actor.headers, json=command).status_code == 403
+    assert batch(client, task, actor) == view
+    assert client.put(path, headers=actor.headers, json=payload(view)).status_code == 200
 
 
 def test_cancelled_task_excludes_accounting_and_no_longer_blocks_season(client, work, superuser):

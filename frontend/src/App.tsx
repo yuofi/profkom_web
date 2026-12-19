@@ -72,6 +72,7 @@ const BlockPage = lazy(() =>
   import("./pages/Workspace/MembershipPages").then((m) => ({
     default: m.BlockPage,
   })));
+const EventKkrPage = lazy(() => import("./pages/Workspace/EventPages").then(m => ({ default: m.EventKkrPage })));
 const BlockKkrPage = lazy(() => import("./pages/Workspace/BlockKkrPage").then(m => ({ default: m.BlockKkrPage })));
 const BlockRequestsPage = lazy(() =>
   import("./pages/Workspace/MembershipPages").then((m) => ({
@@ -207,10 +208,12 @@ const router = createBrowserRouter(createRoutesFromElements(
                     <Route path="docs/:id/edit" element={<LegacyMaterialRedirect />} />
                     <Route path="events" element={<EventsListPage />} />
                     <Route path="events/new" element={<EventCreatePage />} />
+                    <Route path="events/:id/kkr" element={<EventKkrPage kind="event" />} />
                     <Route path="events/:id/edit" element={<EventEditPage />} />
                     <Route path="events/:id" element={<EventPage />} />
                     <Route path="events/:id/subevents/new" element={<SubeventCreatePage />} />
                     <Route path="subevents/:id" element={<SubeventPage />} />
+                    <Route path="subevents/:id/kkr" element={<EventKkrPage kind="subevent" />} />
                     <Route path="subevents/:id/edit" element={<SubeventEditPage />} />
                     <Route path="leadership" element={<LegacyAdminRedirect tab="leadership" fallback="/blocks" />} />
                     <Route path="tasks" element={<TasksListPage />} />

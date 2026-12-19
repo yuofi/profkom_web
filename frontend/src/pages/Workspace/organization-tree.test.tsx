@@ -172,3 +172,32 @@ it("a collapsed block names its master beside the count; the open branch lists t
   expect(controlled(toggles()[0]).querySelector(`a[href="/contacts/${block.master!.user.user_id}"]`)).not.toBeNull();
 });
 
+
+it("shows only the viewer's own role per block, even when expanded or filtered", async () => {
+  transport = installMockTransport("organizer", { delay: 0 });
+  const { session, people, blocks } = transport.state;
+  const me = people.find(person => person.user_id === session.user_id)!;
+  const colleague = people.find(person => person.user_id !== session.user_id)!;
+  const lead = { ...blocks[0].master!, user: colleague, deputy_user_ids: [] };
+  const base = { ...blocks[0], master: lead, hr: null, members: [] };
+  const member = { user: me, block_category: "member" as const };
+  vi.spyOn(membershipApi, "blocks").mockResolvedValue([
+    { ...base, name: "IT", block_id: "one", master: { ...lead, user: me }, members: [member] },
+    { ...base, name: "Медиа", block_id: "two", master: { ...lead, deputy_user_ids: [session.user_id] } },
+    { ...base, name: "Инфо", block_id: "three", hr: me },
+    { ...base, name: "Дизайн", block_id: "four", members: [member] },
+    { ...base, name: "УРЭС", block_id: "five", members: [{ user: me, block_category: "junior" }] },
+    { ...base, name: "HR", block_id: "six", is_hr: true, capabilities: ["view_block_kkr"] },
+  ]);
+  page = await mountWorkspace(<BlocksPage />, { path: "/blocks", role: "organizer" });
+  await waitForPage(page);
+  const roles = () => toggles().map(toggle => [...toggle.parentElement!.children]
+    .map(child => child.textContent).filter(text => text?.startsWith("Вы · ")));
+  const expected = [["Вы · Мастер"], ["Вы · Зам. мастера"], ["Вы · HR блока"],
+    ["Вы · Активист блока"], ["Вы · Джун блока"], []];
+  expect(roles()).toEqual(expected);
+  await expandAll();
+  expect(roles()).toEqual(expected);
+  await change(page.container.querySelector<HTMLInputElement>('input[type="search"]')!, "УРЭС");
+  expect(roles()).toEqual([["Вы · Джун блока"]]);
+});

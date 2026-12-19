@@ -128,3 +128,27 @@ it("cancels uploads outside the disabled fieldset and ignores late completion", 
   expect(upload.mock.calls[0][3]?.aborted).toBe(true);await act(async () => finish({ file_id: "late", name: "picture.png", mime_type: "image/png", size_bytes: 4 }));
   expect(sourceNow()).toBe(source);expect(page.container.querySelector("[data-busy]")!.textContent).toBe("false");
 });
+
+it("edits Markdown lists in a note with the caret in place and preserves journal undo", async () => {
+  const document = importJournal("## Раздел\nТекст", "markdown");
+  document.sections[0].blocks.push(newJournalBlock("note"));
+  page = await mountWorkspace(<Editor source={journalSource(document)} />);
+  await click(getByRole(page.container, "button", { name: "Плашка Обратите внимание" }));
+  const field = getByLabelText(page.container, "Текст плашки") as HTMLTextAreaElement;
+  const enter = async () => act(async () => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  await change(field, "1) АБ\n2) В");
+  field.setSelectionRange(4, 4);
+  await enter();
+  expect(field.value).toBe("1) А\n2) Б\n3) В");
+  expect(field.selectionStart).toBe(8);
+  await click(getByRole(page.container, "button", { name: "Отменить" }));
+  expect(field.value).toBe("1) АБ\n2) В");
+  await change(field, "- А");
+  field.setSelectionRange(3, 3);
+  await enter();
+  expect(field.value).toBe("- А\n- ");
+  await enter();
+  expect(JSON.parse(sourceNow()).sections[0].blocks[1].body).toBe("- А\n\n");
+});

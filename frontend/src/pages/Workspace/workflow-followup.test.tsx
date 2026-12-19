@@ -187,7 +187,7 @@ it.each(["accepted", "in_progress"] as const)(
     await settle();
     const back = [...page.container.querySelectorAll("a")].find(node => node.textContent === "← К проверкам сезона");
     expect(back?.getAttribute("href")).toBe("/seasons/season-1?panel=checks");
-    expect(page.container.textContent).toContain("Оценить работу");
+    expect(page.container.querySelector('section[aria-label="Учёт работы и ККР"] button[aria-haspopup="dialog"]')).not.toBeNull();
   },
 );
 

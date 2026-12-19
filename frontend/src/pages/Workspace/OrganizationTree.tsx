@@ -8,10 +8,28 @@ import s from "./OrganizationTree.module.css";
 import w from "../../components/Workspace/Workspace.module.css";
 
 interface OrganizationTreeProps {
+  viewerId?: number;
   blocks: Block[];
   leadership: Leadership;
   people: UserRef[];
 }
+
+const roleLabels = {
+  master: "Мастер",
+  deputy: "Зам. мастера",
+  hr: "HR блока",
+  member: "Активист блока",
+  junior: "Джун блока",
+};
+
+function viewerRole(block: Block, viewerId: number | undefined): keyof typeof roleLabels | undefined {
+  if (viewerId == null) return;
+  if (block.master?.user.user_id === viewerId) return "master";
+  if (block.master?.deputy_user_ids.includes(viewerId)) return "deputy";
+  if (block.hr?.user_id === viewerId) return "hr";
+  return block.members.find(({ user }) => user.user_id === viewerId)?.block_category;
+}
+
 const normalized = (value: string) => value.toLocaleLowerCase("ru").replaceAll("ё", "е").trim();
 /** PE-36. Back navigation restores each visit in this session's in-memory cache.
  * Signing out or changing accounts clears it along with other private data. */
@@ -27,7 +45,8 @@ function forgetStoredSearches() {
   } catch { /* Storage can be disabled. */ }
 }
 
-export function OrganizationTree({ blocks, leadership, people }: OrganizationTreeProps) {
+/** A readable hierarchy of ordinary lists, with the same profile/block chips as the workspace. */
+export function OrganizationTree({ blocks, leadership, people, viewerId }: OrganizationTreeProps) {
   const id = useId(), searchInput = useRef<HTMLInputElement>(null);
   const client = useQueryClient();
   const { key } = useLocation();
@@ -84,12 +103,14 @@ export function OrganizationTree({ blocks, leadership, people }: OrganizationTre
     </section>
     {shown.length ? <ul className={s.branches} aria-label="Блоки Профкома">{shown.map(({ block, deputies, members }) => {
       const expanded = searching || expandedIds.has(block.block_id), bodyId = `${id}-block-${block.block_id}`;
+      const role = viewerRole(block, viewerId);
       return <li key={block.block_id} className={s.block}>
-        <div className={s.blockHeading}>
+        <div className={s.blockHeading} data-viewer-role={role}>
           <button type="button" className={s.toggle} aria-label={`${expanded ? "Свернуть" : "Развернуть"} блок ${block.name}`} aria-expanded={expanded} aria-controls={bodyId} disabled={searching} title={searching ? "При поиске найденные блоки раскрыты" : undefined} onClick={() => toggle(block.block_id)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></button>
           <BlockChip block={block} className={matchClass(block.name)} />
           {/* A collapsed row names its master too; the open branch lists the leadership (PE-37). */}
           <span className={s.headingMeta}>{!expanded && block.master && <><span className={w.visuallyHidden}>Мастер:</span><UserChip user={block.master.user} className={matchClass(block.master.user.display_name)} /></>}<span className={s.count}>Участников: {members.length + (block.master ? 1 : 0) + deputies.length}</span></span>
+          {role && <span className={s.roleBadge}>Вы · {roleLabels[role]}</span>}
         </div>
         <div id={bodyId} className={s.blockBody} hidden={!expanded}>{expanded && <>
           <section className={s.blockLeadership} aria-label={`Руководство блока ${block.name}`}>

@@ -30,6 +30,22 @@ def assess(client, task, actor, *, evaluation=1, hours=2):
     return ok(client.put(f"/api/tasks/{task['task_id']}/accounting-batch", headers=actor.headers, json=command))
 
 
+def test_all_block_kkr_follows_current_hr_master(client, work, superuser, make_hr, make_user):
+    previous, _ = make_hr(block_name="HR")
+    successor = make_user()
+    assess(client, work["task"], work["master"])
+    expected = ok(block_summary(client, work, work["master"]))
+    assert expected["tasks"] and expected["people"]
+    assert ok(block_summary(client, work, previous)) == expected
+    assert block_summary(client, work, successor).status_code == 403
+
+    hr = ok(client.get("/api/blocks/HR", headers=superuser.headers))
+    ok(client.put(f"/api/blocks/{hr['block_id']}/leader", headers=superuser.headers,
+                  json={"user_id": successor.user_id, "expected_revision": hr["revision"]}))
+    assert ok(block_summary(client, work, successor)) == expected
+    assert block_summary(client, work, previous).status_code == 403
+
+
 def test_block_kkr_reads_filled_rows_only_and_keeps_scope_and_queue_privacy(client, work, superuser, make_user):
     actor, task, member = work["master"], work["task"], work["member"]
     block_id = work["block"]["block_id"]

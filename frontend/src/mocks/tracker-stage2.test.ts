@@ -2,12 +2,28 @@
 import { afterEach, expect, it } from "vitest";
 import { installMockTransport } from "./transport";
 import { tasksApi } from "../utils/api/tasks.api";
+import { taskCollaborationApi } from "../utils/api/taskCollaboration.api";
 import { taskQueuesApi } from "../utils/api/taskQueues.api";
 import { api } from "../utils/api";
 import { richText, type TaskType } from "../utils/api/contract";
 let mock: ReturnType<typeof installMockTransport> | undefined;
 afterEach(() => { mock?.restore();mock = undefined; });
 function start(role: Parameters<typeof installMockTransport>[0] = "chair") { mock = installMockTransport(role, { delay: 0 });return mock.state; }
+it("allows a subevent deputy to assign a guest without treating them as a watcher candidate", async () => {
+  const state = start("organizer");
+  const { task_id } = state.tasks[0], guest = state.people[2].user_id!;
+  const candidate = async (readersOnly = false) =>
+    (await taskCollaborationApi.candidates(task_id, readersOnly)).items.find(person => person.user_id === guest);
+  const task = await tasksApi.get(task_id);
+  expect(task.capabilities).toContain("assign_task_participants");
+  expect((await candidate())?.can_assign).toBe(false);
+  const assign = () => tasksApi.assign(task_id, guest, { expected_revision: task.revision });
+  await expect(assign()).rejects.toMatchObject({ status: 403 });
+  state.subevents[0].leaders[0].deputy_user_ids.push(state.session.user_id);
+  expect((await candidate())?.can_assign).toBe(true);
+  expect(await candidate(true)).toBeUndefined();
+  expect((await assign()).assignees?.some(person => person.user_id === guest)).toBe(true);
+});
 async function create(title: string, type: TaskType = "task", queueId = mock!.state.queues[0].queue_id) {
   return tasksApi.create({ queue_id: queueId, season_id: mock!.state.seasons[0].season_id, title, description: richText("Синтетическая задача"), deadline_at: type === "backlog" ? null : "2026-10-29T12:00:00Z", assignees: [], task_type: type, priority: "normal", starts_at: null, checklist: [] });
 }

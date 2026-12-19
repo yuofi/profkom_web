@@ -61,6 +61,35 @@ it("links personal events to their subevents and personal blocks to their overvi
   expect(page.container.querySelector('[aria-label="Мои блоки"] a')?.getAttribute("href")).toBe("/blocks/block-info");
 });
 
+it("orders curated blocks before membership across pages and shows both roles on a single row", async () => {
+  mock = installMockTransport("organizer", { delay: 0 });
+  vi.spyOn(workspaceApi, "home").mockResolvedValue(empty);
+  const { state } = mock;
+  const base = state.blocks[0];
+  const names = ["Фото", "Видео", "Спорт", "Архив", "Билеты", "Музыка", "Клуб", "Афиша", "Пресса", "Закупки", "Дизайн"];
+  state.blocks = names.map(name => ({
+    ...base, block_id: name, name, master: null,
+    archived_at: name === "Архив" ? "2026-10-01T00:00:00Z" : null,
+    hr: ["Дизайн", "Закупки", "Архив"].includes(name) ? state.people[0] : null,
+    members: name === "Закупки" ? [] : base.members,
+  }));
+  page = await mountWorkspace(<DashboardPage />, { role: "organizer" });
+  await waitForPage(page);
+  const card = page.container.querySelector('section[aria-label="Мои блоки"]')!;
+  const blockIds = () => [...card.querySelectorAll("li a")].map(link => decodeURIComponent(link.getAttribute("href")!.split("/").pop()!));
+  expect(blockIds()).toEqual(["Дизайн", "Закупки", "Афиша", "Билеты", "Видео", "Клуб", "Музыка", "Пресса"]);
+  const rows = card.querySelectorAll("li");
+  expect(rows[0].querySelector("small")?.textContent).toBe("Участник блока");
+  expect(rows[0].textContent).toContain("HR-куратор");
+  expect(rows[1].textContent).toContain("HR-куратор");
+  expect(rows[1].textContent).not.toContain("Участник блока");
+  expect(rows[2].textContent).toContain("Участник блока");
+  expect(card.textContent?.match(/HR-куратор/g)).toHaveLength(2);
+  const next = [...card.querySelectorAll("button")].find(button => button.textContent === "Далее")!;
+  await act(async () => next.click());
+  expect(blockIds()).toEqual(["Спорт", "Фото"]);
+});
+
 it("shows the compact accounting entry for explicit assignment capabilities and hides it from a plain reader", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
   vi.spyOn(workspaceApi, "home").mockResolvedValue(empty);
