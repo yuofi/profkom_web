@@ -14,6 +14,7 @@ import t from "./ProfileTeams.module.css";
 
 const roleLabels: Record<ParticipationRole, string> = {
   member: "Участник блока", master: "Мастер", deputy_master: "Заместитель мастера",
+  block_hr: "HR-куратор",
   event_leader: "Главорг", event_deputy: "Заместитель главорга",
   subevent_leader: "Ответственный", subevent_deputy: "Заместитель ответственного",
   organizer: "Организатор", subevent_hr: "HR подмероприятия",

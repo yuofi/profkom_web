@@ -51,6 +51,7 @@ const ROLE_LABELS: Record<ParticipationRole, string> = {
   member: "Участник блока",
   master: "Мастер",
   deputy_master: "Заместитель мастера",
+  block_hr: "HR-куратор",
   event_leader: "Главорг",
   event_deputy: "Заместитель главорга",
   subevent_leader: "Ответственный за подмероприятие",
@@ -68,6 +69,34 @@ interface PersonalTeam {
   logo?: string;
   kind: "block" | "event";
 }
+function PersonalTeamRow({ team }: { team: PersonalTeam }) {
+  const curated = team.roles.includes("block_hr");
+  const summary = team.roles.filter(role => role !== "block_hr").map(role => ROLE_LABELS[role]).join(" · ");
+  return (
+    <li>
+      <div className={d.teamRow}>
+        <Link to={team.to} className={d.teamLink}>
+          <ChipAvatar src={team.logo} presentation="logo" className={d.teamAvatar} fallback={<Glyph name={team.kind === "block" ? "groups" : "celebration"} />} />
+          <span className={curated ? d.curatedName : undefined}>
+            {team.title}
+            {curated && summary && <small>{summary}</small>}
+          </span>
+        </Link>
+        {curated ? (
+          <span className={d.hrRole}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="9.5" cy="7" r="3.5" />
+              <path d="M2.5 20v-1.6c0-2.7 2.4-4.4 5-4.4h4.2c1 0 1.8.2 2.5.6M15 10l2.2 2.2L22 7.5" />
+            </svg>
+            {ROLE_LABELS.block_hr}
+          </span>
+        ) : <span className={d.roleSummary}>{summary}</span>}
+        <DashboardArrow small className={d.teamArrow} />
+      </div>
+      {team.detail && <small className={d.teamDetail}>{team.detail}</small>}
+    </li>
+  );
+}
 function PersonalTeams({ title, teams, empty }: { title: string; teams: PersonalTeam[]; empty: string }) {
   const [selectedPage, setSelectedPage] = useState(0);
   const pages = Math.ceil(teams.length / TEAM_PAGE_SIZE);
@@ -80,14 +109,7 @@ function PersonalTeams({ title, teams, empty }: { title: string; teams: Personal
       <DashboardHeading title={title} count={teams.length} />
       <ul className={d.teams}>
         {teams.slice(page * TEAM_PAGE_SIZE, (page + 1) * TEAM_PAGE_SIZE).map((team) => (
-          <li key={team.id}>
-            <div className={d.teamRow}>
-              <Link to={team.to} className={d.teamLink}><ChipAvatar src={team.logo} presentation="logo" className={d.teamAvatar} fallback={<Glyph name={team.kind === "block" ? "groups" : "celebration"} />} /><span>{team.title}</span></Link>
-              <span className={d.roleSummary}>{team.roles.map(role => ROLE_LABELS[role]).join(" · ")}</span>
-              <DashboardArrow small className={d.teamArrow} />
-            </div>
-            {team.detail && <small className={d.teamDetail}>{team.detail}</small>}
-          </li>
+          <PersonalTeamRow key={team.id} team={team} />
         ))}
       </ul>
       {!teams.length && <Empty>{empty}</Empty>}
@@ -125,7 +147,10 @@ export function DashboardPage() {
   // of the watched-tasks box keeps the previous day on screen while it loads, so the box under the
   // pointer and its keyboard focus stay put (D-01).
   const day = useQuery({ queryKey: ["dashboard", "home", watching], queryFn: () => workspaceApi.home(watching), refetchInterval: 300_000, placeholderData: keepPreviousData });
-  const blocks = query.data?.blocks ?? [];
+  const blocks = [...(query.data?.blocks ?? [])].sort((a, b) =>
+    Number(b.roles.includes("block_hr")) - Number(a.roles.includes("block_hr")) ||
+    a.name.localeCompare(b.name, "ru")
+  );
   const events = query.data?.events ?? [];
   const shown = day.error ? undefined : day.data;
   const agenda = visibleCalendarItems(shown?.agenda);

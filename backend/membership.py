@@ -683,7 +683,7 @@ def public_participation(uid, actor):
         return dict(
             blocks=[dict(block_id=item["block_id"], name=item["name"],
                          roles=[role for role in item["roles"] if role in block_roles])
-                    for item in data["blocks"]],
+                    for item in data["blocks"] if not block_roles.isdisjoint(item["roles"])],
             events=[dict(event_id=item["event_id"], title=item["title"], season_id=item["season_id"],
                          roles=[role for role in item["roles"] if role in event_roles])
                     for item in data["events"]],
