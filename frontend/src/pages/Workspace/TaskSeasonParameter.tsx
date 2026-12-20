@@ -23,21 +23,23 @@ export function TaskSeasonParameter({ task }: { task: Task }) {
   // The task page reads the seasons with the task (PF-14); the parameter joins that entry.
   const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, refetchOnMount: false });
   const correctionAllowed = can(session, "correct_season");
+  const carryForward = !correctionAllowed && task.scope.kind === "block" && can(task, "carry_task_forward");
+  const canMove = correctionAllowed || carryForward;
   const subevent = useQuery({ queryKey: ["events", "subevent", task.scope.id], queryFn: () => eventsApi.subevent(task.scope.id), enabled: correctionAllowed && task.scope.kind === "subevent" });
   const season = seasons.data?.items.find(item => item.season_id === task.season_id);
   // The hint is the links' tooltip (D-03); it stays their description and shows on a touch screen.
   const hint = correctionAllowed && task.scope.kind === "subevent" ? { title: SUBEVENT_SEASON_HINT, "aria-describedby": hintId } : {};
   return <div><dt>Сезон</dt><dd>
     {task.season_id ? <Link to={getSeasonRoute(task.season_id)} {...hint}>{season?.title ?? "Открыть сезон"}</Link> : task.scope.kind === "block" ? <span className={s.missingSeason}>Укажите сезон до закрытия</span> : <span>Без сезона</span>}
-    {task.scope.kind === "block" && (task.season_id ? correctionAllowed : can(task, "assign_season")) && <button type="button" className={s.seasonEdit} onClick={() => setEditing(task.season_id ? "correction" : "initial")}><Glyph name="edit" />{task.season_id ? "Изменить сезон" : "Указать сезон"}</button>}
+    {task.scope.kind === "block" && (task.season_id ? canMove : can(task, "assign_season")) && <button type="button" className={s.seasonEdit} onClick={() => setEditing(task.season_id ? "correction" : "initial")}><Glyph name="edit" />{carryForward ? "Перенести в следующий сезон" : task.season_id ? "Изменить сезон" : "Указать сезон"}</button>}
     {correctionAllowed && task.scope.kind === "subevent" && <div className={s.seasonContext}>
       <p id={hintId} className={s.seasonHint}>{SUBEVENT_SEASON_HINT}</p>
       <QueryState loading={subevent.isLoading} error={subevent.error}>{subevent.data && <Link to={getEventRoute(subevent.data.event_id)} {...hint}>Изменить сезон мероприятия</Link>}</QueryState>
     </div>}
     {correctionAllowed && task.season_id && task.scope.kind === "queue" && <p className={s.seasonContext}>Перенос независимой задачи в другой сезон пока не поддерживается.</p>}
-    {editing === "correction" && correctionAllowed && task.scope.kind === "block" && task.season_id && <UnsavedChangesScope><TrackerTaskDialog title="Сезон задачи" onClose={closeEditor}>
+    {editing === "correction" && canMove && task.scope.kind === "block" && task.season_id && <UnsavedChangesScope><TrackerTaskDialog title="Сезон задачи" onClose={closeEditor}>
       <p>Задача: {task.task_key ? `${task.task_key} · ` : ""}{task.title}</p>
-      <SeasonPlacementEditor objectKind="block_task" objectId={task.task_id} currentSeasonId={task.season_id} revision={task.revision} onSaved={closeEditor} />
+      <SeasonPlacementEditor carryForward={carryForward} objectKind="block_task" objectId={task.task_id} currentSeasonId={task.season_id} revision={task.revision} onSaved={closeEditor} />
     </TrackerTaskDialog></UnsavedChangesScope>}
     {editing === "initial" && task.scope.kind === "block" && (can(task, "assign_season") || hold.held) && <UnsavedChangesScope><TrackerTaskDialog title="Сезон задачи" onClose={closeEditor}><TaskInitialSeasonEditor task={task} onSending={hold.hold} onSaved={closeEditor} /></TrackerTaskDialog></UnsavedChangesScope>}
   </dd></div>;

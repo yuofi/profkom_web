@@ -47,12 +47,24 @@ def preview_event(event_id, uid):
 def correct(kind, id, revision, target_id, reason, uid):
     import access
 
-    if not access.allowed(uid, "season.correct"):
-        raise Forbidden("Forbidden: only the chair and deputies can correct season")
-    if not reason or not reason.strip():
-        raise InvalidInput("Reason is required")
     with db.atomic():
         with db._session() as s:
+            carry_forward = not access.allowed(uid, "season.correct")
+            if carry_forward:
+                from task_seasons import next_season_for_task
+                if kind != "block_task":
+                    raise Forbidden("Season correction requires leadership access")
+                task = s.get(TaskORM, id)
+                if not task or task.scope_kind != "block" or not db.can_read_task(uid, task, s):
+                    raise NotFound("Block task not found")
+                if not target_id or next_season_for_task(s, task, uid) != target_id:
+                    raise Forbidden("Cannot carry this task into the requested season")
+                # Include historical assignments too. Only leadership may move existing credits.
+                if s.query(ContributionORM).join(AssignmentORM, ContributionORM.assignment_id == AssignmentORM.assignment_id).filter(
+                        AssignmentORM.task_id == id).first():
+                    raise Forbidden("Cannot transfer existing credits")
+            if not reason or not reason.strip():
+                raise InvalidInput("Reason is required")
             from domain_models import KkrControlEpicORM
             control_ids={r.task_id for r in s.query(KkrControlEpicORM)}
             target = s.get(SeasonORM, target_id)
@@ -120,13 +132,15 @@ def correct(kind, id, revision, target_id, reason, uid):
             for task in tasks:
                 if not db.can_read_task(uid,task,s):raise Forbidden("Queue access is required for every moved task")
             # A correction moves a complete hierarchy. Parent links cannot silently cross seasons.
+            relation_error = "task_season_relations" if carry_forward else "conflict"
             moving={task.task_id for task in tasks}
             for meta in s.query(TaskTrackerORM).filter(TaskTrackerORM.parent_task_id.isnot(None)):
                 if meta.task_id not in moving and meta.parent_task_id not in moving:continue
                 child=s.get(TaskORM,meta.task_id);parent=s.get(TaskORM,meta.parent_task_id)
                 child_season=target_id if meta.task_id in moving else child.season_id if child else None
                 parent_season=target_id if meta.parent_task_id in moving else parent.season_id if parent else None
-                if child_season!=parent_season:raise Conflict("Season correction must preserve task hierarchy")
+                if child_season != parent_season:
+                    raise Conflict("Season correction must preserve task hierarchy", relation_error)
             from database import TaskLinkORM
             for link in s.query(TaskLinkORM):
                 if link.kind=="related" and (link.source_task_id in control_ids or link.target_task_id in control_ids):continue
@@ -134,7 +148,8 @@ def correct(kind, id, revision, target_id, reason, uid):
                 left=s.get(TaskORM,link.source_task_id);right=s.get(TaskORM,link.target_task_id)
                 left_season=target_id if link.source_task_id in moving else left.season_id if left else None
                 right_season=target_id if link.target_task_id in moving else right.season_id if right else None
-                if left_season!=right_season:raise Conflict("Season correction must preserve task relations")
+                if left_season != right_season:
+                    raise Conflict("Season correction must preserve task relations", relation_error)
             if obj.revision != revision:
                 raise revision_conflict()
             source_id = obj.season_id
@@ -155,6 +170,10 @@ def correct(kind, id, revision, target_id, reason, uid):
             if kind == "event":
                 obj.season_id = target_id
                 obj.revision += 1
+            if carry_forward:
+                # A reopened, unassessed task may still be linked to the old KKR epic.
+                from kkr_control import unlink_work
+                unlink_work(s, id)
             for item in [*tasks, *merits]:
                 if isinstance(item,TaskORM):
                     from tracker import metadata, activity
