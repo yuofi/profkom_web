@@ -122,6 +122,9 @@ their ticket (GL-22). The managed KKR queue
 and control epics cannot be shared or manually modified; current managed roles govern
 control reads even for old ordinary grant rows. Control epics remain open all season,
 link ordinary closed work as related, and never create credit or close blockers.
+The KKR summon mentions each scope's leaders once if either count is positive.
+Count readable ordinary tasks still to close directly by season and scope, separately
+from linked closed tasks missing accounting. Keep both counts in the same comment.
 
 An active block queue does not require an open season. Its tasks may start with null season_id; calendar/unresolved DTOs preserve null. First placement uses task_seasons.assign under public-editor or close-actor rights and validates dates and both directions of task relations. A close command may assign the first season atomically; closure and private accounting refuse missing season. Existing-season moves keep the correction workflow. Event/subevent/chair/support rules are unchanged. Seasonless block chat announcements remain valid, but archive cancels pending delivery. The UI shows a compact red missing-season badge and requests a season before closing, using the shared task command queue.
 
