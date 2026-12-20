@@ -47,9 +47,18 @@ revisions and records a public season change. Planned, open and summarizing seas
 can be selected; closed seasons cannot. The task's dates, parent, children and both
 directions of task links must remain compatible. Incompatible links must be removed
 explicitly; a mixed parent removal/first placement is atomic. There is no automatic
-transfer of linked tasks or KKR. Clearing or changing an already assigned season
-requires the existing administrative correction workflow. Preparing hours/criteria
-does not create KKR; assessment outcomes and contributions require a season.
+transfer of linked tasks or KKR. Preparing hours and criteria does not create KKR.
+Assessment outcomes and contributions require a season.
+
+For a task with a season, the block master and deputies get the task capability
+`carry_task_forward` for their own readable, non-terminal work without settled KKR.
+Both seasons must be open or summarizing. The target must point to the source
+through `previous_season_id`. The client sends `POST /season-corrections` with
+`object_kind=block_task`, a reason and the public revision. The write rechecks
+access, dates, relations and existing credits. The move preserves status and dates,
+records the reason and removes any previous control link on reopened work.
+Closing the task links it to the new season's KKR control. The global
+`correct_season` permission stays with the chair and chair deputies.
 
 `POST /api/tasks/{id}/take` atomically self-assigns the current reader, removes their
 watcher role and sets `in_progress`. A direct status choice never self-assigns.

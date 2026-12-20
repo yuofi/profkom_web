@@ -93,3 +93,33 @@ it("assigns and closes in one status command, then invokes the existing KKR call
   await change(field(page!.container, "season_id"), fixture().seasons[0].season_id);await submit(page!.container.querySelector("form")!);await waitForPage(page!);
   expect(status).toHaveBeenCalledExactlyOnceWith(task.task_id, { expected_revision: 7, status: "closed", season_id: fixture().seasons[0].season_id });expect(patch).not.toHaveBeenCalled();expect(closed).toHaveBeenCalledOnce();expect(closed.mock.calls[0][0].status).toBe("closed");
 });
+
+it("offers the block lead only the immediate successor and sends the reason with the task revision", async () => {
+  const source = { ...fixture().seasons[0], state: "summarizing" as const };
+  const next = { ...source, season_id: "next", title: "Следующий", previous_season_id: source.season_id, state: "open" as const };
+  const later = { ...next, season_id: "later", previous_season_id: next.season_id };
+  const task = { ...missingTask(), season_id: source.season_id, capabilities: ["carry_task_forward"] };
+  vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: [later, source, next], next_cursor: null });
+  const move = vi.spyOn(seasonsApi, "correctSeason").mockResolvedValue({
+    object_id: task.task_id, source_season_id: source.season_id, target_season_id: next.season_id, revision: 8,
+  });
+  page = await mountWorkspace(<dl><TaskSeasonParameter task={task} /></dl>, { session: { ...fixture().session, capabilities: [] } });
+  await waitForPage(page);
+  await click("Перенести в следующий сезон");
+  expect([...page.container.querySelectorAll("option")].map(option => option.value)).toEqual(["next"]);
+  await change(field(page.container, "reason"), "Продолжаем работу");
+  await submit(page.container.querySelector("form")!);
+  await waitForPage(page);
+  expect(move).toHaveBeenCalledExactlyOnceWith({
+    object_kind: "block_task", object_id: task.task_id, expected_revision: 7, target_season_id: "next", reason: "Продолжаем работу",
+  });
+  expect(page.container.querySelector("dialog")).toBeNull();
+});
+
+it("hides transfer from ordinary readers of a seasonal block ticket", async () => {
+  const task = { ...missingTask(), season_id: fixture().seasons[0].season_id, capabilities: ["edit_task"] };
+  vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: fixture().seasons, next_cursor: null });
+  page = await mountWorkspace(<dl><TaskSeasonParameter task={task} /></dl>, { session: { ...fixture().session, capabilities: [] } });
+  await waitForPage(page);
+  expect(page.container.querySelector("button")).toBeNull();
+});
