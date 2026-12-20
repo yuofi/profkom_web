@@ -1,5 +1,5 @@
 """Season-long accounting control tickets. Commands, never GETs, maintain them."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict
 import json
 import uuid
@@ -406,6 +406,25 @@ def projection(season_id, uid):
         return dict(items=result,capabilities=['remind_kkr'] if access.allowed(uid,'kkr.remind',state=access.season_state(season_id)) else [])
 
 
+def _unclosed_counts(session, season_id, uid):
+    """Only closed work is linked to control epics. Count other work by its current scope."""
+    from task_queues import readable_tasks
+    from tracker import PUBLIC_ACTIVE
+    from tracker_status import ALIASES
+
+    statuses = PUBLIC_ACTIVE | {old for old, current in ALIASES.items() if current in PUBLIC_ACTIVE}
+    pending = session.query(TaskORM).join(
+        TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id
+    ).filter(TaskORM.season_id == season_id, TaskTrackerORM.task_type == 'task',
+             TaskTrackerORM.status.in_(statuses))
+    # Block tasks store legacy names, while controls use stable block IDs.
+    block_ids = dict(session.query(BlockMetaORM.legacy_name, BlockMetaORM.block_id).all())
+    return Counter(
+        (task.scope_kind, block_ids.get(task.scope_id) if task.scope_kind == 'block' else task.scope_id)
+        for task in readable_tasks(session, pending, uid)
+    )
+
+
 def remind(season_id, uid):
     state=access.season_state(season_id)
     if state is None:raise NotFound('Season not found')
@@ -415,13 +434,18 @@ def remind(season_id, uid):
       with db._session() as session:
         sync_for_season(session,season_id,uid)
         data=projection(season_id,uid);count=0
+        unclosed = _unclosed_counts(session, season_id, uid)
         from tracker_collaboration import add_mention_comment
         for item in data['items']:
             targets=[p['user_id'] for p in item['responsibles'] if p['user_id'] is not None]
-            if item['missing_count'] and targets:
+            to_close = unclosed[item['source_kind'], item['source_id']]
+            missing = item['missing_count']
+            if targets and (to_close or missing):
                 mentions=' '.join(f'[Участник {target}](/contacts/{target})' for target in targets)
-                add_mention_comment(session,session.get(TaskORM,item['task_id']),uid,
-                    mentions+'\n\nПризываю заполнить ККР закрытых задач. Осталось задач: '+str(item['missing_count'])+'.',targets)
+                body = (f'{mentions}\n\n'
+                        f'- Задач к закрытию — **{to_close}**\n'
+                        f'- Закрытых задач без ККР — **{missing}**')
+                add_mention_comment(session, session.get(TaskORM, item['task_id']), uid, body, targets)
                 count+=1
         return dict(comments_created=count)
 

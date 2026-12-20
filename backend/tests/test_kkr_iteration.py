@@ -5,6 +5,7 @@ from domain_models import KkrControlEpicORM,SeasonCoefficientORM
 from test_v13_tracker import work  # noqa:F401
 from test_hr_tracker_edit import hr_roles  # noqa:F401
 from test_block_hr_access import curator  # noqa:F401
+from test_event_head_descendant_access import hierarchy  # noqa:F401
 from models import Block
 from registration import now
 
@@ -454,6 +455,86 @@ def test_reminders_use_normal_mentions_and_allow_repeats(client,work,superuser,m
         assert comment['task_id']==control['task_id'] and comment['author']['user_id']==hr.user_id
         assert [person['user_id'] for person in comment['mentioned_users']]==[work['master'].user_id]
         assert f'[Участник {work["master"].user_id}](/contacts/{work["master"].user_id})' in comment['content']['body']
+        assert 'Задач к закрытию — **0**' in comment['content']['body']
+        assert 'Закрытых задач без ККР — **1**' in comment['content']['body']
+
+
+def test_reminder_counts_open_and_closed_work_separately(client, work, make_hr):
+    from test_tracker_stage2 import second
+    from test_v13_tracker import close_by_author
+
+    hr, _ = make_hr(block_name='Reminder HR')
+    path = f"/api/seasons/{work['task']['season_id']}/kkr-control"
+    controls = client.get(path, headers=hr.headers).json()['items']
+    control = next(row for row in controls if row['source_id'] == work['block']['block_id'])
+    comments = f"/api/tasks/{control['task_id']}/comments"
+
+    def summon(unclosed, missing):
+        response = client.post(path + '/remind', headers=hr.headers)
+        assert response.status_code == 200, response.text
+        assert response.json()['comments_created'] == 1
+        messages = client.get(comments, headers=hr.headers).json()['items']
+        assert any(f'Задач к закрытию — **{unclosed}**' in row['content']['body'] and
+                   f'Закрытых задач без ККР — **{missing}**' in row['content']['body']
+                   for row in messages)
+
+    # A task is not linked to the control until closure. Its deadline is still ahead.
+    summon(1, 0)
+    for status in ('in_progress', 'completed'):
+        task = second(client, work)
+        response = client.post(f"/api/tasks/{task['task_id']}/status", headers=work['master'].headers,
+                               json=dict(status=status, expected_revision=task['revision']))
+        assert response.status_code == 200, response.text
+    summon(3, 0)
+    close_by_author(client, work['task']['task_id'], work['master'])
+    summon(2, 1)
+
+
+def test_reminder_skips_non_work_cancelled_seasonless_and_filled_tasks(client, work, make_hr):
+    from test_tracker_stage2 import second
+    from test_v13_tracker import close_by_author
+
+    hr, _ = make_hr(block_name='Reminder HR')
+    author, task = work['master'], work['task']
+    second(client, work, task_type='backlog', assignees=[], deadline_at=None)
+    second(client, work, task_type='epic')
+    second(client, work, season_id=None)
+    cancelled = second(client, work)
+    response = client.post(f"/api/tasks/{cancelled['task_id']}/status", headers=author.headers,
+                           json=dict(status='cancelled', expected_revision=cancelled['revision']))
+    assert response.status_code == 200, response.text
+    close_by_author(client, task['task_id'], author)
+    response = client.put(f"/api/tasks/{task['task_id']}/accounting-batch", headers=author.headers,
+                          json=payload(batch(client, task, author)))
+    assert response.status_code == 200, response.text
+    response = client.post(f"/api/seasons/{task['season_id']}/kkr-control/remind", headers=hr.headers)
+    assert response.status_code == 200, response.text
+    assert response.json()['comments_created'] == 0
+
+
+def test_reminder_keeps_sibling_subevents_and_recipients_separate(client, hierarchy, make_hr):
+    from test_event_head_descendant_access import payload as subevent_task, require
+    from test_v13_tracker import close_by_author
+
+    hr, _ = make_hr(block_name='Reminder HR')
+    head = hierarchy['head']
+    first, second = hierarchy['subs']
+    require(client.post('/api/tasks', headers=head.headers,
+                        json=subevent_task(hierarchy, first, hierarchy['organizer_a'])))
+    to_close = require(client.post('/api/tasks', headers=head.headers,
+                                   json=subevent_task(hierarchy, second, hierarchy['organizer_b'])))
+    close_by_author(client, to_close['task_id'], head)
+
+    path = f"/api/seasons/{hierarchy['season']['season_id']}/kkr-control"
+    assert require(client.post(path + '/remind', headers=hr.headers))['comments_created'] == 2
+    items = require(client.get(path, headers=hr.headers))['items']
+    for sub, leader, unclosed, missing in [(first, 'responsible_a', 1, 0), (second, 'responsible_b', 0, 1)]:
+        control = next(row for row in items if row['source_id'] == sub['subevent_id'])
+        comments = require(client.get(f"/api/tasks/{control['task_id']}/comments", headers=hr.headers))
+        comment, = comments['items']
+        assert [user['user_id'] for user in comment['mentioned_users']] == [hierarchy[leader].user_id]
+        assert f'Задач к закрытию — **{unclosed}**' in comment['content']['body']
+        assert f'Закрытых задач без ККР — **{missing}**' in comment['content']['body']
 
 
 def test_immediate_mark_does_not_reconcile_controls(client,work,superuser,monkeypatch):
