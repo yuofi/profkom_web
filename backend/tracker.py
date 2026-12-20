@@ -327,6 +327,9 @@ def enrich_task(session,task,result,uid,facts=None):
     if uid:
         state=task_state(session,task)
         if readable(uid):
+            from task_seasons import next_season_for_task
+            if next_season_for_task(session, task, uid, facts):
+                result.capabilities.append("carry_task_forward")
             if can_extend_deadline(session, task, meta, uid, state, facts):
                 result.capabilities.append("extend_task_deadline")
             result.capabilities += ["change_task_status","start_task","resume_task","submit_task_result"]
