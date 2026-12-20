@@ -2973,8 +2973,7 @@ def delete_subevent_meeting(subevent_id: str, payload: Optional[MeetingDeleteIn]
 
 @router.post("/season-corrections", response_model=SeasonCorrectionOut)
 def correct_season(payload: SeasonCorrectionIn, cur: User = Depends(get_current_user)):
-    if not access.allowed(cur.user_id, "season.correct"):
-        raise HTTPException(403, "Only the chair and deputies can perform season corrections")
+    # The service checks global or task-scoped access inside the write transaction.
     res = db.correct_season(
         payload.object_kind,
         payload.object_id,

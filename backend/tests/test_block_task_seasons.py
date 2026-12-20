@@ -243,3 +243,134 @@ def test_archived_block_locks_existing_queue_and_new_queue_but_keeps_task_reads(
     assert all(s.get('id')!=w['block']['block_id'] for s in catalog['create_scopes'])
     finished=ok(close(client,w,t,season_id=w['season']['season_id']))
     assert finished['status']=='closed'
+
+
+def successor(client, chair, *, planned=False):
+    start = datetime.now(timezone.utc) + timedelta(days=31)
+    season = ok(client.post("/api/seasons", headers=chair.headers, json=dict(
+        title="Следующий", type="winter_spring", starts_at=start.isoformat(),
+        ends_at=(start + timedelta(days=120)).isoformat())))
+    if not planned:
+        ok(client.post(f"/api/seasons/{season['season_id']}/open", headers=chair.headers,
+                       json={"expected_revision": season["revision"]}))
+    return season["season_id"]
+
+
+def transfer(client, actor, task, target, **overrides):
+    return client.post("/api/season-corrections", headers=actor.headers, json={
+        "object_kind": "block_task", "object_id": task["task_id"], "expected_revision": task["revision"],
+        "target_season_id": target, "reason": "Продолжаем работу", **overrides})
+
+
+def read_task(client, actor, task):
+    return ok(client.get("/api/tasks/" + task["task_id"], headers=actor.headers))
+
+
+def set_deputies(client, chair, work, deputies):
+    block = ok(client.get("/api/blocks/" + work["block"]["block_id"], headers=chair.headers))
+    lead = block["master"]
+    ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=chair.headers,
+                  json={"user_ids": [u.user_id for u in deputies], "expected_revision": lead["revision"]}))
+
+
+@pytest.mark.parametrize("as_deputy", [False, True])
+def test_carry_forward_block_leads_and_subsequent_accounting(client, work, superuser, make_user, as_deputy):
+    from test_block_kkr import assess
+    from database import SeasonCorrectionORM
+
+    task, actor = work["task"], work["master"]
+    if as_deputy:
+        actor = make_user()
+        set_deputies(client, superuser, work, [actor])
+    target = successor(client, superuser)
+    if as_deputy:
+        state(work, "summarizing")
+    assert "carry_task_forward" in read_task(client, actor, task)["capabilities"]
+    assert "correct_season" not in ok(client.get("/api/session", headers=actor.headers))["capabilities"]
+    error(transfer(client, actor, task, target, expected_revision=999), 409, "revision_conflict")
+    assert transfer(client, actor, task, target, reason="  ").status_code == 422
+    assert ok(transfer(client, actor, task, target))["revision"] == task["revision"] + 1
+    moved = read_task(client, actor, task)
+    assert moved["season_id"] == target and moved["status"] == "open"
+    assert moved["deadline_at"] == task["deadline_at"]
+    assert "carry_task_forward" not in moved["capabilities"]
+    assert transfer(client, actor, moved, task["season_id"]).status_code == 403
+    assess(client, moved, work["master"])
+    with db._session() as session:
+        record = session.query(SeasonCorrectionORM).filter_by(object_id=task["task_id"]).one()
+        assert record.changed_by_user_id == actor.user_id and record.reason == "Продолжаем работу"
+        credit = session.query(ContributionORM).filter_by(assignment_id=task["assignments"][0]["assignment_id"]).one()
+        assert credit.season_id == target
+
+
+def test_carry_forward_checks_scope_revocation_and_target(client, work, superuser, make_user, make_hr):
+    task, actor = work["task"], work["master"]
+    target = successor(client, superuser, planned=True)
+    assert "carry_task_forward" not in read_task(client, actor, task)["capabilities"]
+    assert transfer(client, actor, task, target).status_code == 403
+    ok(client.post(f"/api/seasons/{target}/open", headers=superuser.headers, json={"expected_revision": 1}))
+    later = successor(client, superuser)
+    assert transfer(client, actor, task, later).status_code == 403
+    for kind in ("event", "merit"):
+        assert transfer(client, actor, task, target, object_kind=kind).status_code == 403
+    deputy = make_user()
+    set_deputies(client, superuser, work, [deputy])
+    assert "carry_task_forward" in read_task(client, deputy, task)["capabilities"]
+    set_deputies(client, superuser, work, [])
+    other_master, _ = make_hr(block_name="HR")
+    for reader in (work["member"], other_master):
+        assert "carry_task_forward" not in read_task(client, reader, task)["capabilities"]
+        assert transfer(client, reader, task, target).status_code == 403
+    assert transfer(client, deputy, task, target).status_code in (403, 404)
+    state(work, "closed")
+    assert "carry_task_forward" not in read_task(client, actor, task)["capabilities"]
+    assert transfer(client, actor, task, target).status_code == 403
+    assert read_task(client, actor, task)["season_id"] == task["season_id"]
+
+
+def test_carry_forward_preserves_links_and_existing_credits(client, work, superuser):
+    from test_block_kkr import assess
+
+    task, actor = work["task"], work["master"]
+    target = successor(client, superuser)
+    child = create(client, work, parent_task_id=task["task_id"], season_id=task["season_id"])
+    error(transfer(client, actor, child, target), 409, "task_season_relations")
+    assess(client, task, actor)
+    closed = read_task(client, actor, task)
+    assert "carry_task_forward" not in closed["capabilities"]
+    assert transfer(client, actor, closed, target).status_code == 403
+    reopened = ok(client.post(f"/api/tasks/{task['task_id']}/status", headers=actor.headers,
+                              json={"expected_revision": closed["revision"], "status": "open"}))
+    assert "carry_task_forward" not in reopened["capabilities"]
+    assert transfer(client, actor, reopened, target).status_code == 403
+
+
+def test_carry_forward_reopened_task_moves_control_link_only_on_next_closure(client, work, superuser):
+    from test_tracker_control_guards import control_for
+    from test_v13_tracker import close_by_author
+
+    task, actor = work["task"], work["master"]
+    source_control, _ = control_for(work)
+    target = successor(client, superuser)
+    control = read_task(client, actor, {"task_id": source_control})
+    assert "carry_task_forward" not in control["capabilities"]
+    assert transfer(client, actor, control, target).status_code in (403, 404)
+    closed = close_by_author(client, task["task_id"], actor)
+    assert any(link["task"]["task_id"] == source_control for link in closed["links"])
+    reopened = ok(client.post(f"/api/tasks/{task['task_id']}/status", headers=actor.headers,
+                              json={"expected_revision": closed["revision"], "status": "open"}))
+    ok(transfer(client, actor, reopened, target))
+    moved = read_task(client, actor, task)
+    assert not moved["links"]
+    target_control, _ = control_for({**work, "task": moved})
+    closed = close_by_author(client, task["task_id"], actor)
+    assert [link["task"]["task_id"] for link in closed["links"]] == [target_control]
+
+
+def test_carry_forward_cannot_reveal_unreadable_private_ticket(client, work, superuser):
+    target = successor(client, superuser)
+    queue = make_queue(client, work, private=True, owner=superuser)
+    private = ok(client.post("/api/tasks", headers=superuser.headers,
+                             json={**work["payload"], "queue_id": queue["queue_id"], "assignees": []}))
+    assert client.get("/api/tasks/" + private["task_id"], headers=work["master"].headers).status_code == 404
+    error(transfer(client, work["master"], private, target, expected_revision=999), 404, "not_found")

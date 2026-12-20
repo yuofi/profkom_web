@@ -84,6 +84,7 @@ POLICY = {
     "season.begin_summary": {CHAIR},
     "season.close": {CHAIR},
     "season.correct": TACHKI,  # moving objects between seasons
+    "task.carry_forward": ByState({"open": BLOCK_LEADS, "summarizing": BLOCK_LEADS, "*": frozenset()}),
     # Events and subevents
     "event.kkr.view": TACHKI | EVENT_LEADS | {HR_MASTER},
     "subevent.kkr.view": TACHKI | EVENT_LEADS | SUB_LEADS | {HR_MASTER, SUBEVENT_HR},

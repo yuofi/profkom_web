@@ -15,6 +15,31 @@ def can_assign(session, task, uid, facts=None):
     return can_edit_public(session, task, uid, facts) or can_close(session, task, uid, facts)
 
 
+def next_season_for_task(session, task, uid, facts=None):
+    """Return only the direct successor available to this block's leadership."""
+    import access
+    from read_context import cached
+    from tracker import is_control_task, metadata, participants, task_state
+    from tracker_status import public_status, TERMINAL_STATUSES
+
+    if task.scope_kind != "block" or not task.season_id:
+        return None
+    state = task_state(session, task)
+    if not access.allowed(uid, "task.carry_forward", "block", task.scope_id,
+                          state=state, rel=facts.relations(uid) if facts else None):
+        return None
+    if facts.control() if facts else is_control_task(session, task.task_id):
+        return None
+    if public_status(metadata(session, task).status) in TERMINAL_STATUSES:
+        return None
+    # Reopening a ticket preserves its private KKR outcomes.
+    if any(row.status in {"accepted", "not_completed"} for row in participants(session, task.task_id)):
+        return None
+    return cached(session, "task.next_season", task.season_id, lambda: session.query(
+        SeasonORM.season_id).filter(SeasonORM.previous_season_id == task.season_id,
+                                    SeasonORM.state.in_(("open", "summarizing"))).scalar())
+
+
 def require_season(task):
     if task.scope_kind == "block" and not task.season_id:
         raise Conflict("Select a season before closing or assessing this task", "task_season_required")
