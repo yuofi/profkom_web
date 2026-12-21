@@ -29,6 +29,7 @@ export interface EventKkrPerson {
   task_score: number;
   volunteer_score: number | null;
   head_merit_score: number | null;
+  leadership_bonus_score: number;
   total_score: number;
 }
 export interface EventKkr {
@@ -44,6 +45,7 @@ export interface BlockKkrPerson {
   task_score: number;
   volunteer_score: number;
   master_bonus_score: number;
+  deputy_bonus_score: number;
   total_score: number;
 }
 export interface BlockKkrTask {

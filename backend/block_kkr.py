@@ -16,9 +16,10 @@ from database import (
 from domain_contract import UserReference
 from domain_models import BlockMetaORM, MembershipORM
 from errors import Forbidden, NotFound
+from leadership_bonuses import block_deputy_bonuses
 from membership import legacy_name, meta_for
 from models import User
-from scoped_kkr import Credit, frozen_credits, live_credits, participant_refs, scoped_tasks, task_totals
+from scoped_kkr import Credit, bonus_credit, frozen_credits, live_credits, participant_refs, scoped_tasks, task_totals
 from season_coefficients import weighted_score
 from service_account import visible
 
@@ -31,6 +32,7 @@ class Person(BaseModel):
     task_score: float
     volunteer_score: float
     master_bonus_score: float
+    deputy_bonus_score: float
     total_score: float
 
 
@@ -56,7 +58,7 @@ class BlockKkr(BaseModel):
     tasks: list[Task]
 
 
-SOURCE_KINDS = ("block_task", "block_volunteer", "master_bonus")
+SOURCE_KINDS = ("block_task", "block_volunteer", "master_bonus", "block_deputy_bonus")
 
 
 def _block_ledger(session, season_id, scopes, ambiguous):
@@ -72,7 +74,7 @@ def _block_ledger(session, season_id, scopes, ambiguous):
                     continue
             elif (merit.source_kind, merit.scope_kind) != ("block_volunteer", "block") or merit.scope_id not in scopes:
                 continue
-        if row.source_kind == "master_bonus" and row.source_id in ambiguous:
+        if row.source_kind in ("master_bonus", "block_deputy_bonus") and row.source_id in ambiguous:
             continue
         credits[row.contribution_id] = row
     return credits
@@ -128,6 +130,8 @@ def summary(block_id, season_id, user_id):
             credits = live_credits(session, raw, assignments)
             if master:
                 bonus, = _calculate_master_bonuses_for_session(session, season_id, block=block)
+                for deputy in block_deputy_bonuses(session, [bonus]):
+                    by_person[deputy.participant_id].append(bonus_credit(session, deputy))
                 if bonus.recipient_participant_id and bonus.amount > 0:
                     # The official aggregate is visible in this block, without its underlying task/roster basis.
                     score = weighted_score(session, season_id, "master_bonus", bonus.block_id, bonus.amount)
@@ -143,9 +147,10 @@ def summary(block_id, season_id, user_id):
             totals = task_totals(rows)
             volunteers = fsum(row.score for row in rows if row.kind == "block_volunteer")
             bonus = fsum(row.score for row in rows if row.kind == "master_bonus")
+            deputy = fsum(row.score for row in rows if row.kind == "block_deputy_bonus")
             people.append(dict(user=refs[person], category=None if person == master else membership.get(person),
                                **totals, volunteer_score=volunteers,
-                               master_bonus_score=bonus, total_score=fsum((totals["task_score"], volunteers, bonus))))
+                               master_bonus_score=bonus, deputy_bonus_score=deputy, total_score=fsum(row.score for row in rows)))
         people.sort(key=lambda row: (-row["total_score"], row["user"].display_name.casefold()))
         result_tasks = []
         for tid, rows in by_task.items():

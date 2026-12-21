@@ -8,7 +8,7 @@ This read endpoint does not grant season-management or unrelated report rights.
 Optional filters are `participant_id` (stable accounting identity, including
 anonymized participants) and `block_id` (the **accounting source block**, not the
 person's present membership). A source-block filter selects block tasks, block
-volunteering and master bonuses; event/subevent/chair sources are not attributed
+volunteering and bonuses for masters and their deputies; event/subevent/chair sources are not attributed
 to the participant's current block. Options use safe current UserRefs and stable
 block IDs. Unknown filter identities return 404 after the role check.
 
@@ -34,7 +34,7 @@ aligned. No grouping or source/coefficient semantics are implied by this layout.
   If a selected accepted Assignment has unknown hours the total is null; coverage
   reports the missing count. Missing hours are never converted to zero.
 - `kkr`: all selected current contributions or approved snapshot contributions,
-  including negative/zero assessments, merits and master bonuses. GET never
+  including negative/zero assessments, merits and leadership bonuses. GET never
   recalculates a contribution or provisional bonus. Unknown scores remain null.
 
 Public task status and roster never drive these metrics. Retired private accounting
@@ -72,7 +72,10 @@ and approval time. A missing approved snapshot yields null metrics, not live val
 New approved SummaryVersions embed optional internal `analytics_facts` in
 `summary_json`: accepted accounting facts, effective dates and contribution date
 allocation, without names/titles/review notes. This is a versioned additive JSON
-extension with no schema migration. The version HTTP route strips the internal key.
+extension with no schema migration. At closure the first approved version also
+stores eligible organizer participant IDs per subevent in `bonus_organizers`.
+Corrections use these rosters and the recipients frozen in the ledger. The
+version HTTP route strips the internal key.
 
 Existing immutable JSON is never backfilled or rewritten by analytics. Old versions
 without facts retain KKR but have null tasks/hours and unallocated credits. Preserving
@@ -96,7 +99,7 @@ task. It is separate from the compatible private-outcome weekly trend above.
 `/seasons/{id}/coefficients` stores season-local finite nonnegative factors, default
 1, including zero. Blocks, direct main-event work, each subevent, chair work, chair
 merits and each event's head merits have independent factors. Raw ledger values
-are preserved; weighted source totals and master bonuses apply a factor once.
+are preserved; weighted source totals and leadership bonuses apply a factor once.
 New approved snapshots freeze applicable statistics, factors and values. Older
 unknown facts are not backfilled; closed corrections retain reason/version checks.
 The server sets no upper limit; the editor saves a factor above 10 only after an

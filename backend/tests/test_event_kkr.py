@@ -105,6 +105,8 @@ def test_parent_rollup_scoped_scores_siblings_and_merit_visibility(client, setup
     assert row["total_score"] == pytest.approx(row["task_score"] + row["head_merit_score"])
     assert all_rows[volunteer.user_id]["volunteer_score"] > 0
     child = people(client, sub, head)
+    assert all_rows[lead.user_id]["leadership_bonus_score"] == pytest.approx(first)
+    assert child[lead.user_id]["leadership_bonus_score"] == pytest.approx(first)
     assert child[org.user_id]["total_score"] == first
     assert child[org.user_id]["head_merit_score"] is None
     assert child[volunteer.user_id]["total_score"] == all_rows[volunteer.user_id]["volunteer_score"]
@@ -147,6 +149,9 @@ def test_frozen_event_uses_approved_scores_hours_and_current_task_acl(client, se
     }))
     before = {path: people(client, path, head)[org.user_id] for path in (parent, sub)}
     assert all(row["task_score"] == pytest.approx(score * 2) for row in before.values())
+    lead_id = w["lead"].user_id
+    expected_bonus = max(0, score * 2)
+    assert people(client, sub, head)[lead_id]["leadership_bonus_score"] == pytest.approx(expected_bonus)
     for kind, identifier in (("event", w["event"]["event_id"]), ("subevent", w["child"]["subevent_id"])):
         author = head if kind == "event" else w["lead"]
         report = ok(client.post("/api/reports", headers=author.headers, json={
@@ -166,6 +171,7 @@ def test_frozen_event_uses_approved_scores_hours_and_current_task_acl(client, se
     for path in (parent, sub):
         assert "view_event_kkr" in ok(client.get(path, headers=head.headers))["capabilities"]
         assert people(client, path, head)[org.user_id] == before[path]
+        assert people(client, path, head)[lead_id]["leadership_bonus_score"] == pytest.approx(expected_bonus)
     with db._session() as session:
         meta = session.query(TaskTrackerORM).filter_by(task_id=task["task_id"]).one()
         meta.queue_id, meta.queue_number = private["queue_id"], 1
@@ -173,3 +179,58 @@ def test_frozen_event_uses_approved_scores_hours_and_current_task_acl(client, se
     for path in (parent, sub):
         hidden = people(client, path, head)[org.user_id]
         assert hidden["total_score"] == hidden["task_count"] == 0
+
+    from database import SubeventORM
+    from season_summaries import refresh
+    with db._session() as session:
+        session.get(SubeventORM, w["child"]["subevent_id"]).organizer_user_ids_json = "[]"
+        session.query(ContributionORM).filter_by(assignment_id=aid).one().score = 4
+        refresh(session, sid, superuser.user_id, "Correct task score")
+        session.commit()
+    assert people(client, sub, head)[lead_id]["leadership_bonus_score"] == pytest.approx(8)
+
+
+def test_each_lead_and_deputy_gets_their_own_bonus_per_subevent(client, setup_event, superuser, make_user):
+    w = setup_event
+    parent, sub = paths(w)
+    head, lead, org = w["head"], w["lead"], w["organizer"]
+    lead2, deputy, deputy2, negative, zero = [make_user() for _ in range(5)]
+    sid = w["season"]["season_id"]
+    child = ok(client.put(sub + "/leaders", headers=head.headers, json={
+        "expected_revision": w["child"]["revision"], "user_ids": [lead.user_id, lead2.user_id]}))
+    child = ok(client.put(sub + "/organizers", headers=head.headers, json={
+        "expected_revision": child["revision"], "user_ids": [org.user_id, deputy.user_id, negative.user_id, zero.user_id]}))
+    # The first deputy helps both leads but earns a single half-share here.
+    for leader, assistants in zip(child["leaders"], [[deputy], [deputy, deputy2]], strict=True):
+        ok(client.put(f"/api/role-assignments/{leader['role_assignment_id']}/deputies", headers=head.headers,
+                      json={"expected_revision": leader["revision"], "user_ids": [a.user_id for a in assistants]}))
+
+    def task_score(person, hours, evaluation=1):
+        task = ok(client.post("/api/tasks", headers=head.headers, json={
+            "season_id": sid, "scope": {"kind": "subevent", "id": child["subevent_id"]},
+            "title": "Подготовка", "description": "Работа", "criteria": {},
+            "deadline_at": (w["now"] + timedelta(days=4)).isoformat(), "assignees": [{"user_id": person.user_id}],
+        }))
+        return assess(client, task, head, hours=hours, evaluation=evaluation)["assignments"][0]["score"]
+
+    first = assess(client, w["task"], head)["assignments"][0]["score"]
+    personal = task_score(deputy, 4)
+    other = task_score(org, 1)
+    assert task_score(negative, 1) + task_score(negative, 6, -1) < 0
+    mean = (first + other + personal) / 2
+    assert mean > 0
+    for path in (parent, sub):
+        rows = people(client, path, head)
+        for actor in (lead, lead2):
+            assert rows[actor.user_id]["leadership_bonus_score"] == pytest.approx(mean)
+            assert rows[actor.user_id]["total_score"] == pytest.approx(mean)
+        for actor in (deputy, deputy2):
+            assert rows[actor.user_id]["leadership_bonus_score"] == pytest.approx(mean / 2)
+        assert rows[deputy.user_id]["total_score"] == pytest.approx(personal + mean / 2)
+        assert rows[deputy2.user_id]["total_score"] == pytest.approx(mean / 2)
+        assert rows[zero.user_id]["total_score"] == 0
+    assert people(client, parent, head)[head.user_id]["total_score"] == 0
+    draft = ok(client.get(f"/api/seasons/{sid}/summary", headers=superuser.headers))
+    totals = {r["user"]["user_id"]: r["total_score"] for r in draft["rows"]}
+    assert totals[lead.user_id] == pytest.approx(mean)
+    assert totals[deputy.user_id] == pytest.approx(personal + mean / 2)

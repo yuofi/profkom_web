@@ -61,10 +61,16 @@ def scoped_tasks(session, season_id, scopes, user_id):
     return tasks, assignments
 
 
+def bonus_credit(session, row):
+    score = weighted_score(session, row.season_id, row.source_kind, row.source_id, row.score)
+    return Credit(row.participant_id, score, row.source_kind)
+
+
 def live_credits(session, raw, assignments):
+    from leadership_bonuses import BONUSES
     for row in raw.values():
         # Open seasons use the same provisional bonus as the season summary.
-        if row.score is None or row.source_kind == "master_bonus":
+        if row.score is None or row.source_kind in BONUSES:
             continue
         assignment = assignments.get(row.assignment_id) if row.source_kind.endswith("_task") else None
         if row.source_kind.endswith("_task") and assignment is None:
