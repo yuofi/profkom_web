@@ -2521,7 +2521,7 @@ export function installMockTransport(
           const existing = people.get(user.user_id);
           if (existing) return existing;
           const category = user.user_id === master?.user_id ? null : block.members.find(member => member.user.user_id === user.user_id)?.block_category;
-          const entry: BlockKkrPerson = { user, category: category === "member" ? "activist" : category ?? null, task_count: 0, hours: 0, task_score: 0, volunteer_score: 0, master_bonus_score: 0, total_score: 0 };
+          const entry: BlockKkrPerson = { user, category: category === "member" ? "activist" : category ?? null, task_count: 0, hours: 0, task_score: 0, volunteer_score: 0, master_bonus_score: 0, deputy_bonus_score: 0, total_score: 0 };
           people.set(user.user_id, entry);
           return entry;
         };

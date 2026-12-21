@@ -2418,7 +2418,7 @@ def _to_calculated_contribution_out(c) -> CalculatedContributionOut:
         participant_id=c.participant_id,
         user=_to_user_ref_out(c.user),
         source_kind=c.source_kind,
-        source_id=membership.block_id_for(c.source_id) if c.source_kind in ("block_task","block_volunteer","master_bonus") else c.source_id,
+        source_id=membership.block_id_for(c.source_id) if c.source_kind in ("block_task","block_volunteer","master_bonus","block_deputy_bonus") else c.source_id,
         source_title=c.source_title,
         score=c.score,
         calculation_version=c.calculation_version,

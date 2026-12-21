@@ -37,7 +37,7 @@ def source_id(c, session=None):
 
     if c.source_kind == "chair_merit":
         return chair_merit_table_id(c.season_id)
-    if c.source_kind not in ("block_task", "block_volunteer", "master_bonus"):
+    if c.source_kind not in ("block_task", "block_volunteer", "master_bonus", "block_deputy_bonus"):
         return c.source_id
     if session is not None:
         # Commands deliberately disable read-only memoization. Reuse the same
@@ -74,9 +74,12 @@ def source_title(session, kind, identity):
         titles=dict(block=blocks,event={row.event_id:row.title for row in session.query(EventORM)},
             subevent={row.subevent_id:row.title for row in session.query(SubeventORM)})
         session.info["season_source_title_cache"]=titles
-    if kind in {"block_task","block_volunteer","master_bonus"}:
+    if kind in {"block_task","block_volunteer","master_bonus","block_deputy_bonus"}:
         title=titles['block'].get(identity,'Блок')
-        return "Мастер: "+title if kind=='master_bonus' else title
+        return {"master_bonus": "Мастер: ", "block_deputy_bonus": "Заместитель мастера: "}.get(kind, "") + title
+    if kind in {"subevent_leader_bonus", "subevent_deputy_bonus"}:
+        prefix = "Ответственный" if kind == "subevent_leader_bonus" else "Заместитель ответственного"
+        return prefix + ": " + titles["subevent"].get(identity, "Подмероприятие")
     category='event' if kind in {'head_merit','event_task'} else 'subevent'
     return titles[category].get(identity,'Мероприятие' if category=='event' else 'Подмероприятие')
 
@@ -118,7 +121,7 @@ def current(session, season_id):
     return session.query(SeasonSummaryORM).filter_by(season_id=season_id).first()
 
 
-def store_snapshot(session, season_id, uid, reason, *, capture_analytics=True):
+def store_snapshot(session, season_id, uid, reason, *, capture_analytics=True, bonus_organizers=None):
     session.flush()
     row = current(session, season_id)
     if not row or row.state != "approved":
@@ -151,6 +154,8 @@ def store_snapshot(session, season_id, uid, reason, *, capture_analytics=True):
     from season_analytics import FACTS_KEY, snapshot_facts
     if capture_analytics:
         data[FACTS_KEY] = snapshot_facts(session, season_id)
+        if bonus_organizers is not None:
+            data[FACTS_KEY]["bonus_organizers"] = bonus_organizers
         from season_coefficients import STATISTICS_KEY, statistics_facts
         data[STATISTICS_KEY] = statistics_facts(session, season_id, uid)
     ledger = [
@@ -232,6 +237,8 @@ def refresh(session, season_id, uid, reason):
     # The season's contributions and evaluated-task counts are read once (nothing is
     # written until the rows are stored) and grouped as the per-participant queries were.
     contributions = session.query(ContributionORM).filter_by(season_id=season_id).all()
+    from leadership_bonuses import recalculate_frozen
+    recalculate_frozen(session, season_id, contributions)
     if any(
         c.participant_id not in allowed
         for c in contributions

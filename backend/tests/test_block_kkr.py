@@ -97,7 +97,9 @@ def test_block_kkr_reads_filled_rows_only_and_keeps_scope_and_queue_privacy(clie
     assert result["tasks"][0]["task_key"] == task["task_key"]
     assert result["tasks"][0]["assignments"] == [dict(assignee=task["assignments"][0]["assignee"], hours=2, evaluation=0, score=0)]
     people = {row["user"]["user_id"]: row for row in result["people"]}
-    assert set(people) == {actor.user_id, member.user_id, work["outside"].user_id}
+    assert set(people) == {actor.user_id, member.user_id, work["outside"].user_id, deputy.user_id}
+    assert people[deputy.user_id]["deputy_bonus_score"] == pytest.approx(hidden_score / 2)
+    assert people[deputy.user_id]["total_score"] == pytest.approx(hidden_score / 2)
     assert people[member.user_id]["task_count"] == 1
     assert people[member.user_id]["hours"] == 2
     assert people[member.user_id]["category"] == "activist"
@@ -295,3 +297,85 @@ def test_block_kkr_policy_resolves_block_ids_before_authorizing_names(client, wo
     assert ok(block_summary(client, work, other_master, other_id))["block_id"] == other_id
     assert block_summary(client, work, work["master"], other_id).status_code == 403
     assert block_summary(client, work, other_master).status_code == 403
+
+
+def test_each_deputy_keeps_personal_work_and_half_the_same_average(client, work, superuser):
+    master, member, outside = work["master"], work["member"], work["outside"]
+    block_id, sid = work["block"]["block_id"], work["season"]["season_id"]
+    lead = ok(client.get(f"/api/blocks/{block_id}", headers=master.headers))["master"]
+    ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=superuser.headers,
+                  json={"user_ids": [member.user_id, outside.user_id], "expected_revision": lead["revision"]}))
+    score = assess(client, work["task"], master)["assignments"][0]["score"]
+    assert score > 0
+
+    def verify(expected):
+        rows = ok(block_summary(client, work, master))["people"]
+        people = {row["user"]["user_id"]: row for row in rows}
+        assert people[master.user_id]["total_score"] == pytest.approx(expected)
+        assert people[member.user_id]["total_score"] == pytest.approx(1.5 * expected)
+        assert people[outside.user_id]["total_score"] == pytest.approx(expected / 2)
+        summary = ok(client.get(f"/api/seasons/{sid}/summary", headers=superuser.headers))
+        for row in summary["rows"]:
+            uid = row["user"]["user_id"]
+            if uid in people:
+                assert row["total_score"] == pytest.approx(people[uid]["total_score"])
+
+    verify(score)
+    with db._session() as session:
+        revision = session.get(SeasonORM, sid).revision
+    begun = ok(client.post(f"/api/seasons/{sid}/begin-summary", headers=superuser.headers,
+                           json={"expected_revision": revision}))
+    ok(client.post(f"/api/seasons/{sid}/close", headers=superuser.headers, json={"expected_revision": begun["revision"]}))
+    verify(score)
+    from season_summaries import refresh
+    with db._session() as session:
+        session.query(ContributionORM).filter_by(season_id=sid, source_kind="block_task").one().score = 8
+        refresh(session, sid, superuser.user_id, "Correct task score")
+        session.commit()
+    verify(8)
+
+
+def test_deputy_outside_membership_retains_personal_points_but_does_not_raise_average(client, work, superuser):
+    master, outside = work["master"], work["outside"]
+    block_id, sid = work["block"]["block_id"], work["season"]["season_id"]
+    lead = ok(client.get(f"/api/blocks/{block_id}", headers=master.headers))["master"]
+    ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=master.headers,
+                  json={"user_ids": [outside.user_id], "expected_revision": lead["revision"]}))
+    score = assess(client, work["task"], master)["assignments"][0]["score"]
+    with db._session() as session:
+        session.add(ContributionORM(contribution_id="deputy-own", season_id=sid, user_id=outside.user_id,
+                                    participant_id=f"participant-{outside.user_id}", source_kind="block_task",
+                                    source_id=work["block"]["name"], source_title="Прежняя работа",
+                                    score=100, created_at=work["task"]["deadline_at"]))
+        session.commit()
+    summary = ok(client.get(f"/api/seasons/{sid}/summary", headers=superuser.headers))
+    totals = {r["user"]["user_id"]: r["total_score"] for r in summary["rows"]}
+    assert totals[master.user_id] == pytest.approx(score)
+    assert totals[outside.user_id] == pytest.approx(100 + score / 2)
+
+
+def test_old_closed_season_correction_does_not_add_todays_deputy(client, work, superuser):
+    from season_summaries import refresh
+    from test_v13_season_integrity import close
+
+    master, outside = work["master"], work["outside"]
+    block_id, sid = work["block"]["block_id"], work["season"]["season_id"]
+    assess(client, work["task"], master)
+    close(client, work, superuser)
+    with db._session() as session:
+        snapshot = session.query(SummaryVersionORM).filter_by(season_id=sid).one()
+        saved = json.loads(snapshot.summary_json)
+        saved["analytics_facts"].pop("bonus_organizers")
+        snapshot.summary_json = json.dumps(saved)
+        session.commit()
+    lead = ok(client.get(f"/api/blocks/{block_id}", headers=master.headers))["master"]
+    ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=master.headers,
+                  json={"user_ids": [outside.user_id], "expected_revision": lead["revision"]}))
+    with db._session() as session:
+        session.query(ContributionORM).filter_by(season_id=sid, source_kind="block_task").one().score = 8
+        refresh(session, sid, superuser.user_id, "Correct legacy season")
+        session.commit()
+    result = ok(block_summary(client, work, master))
+    people = {row["user"]["user_id"]: row for row in result["people"]}
+    assert people[master.user_id]["master_bonus_score"] == 8
+    assert outside.user_id not in people

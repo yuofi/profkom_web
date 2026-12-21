@@ -17,8 +17,9 @@ from database import (
 from domain_contract import UserReference
 from errors import Forbidden, NotFound
 from event_workspace_models import EventWorkspaceMetaORM
+from leadership_bonuses import SUBEVENT_BONUSES, subevent_bonuses
 from models import User
-from scoped_kkr import frozen_credits, live_credits, participant_refs, scoped_tasks, task_totals
+from scoped_kkr import bonus_credit, frozen_credits, live_credits, participant_refs, scoped_tasks, task_totals
 from service_account import visible
 
 
@@ -37,6 +38,7 @@ class Person(BaseModel):
     task_score: float
     volunteer_score: float | None
     head_merit_score: float | None
+    leadership_bonus_score: float
     total_score: float
 
 
@@ -91,7 +93,7 @@ def summary(kind, identifier, uid):
 
         sub_ids = {child.subevent_id for child in children}
         scopes = {"subevent": sub_ids}
-        sources = {"subevent_task": sub_ids}
+        sources = dict.fromkeys({"subevent_task", *SUBEVENT_BONUSES}, sub_ids)
         if parent:
             scopes["event"] = {identifier}
             sources["event_task"] = {identifier}
@@ -111,7 +113,9 @@ def summary(kind, identifier, uid):
         if season.state == "closed":
             credits = frozen_credits(session, season.season_id, sources, raw, assignments, area="event")
         else:
-            credits = live_credits(session, raw, assignments)
+            bonuses, _ = subevent_bonuses(session, season.season_id, children, raw.values())
+            credits = list(live_credits(session, raw, assignments))
+            credits.extend(bonus_credit(session, row) for row in bonuses)
         team = _team(session, scopes, children)
         by_person = defaultdict(list, {person: [] for person in team})
         for credit in credits:
@@ -125,6 +129,7 @@ def summary(kind, identifier, uid):
                                  if "subevent_volunteer" in sources else None),
                 head_merit_score=(fsum(row.score for row in rows if row.kind == "head_merit")
                                   if "head_merit" in sources else None),
+                leadership_bonus_score=fsum(row.score for row in rows if row.kind in SUBEVENT_BONUSES),
                 total_score=fsum(row.score for row in rows),
             ))
         people.sort(key=lambda row: (-row["total_score"], row["user"].display_name.casefold()))
