@@ -16,7 +16,7 @@ def _moment(value):
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
 
 
-def completion_at(session, task, meta=None):
+def completion_at(session, task, meta=None, *, deadline_at=None):
     from database import TaskActivityORM, TaskTrackerORM
 
     if meta is None:
@@ -35,9 +35,10 @@ def completion_at(session, task, meta=None):
         moment = _moment(recorded)
         if moment and moment <= closed:
             candidates.append((moment, recorded))
-    deadline = _moment(task.deadline_at)
+    deadline_at = deadline_at or task.deadline_at
+    deadline = _moment(deadline_at)
     if deadline:
-        candidates.append((deadline, task.deadline_at))
+        candidates.append((deadline, deadline_at))
     # A close-only task with no deadline still has a recorded date.
     return max(candidates, key=lambda value: value[0])[1] if candidates else meta.closed_at
 

@@ -127,7 +127,7 @@ it("keeps two editor drafts through a conflict and version refresh, publishes ex
   );
 });
 
-it("keeps authorized date editing separate from the atomic shared accounting inputs", async () => {
+it("saves date corrections together with the atomic shared accounting inputs", async () => {
   mock=installMockTransport("chair",{delay:0});const task=mock.state.tasks[0];task.status="closed";task.closed_at="2026-10-30T00:00:00Z";
   page=await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TaskPage/>}/></Routes>,{role:"chair",path:`/tasks/${task.task_id}?assignment_id=${task.assignments[0].assignment_id}`});
   await waitForPage(page,()=>!!page!.container.querySelector('dialog'));
@@ -137,7 +137,11 @@ it("keeps authorized date editing separate from the atomic shared accounting inp
   const editor = field(details, "starts_at").closest("form")!;
   await change(field(editor, "starts_at"), "2026-10-25T10:00");
   await change(field(editor, "deadline_at"), "2026-10-26T18:00");
-  await change(field(editor, "reason"), "Уточнение дат");
+  await change(editor.querySelector<HTMLTextAreaElement>('[name="completion_reason"]')!, "Уточнение дат");
+  for (const hours of editor.querySelectorAll<HTMLInputElement>('input[aria-label^="Часы:"]')) await change(hours, "2");
+  for (const group of editor.querySelectorAll('[role="radiogroup"]')) {
+    await act(async () => group.querySelector<HTMLElement>('input[type="radio"][value="1"]')!.click());
+  }
   await submit(editor);
   await waitForPage(page);
   expect(await tasksApi.inputs(task.task_id)).toMatchObject({
