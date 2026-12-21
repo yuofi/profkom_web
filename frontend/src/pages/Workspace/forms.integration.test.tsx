@@ -286,7 +286,7 @@ it("2.12 A-ROL-13: the chair adds a second deputy by a click and confirms a remo
   }
 });
 
-it("2.12 УВ-5: a scoped lead fills common accounting criteria after closure and only the chair edits the deadline", async () => {
+it("2.12 УВ-5: a scoped lead fills common accounting criteria after closure and both lead and chair can edit dates", async () => {
   const lead=await liveParticipant('dates-lead'),org=await liveParticipant('dates-org');
   const {sub,task}=await subeventTask([org],'Задача с датами');await eventsApi.leaders('subevents',sub.subevent_id,[lead.user_id],{expected_revision:(await eventsApi.subevent(sub.subevent_id)).revision});
   await tasksApi.changeStatus(task.task_id,{expected_revision:(await tasksApi.get(task.task_id)).revision,status:'closed'});
@@ -297,17 +297,26 @@ it("2.12 УВ-5: a scoped lead fills common accounting criteria after closure an
     await until(() => !!page!.container.querySelector('dialog [role="radiogroup"]'));
   };
   await liveLogin(lead.email);await taskPage(task.task_id);await openCard("Заполнить ККР");
-  expect(page!.container.querySelector('[name="deadline_at"]')).toBeNull();expect(page!.container.querySelector('[name="assigned_at"]')).toBeNull();
+  expect(page!.container.querySelector('[name="deadline_at"]')).not.toBeNull();expect(page!.container.querySelector('[name="starts_at"]')).not.toBeNull();
+  const leadDates=page!.container.querySelector<HTMLDetailsElement>('dialog details:has([name="starts_at"])')!;
+  await act(async()=>{leadDates.open=true;});
+  await change(field(leadDates,'starts_at'),'2020-03-01T10:00');
+  await change(field(leadDates,'deadline_at'),'2020-03-01T10:00');
+  await change(page!.container.querySelector<HTMLTextAreaElement>('[name="completion_reason"]')!,'Задачу внесли позже');
   const creative=page!.container.querySelector<HTMLInputElement>('input[type="checkbox"][name="creative"]')!;await act(async()=>creative.click());
   await evaluate(page!.container,'1');
   expect(page!.container.textContent).not.toContain('Исправить дату');
-  await submit(page!.container.querySelector<HTMLFormElement>('form:has([role="radiogroup"])')!);await until(()=>!!page!.container.textContent?.includes('ККР сохранён'));expect((await tasksApi.inputs(task.task_id)).criteria.creative).toBe(true);await page!.cleanup();page=undefined;
+  await submit(page!.container.querySelector<HTMLFormElement>('form:has([role="radiogroup"])')!);await until(()=>!!page!.container.textContent?.includes('ККР сохранён'));const first = await tasksApi.inputs(task.task_id);
+  expect(first.criteria.creative).toBe(true);
+  expect(Date.parse(first.starts_at!)).toBe(Date.parse('2020-03-01T07:00:00Z'));
+  expect(Date.parse(first.deadline_at!)).toBe(Date.parse('2020-03-01T07:00:00Z'));
+  await page!.cleanup();page=undefined;
   await liveLogin();await taskPage(task.task_id);await openCard("ККР заполнен. Изменить ККР");
   const dates=[...page!.container.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Изменить даты задачи')!;
   await act(async()=>{dates.open=true;dates.dispatchEvent(new Event('toggle'));});await until(()=>!!dates.querySelector('[name="deadline_at"]'));
   const moved=new Date(Math.floor((Date.now()+2*86400000)/60000)*60000);const editor=field(dates,'deadline_at').closest('form')!;
-  await change(field(editor,'deadline_at'),new Date(moved.getTime()+3*3600000).toISOString().slice(0,16));await change(field(editor,'reason'),'Перенос дедлайна');
+  await change(field(editor,'deadline_at'),new Date(moved.getTime()+3*3600000).toISOString().slice(0,16));await change(editor.querySelector<HTMLTextAreaElement>('[name="completion_reason"]')!,'Перенос дедлайна');
   await submit(editor);
-  await until(() => !!editor.textContent?.includes("Изменения сохранены") && !field(editor, "reason").value);
+  await until(() => !!editor.textContent?.includes("ККР сохранён") && !editor.querySelector('[name="completion_reason"]'));
   const saved=await tasksApi.inputs(task.task_id);expect(Date.parse(saved.deadline_at!)).toBe(moved.getTime());expect(saved.criteria.creative).toBe(true);
 });
