@@ -20,7 +20,7 @@ export function KkrPeopleTable(props: Props) {
         <th scope="col">Участник</th><th scope="col">Задачи</th><th scope="col">Часы по задачам</th>
         <th scope="col">За задачи</th>
         {volunteers && <th scope="col">За волонтёрство</th>}
-        {kind === "block" && <th scope="col">Бонус мастера</th>}
+        <th scope="col">Бонус за руководство</th>
         {kind === "event" && <th scope="col">Особые заслуги</th>}
         <th scope="col">Итого ККР</th>
       </tr></thead>
@@ -34,7 +34,11 @@ export function KkrPeopleTable(props: Props) {
           <td data-label="Часы по задачам">{amount(person.hours)}</td>
           <td data-label="За задачи">{amount(person.task_score)}</td>
           {volunteers && <td data-label="За волонтёрство">{amount(person.volunteer_score)}</td>}
-          {"master_bonus_score" in person && <td data-label="Бонус мастера">{amount(person.master_bonus_score)}</td>}
+          {"master_bonus_score" in person
+            ? <td data-label={person.master_bonus_score ? "Бонус мастера" : "Бонус за руководство"}>
+                {amount(person.master_bonus_score + (person.deputy_bonus_score ?? 0))}
+              </td>
+            : <td data-label="Бонус за руководство">{amount(person.leadership_bonus_score ?? 0)}</td>}
           {kind === "event" && "head_merit_score" in person && <td data-label="Особые заслуги">{amount(person.head_merit_score)}</td>}
           <td data-label="Итого ККР" className={s.total}>{amount(person.total_score)}</td>
         </tr>;

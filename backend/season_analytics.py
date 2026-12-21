@@ -23,7 +23,7 @@ from models import User
 from season_coefficients import weighted_score
 
 MOSCOW = timezone(timedelta(hours=3))
-BLOCK_SOURCES = {"block_task", "block_volunteer", "master_bonus"}
+BLOCK_SOURCES = {"block_task", "block_volunteer", "master_bonus", "block_deputy_bonus"}
 FACTS_KEY = "analytics_facts"
 
 

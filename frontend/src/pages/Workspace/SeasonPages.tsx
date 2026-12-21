@@ -75,7 +75,7 @@ const seasonCommandConfirm = (season: Season, action: SeasonAction) => action ==
   ? { label: "Да, открыть сезон", text: `Открыть сезон «${season.title}» и сделать его текущим? Текущий сезон перестанет быть текущим, вернуть сезон в запланированные нельзя.` }
   : action === "begin-summary"
     ? { label: "Да, начать подведение итогов", text: `Начать подведение итогов сезона «${season.title}»? Вернуть сезон в открытое состояние будет нельзя.` }
-    : { label: "Да, закрыть сезон", text: `Закрыть сезон «${season.title}»? Итоги станут неизменяемыми, бонусы мастеров зафиксируются; исправления возможны только с указанием причины.` };
+    : { label: "Да, закрыть сезон", text: `Закрыть сезон «${season.title}»? Итоги станут неизменяемыми. Бонусы за руководство закрепятся за текущими мастерами, ответственными и их заместителями. Для исправления баллов потребуется указать причину.` };
 type SeasonAction = "open" | "begin-summary" | "close";
 const commands: { action: SeasonAction; capability: string; label: string; icon: "event" | "pending_actions" | "check" }[] = [
   { action: "open", capability: "open_season", label: "Открыть и сделать текущим", icon: "event" },
