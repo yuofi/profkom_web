@@ -171,7 +171,7 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
           <ParameterGroup title={backlog ? "Бэклог" : "Статус и сроки"}>
             <div className={s.chipRow} role="group" aria-label="Статус, тип и приоритет"><TaskStatusMenu task={task} onClosed={()=>setKkrOpen(true)} /><TaskClassificationMenu task={task} field="task_type" /><TaskClassificationMenu task={task} field="priority" /></div>
             <dl>
-              <div><dt>Дата выдачи, МСК</dt><dd>{displayTaskDate(task.created_at, true)}</dd></div>
+              <div><dt>Дата выдачи, МСК</dt><dd>{displayTaskDate(task.starts_at ?? task.created_at, !task.starts_at || task.starts_all_day)}</dd></div>
               {canChangeStartHere && <TaskStartParameter task={task} onSaved={savedEditor} />}
               {!backlog && <TaskDeadlineParameter task={task} now={now} onSaved={savedEditor} />}
             </dl>
