@@ -671,7 +671,7 @@ class ContributionORM(Base):
     season_id = Column(String, ForeignKey("seasons.season_id"), nullable=False, index=True)
     participant_id = Column(String, nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
-    source_kind = Column(String, nullable=False, index=True)  # "block_task"|"subevent_task"|"head_merit"|"chair_merit"|"block_volunteer"|"subevent_volunteer"|"master_bonus"
+    source_kind = Column(String, nullable=False, index=True)  # Task, merit, volunteer or leadership credit
     source_id = Column(String, nullable=False, index=True)
     source_title = Column(String, nullable=False)
     score = Column(Float, nullable=True)
@@ -1104,6 +1104,9 @@ XLSX_SOURCES = {
     "block_volunteer": "Волонтёрская работа блока",
     "subevent_volunteer": "Волонтёрская работа подмероприятия",
     "master_bonus": "Бонус мастеру",
+    "block_deputy_bonus": "Бонус заместителю мастера",
+    "subevent_leader_bonus": "Бонус ответственному",
+    "subevent_deputy_bonus": "Бонус заместителю ответственного",
 }
 
 
@@ -1179,7 +1182,7 @@ def generate_summary_xlsx(summary: SeasonSummaryDC, contributions: list[Calculat
             criteria=task.criteria_json if task else merit.criteria_json if merit else ''
             aid=assignment.assignment_id if assignment else ''
         from membership import block_id_for
-        stable_source=block_id_for(c.source_id) if c.source_kind in ('block_task','block_volunteer','master_bonus') else c.source_id
+        stable_source=block_id_for(c.source_id) if c.source_kind in ('block_task','block_volunteer','master_bonus','block_deputy_bonus') else c.source_id
         contrib_rows.append([
             c.contribution_id,
             seasons[c.season_id],
@@ -2666,6 +2669,8 @@ def _calculate_master_bonuses_for_session(session: Session, season_id: str, *, p
         blocks = [block]
     else:
         blocks = prepared.blocks if prepared is not None else session.query(BlockORM).all()
+    from leadership_bonuses import role_holders
+    deputies = role_holders(session, "block", [b.name for b in blocks], ["deputy_master"])
     bonuses = []
     for b in blocks:
         master_uid = b.master_user_id
@@ -2702,8 +2707,10 @@ def _calculate_master_bonuses_for_session(session: Session, season_id: str, *, p
             ContributionORM.source_kind == "block_task",
             ContributionORM.source_id == b.name,
         ).all()
+        outside_deputies = deputies[b.name, "deputy_master"] - candidate_uids
         for c in contribs:
-            candidate_uids.add(c.user_id)
+            if c.user_id not in outside_deputies:
+                candidate_uids.add(c.user_id)
 
         member_scores = {uid: [] for uid in candidate_uids}
         for c in contribs:
@@ -2896,7 +2903,19 @@ def _calculate_season_summary_for_session(session: Session, season_id: str, is_a
         except Exception:
             curr_decisions[dr.user_id] = []
 
-    provisional_bonuses = _calculate_master_bonuses_for_session(session, season_id,prepared=prepared) if not is_approved else []
+    from leadership_bonuses import BONUSES, season_bonuses
+    if not is_approved:
+        masters = _calculate_master_bonuses_for_session(session, season_id, prepared=prepared)
+        extra, _ = season_bonuses(session, season_id, masters, prepared.contributions)
+        for pid, credits in prepared.by_participant.items():
+            prepared.by_participant[pid] = [c for c in credits if c.source_kind not in BONUSES]
+        for master in masters:
+            if master.recipient_participant_id and master.amount > 0:
+                prepared.by_participant[master.recipient_participant_id].append(ContributionORM(
+                    source_kind="master_bonus", source_id=master.block_id, score=master.amount,
+                ))
+        for credit in extra:
+            prepared.by_participant[credit.participant_id].append(credit)
     rows: list[SummaryRowDC] = []
     for u in included_users:
         participant_id = prepared.participant_id(u.user_id)
@@ -2909,14 +2928,9 @@ def _calculate_season_summary_for_session(session: Session, season_id: str, is_a
         is_archived = bool(u.banned or getattr(u, "account_state", "active") != "active")
 
         from season_summaries import totals
-        source_scores=[SummaryRowSourceScoreDC(**x) for x in totals(session,season_id,participant_id,contributions=prepared.by_participant[participant_id])]
-        if not is_approved:
-            source_scores = [source for source in source_scores if source.source_kind != "master_bonus"]
-            for bonus in provisional_bonuses:
-                if bonus.recipient_participant_id == participant_id and bonus.amount > 0:
-                    from season_summaries import source_title
-                    source_scores.append(SummaryRowSourceScoreDC(source_kind="master_bonus", source_id=prepared.ensure_block_meta(bonus.block_id).block_id,
-                        title=source_title(session, "master_bonus", bonus.block_id), score=bonus.amount * __import__("season_coefficients").factor_for(session, season_id, "master_bonus", bonus.block_id)))
+        source_scores = [SummaryRowSourceScoreDC(**x) for x in totals(
+            session, season_id, participant_id, contributions=prepared.by_participant[participant_id]
+        )]
         total_score = math.fsum(source.score for source in source_scores)
 
         eval_count = prepared.evaluated_counts.get(u.user_id,0)
@@ -4364,6 +4378,8 @@ class Database:
                     else:
                         c.score = mb.amount
 
+            from leadership_bonuses import freeze
+            bonus_organizers = freeze(session, season_id, bonuses)
             # Flush the first and second calculation pass before freezing totals.
             session.flush()
             # Snapshot approved summary
@@ -4416,7 +4432,7 @@ class Database:
             session.flush()
             from season_summaries import store_snapshot
             import access
-            store_snapshot(session,season_id,access.actor_id.get(),"Season closed")
+            store_snapshot(session, season_id, access.actor_id.get(), "Season closed", bonus_organizers=bonus_organizers)
             summary.version=summary_orm.version
             summary.approved_at=summary_orm.approved_at
             session.commit()

@@ -719,7 +719,10 @@ export type SourceKind =
   | "chair_merit"
   | "block_volunteer"
   | "subevent_volunteer"
-  | "master_bonus";
+  | "master_bonus"
+  | "block_deputy_bonus"
+  | "subevent_leader_bonus"
+  | "subevent_deputy_bonus";
 export interface Contribution {
   contribution_id: string;
   season_id: string;

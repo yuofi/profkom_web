@@ -735,7 +735,7 @@ def patch_block(id, payload, uid):
                 )
             s.query(ContributionORM).filter(
                 ContributionORM.source_kind.in_(
-                    ["block_task", "block_volunteer", "master_bonus"]
+                    ["block_task", "block_volunteer", "master_bonus", "block_deputy_bonus"]
                 ),
                 ContributionORM.source_id == name,
             ).update({"source_id": new}, synchronize_session=False)

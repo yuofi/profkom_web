@@ -23,7 +23,7 @@ from registration import now, audit
 from validation import Command
 
 KINDS = {"block", "subevent", "event", "chair", "chair_merit", "head_merit"}
-BLOCK_SOURCES = {"block_task", "block_volunteer", "master_bonus"}
+BLOCK_SOURCES = {"block_task", "block_volunteer", "master_bonus", "block_deputy_bonus"}
 
 
 def block_identities(session):
@@ -40,7 +40,7 @@ def block_identities(session):
 def coefficient_key(session, season_id, source_kind, source_id):
     if source_kind in BLOCK_SOURCES or source_kind == "block":
         return "block", block_identities(session).get(source_id, source_id)
-    if source_kind in {"subevent_task", "subevent_volunteer", "subevent"}:
+    if source_kind in {"subevent_task", "subevent_volunteer", "subevent_leader_bonus", "subevent_deputy_bonus", "subevent"}:
         return "subevent", source_id
     if source_kind in {"event_task", "event"}:
         return "event", source_id
