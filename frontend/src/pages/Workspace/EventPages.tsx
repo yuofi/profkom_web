@@ -219,10 +219,10 @@ export function EventKkrPage({ kind }: { kind: "event" | "subevent" }) {
           <QueryState loading={summary.isLoading} error={summary.error} retry={() => void summary.refetch()}>
             {summary.data && !summary.error && <>
               <p className={s.muted}>{parent
-                ? "Включены задачи мероприятия и всех подмероприятий, волонтёрская работа и особые заслуги."
+                ? "В итог входят задачи мероприятия и всех подмероприятий, волонтёрская работа, особые заслуги и бонусы за руководство подмероприятиями."
                 : summary.data.includes_volunteering
-                  ? "Включены задачи и волонтёрская работа этого подмероприятия."
-                  : "В итог входят только баллы за задачи этого подмероприятия."}</p>
+                  ? "В итог входят баллы за задачи, волонтёрскую работу и руководство этим подмероприятием."
+                  : "В итог входят баллы за задачи и руководство этим подмероприятием."}</p>
               <KkrPeopleTable kind={kind} people={summary.data.people} volunteering={summary.data.includes_volunteering} />
             </>}
           </QueryState>
