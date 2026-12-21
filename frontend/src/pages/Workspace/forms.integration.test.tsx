@@ -5,6 +5,7 @@ import { Route, Routes } from "react-router-dom";
 import axios from "axios";
 import Cookies from "js-cookie";
 import { api } from "../../utils/api";
+import { displayTaskDate } from "../../utils/dates";
 import { liveLogin, liveParticipant, livePassword } from "../../test/liveApi";
 import { change, evaluate, field, mountWorkspace, pick, submit, waitForPage } from "../../test/workspace";
 import { authApi } from "../../test/legacyAuth";
@@ -310,6 +311,12 @@ it("2.12 УВ-5: a scoped lead fills common accounting criteria after closure an
   expect(first.criteria.creative).toBe(true);
   expect(Date.parse(first.starts_at!)).toBe(Date.parse('2020-03-01T07:00:00Z'));
   expect(Date.parse(first.deadline_at!)).toBe(Date.parse('2020-03-01T07:00:00Z'));
+  // The sidebar must refresh on the current page, without reopening the ticket.
+  const parameters = () => page!.container.querySelector('[aria-label="Параметры задачи"] details')!;
+  const issueDate = () => [...parameters().querySelectorAll('dt')].find(label => label.textContent === 'Дата выдачи, МСК')?.nextElementSibling?.textContent;
+  const deadline = () => parameters().querySelector('time')?.textContent;
+  expect(issueDate()).toBe(displayTaskDate(first.starts_at, false));
+  expect(deadline()).toBe(displayTaskDate(first.deadline_at, false));
   await page!.cleanup();page=undefined;
   await liveLogin();await taskPage(task.task_id);await openCard("ККР заполнен. Изменить ККР");
   const dates=[...page!.container.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Изменить даты задачи')!;
@@ -319,4 +326,6 @@ it("2.12 УВ-5: a scoped lead fills common accounting criteria after closure an
   await submit(editor);
   await until(() => !!editor.textContent?.includes("ККР сохранён") && !editor.querySelector('[name="completion_reason"]'));
   const saved=await tasksApi.inputs(task.task_id);expect(Date.parse(saved.deadline_at!)).toBe(moved.getTime());expect(saved.criteria.creative).toBe(true);
+  expect(issueDate()).toBe(displayTaskDate(first.starts_at, false));
+  expect(deadline()).toBe(displayTaskDate(saved.deadline_at, false));
 });

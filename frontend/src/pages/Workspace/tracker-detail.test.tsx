@@ -9,6 +9,7 @@ import { tasksApi } from "../../utils/api/tasks.api";
 import { filesApi } from "../../utils/api/files.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { emptyCriteria, richText, type Task, type Comment, type FileRef } from "../../utils/api/contract";
+import { displayTaskDate } from "../../utils/dates";
 import { TrackerTaskPage } from "./TrackerTaskDetail";
 import { TaskStatusMenu } from "./TaskStatusMenu";
 import { taskStatus, taskTransitions } from "./trackerStatus";
@@ -1038,6 +1039,12 @@ it.each([
 const parameterGroups = () => [...page!.container.querySelectorAll<HTMLElement>('[aria-label="Параметры задачи"] details section')];
 const taskSummary = () => page!.container.querySelector<HTMLElement>('[aria-label="Параметры задачи"] [role="group"][aria-label="Кратко о задаче"]');
 const phone = () => vi.stubGlobal("matchMedia", (media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} }));
+it.each([null, "2026-12-03T21:00:00Z"])("shows the effective issue day in parameters for start %s", async starts_at => {
+  const created_at = "2026-12-08T09:00:00Z";
+  await mountTask(makeTask({ created_at, starts_at, starts_all_day: !!starts_at, capabilities: ["read_task"] }));
+  const issue = parameterGroups()[0].querySelector("dd");
+  expect(issue?.textContent).toBe(displayTaskDate(starts_at ?? created_at, true));
+});
 it("groups the parameters under status and dates, place and people, each label beside its value (D-03)", async () => {
   await mountTask(makeTask({ capabilities: ["read_task", "change_task_status", "change_task_type", "change_task_priority"] }));
   const groups = parameterGroups();
