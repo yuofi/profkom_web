@@ -316,3 +316,51 @@ def test_season_formula_preview_publish_and_freeze(client, hierarchy, make_hr):
         session.commit()
     assert not require(client.get(path, headers=hr.headers))["can_edit"]
     assert client.put(path, headers=hr.headers, json={**change, "expected_revision": 2}).status_code == 409
+
+
+def test_assessor_moves_both_dates_in_batch_only(client, hierarchy, superuser):
+    actor = hierarchy['responsible_a']
+    member = hierarchy['organizer_a']
+    task = require(client.post('/api/tasks', headers=actor.headers, json=payload(hierarchy, hierarchy['subs'][0], member)))
+    close_by_author(client, task['task_id'], actor)
+    url = f"/api/tasks/{task['task_id']}/accounting-batch"
+    original = batch(client, task, actor)
+    assert 'edit_assessment_inputs' in original['capabilities']
+    assert 'edit_assessment_dates' not in original['capabilities']
+    dates = dict(starts_at='2020-01-01T10:00:00+03:00', deadline_at='2020-01-03T11:00:00+03:00',
+                 starts_all_day=True, deadline_all_day=True)
+    draft = dict(batch_payload(original), dates=dates)
+    preview = require(client.post(url + '/preview', headers=actor.headers, json=draft))
+    assert client.put(url, headers=actor.headers, json=draft).status_code == 422
+    command = dict(draft, reason='Работали до создания тикета')
+    assert client.put(url, headers=member.headers, json=command).status_code == 403
+    for deadline in ('2020-01-01T09:59:59+03:00', '2019-12-30T10:00:00+03:00'):
+        invalid = dict(command, dates=dict(starts_at=dates['starts_at'], deadline_at=deadline))
+        for response in (client.post(url + '/preview', headers=actor.headers, json=invalid),
+                         client.put(url, headers=actor.headers, json=invalid)):
+            assert response.status_code == 422 and response.json()['detail']['code'] == 'task_start_after_deadline'
+    assert batch(client, task, actor) == original
+    saved = require(client.put(url, headers=actor.headers, json=command))
+    assert saved['starts_all_day'] and saved['deadline_all_day']
+    assert saved['completion_min'] == saved['starts_at']
+    assert saved['assigned_at'] == original['assigned_at'] and saved['created_at'] == original['created_at']
+    assert saved['public_revision'] == original['public_revision'] + 1
+    assert saved['revision'] == original['revision'] + 1
+    assert saved['assignments'][0]['score'] == pytest.approx(preview['assignments'][0]['score'])
+    assert client.put(url, headers=actor.headers, json=command).status_code == 409
+    history = require(client.get('/api/history', params={'target_kind': 'task', 'target_id': task['task_id']},
+                                 headers=superuser.headers))
+    assert any(event['reason'] == command['reason'] for event in history['items'])
+    # Both bounds may move past closure and the end of the season in one command.
+    future = dict(batch_payload(saved), reason='Даты исправлены', dates=dict(
+        starts_at='2036-07-01T12:00:00Z', deadline_at='2036-07-04T12:00:00Z'))
+    result = require(client.put(url, headers=actor.headers, json=future))
+    assert result['starts_at'].startswith('2036-07-01')
+    assert result['deadline_at'].startswith('2036-07-04')
+    assert result['assignments'][0]['score'] == pytest.approx(3)
+    equal = dict(batch_payload(result), reason='Задачу выдали и выполнили сразу',
+                 dates=dict(deadline_at=result['starts_at']))
+    expected = require(client.post(url + '/preview', headers=actor.headers, json=equal))
+    final = require(client.put(url, headers=actor.headers, json=equal))
+    assert final['deadline_at'] == final['starts_at']
+    assert expected['assignments'][0]['score'] == final['assignments'][0]['score'] == pytest.approx(4)

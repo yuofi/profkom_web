@@ -1,11 +1,11 @@
 """One optimistic, atomic accounting command for shared criteria and all assignees."""
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 import json
 import math
 from typing import Literal
 from fastapi import Depends
 from pydantic import BaseModel, Field, StrictFloat, StrictInt
-from validation import Command, assessment, hours as validate_hours
+from validation import Command, assessment, hours as validate_hours, planned_start, task_time
 from errors import InvalidInput, Forbidden, NotFound, revision_conflict, Conflict
 from auth import get_current_user
 from models import User
@@ -47,11 +47,11 @@ def _can_correct(uid, task, meta, season):
         uid, 'task.completion.edit', task.scope_kind, task.scope_id, state=season.state))
 
 
-def _late_zero_days(task, rules, row, completed, score):
-    if score != 0 or row.evaluation not in (1, 1.5) or not row.hours or not task.deadline_at:
+def _late_zero_days(deadline_at, rules, row, completed, score):
+    if score != 0 or row.evaluation not in (1, 1.5) or not row.hours or not deadline_at:
         return None
     try:
-        deadline = kkr_day(task.deadline_at)
+        deadline = kkr_day(deadline_at)
     except (ValueError, OverflowError):
         return None
     days, factor = kkr_lateness(deadline, completed, rules)
@@ -89,10 +89,11 @@ def projection(task_id, uid):
             rows.append(dict(assignment_id=row.assignment_id,assignee=asdict(ref),hours=row.hours,evaluation=row.evaluation,
                 excluded=row.status=='cancelled',effective_completed_at=row.effective_completed_at,revision=row.inputs_revision,
                 is_current=row.assignment_id in current, comment=row.accounting_comment,
-                score=score, late_zero_days=_late_zero_days(task, rules, row, row.effective_completed_at or default_completed, score)))
+                score=score, late_zero_days=_late_zero_days(task.deadline_at, rules, row, row.effective_completed_at or default_completed, score)))
         return dict(task_id=task_id,public_revision=task.revision,revision=meta.assessment_revision,
             criteria=criteria_flags(task.criteria_json),closed_at=meta.closed_at,season_closed=season.state=='closed',
             assigned_at=task.assigned_at,created_at=task.created_at,deadline_at=task.deadline_at,completion_at=default_completed,
+            starts_at=meta.starts_at, starts_all_day=bool(meta.starts_all_day), deadline_all_day=bool(meta.deadline_all_day),
             completion_min=kkr_issue_date(task.created_at, meta.starts_at),
             assignments=rows,historical_entry=bool(meta.historical_entry),
             capabilities=capabilities)
@@ -115,7 +116,52 @@ class BatchRow(PreviewRow, Command):
     """Saved values retain the shared command validators and date normalization."""
 
 
+class DateChange(Command):
+    starts_at: str | None = None
+    starts_all_day: bool = False
+    deadline_at: str | None = None
+    deadline_all_day: bool = False
+
+
+@dataclass(frozen=True)
+class TaskDates:
+    starts_at: str | None
+    starts_all_day: bool
+    deadline_at: str | None
+    deadline_all_day: bool
+
+    def corrected(self, change, created_at):
+        if change is None:
+            return self
+        # The KKR editor checks the final pair, independently of creation, closure and season.
+        fields = change.model_fields_set
+        start, start_day = self.starts_at, self.starts_all_day
+        deadline, deadline_day = self.deadline_at, self.deadline_all_day
+        if 'starts_at' in fields:
+            start_day = change.starts_all_day
+            start = planned_start(change.starts_at, all_day=start_day, previous=start)
+        elif 'starts_all_day' in fields:
+            raise InvalidInput('A start is required for the all-day setting')
+        if 'deadline_at' in fields:
+            if change.deadline_at is None:
+                raise InvalidInput('A deadline is required')
+            deadline_day = change.deadline_all_day
+            candidate = task_time(change.deadline_at, all_day=deadline_day, end=True)
+            if not deadline or dt(candidate) != dt(deadline):
+                deadline = candidate
+        elif 'deadline_all_day' in fields:
+            raise InvalidInput('A deadline is required for the all-day setting')
+        if deadline and dt(deadline) < dt(kkr_issue_date(created_at, start)):
+            raise InvalidInput('Task start must not be after the deadline', 'task_start_after_deadline')
+        return TaskDates(start, start_day, deadline, deadline_day)
+
+
+def _dates(task, meta):
+    return TaskDates(meta.starts_at, bool(meta.starts_all_day), task.deadline_at, bool(meta.deadline_all_day))
+
+
 class AccountingBatch(Command):
+    dates: DateChange | None = None
     expected_public_revision:StrictInt=Field(ge=1)
     expected_revision:StrictInt=Field(ge=1)
     criteria:dict[str,bool]
@@ -135,6 +181,7 @@ class AssignmentScore(BaseModel):
 
 
 class AccountingPreview(BaseModel):
+    completion_at: str | None = None
     assignments: list[AssignmentScore]
 
 
@@ -167,7 +214,7 @@ def _check_corrections(payload, uid, task, meta, season, *, saving):
             raise InvalidInput('Completion correction requires a reason', 'completion_reason_required')
 
 
-def _included_completion(value, row, task, meta, default_completed):
+def _included_completion(value, row, task, meta, default_completed, issue_date):
     if value.hours is None or value.evaluation is None:
         raise InvalidInput('Hours and evaluation are required for every included assignee', 'missing_assessment')
     if meta.historical_entry:
@@ -179,8 +226,7 @@ def _included_completion(value, row, task, meta, default_completed):
                 raise InvalidInput('The completion must follow assignment and precede recorded closure', 'invalid_historical_dates')
     elif value.effective_completed_at is not None:
         completed = dt(value.effective_completed_at).isoformat()
-        start = kkr_issue_date(task.created_at, meta.starts_at)
-        if not kkr_day(start) <= kkr_day(completed) <= kkr_day(meta.closed_at):
+        if not kkr_day(issue_date) <= kkr_day(completed) <= kkr_day(meta.closed_at):
             raise InvalidInput('Completion must be between start and closure', 'invalid_completion_date')
         # Returning to the automatic day should restore the original timestamp.
         if default_completed and kkr_day(completed) == kkr_day(default_completed):
@@ -200,8 +246,9 @@ def preview(task_id, payload, uid):
         task, meta, season = _load(session, task_id, uid, write=True)
         rows, criteria = _draft_rows(session, task, meta, payload)
         _check_corrections(payload, uid, task, meta, season, saving=False)
-        default_completed = completion_at(session, task, meta)
-        issue_date = kkr_issue_date(task.created_at, meta.starts_at)
+        dates = _dates(task, meta).corrected(payload.dates, task.created_at)
+        default_completed = completion_at(session, task, meta, deadline_at=dates.deadline_at)
+        issue_date = kkr_issue_date(task.created_at, dates.starts_at)
         rules, _ = season_rules(session, season.season_id)
         scores = []
         for value in payload.assignments:
@@ -211,8 +258,8 @@ def preview(task_id, payload, uid):
                 try:
                     if value.hours is not None:
                         validate_hours(value.hours)
-                    completed = _included_completion(value, rows[value.assignment_id], task, meta, default_completed)
-                    raw = calculate_kkr_score(issue_date, task.deadline_at, criteria, value.hours,
+                    completed = _included_completion(value, rows[value.assignment_id], task, meta, default_completed, issue_date)
+                    raw = calculate_kkr_score(issue_date, dates.deadline_at, criteria, value.hours,
                                               value.evaluation, completed, rules=rules)
                     if raw is not None:
                         score = weighted_score(session, season.season_id, task.scope_kind, task.scope_id, raw)
@@ -220,8 +267,8 @@ def preview(task_id, payload, uid):
                     # Incomplete and unsavable rows have no score while the draft is edited.
                     pass
             scores.append(AssignmentScore(assignment_id=value.assignment_id, score=score,
-                late_zero_days=_late_zero_days(task, rules, value, completed, score)))
-        return AccountingPreview(assignments=scores)
+                late_zero_days=_late_zero_days(dates.deadline_at, rules, value, completed, score)))
+        return AccountingPreview(assignments=scores, completion_at=default_completed)
 
 
 def save(task_id, payload, uid):
@@ -232,14 +279,32 @@ def save(task_id, payload, uid):
         _check_corrections(payload, uid, task, meta, season, saving=True)
         reason=(payload.reason or '').strip()
         if season.state=='closed' and not reason:raise InvalidInput('A closed season correction requires a reason')
-        reason=reason or 'Заполнение ККР закрытой задачи'
-        default_completed=completion_at(session,task,meta)
+        previous = _dates(task, meta)
+        dates = previous.corrected(payload.dates, task.created_at)
+        if dates != previous and not reason:
+            raise InvalidInput('Date correction requires a reason', 'kkr_date_reason_required')
+        reason = reason or 'Заполнение ККР закрытой задачи'
+        default_completed = completion_at(session, task, meta, deadline_at=dates.deadline_at)
+        issue_date = kkr_issue_date(task.created_at, dates.starts_at)
         completions = {}
         # Validate the complete snapshot before touching a single row. 0 is a value.
         for value in payload.assignments:
             if value.hours is not None:validate_hours(value.hours)
             if not value.excluded:
-                completions[value.assignment_id] = _included_completion(value, rows[value.assignment_id], task, meta, default_completed)
+                completions[value.assignment_id] = _included_completion(value, rows[value.assignment_id], task, meta, default_completed, issue_date)
+        if dates != previous:
+            if season.state == 'closed':
+                from season_summaries import store_snapshot
+                store_snapshot(session, task.season_id, uid, reason)
+            meta.starts_at, meta.starts_all_day = dates.starts_at, dates.starts_all_day
+            task.deadline_at, meta.deadline_all_day = dates.deadline_at, dates.deadline_all_day
+            task.revision += 1
+            meta.assessment_revision += 1
+            db.record_task_inputs_audit(session, task, uid, reason, asdict(previous), asdict(dates))
+            if previous.starts_at != dates.starts_at:
+                from tracker import activity
+                activity(session, task, 'task_updated', uid, 'Изменена дата начала задачи', at=task.updated_at,
+                         changes=[dict(field='starts_at', label='Дата начала', before=previous.starts_at, after=dates.starts_at)])
         old_criteria=json.loads(task.criteria_json)
         # A stored key the table does not name is ignored, so the same choice saved again is no change.
         if criteria_flags(old_criteria)!=criteria:

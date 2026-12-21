@@ -1711,7 +1711,7 @@ export function installMockTransport(
         const inputs = taskInputs.get(task.task_id) ?? { ...clone(state.inputs), task_id: task.task_id, deadline_at: task.deadline_at };
         const assessments = task.assignments.map(assignment => ({ assignment, inputs: state.assessments.find(row => row.assignment_id === assignment.assignment_id)! }));
         const closed = state.seasons.find(season => season.season_id === task.season_id)?.state === "closed";
-        const completedAt = workCompletedAt(task);
+        let completedAt = workCompletedAt(task);
         const preview = method === "post" && parts[3] === "preview";
         if (method === "put" || preview) {
           if (!inputs.capabilities.includes("edit_assessment_inputs")) return denied();
@@ -1724,9 +1724,19 @@ export function installMockTransport(
             if (!preview && !value.excluded && demoScore(value.hours, value.evaluation) === null) return fail(422,"missing_assessment","Заполните часы и оценки");
           }
           if (preview) return [200, { assignments: given.map(value => ({ assignment_id: value.assignment_id, score: demoScore(value.hours, value.evaluation, value.excluded) })) }];
-          if (closed && !data.reason) return fail(422,"invalid_input","Укажите причину исправления");
+          if ((closed || data.dates) && !String(data.reason ?? '').trim()) return fail(422,"invalid_input","Укажите причину исправления");
           const refused = profileFeatures.checkTemplate(data.template_selection);
           if (refused) return refused;
+          if (data.dates) {
+            const updated = {...task,...data.dates as Partial<Pick<Task, 'starts_at'|'deadline_at'|'starts_all_day'|'deadline_all_day'>>};
+            if (updated.deadline_at && Date.parse(updated.starts_at ?? updated.created_at!) > Date.parse(updated.deadline_at))
+              return fail(422,"task_start_after_deadline","Дедлайн не может быть раньше даты начала.");
+            Object.assign(task,data.dates);
+            Object.assign(inputs,data.dates);
+            inputs.public_revision = ++task.revision;
+            inputs.revision++;
+            completedAt = workCompletedAt(task);
+          }
           if (JSON.stringify(inputs.criteria) !== JSON.stringify(data.criteria)) { inputs.criteria = clone(data.criteria) as TaskInputs["criteria"]; inputs.revision++; }
           for (const value of given) {
             const row = assessments.find(item => item.assignment.assignment_id === value.assignment_id)!;
@@ -1743,7 +1753,7 @@ export function installMockTransport(
           }
           taskInputs.set(task.task_id, inputs);
         }
-        return [200, { task_id: task.task_id, public_revision: task.revision, revision: inputs.revision, criteria: clone(inputs.criteria), closed_at: task.closed_at ?? null, season_closed: closed, assigned_at: inputs.assigned_at, created_at: task.created_at, deadline_at: task.deadline_at, completion_at: completedAt, capabilities: clone(inputs.capabilities), assignments: assessments.map(({ assignment, inputs: row }) => ({
+        return [200, { task_id: task.task_id, public_revision: task.revision, revision: inputs.revision, criteria: clone(inputs.criteria), closed_at: task.closed_at ?? null, season_closed: closed, assigned_at: inputs.assigned_at, created_at: task.created_at, starts_at: task.starts_at, starts_all_day: task.starts_all_day, deadline_all_day: task.deadline_all_day, deadline_at: task.deadline_at, completion_at: completedAt, capabilities: clone(inputs.capabilities), assignments: assessments.map(({ assignment, inputs: row }) => ({
           assignment_id: assignment.assignment_id, assignee: clone(assignment.assignee), hours: row.hours, evaluation: row.evaluation, excluded: row.workflow_status === "cancelled",
           comment: accountingComments.get(assignment.assignment_id) ?? null,
           score: demoScore(row.hours, row.evaluation, row.workflow_status === "cancelled"),
