@@ -27,9 +27,9 @@ export const pilotApi = {
   change: async (d: PilotDoc, action: PilotAction) => {
     await api.post(url(d.id), { revision: d.revision, ...action });
   },
-  upload: async (d: PilotDoc, file: File) => {
+  upload: async (d: Pick<PilotRow, "id" | "revision">, file: File, publish = false) => {
     await api.put(url(d.id) + "/file", file, {
-      params: { revision: d.revision },
+      params: { revision: d.revision, publish },
       headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
     });
   },

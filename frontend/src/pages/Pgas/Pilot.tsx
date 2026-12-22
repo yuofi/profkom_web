@@ -72,6 +72,8 @@ function Registry({ review }: { review: boolean }) {
               ["review", "approved"].includes(d.status);
       return key === "collection" ? ["review", "approved"].includes(d.status) : d.status === key;
     });
+  const canUpload = !review && tab === "published";
+  const signing = docs.filter((d) => d.status === "signing");
   const current = subset(tab),
     visible = current.filter(
       (d) =>
@@ -139,14 +141,21 @@ function Registry({ review }: { review: boolean }) {
           <Personal />
         ) : (
           <>
-            {!!current.length && (
+            {(!!current.length || canUpload) && (
               <div className={s.between}>
                 <input
                   type="search"
+                  aria-label="Найти документ"
                   placeholder="Найти документ"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
+                {canUpload && (
+                  <button className={s.primary} disabled={!signing.length} onClick={() => show("upload")}>
+                    <Glyph name="upload" />
+                    Загрузить подписанный документ
+                  </button>
+                )}
                 {tab === "collection" && (
                   <div className={s.row}>
                     {["", "review", "approved"].map((f) => (
@@ -163,6 +172,9 @@ function Registry({ review }: { review: boolean }) {
                   </div>
                 )}
               </div>
+            )}
+            {canUpload && !signing.length && (
+              <small>Чтобы загрузить файл, сначала передайте документ на подписание.</small>
             )}
             {!visible.length && (
               <div className={s.empty}>
@@ -245,6 +257,20 @@ function Registry({ review }: { review: boolean }) {
             })}
           </>
         )}
+        {modal === "upload" && canUpload && (
+          <Dialog close={close} title="Загрузка файла" error={run.error}>
+            <SignedUpload
+              documents={signing}
+              busy={run.isPending}
+              submit={(doc, file) =>
+                run.mutate(async () => {
+                  await pilotApi.upload(doc, file, true);
+                  setSearch("");
+                })
+              }
+            />
+          </Dialog>
+        )}
         {modal === "start" && (
           <Dialog close={close} title="Собрать документы" error={run.error}>
             <Start
@@ -315,6 +341,83 @@ function Registry({ review }: { review: boolean }) {
     </Page>
   );
 }
+function SignedUpload({
+  documents,
+  busy,
+  submit,
+}: {
+  documents: PilotRow[];
+  busy: boolean;
+  submit: (doc: PilotRow, file: File) => void;
+}) {
+  const [selected, select] = useState<PilotRow>();
+  const [file, setFile] = useState<File>();
+  const current = documents.find((d) => d.id === selected?.id && d.revision === selected.revision);
+  const invalid = file && (file.size === 0 || file.size > 20 * 1024 * 1024);
+  return (
+    <form
+      className={s.stack}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (current && file && !invalid && !busy) submit(current, file);
+      }}
+    >
+      <label>
+        Документ на подписании
+        <select
+          required
+          disabled={busy}
+          value={current?.id ?? ""}
+          onChange={(e) => {
+            select(documents.find((d) => d.id === e.target.value));
+            setFile(undefined);
+          }}
+        >
+          <option value="">Выберите документ</option>
+          {documents.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.title} · {d.section} · {forms[d.kind]} · {d.season} · {stamp(d.started)} МСК
+            </option>
+          ))}
+        </select>
+      </label>
+      {selected && !current && <p role="alert">Документ изменился. Выберите его заново.</p>}
+      {current && (
+        <div>
+          <b>{current.title}</b>
+          <small>
+            {current.section} · {forms[current.kind]} · {current.season} · {current.count} чел.
+          </small>
+          {current.file && <p>При публикации файл «{current.file}» будет заменён.</p>}
+        </div>
+      )}
+      <label>
+        Подписанный файл
+        <input
+          key={current?.id ?? ""}
+          type="file"
+          required
+          disabled={busy || !current}
+          onChange={(e) => setFile(e.target.files?.[0])}
+        />
+        {invalid ? (
+          <span role="alert">{file.size ? "Размер файла превышает 20 МБ" : "Файл пуст"}</span>
+        ) : (
+          <small>Любой формат до 20 МБ</small>
+        )}
+      </label>
+      <p>
+        Документ перейдёт в «Актуальные» под выбранным названием. Участники тестовую публикацию не увидят.
+      </p>
+      <div className={s.end}>
+        <button className={s.primary} disabled={busy || !current || !file || invalid}>
+          {busy ? "Загружаем…" : "Загрузить и опубликовать в тесте"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function Start({
   data,
   season,
