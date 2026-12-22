@@ -270,3 +270,14 @@ def test_quota_on_removal():
     roster(d, Action(action="remove", revision=1, person="5"), None, None)
     assert [p["id"] for p in d["people"] if p["role"] == 1] == ["3", "4"]
     assert d["people"][2]["role"] == 2
+
+
+def test_registry_recognizes_block_aliases(client, work, pgas_admin):
+    from models import Block
+
+    expected = {"Zachёt": "project1", "Видеолаба": "project2", "КГ": "project2"}
+    for name in expected:
+        db.create_block(Block(name=name, master=""))
+    registry = ok(client.get(URL, headers=pgas_admin.headers))
+    actual = {o["name"]: o["kind"] for o in registry["options"]}
+    assert expected.items() <= actual.items()
