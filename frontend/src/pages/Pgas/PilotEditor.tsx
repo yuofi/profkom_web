@@ -212,6 +212,11 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
                     {d.file}
                   </button>
                 )}
+                {d.status === "published" && (
+                  <button className={w.button} disabled={busy} onClick={() => show("unpublish")}>
+                    Снять с публикации
+                  </button>
+                )}
                 {signing && (
                   <>
                     <label>
@@ -435,6 +440,26 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
                 </button>
               </>
             )}
+            {modal === "unpublish" && (
+              <div className={s.stack}>
+                <p>
+                  «{d.title}» вернётся во вкладку «На подписании». Файл «{d.file}» будет удалён. Список
+                  участников и реквизиты сохранятся.
+                </p>
+                <div className={s.end}>
+                  <button className={w.button} disabled={busy} onClick={() => show("")}>
+                    Отмена
+                  </button>
+                  <button
+                    className={s.primary}
+                    disabled={busy}
+                    onClick={() => change({ action: "unpublish" })}
+                  >
+                    Снять с публикации
+                  </button>
+                </div>
+              </div>
+            )}
             {modal === "publish" && (
               <>
                 <p>Документ появится только в тестовом хранилище. Активисты его не увидят.</p>
@@ -457,6 +482,7 @@ const titles: Record<string, string> = {
   remove: "Убрать участника?",
   approve: "Подтверждение списка",
   publish: "Тестовая публикация",
+  unpublish: "Снять с публикации?",
   return: "Вернуть в сбор?",
   preview: "Предпросмотр документа",
 };

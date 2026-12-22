@@ -217,4 +217,4 @@ export type PilotAction =
   | { action: "add"; uid: number }
   | { action: "rep"; person?: string; name: string; group: string; course: number }
   | { action: "details"; details: Record<string, unknown> }
-  | { action: "approve" | "return" | "review" | "sign" | "publish" | "discard" };
+  | { action: "approve" | "return" | "review" | "sign" | "publish" | "unpublish" | "discard" };

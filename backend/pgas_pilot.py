@@ -85,6 +85,7 @@ class Action(Input):
         "return",
         "review",
         "publish",
+        "unpublish",
         "discard",
     ]
     person: str | None = None
@@ -338,13 +339,18 @@ def change(s, cur, doc, d, a):
         spec(d)
         d["status"] = "signing"
         text = "Передано на подписание"
-    elif a.action == "return":
-        check(status == "signing", status=409)
+    elif a.action in ("return", "unpublish"):
+        unpublish = a.action == "unpublish"
+        check(status == ("published" if unpublish else "signing"), status=409)
         if d["file"]:
             s.delete(s.get(PilotFile, doc.id))
             d["file"] = None
-        d["status"] = "approved"
-        text = "Возвращено в сбор"
+        d["status"] = "signing" if unpublish else "approved"
+        text = (
+            "Снято с публикации · Возвращено на подписание"
+            if unpublish
+            else "Возвращено в сбор"
+        )
     elif a.action == "review":
         check(status == "approved" and k != "main", status=409)
         d["status"] = "review"
