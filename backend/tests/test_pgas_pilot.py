@@ -160,6 +160,54 @@ def test_rehearsal(client, setup_event, pgas_admin, root, publish):
         and "attachment" in response.headers["content-disposition"]
     )
     assert run("return").status_code == 409
+    original = doc()
+    other = ok(client.get(paths["main"], headers=ah))
+    assert run("unpublish", w["lead"].headers).status_code == 403
+    assert (
+        client.post(
+            path,
+            headers=ah,
+            json=dict(action="unpublish", revision=original["revision"] - 1),
+        ).status_code
+        == 409
+    )
+    assert client.get(path + "/file", headers=ah).content == payload
+    ok(run("unpublish"))
+    restored = doc()
+    assert restored["status"] == "signing" and restored["file"] is None
+    assert restored["revision"] > original["revision"]
+    assert "Снято с публикации" in restored["history"][-1]["text"]
+    for field in (
+        "id",
+        "batch",
+        "title",
+        "people",
+        "signers",
+        "day",
+        "attendance",
+        "meta",
+    ):
+        assert restored[field] == original[field]
+    assert not personal(w["organizer"])
+    assert client.get(path + "/file", headers=ah).status_code == 404
+    assert client.get(path + "/docx", headers=ah).status_code == 200
+    assert ok(client.get(paths["main"], headers=ah)) == other
+    assert run("unpublish").status_code == 409
+    assert run("publish").status_code == 409
+    if publish:
+        ok(
+            client.put(
+                path + "/file",
+                params=dict(revision=restored["revision"], publish=True),
+                headers={**ah, "X-File-Name": "correct.pdf"},
+                content=b"correct file",
+            )
+        )
+        assert personal(w["organizer"])[0]["file"] == "correct.pdf"
+        assert client.get(path + "/file", headers=ah).content == b"correct file"
+    else:
+        ok(run("return"))
+        assert doc()["status"] == "approved"
     with db._session() as s:
         assert not s.query(PgasEntryORM).count()
     path = paths["main"]
