@@ -591,6 +591,7 @@ def register_routes(router):
         revision: int,
         request: Request,
         x_file_name: Annotated[str, Header(max_length=2800)],
+        publish: bool = False,
         cur: User = Depends(actor),
     ):
         name = unquote(x_file_name).strip()
@@ -614,6 +615,8 @@ def register_routes(router):
             s.merge(PilotFile(id=doc.id, content=bytes(data)))
             d["file"] = name
             log(d, cur, "Загружен файл · " + name)
+            if publish:
+                change(s, cur, doc, d, Action(action="publish", revision=revision))
             return save(s, doc, d)
 
     @router.get("/pgas-pilot/{document_id}/file")

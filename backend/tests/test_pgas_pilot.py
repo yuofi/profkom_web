@@ -36,7 +36,8 @@ def start(client, admin, season):
     }
 
 
-def test_rehearsal(client, setup_event, pgas_admin, root):
+@pytest.mark.parametrize("publish", [False, True])
+def test_rehearsal(client, setup_event, pgas_admin, root, publish):
     w = setup_event
     with db._session() as s:
         s.get(EventORM, w["event"]["event_id"]).title = "День математика 2026"
@@ -95,15 +96,55 @@ def test_rehearsal(client, setup_event, pgas_admin, root):
         )
     )
     payload = b"opaque test bytes"
+    params = dict(revision=doc()["revision"], publish=publish)
+    headers = {**ah, "X-File-Name": quote("копия.tiff")}
+    if publish:
+        assert (
+            client.put(
+                path + "/file", params=params, headers=headers, content=b""
+            ).status_code
+            == 422
+        )
+        assert doc()["status"] == "signing" and not doc()["file"]
+        assert (
+            client.put(
+                path + "/file",
+                params={**params, "revision": params["revision"] - 1},
+                headers=headers,
+                content=payload,
+            ).status_code
+            == 409
+        )
+        assert (
+            client.put(
+                path + "/file",
+                params=params,
+                headers={**w["lead"].headers, "X-File-Name": "test"},
+                content=payload,
+            ).status_code
+            == 403
+        )
     ok(
         client.put(
             path + "/file",
-            params=dict(revision=doc()["revision"]),
+            params=params,
             content=payload,
-            headers={**ah, "X-File-Name": quote("копия.tiff")},
+            headers=headers,
         )
     )
-    ok(run("publish"))
+    if not publish:
+        assert doc()["status"] == "signing"
+        ok(run("publish"))
+    assert doc()["status"] == "published" and doc()["title"] == "Лекции"
+    assert (
+        client.put(
+            path + "/file",
+            params={**params, "revision": doc()["revision"]},
+            headers=headers,
+            content=b"replacement",
+        ).status_code
+        == 409
+    )
 
     def personal(user):
         return ok(
@@ -185,7 +226,7 @@ def test_quotas():
         (0, 0),
         (4, 1),
         (3, 1),
-        (5, 2),
+        (5, 1),
     ]
 
 
@@ -281,3 +322,25 @@ def test_registry_recognizes_block_aliases(client, work, pgas_admin):
     registry = ok(client.get(URL, headers=pgas_admin.headers))
     actual = {o["name"]: o["kind"] for o in registry["options"]}
     assert expected.items() <= actual.items()
+
+
+@pytest.mark.parametrize("kind", ["project1", "project2", "sub"])
+def test_fill_organizers_by_score(kind):
+    people = [
+        dict(id=i, tier=0 if i == 0 else 2, score=v, name=str(i))
+        for i, v in enumerate([20, 6, 3, 0, -3, 0, -1, 0])
+    ]
+    rows = rank(people, kind)
+    orgs = [p["id"] for p in rows if p["role"] == 1]
+    assert orgs == ([3, 5, 7, 6] if kind == "sub" else [1, 2, 3, 5])
+    assert all(p["initial"] == p["role"] for p in rows)
+
+
+def test_quota_respects_available_places_and_template():
+    def people():
+        return [
+            dict(id=i, tier=0 if not i else 2, score=0, name=str(i)) for i in range(4)
+        ]
+
+    assert [p["role"] for p in rank(people(), "sub")] == [0, 0, 0, 1]
+    assert [p["role"] for p in rank(people(), "support")] == [0, 2, 2, 2]

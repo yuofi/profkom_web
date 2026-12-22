@@ -52,3 +52,69 @@ it("keeps test notices separate from the shared archive", () => {
   expect(targetRoute({ kind: "pgas_pilot", id: "doc-id" })).toBe("/pgas/collection/doc-id");
   expect(targetRoute({ kind: "pgas", id: "1" })).toBe("/pgas");
 });
+
+it("publishes the selected signing document from an empty current tab", async () => {
+  const item = {
+    key: "project2:it",
+    kind: "project2" as const,
+    section: "Блоки",
+    name: "IT",
+    title: "ИТ",
+    batch: "new",
+    id: "it",
+    revision: 6,
+    status: "signing" as const,
+    season: "Осень",
+    started: "2026-10-10T12:00:00Z",
+    due: null,
+    file: null,
+    count: 10,
+    changes: 0,
+  };
+  const get = registry();
+  const data = {
+    seasons: [],
+    options: [],
+    settings: { revision: 0, signers: [] },
+    documents: [item, { ...item, id: "not-signed", status: "approved" as const }],
+  };
+  get.mockResolvedValue(data);
+  const upload = vi.spyOn(pilotApi, "upload").mockImplementation(async () => {
+    get.mockResolvedValue({ ...data, documents: [{ ...item, status: "published", file: "scan.tiff" }] });
+  });
+  page = await mountWorkspace(<Pilot />, {
+    path: "/pgas?tab=published",
+    session: { ...createFixtures("organizer").session, pgas_admin: true },
+  });
+  await waitForPage(page);
+  const container = page.container;
+  const button = (text: string) =>
+    [...container.querySelectorAll("button")].find((x) => x.textContent?.includes(text))!;
+  await act(async () => button("Загрузить подписанный документ").click());
+  const select = container.querySelector("dialog select") as HTMLSelectElement;
+  expect([...select.options].map((o) => o.value)).toEqual(["", "it"]);
+  const submit = button("Загрузить и опубликовать");
+  expect(submit.disabled).toBe(true);
+  await act(async () => {
+    select.value = item.id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const file = new File(["signed"], "scan.tiff");
+  const input = container.querySelector('input[type="file"]')!;
+  await act(async () => {
+    Object.defineProperty(input, "files", { value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(submit.disabled).toBe(false);
+  await act(async () => {
+    container
+      .querySelector("dialog form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await waitForPage(page);
+  expect(upload).toHaveBeenCalledWith(item, file, true);
+  expect(container.querySelector("dialog")).toBeNull();
+  expect(container.querySelector('a[href="/pgas/collection/it"]')?.textContent).toContain("ИТ");
+  expect(button("На подписании").textContent).toContain("0");
+  expect(button("Загрузить подписанный документ").disabled).toBe(true);
+});

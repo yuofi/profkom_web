@@ -143,17 +143,14 @@ def rank(people, kind):
         people,
         key=lambda p: (p["tier"], -(p["score"] or 0), p["name"].casefold(), p["id"]),
     )
-    heads = [p for p in ranked if p["tier"] < 2]
-    if kind == "sub":
-        heads = [p for p in ranked if p["tier"] < 2 or p["score"] > 0][:3]
-    slots = limit(len(people))
-    for p in ranked:
-        p["role"] = 0 if p in heads else 2
+    # Reserve the required heads before filling the organizer quota by score.
+    for i, p in enumerate(ranked):
+        head = i < 3 if kind == "sub" else p["tier"] < 2
+        p["role"] = 0 if head else 2
     if kind in PROJECTS | {"sub"}:
-        for p in sorted(people, key=order):
-            if p["role"] != 0 and slots and p["score"] > 0:
-                p["role"] = 1
-                slots -= 1
+        candidates = sorted((p for p in people if p["role"] != 0), key=order)
+        for p in candidates[: limit(len(people))]:
+            p["role"] = 1
     for p in people:
         p["initial"] = p["role"]
         del p["tier"]
