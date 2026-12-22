@@ -34,6 +34,7 @@ export const SECTIONS: Section[] = [
   { to: "/bot", label: "Консоль бота", icon: "sync", tone: "lilac" },
   { to: "/blocks", label: "Блоки", icon: "groups", tone: "peach" },
   { to: "/materials", label: GUIDES_SECTION_LABEL, icon: "menu_book", tone: "rose", under: ["/guides", "/docs", "/info"] },
+  { to: "/pgas-test", label: "Тестирование ПГАС", icon: "fact_check", tone: "mint" },
   { to: "/pgas", label: "ПГАС", icon: "workspace_premium", tone: "yellow" },
 ];
 
