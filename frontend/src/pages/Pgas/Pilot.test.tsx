@@ -6,6 +6,8 @@ import { createFixtures } from "../../mocks/fixtures";
 import { pilotApi } from "../../utils/api/pgasPilot.api";
 import { targetRoute } from "../../utils/routes";
 import { Pilot } from "./Pilot";
+import { PilotEditor } from "./PilotEditor";
+import type { PilotDoc } from "../../utils/api/types";
 import { PgasPage } from "./PgasPage";
 
 let page: Awaited<ReturnType<typeof mountWorkspace>> | undefined;
@@ -117,4 +119,55 @@ it("publishes the selected signing document from an empty current tab", async ()
   expect(container.querySelector('a[href="/pgas/collection/it"]')?.textContent).toContain("ИТ");
   expect(button("На подписании").textContent).toContain("0");
   expect(button("Загрузить подписанный документ").disabled).toBe(true);
+});
+
+it("confirms unpublishing a single file and returns to signing without discarding the batch", async () => {
+  const doc: PilotDoc = {
+    key: "project2:it",
+    kind: "project2",
+    section: "Блоки",
+    name: "IT",
+    title: "ИТ",
+    batch: "batch",
+    id: "it",
+    revision: 7,
+    status: "published",
+    season: "Осень",
+    started: "2026-10-10T12:00:00Z",
+    due: null,
+    file: "scan.pdf",
+    directory: [],
+    people: [],
+    removed: [],
+    history: [],
+    signers: [],
+    meta: {},
+    description: "Проект",
+  };
+  const detail = vi.spyOn(pilotApi, "detail").mockResolvedValue(doc);
+  const discard = vi.spyOn(pilotApi, "discard").mockResolvedValue();
+  const change = vi.spyOn(pilotApi, "change").mockImplementation(async () => {
+    detail.mockResolvedValue({ ...doc, status: "signing", file: null, revision: 8 });
+  });
+  page = await mountWorkspace(<PilotEditor id={doc.id} review={false} />, {
+    session: { ...createFixtures("organizer").session, pgas_admin: true },
+  });
+  await waitForPage(page);
+  const { container } = page;
+  const click = async (label: string, scope: ParentNode = container) => {
+    const button = [...scope.querySelectorAll("button")].find((b) => b.textContent === label)!;
+    await act(async () => button.click());
+  };
+  await click("Снять с публикации");
+  expect(container.querySelector("dialog")?.textContent).toContain("scan.pdf");
+  await click("Отмена");
+  expect(change).not.toHaveBeenCalled();
+  await click("Снять с публикации");
+  await click("Снять с публикации", container.querySelector("dialog")!);
+  await waitForPage(page);
+  expect(change).toHaveBeenCalledWith(doc, { action: "unpublish" });
+  expect(discard).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain("scan.pdf");
+  expect(container.textContent).toContain("Загрузить подписанный документ");
+  expect(container.querySelector('a[href="/pgas/collection?tab=signing"]')).toBeTruthy();
 });
