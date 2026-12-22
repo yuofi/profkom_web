@@ -11,7 +11,7 @@ afterEach(async () => { await page?.cleanup();page = undefined;vi.restoreAllMock
 const entry = (id: number, year: number, half_year: 1 | 2 | null): PgasEntryOut => ({ entry_id: id, title: `Документ ${id}`, year, half_year, revision: 4, file_url: "/api/files/local", file_name: "local.pdf", file_type: "application/pdf", created_at: "2026-10-01T12:00:00Z", uploaded_by: null });
 async function show(role: "chair" | "organizer" = "chair") {
   vi.spyOn(pgasApi, "getAll").mockResolvedValue([entry(1, 2026, 1), entry(2, 2026, 2), entry(3, 2025, 1), entry(4, 2025, null)]);
-  page = await mountWorkspace(<PgasPage />, { role });await waitForPage(page);
+  page = await mountWorkspace(<PgasPage />, { role, path: "/pgas?archive" });await waitForPage(page);
   return page.container;
 }
 const titles = (container: HTMLElement) => [...container.querySelectorAll("tbody tr")].map(row => row.querySelector("td")!.textContent);

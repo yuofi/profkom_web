@@ -793,6 +793,7 @@ import history_models
 import tracker_collaboration_models
 import bot_models
 import service_account_models
+import pgas_pilot_models
 
 Base.metadata.create_all(bind=engine)
 support_models.upgrade_tasks(engine)

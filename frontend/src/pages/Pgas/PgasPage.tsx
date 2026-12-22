@@ -1,3 +1,6 @@
+import { Link, useLocation } from "react-router-dom";
+import { pilotPath } from "../../utils/routes";
+import { Pilot } from "./Pilot";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { z } from "zod";
@@ -83,6 +86,14 @@ function PeriodEditor({ entry }: { entry: PgasEntryOut }) {
 }
 
 export const PgasPage = () => {
+  const { session } = useSession();
+  const { search } = useLocation();
+  const pilot = !!(session?.pgas_admin || session?.service_account);
+  if (pilot && !new URLSearchParams(search).has("archive")) return <Pilot />;
+  return <PgasArchive pilot={pilot} />;
+};
+
+const PgasArchive = ({pilot}: {pilot: boolean}) => {
   const queryClient = useQueryClient();
   const scope = useId();
   const requestClose = useGuardedAction(scope);
@@ -236,6 +247,7 @@ export const PgasPage = () => {
         )
       }
     >
+      {pilot && <Link className={s.button} to={pilotPath(false)}>← Вернуться к сбору</Link>}
       <title>ПГАС | Профком ВМК</title>
       <details className={`${s.details} ${s.filterDetails}`} open={filtersOpen} onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
       <summary>Фильтры{activeFilters > 0 && ` · ${activeFilters}`}</summary>

@@ -226,3 +226,7 @@ Glyph icons, «Удалить» in `--error-container`; the delete question repl
 header (role=group, focus on «Удалить», Escape/«Отмена» refocus «⋯»; after deletion focus goes
 to the «⋯» of the next comment, or of the previous one for the last, else to that comment itself,
 else to the «Комментарии» tab; owner 2026-11-08, В5).
+
+## PGAS rehearsal
+
+See [PGAS pilot](../../../../backend/docs/PGAS_PILOT.md). Keep the admin and service-only pilot separate from the shared legacy registry. Only the service account reviews team documents. Use local bell notifications without external delivery.

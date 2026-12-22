@@ -1,0 +1,272 @@
+from io import BytesIO
+from urllib.parse import quote
+from docx import Document
+import pytest
+import service_account
+from database import db, EventORM, NotificationORM, PgasEntryORM, UserORM
+from test_service_account import configured, service
+from test_event_workspace import setup_event, ok
+from test_v13_tracker import work
+from test_block_kkr import assess
+from pgas_collection import rank, limit
+from pgas_forms import fill
+
+URL = "/api/pgas-pilot"
+
+
+@pytest.fixture
+def root(client, configured):
+    service_account.sync()
+    return service(client)
+
+
+def start(client, admin, season):
+    registry = ok(client.get(URL, headers=admin.headers, params={"season": season}))
+    assert registry["options"]
+    ok(
+        client.post(
+            URL,
+            headers=admin.headers,
+            json={"season": season, "keys": [o["key"] for o in registry["options"]]},
+        )
+    )
+    return {
+        d["kind"]: URL + "/" + d["id"]
+        for d in ok(client.get(URL, headers=admin.headers))["documents"]
+    }
+
+
+def test_rehearsal(client, setup_event, pgas_admin, root):
+    w = setup_event
+    with db._session() as s:
+        s.get(EventORM, w["event"]["event_id"]).title = "День математика 2026"
+        s.commit()
+    uid, rh = root
+    ah = pgas_admin.headers
+    paths = start(client, pgas_admin, w["season"]["season_id"])
+    assert set(paths) == {"sub", "main"}
+    path = paths["sub"]
+    for other in (w["head"], w["lead"], w["organizer"], w["outsider"]):
+        assert client.get(path, headers=other.headers).status_code == 403
+        assert client.get(URL, headers=other.headers).status_code == 403
+        assert client.get(path + "/file", headers=other.headers).status_code == 403
+    with db._session() as s:
+        assert [
+            n.user_id
+            for n in s.query(NotificationORM).filter_by(kind="pgas_pilot.review")
+        ] == [uid]
+    notes = ok(client.get("/api/notifications", headers=rh))["items"]
+    assert any(
+        n["target"] == dict(kind="pgas_review", id=path.split("/")[-1]) for n in notes
+    )
+
+    def doc():
+        return ok(client.get(path, headers=ah))
+
+    def run(action, h=ah, **kwargs):
+        return client.post(
+            path,
+            headers=h,
+            json=dict(action=action, revision=doc()["revision"], **kwargs),
+        )
+
+    assert run("approve").status_code == 403
+    assert run("sign").status_code == 409
+    for p in doc()["people"]:
+        ok(run("role", rh, person=p["id"], role=0))
+    ok(run("approve", rh))
+    assert any(
+        n["kind"] == "pgas_pilot.approved"
+        for n in ok(client.get("/api/notifications", headers=ah))["items"]
+    )
+    ok(run("details", details=dict(title="Лекции", day="2026-12-06", attendance=500)))
+    ok(run("sign"))
+    assert run("add", uid=w["outsider"].user_id).status_code == 409
+    word = client.get(path + "/docx", headers=ah)
+    assert word.status_code == 200, word.text
+    text = " ".join(p.text for p in Document(BytesIO(word.content)).paragraphs)
+    assert "Лекции" in text and "500" in text and "ККР" not in text
+    ok(run("return"))
+    ok(
+        client.post(
+            URL + "/sign",
+            headers=ah,
+            json=dict(documents={doc()["id"]: doc()["revision"]}),
+        )
+    )
+    payload = b"opaque test bytes"
+    ok(
+        client.put(
+            path + "/file",
+            params=dict(revision=doc()["revision"]),
+            content=payload,
+            headers={**ah, "X-File-Name": quote("копия.tiff")},
+        )
+    )
+    ok(run("publish"))
+
+    def personal(user):
+        return ok(
+            client.get(URL + "/personal", params=dict(uid=user.user_id), headers=rh)
+        )["documents"]
+
+    assert personal(w["organizer"])[0]["file"] == "копия.tiff"
+    assert not personal(w["outsider"])
+    assert client.get(URL + "/personal", headers=ah).status_code == 403
+    response = client.get(path + "/file", headers=ah)
+    assert (
+        response.content == payload
+        and "attachment" in response.headers["content-disposition"]
+    )
+    assert run("return").status_code == 409
+    with db._session() as s:
+        assert not s.query(PgasEntryORM).count()
+    path = paths["main"]
+    ok(run("approve"))
+    ok(run("discard"))
+    assert not ok(client.get(URL, headers=ah))["documents"]
+    assert client.get(paths["sub"] + "/file", headers=ah).status_code == 404
+
+
+def test_block(client, work, pgas_admin, root):
+    uid, rh = root
+    ah = pgas_admin.headers
+    assess(client, work["task"], work["master"])
+    path = start(client, pgas_admin, work["season"]["season_id"])["project2"]
+    d = ok(client.get(path, headers=rh))
+    assert any(p["score"] > 0 for p in d["people"])
+    assert any(
+        p["uid"] == work["master"].user_id and p["role"] == 0 for p in d["people"]
+    )
+    assert client.get(path, headers=work["master"].headers).status_code == 403
+    payload = dict(
+        revision=d["revision"],
+        action="role",
+        person=str(work["master"].user_id),
+        role=2,
+    )
+    ok(client.post(path, headers=rh, json=payload))
+    assert client.post(path, headers=ah, json=payload).status_code == 409
+    ok(
+        client.put(
+            URL + "/signers",
+            headers=ah,
+            json=dict(signers=[["Должность", "Подписант"]], revision=0),
+        )
+    )
+    assert ok(client.get(path, headers=rh))["signers"] == [["Должность", "Подписант"]]
+
+
+def test_no_root(client, work, pgas_admin):
+    sid = work["season"]["season_id"]
+    reg = ok(client.get(URL, headers=pgas_admin.headers, params={"season": sid}))
+    assert (
+        client.post(
+            URL,
+            headers=pgas_admin.headers,
+            json=dict(season=sid, keys=[reg["options"][0]["key"]]),
+        ).status_code
+        == 409
+    )
+
+
+def test_quotas():
+    assert limit(8) == 4
+    rows = rank(
+        [
+            dict(id=i, tier=t, score=v, name=str(i))
+            for i, (t, v) in enumerate([(0, 0), (1, 3), (1, 4), (1, 2), (2, 9), (2, 0)])
+        ],
+        "sub",
+    )
+    assert [(p["id"], p["role"]) for p in rows] == [
+        (2, 0),
+        (1, 0),
+        (0, 0),
+        (4, 1),
+        (3, 1),
+        (5, 2),
+    ]
+
+
+@pytest.mark.parametrize(
+    "kind", ["sub", "main", "support", "project1", "project2", "reps"]
+)
+def test_forms(kind):
+    data = dict(
+        kind=kind,
+        title="Тема",
+        day="2026-12-06",
+        attendance=23,
+        meta=dict(
+            event="ДМ",
+            start="2026-11-02",
+            end="2026-12-06",
+            annual=5,
+            term=2,
+            semester="autumn",
+            year=2026,
+        ),
+        people=[
+            dict(role=0, name="Участник", group="101"),
+            dict(role=2, name="Фамилия", group="122", course=1),
+        ],
+        signers=[["Должность", "Подписант"]],
+    )
+    doc = fill(data)
+    assert "Участник" in str(doc.tables[0]._tbl.xml)
+    assert "Подписант" in " ".join(p.text for p in doc.paragraphs)
+
+
+def test_reps_and_removal(client, work, pgas_admin, root):
+    from models import Block
+
+    db.create_block(
+        Block(name="Профорги", master="", master_user_id=work["master"].user_id)
+    )
+    _, rh = root
+    ah = pgas_admin.headers
+    paths = start(client, pgas_admin, work["season"]["season_id"])
+    path = paths["reps"]
+
+    def doc():
+        return ok(client.get(path, headers=rh))
+
+    def run(action, h=rh, **fields):
+        return client.post(
+            path,
+            headers=h,
+            json=dict(revision=doc()["revision"], action=action, **fields),
+        )
+
+    assert len(doc()["people"]) == 1
+    assert run("approve").status_code == 422
+    values = dict(name="Тестовый Профорг", course=2, group="207")
+    assert run("rep", ah, **values).status_code == 403
+    assert run("rep", name="Неполные данные").status_code == 422
+    ok(run("rep", **values))
+    added = next(p for p in doc()["people"] if p.get("course"))
+    assert run("remove", ah, person=added["id"]).status_code == 403
+    ok(run("remove", person=added["id"]))
+    ok(run("restore", person=added["id"]))
+    ok(run("approve"))
+    assert run("rep", **values).status_code == 403
+    path = paths["project1"]
+    assert doc()["status"] == "review"
+    assert not any(p.get("course") for p in doc()["people"])
+
+
+def test_quota_on_removal():
+    from pgas_pilot import Action, roster
+
+    d = dict(
+        kind="project2",
+        people=[
+            dict(role=r, id=str(i), name=str(i), score=i)
+            for i, r in enumerate([0, 2, 1, 1, 1, 2])
+        ],
+        removed=[],
+    )
+    roster(d, Action(action="remove", revision=1, person="5"), None, None)
+    assert [p["id"] for p in d["people"] if p["role"] == 1] == ["3", "4"]
+    assert d["people"][2]["role"] == 2
