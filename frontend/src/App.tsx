@@ -143,6 +143,7 @@ const ProfileSettingsPage = lazy(() => import("./pages/ProfilePage/ProfileSettin
 const KkrTemplatesPage = lazy(() => import("./pages/Workspace/SeasonPages").then(module => ({ default: module.KkrTemplatesPage })));
 const MemberProfilePage = lazy(() => import("./pages/Workspace/MemberProfilePage").then((m) => ({ default: m.MemberProfilePage })));
 const ProfileEditPage = lazy(() => import("./pages/ProfileEditPage/ProfileEditPage").then(m => ({ default: m.ProfileEditPage })));
+const Pilot = lazy(() => import("./pages/Pgas/Pilot").then(m => ({ default: m.Pilot })));
 const PgasPage = lazy(() => import("./pages/Pgas/PgasPage").then(m => ({ default: m.PgasPage })));
 const AdminPanel = lazy(() => import("./pages/Admin/AdminPage").then(m => ({ default: m.default })));
 const NotFoundPage = lazy(() => import("./pages/fallback/NotFoundPage").then(m => ({ default: m.default })));
@@ -201,6 +202,8 @@ const router = createBrowserRouter(createRoutesFromElements(
                     <Route path="materials" element={<MaterialsPage />} />
                     <Route path="materials/new" element={<MaterialCreatePage />} />
                     <Route path="materials/:id" element={<MaterialPage />} />
+                    <Route path="pgas-test/:id?" element={<Pilot review />} />
+                    <Route path="pgas/collection/:id?" element={<Pilot />} />
                     <Route path="pgas" element={<PgasPage />} />
                     <Route path="docs/:id" element={<LegacyMaterialRedirect />} />
                     <Route path="docs/:id/edit" element={<LegacyMaterialRedirect />} />

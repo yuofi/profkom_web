@@ -275,6 +275,14 @@ def notification_views(s, uid, notifications, *, for_delivery=False):
         if n.kind == "broadcast" and isinstance(p.get("broadcast_id"), str):
             # Every active account reads a broadcast's page: never access_revoked.
             target = {"kind": "broadcast", "id": p["broadcast_id"]}
+        elif n.kind in ("pgas_pilot.review", "pgas_pilot.approved"):
+            from pgas_pilot_models import PilotDocument
+            doc = s.get(PilotDocument, p["pilot_id"])
+            user = s.get(UserORM, uid)
+            review = n.kind == "pgas_pilot.review"
+            allowed = bool(doc and user and (user.is_service or (not review and user.pgas_admin)))
+            if allowed:
+                target = {"kind": "pgas_review" if review else "pgas_pilot", "id": doc.id}
         elif n.kind == "pgas_document.created" and p.get("entry_id"):
             from database import PgasEntryORM
             allowed = s.get(PgasEntryORM, p["entry_id"]) is not None

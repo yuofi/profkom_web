@@ -18,6 +18,8 @@ export const getHomeRoute = () => "/";
 export const getProfilePage = () => "/profile";
 export const getProfileSettingsRoute = () => "/profile/settings";
 export const getContactRoute = (id: number | string) => `/contacts/${encodeURIComponent(id)}`;
+export const pilotPath = (review: boolean, id?: string) =>
+  (review ? "/pgas-test" : "/pgas/collection") + (id ? "/" + encodeURIComponent(id) : "");
 export const getPgasRoute = () => "/pgas";
 
 export const getEventRoute = (id: string) =>
@@ -117,6 +119,8 @@ export function targetRoute(
     material: getMaterialRoute,
     season: getSeasonRoute,
     pgas: getPgasRoute,
+    pgas_review: id => pilotPath(true, id),
+    pgas_pilot: id => pilotPath(false, id),
     // Notifications about requests and meetings open their own pages (GL-08).
     registrations: () => getAdminTabRoute("registrations"),
     block_requests: () => "/blocks/requests",

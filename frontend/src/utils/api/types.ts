@@ -157,3 +157,64 @@ export interface PgasEntryOut {
   half_year?: 1 | 2 | null;
   revision?: number;
 }
+
+export type PilotKind = "project1" | "project2" | "main" | "sub" | "support" | "reps";
+export interface PilotChoice {
+  key: string;
+  kind: PilotKind;
+  section: string;
+  title: string;
+  name: string;
+}
+export interface PilotRow extends PilotChoice {
+  id: string;
+  revision: number;
+  batch: string;
+  status: "review" | "approved" | "signing" | "published";
+  season: string;
+  started: string;
+  due: string | null;
+  file: string | null;
+  count: number;
+  changes: number;
+}
+export interface PilotSigners {
+  revision: number;
+  signers: [string, string][];
+}
+export interface PilotRegistry {
+  options: PilotChoice[];
+  seasons: { id: string; title: string }[];
+  settings: PilotSigners;
+  documents: PilotRow[];
+}
+export interface PilotMember {
+  id: string;
+  uid?: number;
+  name: string;
+  group: string;
+  course?: number;
+  days: number;
+  source: string;
+  score: number | null;
+  initial: number | null;
+  role: number;
+}
+export interface PilotDoc extends Omit<PilotRow, "count" | "changes"> {
+  directory: { uid: number; name: string; group: string }[];
+  people: PilotMember[];
+  removed: PilotMember[];
+  history: { at: string; actor: string; text: string }[];
+  signers: PilotSigners["signers"];
+  meta: Record<string, string | number | null>;
+  day?: string;
+  attendance?: number;
+  description: string | null;
+}
+export type PilotAction =
+  | { action: "role"; person: string; role: number }
+  | { action: "remove" | "restore"; person: string }
+  | { action: "add"; uid: number }
+  | { action: "rep"; person?: string; name: string; group: string; course: number }
+  | { action: "details"; details: Record<string, unknown> }
+  | { action: "approve" | "return" | "review" | "sign" | "publish" | "discard" };
