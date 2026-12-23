@@ -3988,6 +3988,10 @@ register_material_routes(router)
 from directory import register_routes as register_directory_routes
 from profile_features import register_routes as register_profile_feature_routes
 register_profile_feature_routes(router)
+from database import ACHIEVEMENT_PILOT
+if ACHIEVEMENT_PILOT:
+    import achievement_pilot
+    achievement_pilot.register_routes(router)
 from history import register_routes as register_history_routes
 register_history_routes(router)
 register_directory_routes(router)

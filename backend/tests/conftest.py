@@ -59,7 +59,7 @@ assert str(_TMP_DB) in database_module.DATABASE_URL, (
     "Проверь приоритет переменных окружения в settings.py."
 )
 
-TABLES = (
+TABLES = (("achievement_pilot",) if database_module.ACHIEVEMENT_PILOT else ()) + (
     "pgas_pilot_files", "pgas_pilot_docs", "pgas_pilot_settings",
     "block_deletion_requests", "task_reminder_schedules",
     "task_chat_parts", "task_chat_announcements", "scope_chat_attempts", "scope_chat_codes", "scope_chat_audiences", "scope_chat_bindings",

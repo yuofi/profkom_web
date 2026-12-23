@@ -1,3 +1,5 @@
+import { ReadGuide } from "../../components/Workspace/Collection";
+import { pilot } from "../../utils/api/collection.api";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -210,6 +212,8 @@ export function MaterialPage() {
           {m.published_content ? <Suspense fallback={loading}><MaterialContent content={m.published_content} materialId={m.material_id} title={m.title} description={m.description} /></Suspense> : <Empty>Материал ещё готовится. Опубликованный текст появится здесь.</Empty>}
           {m.original_link && <a className={s.linkButton} href={m.original_link} target="_blank" rel="noopener noreferrer">Открыть оригинал</a>}
         </Reading>
+        {pilot && session && !session.service_account && m.published_content && m.kind === "guide" && !m.owner_block_id &&
+          <ReadGuide key={m.material_id} id={session.user_id} material={m.material_id} title={m.title}/>}
         {m.audience && <div className={u.audience}><MaterialAudience material={m} /></div>}
       </>}
     </QueryState>}

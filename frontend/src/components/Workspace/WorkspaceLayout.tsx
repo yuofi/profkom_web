@@ -1,3 +1,5 @@
+import { PilotVisit } from "./Collection";
+import { pilot } from "../../utils/api/collection.api";
 import { Suspense, useContext, useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loading } from "./WorkspaceUI";
@@ -171,6 +173,7 @@ export function WorkspaceLayout({ children }: { children?: ReactNode } = {}) {
           </p>
         )}
         <BotLinkBanner />
+        {pilot && session && !session.service_account && <PilotVisit key={session.user_id} id={session.user_id}/> }
         <SectionContext.Provider value={section}>
           <PageErrorBoundary resetKey={pathname}>
             <Suspense fallback={<Loading />}>

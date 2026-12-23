@@ -1,0 +1,127 @@
+"""Run with ACHIEVEMENT_PILOT=1. The ordinary suite checks the off switch."""
+import uuid
+import pytest
+import service_account
+from database import db, AssignmentORM, ACHIEVEMENT_PILOT
+from domain_models import MaterialORM
+from registration import now
+from test_block_kkr import assess, ok
+from test_v13_tracker import work  # noqa: F401
+from test_service_account import configured  # noqa: F401
+
+url = "/api/profile/me/collection"
+pilot = pytest.mark.skipif(not ACHIEVEMENT_PILOT, reason="opt-in test site")
+
+
+def act(c, actor, kind="visit", value="UTC"):
+    return c.post(url, headers=actor.headers, json=dict(kind=kind, value=value))
+
+
+@pytest.mark.skipif(ACHIEVEMENT_PILOT, reason="test site enabled")
+def test_disabled(client, make_user):
+    assert act(client, make_user()).status_code == 404
+
+
+@pilot
+def test_clock_and_finds(client, make_user):
+    from achievement_pilot import night, SITES
+    assert night("2026-01-03T23:00:00Z", "Europe/Moscow")
+    assert not night("2026-01-04T03:00:00Z", "Europe/Moscow")
+    assert not night(now(), "../invalid")
+    user, visitor = make_user(), make_user()
+    assert client.post(url, json=dict(kind="tour")).status_code in (401, 403)
+    assert act(client, user, "find", "/bad").status_code == 422
+    assert act(client, user, "show", "hunter").status_code == 422
+    first = ok(act(client, user, "find", SITES[0]))["earned"]
+    assert list(first) == ["duck"]
+    assert ok(act(client, user, "find", SITES[0]))["earned"] == first
+    for site in SITES[1:]:
+        data = ok(act(client, user, "find", site))
+    assert "hunter" in data["earned"]
+    assert ok(act(client, user, "pin", "duck"))["visible"][0] == "duck"
+    ok(act(client, user, "hide", "duck"))
+    public = ok(client.get(f"/api/profiles/{user.user_id}/collection", headers=visitor.headers))
+    assert set(public) == {"earned", "visible"} and public["visible"] == ["hunter"]
+    assert "duck" not in public["earned"]
+    assert "duck" in ok(act(client, user, "show", "duck"))["visible"]
+
+
+@pilot
+def test_guides(client, make_user):
+    u = make_user()
+    assert act(client, u, "read", "unknown").status_code == 404
+    assert "start" in ok(act(client, u, "tour"))["earned"]
+    with db._session() as s:
+        for mid, title in [("a", "Гайд по ККР"), ("b", "Трекер"), ("c", "Сайт")]:
+            s.add(MaterialORM(material_id=mid, kind="guide", title=title, created_at=now(), published_body="Текст"))
+        s.commit()
+    assert ok(act(client, u, "read", "c"))["scores"]["excellent"] == 1
+    assert "kkr" in ok(act(client, u, "read", "a"))["earned"]
+    assert "excellent" in ok(act(client, u, "read", "b"))["earned"]
+
+
+@pilot
+def test_work(client, work):
+    assert "first" not in ok(act(client, work["member"]))["earned"]
+    assess(client, work["task"], work["master"])
+    assert "first" in ok(act(client, work["member"]))["earned"]
+    assert {"master", "delegate"} <= set(ok(act(client, work["master"]))["earned"])
+
+
+@pilot
+def test_idea(client, work, superuser, configured):
+    service_account.sync()
+    ok(client.put("/api/support/settings", headers=superuser.headers,
+                  json=dict(block_id=work["block"]["block_id"], expected_revision=1)))
+    data = dict(title="Звезда", body="Предложение", token=str(uuid.uuid4()))
+    receipt = ok(client.post(url + "/ideas", headers=work["outside"].headers, json=data))
+    assert receipt["task_key"].startswith("WEBSUPPORT-")
+    with db._session() as s:
+        assert s.query(AssignmentORM).filter_by(task_id=receipt["task_id"]).one().assignee_user_id == work["master"].user_id
+
+
+@pilot
+def test_distinct_seasons(client, make_user):
+    from database import SeasonORM
+    from domain_models import ParticipationORM
+    u = make_user()
+    with db._session() as s:
+        s.query(ParticipationORM).filter_by(user_id=u.user_id).delete()
+        s.add(ParticipationORM(interval_id="a", user_id=u.user_id, participant_id="a",
+                               started_at="2000-01-02T00:00:00Z", ended_at="2020-01-01T00:00:00Z"))
+        for i in range(10):
+            s.add(SeasonORM(season_id=str(i), sequence_number=i+1, title=str(i), state="closed" if i < 9 else "planned",
+                            starts_at=f"{2000+i}-01-01T00:00:00Z", ends_at=f"{2000+i}-07-01T00:00:00Z"))
+        s.commit()
+    data = ok(act(client, u))
+    assert "veteran" in data["earned"] and "pension" not in data["earned"]
+    with db._session() as s:
+        s.query(SeasonORM).update({"state":"closed"})
+        for i in (10, 11):
+            s.add(SeasonORM(season_id=str(i), sequence_number=i+1, title=str(i), state="closed",
+                            starts_at=f"{2000+i}-01-01T00:00:00Z", ends_at=f"{2000+i}-07-01T00:00:00Z"))
+        s.commit()
+    assert "pension" in ok(act(client, u))["earned"]
+
+
+@pilot
+def test_count_only_closed_bugs(client, work, superuser):
+    from database import TaskTrackerORM
+    u = work["outside"]
+    ok(client.put("/api/support/settings", headers=superuser.headers,
+                  json=dict(block_id=work["block"]["block_id"], expected_revision=1)))
+    data = dict(kind="bug", title="Тест", body="Ошибка", idempotency_key=str(uuid.uuid4()))
+    receipt = ok(client.post("/api/feedback", headers=u.headers, json=data))
+    assert "bug" not in ok(act(client, u))["earned"]
+    with db._session() as s:
+        s.query(TaskTrackerORM).filter_by(task_id=receipt["task_id"]).one().status = "closed"
+        s.commit()
+    assert "bug" in ok(act(client, u))["earned"]
+    assert "sanitary" not in ok(act(client, u))["earned"]
+    for _ in range(9):
+        data["idempotency_key"] = str(uuid.uuid4())
+        receipt = ok(client.post("/api/feedback", headers=u.headers, json=data))
+        with db._session() as s:
+            s.query(TaskTrackerORM).filter_by(task_id=receipt["task_id"]).one().status = "closed"
+            s.commit()
+    assert "sanitary" in ok(act(client, u))["earned"]

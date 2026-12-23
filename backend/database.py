@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict, season_closed
 import atexit
+import os
 import json
 import logging
 import asyncio
@@ -794,6 +795,15 @@ import tracker_collaboration_models
 import bot_models
 import service_account_models
 import pgas_pilot_models
+
+ACHIEVEMENT_PILOT = os.getenv("APP_ENV") == "test" and os.getenv("ACHIEVEMENT_PILOT") == "1"
+if ACHIEVEMENT_PILOT:
+    from sqlalchemy import JSON
+
+    class AchievementPilotORM(Base):
+        __tablename__ = "achievement_pilot"
+        user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True)
+        data = Column(JSON, nullable=False)
 
 Base.metadata.create_all(bind=engine)
 support_models.upgrade_tasks(engine)

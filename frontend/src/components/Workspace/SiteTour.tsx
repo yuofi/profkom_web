@@ -1,3 +1,4 @@
+import { tourCompleted } from "../../utils/api/collection.api";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useLocation } from "react-router-dom";
@@ -336,7 +337,11 @@ function SiteTour({ session, className, paused }: { session: Session; className:
         details.current.set(stepKey(previous), address);
       }
     }
-    if (index === steps.length) { setCurrent("complete");return; }
+    if (index === steps.length) {
+      if (!session.service_account) void tourCompleted(query, session.user_id).catch(() => undefined);
+      setCurrent("complete");
+      return;
+    }
     const step = steps[index];
     const key = stepKey(step);
     const followed = followSiteTourLink(step, pathname);
