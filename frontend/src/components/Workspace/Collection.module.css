@@ -39,3 +39,25 @@
 @media (max-width:620px) { .grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px 10px } .badge { font-size:.84rem } .dialog { padding:24px 18px } .tabs { gap:4px 12px; font-size:.86rem } }
 @media (prefers-reduced-motion:reduce) { .art { transition:none } }
 .linkTitle { width:100%; border:0; background:none; padding:0; font-family:inherit; cursor:pointer }
+.panel .hint { margin:-8px 0 24px; color:color-mix(in srgb,var(--on-surface) 73%,transparent); font-size:.9rem; line-height:1.5 }
+.panel .group { margin:24px 0 20px; padding-top:20px; border-top:1px solid var(--surface-variant); font-size:1.04rem; font-weight:550 }
+.grid .caption { display:grid; justify-items:center; gap:5px; margin-top:1px; color:color-mix(in srgb,var(--on-surface) 72%,transparent) }
+.caption progress { width:80px; max-width:100%; height:6px; accent-color:var(--accent-mint) }
+.sortable .badge { cursor:grab; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; grid-template-rows:auto minmax(2.56em,auto) }
+.sortable .badge img { pointer-events:none }
+.grip { position:absolute; top:-3px; right:-3px; display:grid; place-items:center; width:32px; height:32px; border:1px solid var(--surface-variant); background:var(--surface-container); color:var(--on-surface-variant); border-radius:50%; touch-action:none; z-index:1 }
+.badge:is(:hover,:focus-visible) .grip { color:var(--primary); border-color:var(--primary) }
+.sortable[data-sorting] .badge { cursor:grabbing }
+.sortable[data-sorting] .art { transform:none }
+.badge[data-moving] .art { outline:2px dashed var(--primary); outline-offset:3px }
+.badge[data-moving] img, .badge[data-moving] .grip { opacity:.22 }
+.ghost { position:fixed; z-index:10000; left:0; top:0; width:clamp(72px,10vw,112px); aspect-ratio:1; transform:translate(-150%,-150%); pointer-events:none; border-radius:50%; outline:3px solid var(--primary); box-shadow:0 12px 30px #0008 }
+@media (pointer:coarse) {
+  .keyHint { display:none }
+  .grip::before { content:""; position:absolute; inset:-5px }
+}
+@media (max-width:620px) {
+  .panel .hint { font-size:.84rem }
+  .grip { width:29px; height:29px; right:-2px }
+  .caption progress { width:65px }
+}

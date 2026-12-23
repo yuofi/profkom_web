@@ -16,6 +16,9 @@ export const visit = () => update("visit", Intl.DateTimeFormat().resolvedOptions
 export function update(kind: string, value: string) {
   return request<Collection>("post", "/profile/me/collection", {kind, value});
 }
+export function reorderBadges(order: string[]) {
+  return request<Collection>("post", "/profile/me/collection", {kind:"reorder", order});
+}
 export async function tourCompleted(client: QueryClient, id: number) {
   if (pilot) client.setQueryData(keyFor(id), await update("tour", ""));
 }

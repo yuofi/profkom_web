@@ -47,6 +47,35 @@ def test_clock_and_finds(client, make_user):
 
 
 @pilot
+def test_reorder_only_own_visible_awards(client, make_user):
+    from achievement_pilot import SITES
+
+    user, visitor = make_user(), make_user()
+    view = f"/api/profiles/{user.user_id}/collection"
+    ok(act(client, user, "tour"))
+    for site in SITES:
+        before = ok(act(client, user, "find", site))
+    payload = dict(kind="reorder", order=["duck", "start", "hunter"])
+    assert client.post(url, json=payload).status_code in (401, 403)
+    assert client.post(url, headers=visitor.headers, json=payload).status_code == 422
+    result = ok(client.post(url, headers=user.headers, json=payload))
+    assert result["earned"] == before["earned"]
+    assert result["visible"] == payload["order"]
+    assert ok(act(client, user))["visible"] == payload["order"]
+    assert ok(client.get(view, headers=visitor.headers))["visible"] == payload["order"]
+    ok(act(client, user, "hide", "start"))
+    for invalid in [[], ["duck"], ["duck", "duck"], ["duck", "machine"],
+                    ["duck", "start"], ["hunter", "duck", "start"]]:
+        assert client.post(url, headers=user.headers,
+                           json=dict(kind="reorder", order=invalid)).status_code == 422
+    assert ok(client.get(view, headers=visitor.headers))["visible"] == ["duck", "hunter"]
+    updated = ok(client.post(url, headers=user.headers,
+                             json=dict(kind="reorder", order=["hunter", "duck"])))
+    assert updated["visible"] == ["hunter", "duck"]
+    assert ok(act(client, user, "show", "start"))["visible"] == ["start", "hunter", "duck"]
+
+
+@pilot
 def test_guides(client, make_user):
     u = make_user()
     assert act(client, u, "read", "unknown").status_code == 404

@@ -5,7 +5,7 @@ import { useSession } from "../../utils/session";
 import { Card, Page, QueryState, RouteLink } from "./WorkspaceUI";
 import { ProfileAchievements } from "./ProfileAchievements";
 import { CollectionView } from "./CollectionView";
-import { collectionOf, suggestIdea, keyFor, update, visit } from "../../utils/api/collection.api";
+import { collectionOf, reorderBadges, suggestIdea, keyFor, update, visit } from "../../utils/api/collection.api";
 import s from "./Collection.module.css";
 import w from "./Workspace.module.css";
 
@@ -24,6 +24,7 @@ export function CollectionCard({ id, full = false }: { id:number; full?:boolean 
     {!query.error && query.data && <CollectionView key={id} data={query.data} own={own} full={full}
       openPage={()=>navigate(pathname+"?view=achievements")}
       save={async (kind,key)=>{ client.setQueryData(keyFor(id), await update(kind,key)); }}
+      reorder={async order=>{ client.setQueryData(keyFor(id), await reorderBadges(order)); }}
       suggest={async (title, body, token)=>{
         const result = await suggestIdea(title,body,token);
         void client.invalidateQueries({queryKey:["feedbackMine"]});

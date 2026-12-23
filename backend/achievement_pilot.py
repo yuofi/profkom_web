@@ -39,6 +39,11 @@ class Action(Command):
     value: str = Field(default="", max_length=100)
 
 
+class Reorder(Command):
+    kind: Literal["reorder"]
+    order: list[str] = Field(max_length=len(GOALS) + 3)
+
+
 def instant(value):
     dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
@@ -103,7 +108,13 @@ def collection(s, user, self_view, action=None):
     read = set(state.get("read", []))
     found = set(state.get("found", []))
     stamp = now()
-    if action:
+    if isinstance(action, Reorder):
+        # A reorder may neither award a badge nor change its visibility.
+        visible_keys = set(earned) - hidden
+        if len(action.order) != len(visible_keys) or set(action.order) != visible_keys:
+            fail(422, "Expected every visible award exactly once")
+        order = list(action.order)
+    elif action:
         value = action.value
         if action.kind == "visit" and night(stamp, value):
             earned.setdefault("night", stamp)
@@ -165,6 +176,6 @@ def register_routes(router):
             return collection(s, profile_target(s, user_id), user_id == cur.user_id)
 
     @router.post("/profile/me/collection")
-    def update(action: Action, cur: User = Depends(get_current_user)):
+    def update(action: Action | Reorder, cur: User = Depends(get_current_user)):
         with db._session() as s:
             return collection(s, profile_target(s, cur.user_id), True, action)
