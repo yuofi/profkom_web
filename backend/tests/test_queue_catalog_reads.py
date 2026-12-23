@@ -17,21 +17,22 @@ def test_catalogue_never_enumerates_candidates_and_detail_is_exact(client,work):
         assert candidates.call_count==0
         detail=ok(client.get('/api/task-queues/'+q['queue_id'],headers=work['master'].headers))
         assert candidates.call_count>0
-    assert {u['user_id'] for u in detail['assignable_users']}=={work['master'].user_id,work['member'].user_id}
-    assert work['outside'].user_id not in {u['user_id'] for u in detail['assignable_users']}
+    assert {u['user_id'] for u in detail['assignable_users'] if u['can_watch']}=={work['master'].user_id,work['member'].user_id}
+    assert work['outside'].user_id in {u['user_id'] for u in detail['assignable_users']}
     with patch.object(db,'is_member_or_leader_in_scope',side_effect=AssertionError('read validation must stay light')):
         light=task_queues.get(q['queue_id'],work['master'].user_id,include_assignable=False)
     assert light=={key:value for key,value in detail.items() if key!='assignable_users'}
 
 
-def test_empty_detail_candidate_set_is_explicit_and_locked_catalogue_is_unchanged(client,work,superuser):
+def test_empty_team_offers_assignees_but_locked_catalogue_is_unchanged(client,work,superuser):
     from models import Block
     db.create_block(Block(name='Vacant candidate scope',master=''))
     block=ok(client.get('/api/blocks/Vacant candidate scope',headers=superuser.headers))
     q=ok(client.post('/api/task-queues',headers=superuser.headers,json={'name':'Empty candidates','key':'EMPTYCANDIDATES','scope':{'kind':'block','id':block['block_id']},'is_private':True}))
-    assert q['assignable_users']==[]
+    assert work['outside'].user_id in {u['user_id'] for u in q['assignable_users']}
+    assert not any(u['can_watch'] for u in q['assignable_users'])
     detail=ok(client.get('/api/task-queues/'+q['queue_id'],headers=superuser.headers))
-    assert detail['assignable_users']==[]
+    assert detail['assignable_users']==q['assignable_users']
     catalog=ok(client.get('/api/task-queues',headers=work['outside'].headers))
     locked=next(item for item in catalog['items'] if item['queue_id']==q['queue_id'])
     assert locked['access']=='locked'

@@ -69,7 +69,7 @@ def test_first_task_offers_orgs_and_gives_default_queue_to_responsible(client, h
     for actor in (responsible, deputy, w['foreign_head']):
         first = require(client.get(path, headers=actor.headers, params=params))
         assert organizer.user_id in {p['user_id'] for p in first['assignable_users']}
-        assert w['organizer_a'].user_id not in {p['user_id'] for p in first['assignable_users']}
+        assert w['organizer_a'].user_id in {p['user_id'] for p in first['assignable_users'] if not p['can_watch']}
     assert require(client.get(path, headers=organizer.headers, params=params))['assignable_users'] is None
     assert client.get(path, headers=w['outsider'].headers, params=params).status_code == 404
     before = require(client.get('/api/task-queues', headers=responsible.headers))
@@ -79,6 +79,10 @@ def test_first_task_offers_orgs_and_gives_default_queue_to_responsible(client, h
     queue = require(client.get('/api/task-queues/'+task['queue']['queue_id'], headers=responsible.headers))
     assert queue['owner']['user_id'] == responsible.user_id
     assert queue['assignable_users'] == first['assignable_users']
+    guest = w['organizer_a']
+    invited = require(client.post('/api/tasks', headers=responsible.headers, json=payload(w, sub, guest)))
+    assert client.get('/api/tasks/'+invited['task_id'], headers=guest.headers).status_code == 200
+    assert client.get('/api/tasks/'+task['task_id'], headers=guest.headers).status_code == 404
 
 
 def test_subevent_creation_sets_named_queue_and_responsible_atomically(client, hierarchy):
@@ -135,7 +139,7 @@ def test_head_creates_assigns_and_evaluates_organizer_through_each_responsible(c
     queue = require(client.get('/api/task-queues/'+task['queue']['queue_id'], headers=actor.headers))
     assert {'create_task', 'assign_task_others'} <= set(queue['capabilities'])
     assert organizer.user_id in {person['user_id'] for person in queue['assignable_users']}
-    assert w['foreign_organizer'].user_id not in {person['user_id'] for person in queue['assignable_users']}
+    assert w['foreign_organizer'].user_id in {person['user_id'] for person in queue['assignable_users'] if not person['can_watch']}
     aid = task['assignments'][0]['assignment_id'];path = '/api/assignments/'+aid+'/assessment-inputs'
     before = private_snapshot()
     task = require(client.post('/api/tasks/'+task['task_id']+'/status', headers=organizer.headers, json={'expected_revision': task['revision'], 'status': 'submitted', 'text': 'Единый результат команды'}))

@@ -1412,7 +1412,7 @@ export function installMockTransport(
         ? [...block.members.map(member => member.user.user_id), ...humanIds(block.master ? [block.master] : [])]
         : event ? [...humanIds(event.leaders), ...state.subevents.filter(item => item.event_id === event.event_id).flatMap(item => [...item.organizer_user_ids, ...humanIds(item.leaders)])] : [];
       return [200, { title: place.scope_title, season_id: place.season?.season_id ?? null,
-        assignable_users: canManage ? clone(state.people.filter(person => eligible.includes(person.user_id))) : null, can_record_historical_task: false }];
+        assignable_users: canManage ? state.people.map(person => ({ ...person, can_watch: eligible.includes(person.user_id) })) : null, can_record_historical_task: false }];
     }
     if (parts[0] === "task-queues") {
       if (parts.length === 1) {

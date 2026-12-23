@@ -29,6 +29,30 @@ it("offers organizers of the team before its first queue exists", async () => {
   expect(page.container.textContent).toContain("Очередь команды по умолчанию");
 });
 
+it("offers an external activist as assignee only, even before the first queue exists", async () => {
+  mock = installMockTransport("leader", { delay: 0 });
+  const team = mock.state.subevents[0];
+  mock.state.queues = mock.state.queues.filter(queue => queue.scope?.id !== team.subevent_id);
+  const guest = { user_id: 87654, display_name: "Из другого блока", avatar_url: null };
+  mock.state.people.push(guest);
+  const create = vi.spyOn(tasksApi, "create");
+  page = await mountWorkspace(<TaskCreateForm scope={{ kind: "subevent", id: team.subevent_id }} />, { session: mock.state.session });
+  await waitForPage(page, () => !!page!.container.querySelector('[name="watchers__query"]'));
+  const form = page.container.querySelector("form")!;
+  const watchers = form.querySelector<HTMLInputElement>('[name="watchers__query"]')!;
+  await act(async () => watchers.focus());
+  await change(watchers, guest.display_name);
+  expect(document.querySelector('[data-option-value="87654"]')).toBeNull();
+  await act(async () => watchers.blur());
+  await pick(form, "users", String(guest.user_id));
+  await change(field(page.container, "title"), "Задача с приглашённым исполнителем");
+  await submit(form);
+  await waitForPage(page);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({
+    assignees: [{ user_id: guest.user_id, hours: 0 }], watcher_user_ids: [],
+  }));
+});
+
 it("sends a whole-day deadline as a Moscow day bound", async () => {
   mock = installMockTransport("chair", { delay: 0 });
   const create = vi.spyOn(tasksApi, "create");

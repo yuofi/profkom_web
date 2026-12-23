@@ -728,12 +728,27 @@ def _prime_catalog(session, queues, uid):
 
 
 def assignable_people(session, kind, scope_id, queue=None):
+    """Task creation can invite assignees, but watchers still need team and queue access."""
+    from sqlalchemy.orm import selectinload
+    from database import _user_ref_with_avatar
+    from directory import avatar_urls
     from service_account import visible
-    return [asdict(_user_to_ref_dc(user)) for user in session.query(UserORM).filter(
-        visible(), UserORM.account_state == 'active', UserORM.banned.is_(False))
-        if db.is_member_or_leader_in_scope(user.user_id, kind, scope_id)
-        and (can_read(session, queue, user.user_id) if queue is not None
-             else db.can_view_scope(user.user_id, kind, scope_id))]
+    from support import is_support_queue
+
+    users = session.query(UserORM).options(selectinload(UserORM.contact)).filter(
+        visible(), UserORM.account_state == 'active', UserORM.banned.is_(False)
+    ).order_by(UserORM.user_id).all()
+    avatars = avatar_urls(session, users)
+    support = queue is not None and is_support_queue(session, queue)
+    people = []
+    for user in users:
+        uid = user.user_id
+        can_watch = db.is_member_or_leader_in_scope(uid, kind, scope_id) and (
+            can_read(session, queue, uid) if queue is not None else db.can_view_scope(uid, kind, scope_id))
+        if support and not can_watch:
+            continue
+        people.append(dict(asdict(_user_ref_with_avatar(user, avatars[uid])), can_watch=can_watch))
+    return people
 
 
 def can_record_historical_task(uid, kind, scope_id, season=None, current=None):
