@@ -79,13 +79,16 @@ def test_parent_rollup_scoped_scores_siblings_and_merit_visibility(client, setup
     assert client.get(sibling + "/kkr", headers=lead.headers).status_code == 403
     first = assess(client, w["task"], head, hours=2)["assignments"][0]["score"]
     deadline = (w["now"] + timedelta(days=4)).isoformat()
+    from test_kkr_iteration import batch, payload
     scores = []
+    other_tasks = []
     for kind, identifier, hours in [("event", event_id, 3), ("subevent", other["subevent_id"], 4)]:
         task = ok(client.post("/api/tasks", headers=head.headers, json={
             "season_id": season_id, "scope": {"kind": kind, "id": identifier}, "title": "Общая работа",
             "description": "Текст", "deadline_at": deadline, "criteria": {}, "assignees": [{"user_id": org.user_id}],
         }))
         scores.append(assess(client, task, head, hours=hours)["assignments"][0]["score"])
+        other_tasks.append(task)
 
     for kind, target, recipient in [
         ("head_merit", {"event_id": event_id}, org),
@@ -115,6 +118,14 @@ def test_parent_rollup_scoped_scores_siblings_and_merit_visibility(client, setup
                   json={"expected_revision": w["child"]["revision"], "user_id": hr.user_id}))
     assert people(client, sub, hr)[volunteer.user_id] == child[volunteer.user_id]
     assert client.get(sibling + "/kkr", headers=hr.headers).status_code == 403
+    own_task, = ok(client.get(sub + "/kkr", headers=hr.headers))["tasks"]
+    assert own_task["task_id"] == w["task"]["task_id"] and own_task["can_edit"]
+    for task in other_tasks:
+        correction = payload(batch(client, task, head))
+        correction["assignments"][0]["effective_completed_at"] = w["now"].isoformat()
+        correction["reason"] = "Изменение вне своей команды"
+        path = f"/api/tasks/{task['task_id']}/accounting-batch"
+        assert client.put(path, headers=hr.headers, json=correction).status_code in (403, 404)
     limited = people(client, sub, lead)
     assert volunteer.user_id not in limited and limited[org.user_id]["volunteer_score"] is None
     assert limited[org.user_id]["total_score"] == first
@@ -172,6 +183,9 @@ def test_frozen_event_uses_approved_scores_hours_and_current_task_acl(client, se
         assert "view_event_kkr" in ok(client.get(path, headers=head.headers))["capabilities"]
         assert people(client, path, head)[org.user_id] == before[path]
         assert people(client, path, head)[lead_id]["leadership_bonus_score"] == pytest.approx(expected_bonus)
+    assert "tasks" not in ok(client.get(parent + "/kkr", headers=head.headers))
+    frozen_task, = ok(client.get(sub + "/kkr", headers=head.headers))["tasks"]
+    assert not frozen_task["can_edit"] and frozen_task["assignments"][0]["hours"] == 2
     with db._session() as session:
         meta = session.query(TaskTrackerORM).filter_by(task_id=task["task_id"]).one()
         meta.queue_id, meta.queue_number = private["queue_id"], 1
@@ -180,6 +194,7 @@ def test_frozen_event_uses_approved_scores_hours_and_current_task_acl(client, se
         hidden = people(client, path, head)[org.user_id]
         assert hidden["total_score"] == hidden["task_count"] == 0
 
+    assert not ok(client.get(sub + "/kkr", headers=head.headers))["tasks"]
     from database import SubeventORM
     from season_summaries import refresh
     with db._session() as session:

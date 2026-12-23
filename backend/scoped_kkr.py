@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import json
 from math import fsum
 
+from pydantic import BaseModel
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import joinedload
 
@@ -18,7 +19,7 @@ from season_analytics import FACTS_KEY
 from season_coefficients import weighted_score
 from service_account import visible
 from task_queues import public_task_key, readable_tasks
-from tracker_status import BACKLOG
+from tracker_status import BACKLOG, public_status
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,53 @@ class Credit:
 ANONYMOUS = UserReference(user_id=None, display_name="Обезличенный участник", avatar_url=None)
 
 
-def scoped_tasks(session, season_id, scopes, user_id):
+class Assignment(BaseModel):
+    assignee: UserReference
+    hours: float | None
+    evaluation: float | None
+    score: float
+
+
+class KkrTask(BaseModel):
+    task_id: str
+    can_edit: bool
+    task_key: str | None
+    title: str
+    assignments: list[Assignment]
+    total_score: float
+
+
+def task_breakdown(tasks, by_person, refs):
+    """Only credits already filtered by the seasonal snapshot and the reader's queue access."""
+    by_task = defaultdict(list)
+    for credits in by_person.values():
+        for credit in credits:
+            if credit.task_id is not None:
+                by_task[credit.task_id].append(credit)
+    result_tasks = []
+    for tid, rows in by_task.items():
+        result_tasks.append(dict(**tasks[tid], total_score=fsum(row.score for row in rows), assignments=[
+            dict(assignee=refs[row.participant_id], hours=row.hours, evaluation=row.evaluation, score=row.score)
+            for row in sorted(rows, key=lambda row: refs[row.participant_id].display_name.casefold())
+        ]))
+    result_tasks.sort(key=lambda row: (row["title"].casefold(), row["task_id"]))
+    return result_tasks
+
+
+def scoped_tasks(session, season, scopes, user_id, *, include_tasks=True):
+    import access
+
+    season_id = season.season_id
+    permissions = {}
+
+    def can_edit(task, meta):
+        if not meta or public_status(meta.status) != "closed":
+            return False
+        key = (task.scope_kind, task.scope_id)
+        if key not in permissions:
+            permissions[key] = access.allowed(user_id, "task.inputs.edit", *key, state=season.state)
+        return permissions[key]
+
     in_scope = or_(*(and_(TaskORM.scope_kind == kind, TaskORM.scope_id.in_(ids))
                      for kind, ids in scopes.items()))
     rows = session.query(TaskORM, TaskTrackerORM, TaskQueueORM).outerjoin(
@@ -49,11 +96,11 @@ def scoped_tasks(session, season_id, scopes, user_id):
              {queue.queue_id: queue for _, _, queue in rows if queue})
     visible = {task.task_id for task in readable_tasks(session, [task for task, _, _ in rows], user_id, known=known)}
     tasks = {
-        task.task_id: dict(task_id=task.task_id, title=task.title, task_key=(
+        task.task_id: dict(task_id=task.task_id, title=task.title, can_edit=can_edit(task, meta), task_key=(
             public_task_key(meta.task_number, queue.key if queue else None, meta.queue_number) if meta else None
         ))
         for task, meta, queue in rows if task.task_id in visible
-    }
+    } if include_tasks else {}
     assignments = {row.assignment_id: row for row in session.query(AssignmentORM).join(
         TaskORM, TaskORM.task_id == AssignmentORM.task_id
     ).filter(TaskORM.season_id == season_id, in_scope)

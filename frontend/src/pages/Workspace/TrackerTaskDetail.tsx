@@ -12,7 +12,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { Attachments, AttachmentPicker } from "../../components/Workspace/Attachments";
-import { UnifiedKkrEditor } from "../../components/Workspace/UnifiedKkrEditor";
+import { TaskKkrDialog } from "./TaskKkrDialog";
 import { TaskAccountingSection } from "./TaskAccountingSection";
 import { AnchoredPopover } from "../../components/Workspace/AnchoredPopover";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
@@ -186,7 +186,7 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
         </div></details>
       </aside>
     </div>
-    {kkrOpen && hasAccounting && <UnsavedChangesScope><TrackerTaskDialog title="Учёт работы и ККР" onClose={()=>setKkrOpen(false)} className={s.kkrDialog}><UnifiedKkrEditor task={task} onClose={()=>setKkrOpen(false)} /></TrackerTaskDialog></UnsavedChangesScope>}
+    {kkrOpen && hasAccounting && <TaskKkrDialog taskId={task.task_id} task={task} onClose={() => setKkrOpen(false)} />}
     {moveOpen && <UnsavedChangesScope><TrackerTaskMove task={task} onClose={() => setMoveOpen(false)} /></UnsavedChangesScope>}
     {editor && (editorHold.held || (editor === "description" ? descriptionEditable : editor === "parent" ? can(task, "edit_task") : editor === "planning" ? can(task,"edit_task_metadata") : can(task, "attach_task_file"))) && <UnsavedChangesScope>{editor === "description" ? <DescriptionEditor task={task} onClose={closeEditor} onSend={editorHold.hold} onSaved={savedEditor} /> : editor === "parent" ? <ParentTaskEditor task={task} onClose={closeEditor} onSend={editorHold.hold} onSaved={savedEditor} /> : editor === "planning" ? <TaskPlanningEditor task={task} onClose={closeEditor} onSend={editorHold.hold} onSaved={savedEditor} /> : <TaskFilesEditor task={task} onClose={closeEditor} onSend={editorHold.hold} onSaved={savedEditor} />}</UnsavedChangesScope>}
   </>;

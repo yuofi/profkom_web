@@ -1,34 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useParams, useSearchParams } from "react-router-dom";
 import { DeniedPage, Empty, Page, QueryState, RouteLink } from "../../components/Workspace/WorkspaceUI";
-import { kkrApi, type BlockKkrTask } from "../../utils/api/kkr.api";
+import { kkrApi } from "../../utils/api/kkr.api";
 import { membershipApi } from "../../utils/api/membership.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { keys } from "../../utils/api/queryKeys";
-import { getBlockKkrRoute, getBlockRoute, getTaskRoute } from "../../utils/routes";
+import { getBlockKkrRoute, getBlockRoute } from "../../utils/routes";
 import { can } from "../../utils/session";
 import w from "../../components/Workspace/Workspace.module.css";
-import { amount } from "./kkrDisplay";
+import { KkrTabs, KkrTasksTable } from "./KkrTasksTable";
 import { KkrPeopleTable } from "./KkrPeopleTable";
 import s from "./KkrSummary.module.css";
-
-const views = [{ id: "people", label: "По людям" }, { id: "tasks", label: "По задачам" }] as const;
-function TasksTable({ tasks }: { tasks: BlockKkrTask[] }) {
-  if (!tasks.length) return <Empty>За этот сезон пока нет задач с заполненным ККР.</Empty>;
-  return <ul className={s.tasks}>{tasks.map(task => <li className={s.task} key={task.task_id}>
-    <div className={s.taskHeading}>
-      <Link to={getTaskRoute(task)}>{task.task_key && <span className={s.taskKey}>{task.task_key}</span>} {task.title}</Link>
-      <span className={s.taskTotal}>Итого ККР <strong>{amount(task.total_score)}</strong></span>
-    </div>
-    <table className={s.table} aria-label={`Начисления за задачу «${task.title}»`}>
-      <thead><tr><th scope="col">Исполнитель</th><th scope="col">Часы</th><th scope="col">Оценка</th><th scope="col">ККР</th></tr></thead>
-      <tbody>{task.assignments.map((entry, index) => <tr key={index}>
-        <th scope="row">{entry.assignee.display_name}</th>
-        <td>{amount(entry.hours)}</td><td>{amount(entry.evaluation)}</td><td className={s.total}>{amount(entry.score)}</td>
-      </tr>)}</tbody>
-    </table>
-  </li>)}</ul>;
-}
 
 export function BlockKkrPage() {
   const { id = "" } = useParams();
@@ -52,20 +34,12 @@ export function BlockKkrPage() {
   if (block.data && !block.error && !allowed) {
     return <DeniedPage title={title} back={back}>ККР блока доступен мастеру, его заместителям и HR этого блока.</DeniedPage>;
   }
-  const tabLink = (nextView: string) => {
-    const next = new URLSearchParams(params);
-    next.set("view", nextView);
-    if (seasonId) next.set("season_id", seasonId);
-    return `?${next}`;
-  };
   return <Page title={title} actions={<RouteLink to={back.to}>{back.label}</RouteLink>}>
     <QueryState loading={block.isLoading || seasons.isLoading} error={block.error ?? seasons.error}
       retry={() => void (block.error ? block.refetch() : seasons.refetch())}>
       {allowed && (chosen ? <section className={s.panel}>
         <div className={s.controls}>
-          <nav className={s.tabs} aria-label="Сводка ККР блока">
-            {views.map(item => <Link key={item.id} to={tabLink(item.id)} aria-current={view === item.id ? "page" : undefined}>{item.label}</Link>)}
-          </nav>
+          <KkrTabs label="Сводка ККР блока" seasonId={seasonId} />
           <label className={`${w.field} ${s.season}`}>Сезон
             <select value={seasonId} onChange={event => {
               const next = new URLSearchParams(params);
@@ -75,7 +49,7 @@ export function BlockKkrPage() {
           </label>
         </div>
         <QueryState loading={summary.isLoading} error={summary.error} retry={() => void summary.refetch()}>
-          {summary.data && (view === "tasks" ? <TasksTable tasks={summary.data.tasks} /> : <KkrPeopleTable kind="block" people={summary.data.people} masterId={block.data?.master?.user.user_id} />)}
+          {summary.data && (view === "tasks" ? <KkrTasksTable key={seasonId} tasks={summary.data.tasks} /> : <KkrPeopleTable kind="block" people={summary.data.people} masterId={block.data?.master?.user.user_id} />)}
         </QueryState>
       </section> : <Empty>Сезонов пока нет.</Empty>)}
     </QueryState>

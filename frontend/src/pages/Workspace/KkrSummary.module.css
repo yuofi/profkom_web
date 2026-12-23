@@ -20,6 +20,7 @@
 .tasks { padding: 0; margin: 0; list-style: none; display: grid; gap: 14px; }
 .task { min-width: 0; background: var(--surface-container-low); border: 1px solid var(--outline-variant); border-radius: var(--radius-large); }
 .taskHeading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 12px 8px; }
+.taskActions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .taskHeading a { color: var(--on-surface); font-weight: 650; text-decoration-color: var(--on-surface-variant); overflow-wrap: anywhere; }
 .taskHeading a:hover { text-decoration-color: var(--tone); }
 .taskKey, .taskTotal { color: var(--on-surface-variant); font-size: 13px; }
