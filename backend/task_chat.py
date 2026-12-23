@@ -284,9 +284,10 @@ def context(session, uid, queue_id=None, kind=None, ident=None, ids=(), at=None,
         reason = reason or "missing_vk"
     if manage and ref and reason != "private_queue":
         for candidate in ids:
-            readable = can_read(session, queue, candidate) if queue else access.allowed(candidate, "task.view", ref["kind"], acl)
-            if not readable or (candidate != uid and not db.is_member_or_leader_in_scope(candidate, ref["kind"], acl)):
-                raise InvalidInput("Recipient is outside the selected task scope", "invalid_assignee")
+            # An external assignee receives task access only when the ticket is created.
+            user = session.get(UserORM, candidate)
+            if not user or user.banned or user.account_state != "active" or user.is_service:
+                raise InvalidInput("Recipient is not an active participant", "invalid_assignee")
     found, missing = identities(session, ids) if manage else ({}, [])
     audience = None
     if not reason and manage and row:

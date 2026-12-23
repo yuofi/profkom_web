@@ -289,7 +289,7 @@ def test_custom_queue_numbers_do_not_consume_default_and_rollback_does_not_alloc
     with db._session() as s:before=s.get(TaskQueueORM,default_id).next_task_number
     create_in(client,w,q);create_in(client,w,q)
     with db._session() as s:assert s.get(TaskQueueORM,default_id).next_task_number==before
-    bad=client.post('/api/tasks',headers=w['master'].headers,json={**w['payload'],'queue_id':q['queue_id'],'assignees':[{'user_id':w['outside'].user_id,'hours':1}]})
+    bad=client.post('/api/tasks',headers=w['master'].headers,json={**w['payload'],'queue_id':q['queue_id'],'watcher_user_ids':[w['outside'].user_id]})
     assert bad.status_code==422
     t=create_in(client,w,q);assert t['task_key']=='TEST-3'
     default=create_in(client,w,{'queue_id':default_id});assert default['task_key']==w['task']['queue']['key']+'-'+str(before)

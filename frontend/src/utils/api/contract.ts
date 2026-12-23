@@ -514,7 +514,7 @@ export interface TaskQueue extends TaskQueueRef {
   access_request_revision?: number | null;
   scope?: ScopeRef | null;
   /** Detail/create/update only. The catalogue does not calculate candidates. */
-  assignable_users?: UserRef[];
+  assignable_users?: TaskCreationCandidate[];
   owner?: UserRef | null;
   is_private?: boolean;
   revision?: number;
@@ -654,11 +654,15 @@ export interface TaskFacets {
 export interface TaskCreateAccess {
   can_create_task: boolean;
 }
+/** An assignee may be invited to one ticket without being eligible as a watcher. */
+export interface TaskCreationCandidate extends UserRef {
+  can_watch?: boolean;
+}
 /** null means a member may only select themselves. */
 export interface FirstTaskContext {
   title: string;
   season_id: string | null;
-  assignable_users: UserRef[] | null;
+  assignable_users: TaskCreationCandidate[] | null;
   can_record_historical_task: boolean;
 }
 export interface TaskStatusChange extends Revision {

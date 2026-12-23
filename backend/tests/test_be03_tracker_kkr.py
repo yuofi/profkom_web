@@ -148,10 +148,11 @@ def test_создание_задачи_мастером_и_контроль_пр
     res_out = client.post(TASKS_URL, json=payload, headers=outsider.headers)
     assert res_out.status_code == 403
 
-    # Нельзя назначить участника не из блока -> 422
-    invalid_payload = dict(payload, assignees=[{"user_id": outsider.user_id, "hours": 2.0}])
-    res_inv = client.post(TASKS_URL, json=invalid_payload, headers=master.headers)
-    assert res_inv.status_code == 422
+    # Мастер может назначить активиста из другой команды уже при создании.
+    external = dict(payload, assignees=[{"user_id": outsider.user_id, "hours": 2.0}])
+    invited = client.post(TASKS_URL, json=external, headers=master.headers)
+    assert invited.status_code == 200, invited.text
+    assert invited.json()["assignees"][0]["user_id"] == outsider.user_id
 
     # Мастер создает задачу -> 200
     res = client.post(TASKS_URL, json=payload, headers=master.headers)

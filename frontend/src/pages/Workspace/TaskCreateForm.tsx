@@ -131,7 +131,7 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
   const service = !!session?.service_account, selfChoice = service || !session ? [] : [self];
   const candidateContext = queueReady ? queueDetails.data : fallback;
   const assignablePeople = selectedQueue ? queueReady && queue?.scope && can(queue, "assign_task_others") ? queue.assignable_users ?? [] : null : fallback?.assignable_users ?? null;
-  const watcherCandidates = [...selfChoice, ...(assignablePeople ?? []).filter(person => person.user_id !== self.user_id)];
+  const watcherCandidates = [...selfChoice, ...(assignablePeople ?? []).filter(person => person.user_id !== self.user_id && person.can_watch !== false)];
   const watcherPeople = watcherCandidates.filter(person => !assignees.includes(String(person.user_id)));
   const mayBackdate = selectedQueue ? queueReady && can(queue, "record_historical_task") : !!fallback?.can_record_historical_task;
   const backdating = !backlog && pastDeadline && mayBackdate;
