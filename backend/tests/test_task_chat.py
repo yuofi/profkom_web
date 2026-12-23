@@ -164,6 +164,16 @@ def test_unlink_stale_revision_cancels_and_code_is_one_use(client,linked):
     assert client.post(PREFIX+"/chat-announcements/"+desc["job_id"]+"/authorize",headers=BOT,json=auth).status_code==409
 
 
+def test_chat_preview_accepts_an_external_assignee_without_giving_queue_access(client, linked):
+    qid = linked["task"]["queue"]["queue_id"]
+    guest = linked["outside"]
+    params = {"queue_id": qid, "assignee_user_ids": str(guest.user_id)}
+    response = client.get("/api/tasks/chat-context", headers=linked["master"].headers, params=params)
+    assert response.status_code == 200 and response.json()["reason"] == "missing_vk"
+    assert response.json()["missing_vk_user_ids"] == [guest.user_id]
+    assert client.get("/api/task-queues/" + qid, headers=guest.headers).status_code == 403
+
+
 def test_private_missing_identity_roles_and_offline(client,linked,monkeypatch):
     qid=linked["task"]["queue"]["queue_id"]
     params={"queue_id":qid,"assignee_user_ids":str(linked["member"].user_id)}

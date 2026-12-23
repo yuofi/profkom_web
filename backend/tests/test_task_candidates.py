@@ -15,6 +15,46 @@ def test_task_view_policy_is_the_one_mirrored_by_batch_readers():
         access.BLOCK_HR, access.SUBEVENT_HR, access.EVENT_TEAM} | access.AREA_TEAM
 
 
+def test_create_invites_active_assignee_to_one_ticket_only(client, work, make_user):
+    author, member, guest = (work[key] for key in ('master', 'member', 'outside'))
+    archived, banned = make_user(), make_user()
+    with db._session() as session:
+        session.get(UserORM, archived.user_id).account_state = 'archived'
+        session.get(UserORM, banned.user_id).banned = True
+        session.commit()
+    qid = work['task']['queue']['queue_id']
+    path = '/api/task-queues/' + qid
+    candidates = ok(client.get(path, headers=author.headers))['assignable_users']
+    assert guest.user_id in {p['user_id'] for p in candidates if not p['can_watch']}
+    assert 'assignable_users' not in ok(client.get(path, headers=member.headers))
+    payload = dict(work['payload'], queue_id=qid, assignees=[{'user_id': guest.user_id}])
+    for invalid in (archived, banned):
+        assert invalid.user_id not in {p['user_id'] for p in candidates}
+        bad = dict(payload, assignees=[*payload['assignees'], {'user_id': invalid.user_id}])
+        assert client.post('/api/tasks', headers=author.headers, json=bad).status_code == 422
+    assert client.post('/api/tasks', headers=member.headers, json=payload).status_code == 403
+    assert client.post('/api/tasks', headers=author.headers, json=dict(payload, assignees=[], watcher_user_ids=[guest.user_id])).status_code == 422
+    task = ok(client.post('/api/tasks', headers=author.headers, json=payload))
+    ticket = '/api/tasks/' + task['task_id']
+    assert ok(client.get(ticket, headers=guest.headers))['queue']['readable'] is False
+    assert client.get(path, headers=guest.headers).status_code == 403
+    assert client.get('/api/tasks/'+work['task']['task_id'], headers=guest.headers).status_code == 404
+    assert client.get(ticket+'/assessment-inputs', headers=guest.headers).status_code == 403
+    grants = ok(client.get(ticket+'/mentions', headers=author.headers))['items']
+    assert [(g['target']['user_id'], g['status']) for g in grants] == [(guest.user_id, 'approved')]
+
+
+def test_private_queue_initial_invitation_does_not_open_neighboring_tasks(client, work):
+    queue = make_queue(client, work, key="ONEONLY", private=True)
+    guest = work["outside"]
+    hidden = create_in(client, work, queue, assignees=[])
+    task = create_in(client, work, queue, assignees=[{"user_id": guest.user_id}])
+    assert not task["assignments"][0].get("assignee_unavailable_reason")
+    assert ok(client.get("/api/tasks/"+task["task_id"], headers=guest.headers))["queue"]["readable"] is False
+    assert client.get("/api/tasks/"+hidden["task_id"], headers=guest.headers).status_code == 404
+    assert client.get("/api/task-queues/"+queue["queue_id"], headers=guest.headers).status_code == 403
+
+
 def test_batch_readers_match_task_read_for_every_person_and_queue_kind(client, work, superuser, make_user):
     w = work; block_task = w['task']['task_id']
     comment = client.post('/api/tasks/' + block_task + '/comments', headers=w['member'].headers,

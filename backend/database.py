@@ -5731,21 +5731,27 @@ class Database:
             if not can_assign_others and selected-{created_by_user_id}:raise Forbidden("Only self-assignment is allowed")
             from service_account import refuse_all
             refuse_all(session,selected)  # never an assignee or watcher (owner, 2026-11-08)
-            for uid in selected:
+            for uid in watcher_user_ids:
                 if not can_read(session,queue,uid):raise InvalidInput("Participant must have access to this queue")
                 if uid!=created_by_user_id and not self.is_member_or_leader_in_scope(uid,scope_kind,scope_id):raise InvalidInput("Participant is outside the original scope")
             from file_access import check_attachments
             check_attachments(session,file_ids,"task",None,created_by_user_id)
             if any(session.get(FileRecordORM,fid).purpose!="attachment" for fid in file_ids):raise Forbidden("Invalid task attachment purpose")
 
+            from support import is_support_queue
+            support_queue = is_support_queue(session, queue)
+            invitees = []
             for a in assignees:
                 uid = a.get("user_id")
                 u = session.get(UserORM, uid)
                 if not u or u.banned or getattr(u, "account_state", "active") != "active":
                     raise InvalidInput(f"Invalid assignee user {uid}: user must be active and approved", "inactive_user")
-                if not can_read(session,queue,uid):raise InvalidInput("Assignee must have access to this queue")
-                if uid!=created_by_user_id and not self.is_member_or_leader_in_scope(uid, scope_kind, scope_id):
-                    raise InvalidInput(f"User {uid} is not a member or leader of this scope")
+                if support_queue and uid != created_by_user_id and not self.is_member_or_leader_in_scope(uid, scope_kind, scope_id):
+                    raise InvalidInput("Participant is outside the original scope")
+                if not can_read(session, queue, uid):
+                    if support_queue:
+                        raise InvalidInput("Assignee must have access to this queue")
+                    invitees.append(uid)
 
             task_id = f"task-{uuid.uuid4()}"
             t = TaskORM(
@@ -5782,6 +5788,12 @@ class Database:
 
             from notifications import task_assigned
             from task_roster import add_initial_assignee
+            if invitees:
+                # The author grants only this task, just as when adding an assignee later.
+                from tracker_collaboration import approve_assignment_access
+                for uid in invitees:
+                    approve_assignment_access(session, t, uid, created_by_user_id)
+                session.flush()
             for a in assignees:
                 uid = a.get("user_id")
                 assignment_id = add_initial_assignee(session, task_id, uid, now_str, hours=a.get("hours", 0.0))
