@@ -6,6 +6,7 @@ from test_v13_tracker import work  # noqa:F401
 from test_hr_tracker_edit import hr_roles  # noqa:F401
 from test_block_hr_access import curator  # noqa:F401
 from test_event_head_descendant_access import hierarchy  # noqa:F401
+from test_event_workspace import setup_event  # noqa:F401
 from models import Block
 from registration import now
 
@@ -106,20 +107,65 @@ def test_block_completion_correction_is_private_audited_and_sticky(client, work,
     assert client.put(path, headers=actor.headers, json=change).status_code == 403
 
 
-def test_block_curator_can_score_but_cannot_override_completion(client, work, curator):
-    task, actor = work["task"], curator["actor"]
+@pytest.mark.parametrize("kind", ["block", "subevent"])
+@pytest.mark.parametrize("state", ["open", "summarizing"])
+def test_scoped_hr_corrects_task_until_season_closes(client, superuser, request, kind, state):
+    from database import SeasonORM, kkr_day
+
+    if kind == "block":
+        w = request.getfixturevalue("work")
+        actor = request.getfixturevalue("curator")["actor"]
+        summary = f"/api/blocks/{w['block']['block_id']}/kkr?season_id={w['season']['season_id']}"
+    else:
+        w = request.getfixturevalue("setup_event")
+        actor = w["curator"]
+        child = w["child"]
+        resource = f"/api/subevents/{child['subevent_id']}"
+        assert client.put(resource + "/hr", headers=superuser.headers, json={
+            "expected_revision": child["revision"], "user_id": actor.user_id}).status_code == 200
+        summary = resource + "/kkr"
+        assert client.get(f"/api/events/{w['event']['event_id']}/kkr", headers=actor.headers).status_code == 403
+
+    task = w["task"]
     closed = close_task(task)
     path = f"/api/tasks/{task['task_id']}/accounting-batch"
+    with db._session() as session:
+        session.get(SeasonORM, task["season_id"]).state = state
+        session.commit()
     view = batch(client, task, actor)
-    assert "edit_assessment_inputs" in view["capabilities"]
-    assert "edit_assessment_completion" not in view["capabilities"]
+    assert {"edit_assessment_inputs", "edit_assessment_dates", "edit_assessment_completion"} <= set(view["capabilities"])
     command = payload(view)
-    command["reason"] = "Попытка сменить дату"
     command["assignments"][0]["effective_completed_at"] = closed
-    assert client.post(path + "/preview", headers=actor.headers, json=command).status_code == 403
-    assert client.put(path, headers=actor.headers, json=command).status_code == 403
-    assert batch(client, task, actor) == view
-    assert client.put(path, headers=actor.headers, json=payload(view)).status_code == 200
+    command["dates"] = {"starts_at": closed, "deadline_at": closed}
+    assert client.put(path, headers=actor.headers, json=command).status_code == 422
+    command["reason"] = "Уточнены даты работы"
+    preview = client.post(path + "/preview", headers=actor.headers, json=command)
+    assert preview.status_code == 200, preview.text
+    result = client.put(path, headers=actor.headers, json=command)
+    assert result.status_code == 200, result.text
+    saved = result.json()
+    assert kkr_day(saved["assignments"][0]["effective_completed_at"]) == kkr_day(closed)
+    row, = client.get(summary, headers=actor.headers).json()["tasks"]
+    assert row["can_edit"] and row["task_id"] == task["task_id"]
+    assert row["assignments"][0]["hours"] == 2
+
+    update = payload(saved)
+    update["assignments"][0].update(hours=4, effective_completed_at=closed)
+    update["reason"] = "Исправление часов и даты"
+    if state == "open":
+        resource = summary.split("/kkr")[0]
+        card = client.get(resource, headers=superuser.headers).json()
+        revoked = client.put(resource + "/hr", headers=superuser.headers, json={
+            "expected_revision": card["revision"], "user_id": None})
+        assert revoked.status_code == 200, revoked.text
+        assert client.get(summary, headers=actor.headers).status_code == 403
+    else:
+        with db._session() as session:
+            session.get(SeasonORM, task["season_id"]).state = "closed"
+            session.commit()
+        assert not batch(client, task, actor)["capabilities"]
+    assert client.put(path, headers=actor.headers, json=update).status_code in (403, 404)
+    assert batch(client, task, superuser)["assignments"][0]["hours"] == 2
 
 
 def test_cancelled_task_excludes_accounting_and_no_longer_blocks_season(client, work, superuser):

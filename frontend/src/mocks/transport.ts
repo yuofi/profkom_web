@@ -2541,7 +2541,10 @@ export function installMockTransport(
             entry.total_score += score;
             return [{ assignee: entry.user, hours: row.hours, evaluation: row.evaluation, score }];
           });
-          return assignments.length ? [{ task_id: task.task_id, task_key: task.task_key ?? null, title: task.title, assignments, total_score: assignments.reduce((sum, item) => sum + item.score, 0) }] : [];
+          const can_edit = publicStatus(task.status) === "closed" && task.capabilities.includes("view_assessment_inputs")
+            && (taskInputs.get(task.task_id) ?? state.inputs).capabilities.includes("edit_assessment_inputs")
+            && state.seasons.find(season => season.season_id === seasonId)?.state !== "closed";
+          return assignments.length ? [{ task_id: task.task_id, can_edit, task_key: task.task_key ?? null, title: task.title, assignments, total_score: assignments.reduce((sum, item) => sum + item.score, 0) }] : [];
         });
         for (const merit of state.merits.filter(item => item.season_id === seasonId && item.source_kind === "block_volunteer" && item.scope?.id === block.block_id)) {
           for (const recipient of merit.recipients) {
