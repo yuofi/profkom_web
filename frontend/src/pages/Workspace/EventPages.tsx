@@ -8,6 +8,7 @@ import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { text, ids } from "../../components/Workspace/formValues";
 import { eventRoleNames } from "./kkrDisplay";
+import { KkrTabs, KkrTasksTable } from "./KkrTasksTable";
 import { KkrPeopleTable } from "./KkrPeopleTable";
 import { kkrApi } from "../../utils/api/kkr.api";
 import { keys } from "../../utils/api/queryKeys";
@@ -189,6 +190,8 @@ function SubeventsCard({ event, rows }: { event: Event; rows: SubeventRow[] }) {
 export function EventKkrPage({ kind }: { kind: "event" | "subevent" }) {
   const { id = "" } = useParams();
   const parent = kind === "event";
+  const [params] = useSearchParams();
+  const tasksView = !parent && params.get("view") === "tasks";
   const item = useQuery<Event | Subevent>({
     queryKey: parent ? keys.event(id) : [...keys.events, "subevent", id],
     queryFn: () => parent ? eventsApi.get(id, withDeputies) : eventsApi.subevent(id, withDeputies),
@@ -201,7 +204,7 @@ export function EventKkrPage({ kind }: { kind: "event" | "subevent" }) {
   });
   if (item.data && !item.error && !allowed) {
     const back = { to: parent ? getEventRoute(id) : getSubeventRoute(id), label: "К обзору" };
-    return <DeniedPage title="ККР по людям" back={back}>Нет доступа к начислениям этой команды.</DeniedPage>;
+    return <DeniedPage title={parent ? "ККР по людям" : "ККР подмероприятия"} back={back}>Нет доступа к начислениям этой команды.</DeniedPage>;
   }
   return <section className={s.page}>
     <QueryState loading={item.isLoading} error={item.error} retry={() => void item.refetch()}>
@@ -215,16 +218,17 @@ export function EventKkrPage({ kind }: { kind: "event" | "subevent" }) {
             <EventTabs item={item.data} current="kkr" />
           </div>
         </BrandedHeader>
-        <Card title="ККР по людям">
+        <Card title={parent ? "ККР по людям" : "ККР подмероприятия"}>
+          {!parent && <KkrTabs label="Сводка ККР подмероприятия" />}
           <QueryState loading={summary.isLoading} error={summary.error} retry={() => void summary.refetch()}>
-            {summary.data && !summary.error && <>
+            {summary.data && !summary.error && (tasksView ? <KkrTasksTable key={id} tasks={summary.data.tasks ?? []} /> : <>
               <p className={s.muted}>{parent
                 ? "В итог входят задачи мероприятия и всех подмероприятий, волонтёрская работа, особые заслуги и бонусы за руководство подмероприятиями."
                 : summary.data.includes_volunteering
                   ? "В итог входят баллы за задачи, волонтёрскую работу и руководство этим подмероприятием."
                   : "В итог входят баллы за задачи и руководство этим подмероприятием."}</p>
               <KkrPeopleTable kind={kind} people={summary.data.people} volunteering={summary.data.includes_volunteering} />
-            </>}
+            </>)}
           </QueryState>
         </Card>
       </div>}
@@ -305,7 +309,7 @@ export function SubeventPage() {
     });
   // Editing and the team's work links form one row under the header text, so the title keeps the full width.
   const actions = [
-    working && sub && can(sub, "view_event_kkr") && <RouteLink key="kkr" to={eventRoutes(sub).kkr}>ККР по людям</RouteLink>,
+    working && sub && can(sub, "view_event_kkr") && <RouteLink key="kkr" to={eventRoutes(sub).kkr}>ККР подмероприятия</RouteLink>,
     working && reportsLink && <RouteLink key="reports" to={`/reports?owner_kind=subevent&owner_id=${encodeURIComponent(id)}`}>Отчёты</RouteLink>,
     working && can(sub, "view_meeting") && <RouteLink key="meeting" to={`/meetings/subevent/${encodeURIComponent(id)}`}>Созвон</RouteLink>,
     working && can(sub, "create_volunteer_merit") && <RouteLink key="merit" to={`/merits?source_kind=subevent_volunteer&scope_id=${encodeURIComponent(id)}`}>Учесть волонтёрскую работу</RouteLink>,

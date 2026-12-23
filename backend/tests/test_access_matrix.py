@@ -396,7 +396,7 @@ def ops():
         Op("T13", "GET", lambda o: "/assignments/unresolved", cap=("S1", "view_unresolved_assignments")),
         Op("T14", "PATCH", lambda o: f"/assignments/{o.ids['asg_blk_org1']}/assessment-inputs",
            lambda o, r: {"expected_revision": BAD, "reason": "probe", "hours": 2}, ok=(409,), cap=("T4", "edit_assessment_inputs"), readers="T4"),
-        # Dates of a task, once set, are moved by the chair, deputies and HR master (УВ-5).
+        # This fixture has no local HR appointments. See test_kkr_iteration for scoped HR dates.
         Op("T15", "PATCH", lambda o: f"/tasks/{o.ids['task_sub']}/assessment-inputs",
            lambda o, r: {"expected_revision": BAD, "reason": "probe", "deadline_at": stamp(4.25)}, ok=(409,),
            cap=("T10", "edit_assessment_dates"), readers="T3"),

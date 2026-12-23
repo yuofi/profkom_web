@@ -6538,13 +6538,12 @@ class Database:
             )
 
     def require_dates_right(self, user_id: int, t, state, changes) -> None:
-        """Only the chair, deputies, HR master and HR deputy move a task's dates once set (УВ-5);
-        in a closed season the HR deputy does not (SE-13).
+        """Check the assessment date right against the task's own scope and season.
         `changes` holds (new, old) pairs; a new value naming the same instant is no move."""
         from participation import dt
         if any(new is not None and (old is None or dt(new) != dt(old)) for new, old in changes):
             self.require_task_right(user_id, "task.dates.edit", t, state,
-                                    "Forbidden: only the chair, deputies, HR master and HR deputy change task dates",
+                                    "Forbidden: cannot change assessment dates for this task",
                                     "Forbidden: only the chair, deputies and HR master change task dates in a closed season")
 
     def record_task_inputs_audit(self, session, task, user_id, reason, before, after):
@@ -6616,7 +6615,7 @@ class Database:
                 extending = deadline_changed and t.deadline_at and dt(deadline_at) > dt(t.deadline_at)
                 if not (extending and can_extend_deadline(session, t, meta, user_id, state)):
                     self.require_task_right(user_id, "task.dates.edit", t, state,
-                                            "Only the chair, deputies, HR master and HR deputy can make this date change",
+                                            "Cannot change assessment dates for this task",
                                             "Only the chair, deputies and HR master change task dates in a closed season")
             if (meta.assessment_revision or 1) != expected_revision or (
                 start_supplied and t.revision != expected_public_revision

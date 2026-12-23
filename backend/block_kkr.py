@@ -19,7 +19,10 @@ from errors import Forbidden, NotFound
 from leadership_bonuses import block_deputy_bonuses
 from membership import legacy_name, meta_for
 from models import User
-from scoped_kkr import Credit, bonus_credit, frozen_credits, live_credits, participant_refs, scoped_tasks, task_totals
+from scoped_kkr import (
+    Credit, KkrTask, bonus_credit, frozen_credits, live_credits, participant_refs,
+    scoped_tasks, task_breakdown, task_totals,
+)
 from season_coefficients import weighted_score
 from service_account import visible
 
@@ -36,26 +39,11 @@ class Person(BaseModel):
     total_score: float
 
 
-class Assignment(BaseModel):
-    assignee: UserReference
-    hours: float | None
-    evaluation: float | None
-    score: float
-
-
-class Task(BaseModel):
-    task_id: str
-    task_key: str | None
-    title: str
-    assignments: list[Assignment]
-    total_score: float
-
-
 class BlockKkr(BaseModel):
     block_id: str
     season_id: str
     people: list[Person]
-    tasks: list[Task]
+    tasks: list[KkrTask]
 
 
 SOURCE_KINDS = ("block_task", "block_volunteer", "master_bonus", "block_deputy_bonus")
@@ -117,7 +105,7 @@ def summary(block_id, season_id, user_id):
         activists = active_memberships.join(UserORM, UserORM.user_id == MembershipORM.user_id).filter(
             MembershipORM.category == "member", UserORM.account_state == "active", UserORM.banned.is_(False), visible(),
         )
-        tasks, assignments = scoped_tasks(session, season_id, {"block": live_scopes}, user_id)
+        tasks, assignments = scoped_tasks(session, season, {"block": live_scopes}, user_id)
         raw = _block_ledger(session, season_id, live_scopes, ambiguous)
         by_person = defaultdict(list, {person: [] for person, _ in activists})
         master = _master_participant_id(session, block)
@@ -136,11 +124,8 @@ def summary(block_id, season_id, user_id):
                     # The official aggregate is visible in this block, without its underlying task/roster basis.
                     score = weighted_score(session, season_id, "master_bonus", bonus.block_id, bonus.amount)
                     by_person[bonus.recipient_participant_id].append(Credit(bonus.recipient_participant_id, score, "master_bonus"))
-        by_task = defaultdict(list)
         for credit in credits:
             by_person[credit.participant_id].append(credit)
-            if credit.task_id is not None:
-                by_task[credit.task_id].append(credit)
         refs = participant_refs(session, by_person)
         people = []
         for person, rows in by_person.items():
@@ -152,14 +137,8 @@ def summary(block_id, season_id, user_id):
                                **totals, volunteer_score=volunteers,
                                master_bonus_score=bonus, deputy_bonus_score=deputy, total_score=fsum(row.score for row in rows)))
         people.sort(key=lambda row: (-row["total_score"], row["user"].display_name.casefold()))
-        result_tasks = []
-        for tid, rows in by_task.items():
-            result_tasks.append(dict(**tasks[tid], total_score=fsum(row.score for row in rows), assignments=[
-                dict(assignee=refs[row.participant_id], hours=row.hours, evaluation=row.evaluation, score=row.score)
-                for row in sorted(rows, key=lambda row: refs[row.participant_id].display_name.casefold())
-            ]))
-        result_tasks.sort(key=lambda row: (row["title"].casefold(), row["task_id"]))
-        return dict(block_id=stable_id, season_id=season_id, people=people, tasks=result_tasks)
+        return dict(block_id=stable_id, season_id=season_id, people=people,
+                    tasks=task_breakdown(tasks, by_person, refs))
 
 
 def register_routes(router):

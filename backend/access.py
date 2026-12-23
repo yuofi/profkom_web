@@ -55,6 +55,7 @@ TACHKI = frozenset({CHAIR, CHAIR_DEPUTY})  # the chair and the chair's deputies
 IT_BLOCK = "IT"  # renamed, its master loses the console until the name returns
 SITE_ROLES = {"bot_maintainer": BOT_MAINTAINER, "broadcaster": BROADCASTER}
 SUMMARY = TACHKI | {HR_MASTER, HR_DEPUTY}
+SCOPED_HR = frozenset({BLOCK_HR, SUBEVENT_HR})
 # Who changes a closed season, its marks included: the chair, the chair's deputies and the
 # HR master; not the HR deputy or area leads (owner, 2026-10-31, SE-13).
 CLOSED_SEASON = TACHKI | {HR_MASTER}
@@ -125,10 +126,10 @@ POLICY = {
     "task.add_assignment": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY,BLOCK_HR,SUBEVENT_HR} | AREA_LEADS, "closed": CLOSED_SEASON}),
     "task.inputs.view": TACHKI | {HR_MASTER,HR_DEPUTY,BLOCK_HR,SUBEVENT_HR} | AREA_LEADS,
     "task.inputs.edit": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY,BLOCK_HR,SUBEVENT_HR} | AREA_LEADS, "closed": CLOSED_SEASON}),
-    # Issue date, deadline and completion date, once set; area leads do not move them (УВ-5)
-    "task.dates.edit": ByState({"*": SUMMARY, "closed": CLOSED_SEASON}),
+    # Only current curators of this exact task scope have local KKR date rights.
+    "task.dates.edit": ByState({"*": SUMMARY | SCOPED_HR, "closed": CLOSED_SEASON}),
     # Per-assignee KKR correction only. The public deadline is a separate right.
-    "task.completion.edit": ByState({"*": SUMMARY | BLOCK_LEADS, "closed": CLOSED_SEASON}),
+    "task.completion.edit": ByState({"*": SUMMARY | BLOCK_LEADS | SCOPED_HR, "closed": CLOSED_SEASON}),
     "task.deadline.extend": ByState({"*": frozenset(), "open": BLOCK_LEADS | {SUB_LEADER}}),
     "queue.view": TACHKI | {HR_MASTER, HR_DEPUTY, QUEUE_HOLDER},
     "queue.create": TACHKI | BLOCK_LEADS | EVENT_LEADS | SUB_LEADS,

@@ -102,9 +102,11 @@ def test_curator_evaluates_existing_member_and_creates_assigned_work_without_pub
     queue = require(client.get('/api/task-queues/'+created['queue']['queue_id'], headers=actor.headers))
     assert 'assign_task_others' in queue['capabilities']
     assert w['member'].user_id in {u['user_id'] for u in queue['assignable_users']}
-    after = private_snapshot()
-    assert client.patch(path, headers=actor.headers, json={'expected_revision': result['revision'], 'effective_completed_at': (datetime.now(timezone.utc)-timedelta(days=2)).isoformat(), 'reason': 'Перенос даты не разрешён'}).status_code == 403
-    assert private_snapshot() == after
+    assert summary["tasks"][0]["can_edit"]
+    updated = require(client.patch(path, headers=actor.headers, json={
+        "expected_revision": result["revision"], "effective_completed_at": datetime.now(timezone.utc).isoformat(),
+        "reason": "Уточнение даты выполнения"}))
+    assert updated["effective_completed_at"]
 
 
 def test_curator_can_read_own_block_volunteer_but_only_chair_can_fill_it(client, work, curator, superuser, make_block):
@@ -121,6 +123,8 @@ def test_curator_can_read_own_block_volunteer_but_only_chair_can_fill_it(client,
     other = next(b for b in require(client.get('/api/blocks', headers=superuser.headers)) if b['name'] == 'Другой синтетический блок')
     assert 'view_block_kkr' not in require(client.get('/api/blocks/'+other['block_id'], headers=actor.headers))['capabilities']
     assert client.get(block_kkr_path(work, other['block_id']), headers=actor.headers).status_code == 403
+    for action in ('task.completion.edit', 'task.dates.edit'):
+        assert not access.allowed(actor.user_id, action, 'block', other['block_id'], state='open')
     before = private_snapshot()
     assert client.post('/api/merits', headers=actor.headers, json={**body, 'scope': {'kind': 'block', 'id': other['block_id']}}).status_code == 403
     assert client.post('/api/merits', headers=actor.headers, json={k: v for k, v in {**body, 'source_kind': 'chair_merit'}.items() if k != 'scope'}).status_code == 403

@@ -19,7 +19,10 @@ from errors import Forbidden, NotFound
 from event_workspace_models import EventWorkspaceMetaORM
 from leadership_bonuses import SUBEVENT_BONUSES, subevent_bonuses
 from models import User
-from scoped_kkr import bonus_credit, frozen_credits, live_credits, participant_refs, scoped_tasks, task_totals
+from scoped_kkr import (
+    KkrTask, bonus_credit, frozen_credits, live_credits, participant_refs,
+    scoped_tasks, task_breakdown, task_totals,
+)
 from service_account import visible
 
 
@@ -46,6 +49,10 @@ class EventKkr(BaseModel):
     season_id: str
     includes_volunteering: bool
     people: list[Person]
+
+
+class SubeventKkr(EventKkr):
+    tasks: list[KkrTask]
 
 
 def _team(session, scopes, children):
@@ -103,7 +110,7 @@ def summary(kind, identifier, uid):
         if access.allowed(uid, "merit.view.subevent_volunteer", kind, identifier):
             sources["subevent_volunteer"] = sub_ids
 
-        _, assignments = scoped_tasks(session, season.season_id, scopes, uid)
+        tasks, assignments = scoped_tasks(session, season, scopes, uid, include_tasks=not parent)
         ledger = session.query(ContributionORM).filter(
             ContributionORM.season_id == season.season_id,
             or_(*(and_(ContributionORM.source_kind == source, ContributionORM.source_id.in_(ids))
@@ -133,7 +140,10 @@ def summary(kind, identifier, uid):
                 total_score=fsum(row.score for row in rows),
             ))
         people.sort(key=lambda row: (-row["total_score"], row["user"].display_name.casefold()))
-        return dict(season_id=season.season_id, includes_volunteering="subevent_volunteer" in sources, people=people)
+        result = dict(season_id=season.season_id, includes_volunteering="subevent_volunteer" in sources, people=people)
+        if not parent:
+            result["tasks"] = task_breakdown(tasks, by_person, refs)
+        return result
 
 
 def register_routes(router):
@@ -141,6 +151,6 @@ def register_routes(router):
     def event_summary(event_id: str, cur: User = Depends(get_current_user)):
         return summary("event", event_id, cur.user_id)
 
-    @router.get("/subevents/{subevent_id}/kkr", response_model=EventKkr)
+    @router.get("/subevents/{subevent_id}/kkr", response_model=SubeventKkr)
     def subevent_summary(subevent_id: str, cur: User = Depends(get_current_user)):
         return summary("subevent", subevent_id, cur.user_id)

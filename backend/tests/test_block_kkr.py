@@ -132,6 +132,8 @@ def test_block_kkr_closed_season_uses_frozen_scores_and_facts(client, work, supe
         session.query(MasterBonusORM).filter_by(season_id=sid, recipient_user_id=actor.user_id).one().amount = 999
         session.query(SeasonCoefficientORM).filter_by(season_id=sid, source_kind="block").one().value = 7
         session.commit()
+    assert live["tasks"][0]["can_edit"]
+    live["tasks"][0]["can_edit"] = False
     assert ok(block_summary(client, work, actor)) == live
 
     with db._session() as session:
