@@ -15,5 +15,14 @@ it("keeps locked secrets out of the visible catalogue, including labels and imag
 it("shows only the public shelf to a visitor", () => {
   const html = renderToStaticMarkup(<CollectionView own={false} full data={data} {...actions}/>);
   expect(html).toContain("Первые шаги");
-  expect(html).not.toMatch(/Скрытая ачивка|Предложить ачивку|Делегатор/);
+  expect(html).not.toMatch(/Скрытая ачивка|Предложить ачивку|Есть минутка|Ещё одну|delegate\.jpg|reliable\.jpg/);
+});
+
+it("keeps previously earned task badges under their new titles", () => {
+  const earned = { reliable: "2026-01-01", delegate: "2026-01-02" };
+  const html = renderToStaticMarkup(<CollectionView own full={false} data={{earned, visible: Object.keys(earned)}} {...actions}/>);
+  expect(html).toContain("Ещё одну — и спать");
+  expect(html).toContain("Есть минутка?");
+  expect(html).toContain("/achievements/reliable.jpg");
+  expect(html).toContain("/achievements/delegate.jpg");
 });
