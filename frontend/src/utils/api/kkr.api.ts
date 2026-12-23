@@ -36,6 +36,7 @@ export interface EventKkr {
   season_id: string;
   includes_volunteering: boolean;
   people: EventKkrPerson[];
+  tasks?: ScopedKkrTask[];
 }
 export interface BlockKkrPerson {
   user: UserRef;
@@ -48,7 +49,8 @@ export interface BlockKkrPerson {
   deputy_bonus_score: number;
   total_score: number;
 }
-export interface BlockKkrTask {
+export interface ScopedKkrTask {
+  can_edit: boolean;
   task_id: string;
   task_key: string | null;
   title: string;
@@ -59,7 +61,7 @@ export interface BlockKkr {
   block_id: string;
   season_id: string;
   people: BlockKkrPerson[];
-  tasks: BlockKkrTask[];
+  tasks: ScopedKkrTask[];
 }
 export const kkrApi = {
   event: (kind: 'event' | 'subevent', id: string) => request<EventKkr>('get', `/${kind}s/${idPath(id)}/kkr`),

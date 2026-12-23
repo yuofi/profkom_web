@@ -73,11 +73,16 @@ it("real HTTP: KKR header actions follow chair, event lead and assigned HR permi
     await waitForPage(page, () => !!tab());
     expect(tab()!.closest('header [role="group"]')).not.toBeNull();
     expect(page.container.querySelectorAll(`a[href="${path}/kkr"]`)).toHaveLength(1);
-    expect(tab()!.textContent).toBe("ККР по людям");
+    expect(tab()!.textContent).toBe(path === subPath ? "ККР подмероприятия" : "ККР по людям");
     await act(async () => tab()!.click());
     await waitForPage(page, () => tab()?.getAttribute("aria-current") === "page" &&
       !!page?.container.textContent?.includes("Итого ККР"));
-    if (path === eventPath) {
+    const byTask = [...page.container.querySelectorAll("a")].find(link => link.textContent === "По задачам");
+    if (path === subPath) {
+      await act(async () => byTask!.click());
+      await waitForPage(page, () => !!page?.container.textContent?.includes("пока нет задач с заполненным ККР"));
+    } else {
+      expect(byTask).toBeUndefined();
       expect(page.container.querySelector("tbody")?.textContent).toContain("Главорг");
       expect(page.container.querySelector("tbody td:last-child")?.textContent).toBe("0");
     }

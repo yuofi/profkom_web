@@ -65,6 +65,12 @@ it("shows activists without scores alongside recorded work and keeps the tasks v
   expect(page.container.textContent).not.toContain("Ожидает учёта");
   const linkQuery = () => page!.container.querySelector<HTMLAnchorElement>(`a[href="/tasks/${task.task_key}"]`);
   expect(linkQuery()?.textContent).toContain(task.title);
+  const edit = [...page.container.querySelectorAll("button")].find(button => button.textContent === "Изменить ККР")!;
+  await act(async () => edit.click());
+  await waitForPage(page, () => !!page!.container.querySelector("dialog")?.textContent?.includes("Сохранить ККР"));
+  const close = [...page.container.querySelectorAll<HTMLButtonElement>("dialog button")].find(button => button.textContent === "Закрыть")!;
+  await act(async () => close.click());
+  expect(page.container.querySelector("dialog")).toBeNull();
   const select = page.container.querySelector<HTMLSelectElement>("select")!;
   await change(select, another.season_id);
   await waitForPage(page);
