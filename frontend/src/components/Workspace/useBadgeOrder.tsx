@@ -17,6 +17,7 @@ type Drag = {
   y: number;
   active: boolean;
   frame: number;
+  edgeSince?: number;
 };
 
 function slot(drag: Drag) {
@@ -71,7 +72,12 @@ export function useBadgeOrder(items: string[], enabled: boolean, commit: (from: 
     if (current.current !== drag) return;
     const edge = 64;
     const distance = drag.y < edge ? drag.y - edge : Math.max(0, drag.y + edge - window.innerHeight);
-    if (distance) window.scrollBy(0, Math.sign(distance) * Math.min(14, Math.ceil(Math.abs(distance) / 4)));
+    // Let a quick horizontal drop on the bottom row finish before scrolling.
+    const now = performance.now();
+    drag.edgeSince = distance ? (drag.edgeSince ?? now) : undefined;
+    if (drag.edgeSince !== undefined && now - drag.edgeSince >= 250) {
+      window.scrollBy(0, Math.sign(distance) * Math.min(14, Math.ceil(Math.abs(distance) / 4)));
+    }
     if (ghost.current) ghost.current.style.transform = `translate3d(${drag.x}px, ${drag.y}px, 0) translate(-50%, -50%) rotate(-5deg)`;
     const to = slot(drag);
     if (drag.to !== to) {

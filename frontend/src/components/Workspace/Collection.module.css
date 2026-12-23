@@ -4,8 +4,10 @@
 .title span,.dim,.caption { color:var(--on-surface-variant); font-weight:400 }
 .title svg { margin-left:auto }
 .title:hover,.link:hover { color:var(--primary) }
-.grid,.shelf { display:grid; grid-template-columns:repeat(auto-fill,minmax(126px,1fr)); gap:26px 14px; align-items:start }
-.shelf { grid-template-columns:repeat(6,1fr); gap:14px }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(126px,1fr)); gap:26px 14px; align-items:start }
+.shelf,.shelfTab { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:clamp(6px,2cqi,14px); align-items:start }
+.shelf .art,.shelfTab .art { max-width:128px }
+.shelfTab { row-gap:26px }
 .badge,.link,.close { border:0; color:inherit; background:none; padding:0; cursor:pointer; font:inherit }
 .badge { display:grid; justify-items:center; gap:10px; font-size:0.94rem; font-weight:500; text-align:center; min-width:0; border-radius:14px; overflow-wrap:anywhere; line-height:1.28 }
 .art { width:100%; max-width:110px; aspect-ratio:1; border-radius:50%; display:grid; place-items:center; position:relative; isolation:isolate; transition:transform 150ms ease }
@@ -35,7 +37,6 @@
 .progress { width:100%; accent-color:var(--primary); height:8px }
 .duck { cursor:pointer; position:absolute; top:var(--duck-top,140px); right:5px; width:28px; height:28px; padding:0; border:0; background:none; border-radius:50%; transform:rotate(15deg); z-index:2 }
 .duck img { width:100%; border-radius:50% }
-@container (max-width:410px) { .shelf { grid-template-columns:repeat(4,1fr); gap:12px } }
 @media (max-width:620px) { .grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px 10px } .badge { font-size:.84rem } .dialog { padding:24px 18px } .tabs { gap:4px 12px; font-size:.86rem } }
 @media (prefers-reduced-motion:reduce) { .art { transition:none } }
 .linkTitle { width:100%; border:0; background:none; padding:0; font-family:inherit; cursor:pointer }
@@ -60,4 +61,11 @@
   .panel .hint { font-size:.84rem }
   .grip { width:29px; height:29px; right:-2px }
   .caption progress { width:65px }
+}
+@container (max-width:500px) {
+  .shelfTab { row-gap:18px }
+  .shelfTab .badge { grid-template-rows:auto }
+  .shelfTab .badge > span:not(.art) { display:none }
+  .shelfTab .grip { width:23px; height:23px; top:-7px; right:-3px }
+  .shelfTab .grip svg { width:12px; height:14px }
 }

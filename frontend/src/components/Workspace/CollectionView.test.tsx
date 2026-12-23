@@ -23,13 +23,23 @@ it("keeps the saved order and only offers grips on public earned badges in the o
   }
 });
 
-it("moves badges through the showcase boundary without mutating the saved order", () => {
-  const original = Array.from({ length: 14 }, (_, index) => String(index));
-  const promoted = moveBadge(original, 12, 0);
-  expect(promoted.slice(0, 12)).toEqual(["12", ...original.slice(0, 11)]);
-  expect(promoted.slice(12)).toEqual(["11", "13"]);
-  expect(moveBadge(promoted, 0, 12)).toEqual(original);
-  expect(moveBadge(promoted, 0, 11).slice(12)).toEqual(promoted.slice(12));
+it("shows the first ten visible badges on the profile and preserves the rest when reordering", () => {
+  const original = ["start", "kkr", "excellent", "online", "first", "reliable", "machine",
+    "delegate", "generator", "veteran", "pension", "master"];
+  const earned = Object.fromEntries(original.map(key => [key, "2026-01-01"]));
+  const promoted = moveBadge(original, 10, 0);
+  const collection = { earned, visible: promoted };
+  for (const own of [true, false]) {
+    const html = renderToStaticMarkup(<CollectionView own={own} full={false} data={collection} {...actions}/>);
+    const icons = Array.from(html.matchAll(/src="\/achievements\/(\w+)\.jpg"/g), match => match[1]);
+    expect(icons).toEqual(["pension", ...original.slice(0, 9)]);
+  }
+  const full = renderToStaticMarkup(<CollectionView own full data={collection} {...actions}/>);
+  expect(full).toContain("В витрине · 10");
+  expect(full).toContain("Первые 10 видны");
+  expect(full).toContain("Старожил");
+  expect(moveBadge(promoted, 0, 10)).toEqual(original);
+  expect(moveBadge(promoted, 0, 9).slice(10)).toEqual(["veteran", "master"]);
 });
 
 it("keeps locked secrets out of the visible catalogue, including labels and image URLs", () => {

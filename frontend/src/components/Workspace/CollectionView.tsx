@@ -27,6 +27,7 @@ const badges: Record<string, [string, string?]> = {
   hunter: ["Охотник за пасхалками"],
 };
 const tabs = ["Все", "Полученные", "В витрине"];
+const shelfLimit = 10;
 const access = "Скрытая ачивка";
 const arrow = <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m9 5 7 7-7 7"/></svg>;
 const lock = <svg aria-hidden="true" width="30%" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>;
@@ -68,7 +69,7 @@ export function CollectionView({data, own, full, openPage, save, reorder, sugges
   const [pending, setPending] = useState<string[] | null>(null);
   const [sortError, setSortError] = useState(false);
   const visible = pending ?? data.visible;
-  const shelf = visible.slice(0,12);
+  const shelf = visible.slice(0, shelfLimit);
   const publicKeys = !full || tab === 2 ? shelf : visible;
   const hidden = full && own && tab !== 2 ? Object.keys(badges).filter(key=>data.earned[key] && !visible.includes(key)) : [];
   const locked = full && own && tab === 0 ? Object.keys(badges).filter(key=>!data.earned[key]) : [];
@@ -103,7 +104,8 @@ export function CollectionView({data, own, full, openPage, save, reorder, sugges
     finally { setBusy(false); }
   }
   function grid(group:string[], movable=false) {
-    return <div className={(full ? s.grid : s.shelf)+(movable ? " "+s.sortable : "")} data-sorting={sort.dragging || undefined}>
+    const layout = !full ? s.shelf : tab === 2 ? s.shelfTab : s.grid;
+    return <div className={layout+(movable ? " "+s.sortable : "")} data-sorting={sort.dragging || undefined}>
       {group.map((key,index) => {
         const target = data.goals?.[key] ?? 0;
         const current = data.scores?.[key] ?? 0;
@@ -121,7 +123,7 @@ export function CollectionView({data, own, full, openPage, save, reorder, sugges
   return <div className={s.panel}>
     {!full && <button className={s.title+" "+s.linkTitle} onClick={openPage}>Ачивки <span>{count}</span>{arrow}</button>}
     {full && own && <div className={s.tabs}>{tabs.map((t,i) => <button key={t} aria-pressed={i===tab} onClick={()=>setTab(i)}>{t} · {[Object.keys(badges).length,count,shelf.length][i]}</button>)}</div>}
-    {sortable && <p className={s.hint}>Перетащи ачивку за точки<span className={s.keyHint}> или нажми Shift + ← / →</span>.{tab!==2 && visible.length>12 && " Первые 12 видны в витрине профиля."}</p>}
+    {sortable && <p className={s.hint}>Перетащи ачивку за точки<span className={s.keyHint}> или нажми Shift + ← / →</span>.{tab!==2 && visible.length>shelfLimit && ` Первые ${shelfLimit} видны в витрине профиля.`}</p>}
     {sortError && <p role="alert">Не удалось сохранить порядок. Попробуй ещё раз.</p>}
     {sort.overlay}
     {!!publicKeys.length && grid(publicKeys, sortable)}
