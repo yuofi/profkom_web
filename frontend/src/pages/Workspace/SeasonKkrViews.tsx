@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from 'react';
+import { useEffect, useState, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { membershipApi } from '../../utils/api/membership.api';
@@ -13,7 +13,6 @@ import { EntityPicker } from '../../components/Workspace/EntityPicker';
 import { UserChip } from '../../components/Workspace/UserChip';
 import { QueryState, Empty, Glyph } from '../../components/Workspace/WorkspaceUI';
 import { DecisionBadges } from './SummaryTable';
-import { plural } from './seasonAnalyticsView';
 import u from './SeasonWorkspace.module.css';
 import w from '../../components/Workspace/Workspace.module.css';
 const n=(value:number|null)=>value===null?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(value);
@@ -81,19 +80,43 @@ export function SeasonKkrHistory() {
 }
 
 const controlOpen='Все закрытые задачи заполнены. Контроль остаётся открытым до конца сезона.',controlFinished='Контроль завершён вместе с сезоном.';
-/** The queues with gaps come first, most gaps on top; the filled ones fold into one table (D-06).
- *  `closed`: the season is closed, so its control epics are finished rather than waiting for the end. */
-export function SeasonKkrControl({seasonId,closed=false}:{seasonId:string;closed?:boolean}) {
-  const query=useQuery({queryKey:['kkr-control',seasonId],queryFn:()=>kkrApi.controls(seasonId)});
+export function SeasonKkrControl({seasonId,closed=false,personal=false}:{seasonId:string;closed?:boolean;personal?:boolean}) {
+  const query=useQuery({queryKey:['kkr-control',seasonId,personal?'personal':'all'],queryFn:()=>kkrApi.controls(seasonId,personal)});
   const items=query.data?.items??[],finished=(item:KkrControl)=>closed||item.status==='closed';
-  const gaps=items.filter(item=>item.missing_count>0||item.missing_tasks.length>0).sort((a,b)=>b.missing_count-a.missing_count),filled=items.filter(item=>!gaps.includes(item));
-  // The phrase follows the controls' status: one for all when they agree, the odd ones say theirs in their row.
-  const allFinished=items.every(finished),phrase=allFinished?controlFinished:controlOpen,missing=items.reduce((sum,item)=>sum+item.missing_count,0);
-  return <section className={`${u.stack} ${u.kkrControl}`} aria-label="Заполнение ККР"><QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>{items.length>0&&<>
-    <div className={`${u.summaryMeta} ${u.kkrSummary}`}><p><strong>{items.length}</strong> {plural(items.length,'очередь','очереди','очередей')} · без ККР: <strong>{missing}</strong> {plural(missing,'задача','задачи','задач')} · с пропусками: <strong>{gaps.length}</strong></p></div>
-    <section className={`${u.panel} ${u.kkrGaps}`} aria-label="С пропусками"><div className={u.panelHeader}><h2>С пропусками</h2></div>{gaps.length?<ul className={u.kkrGapList}>{gaps.map(item=><li key={item.control_id}><div className={u.panelHeader}><Link to={getTaskRoute(item.task_id)}>{item.title}</Link><strong>{item.missing_count} без ККР</strong></div><Responsibles users={item.responsibles}/>{item.missing_tasks.length>0&&<ul className={u.detailList}>{item.missing_tasks.map(task=><li key={task.task_id}><Link to={`${getTaskRoute(task)}?kkr=1`}>{task.task_key} · {task.title}</Link><div className={w.row}>{task.missing_assignees.map(user=><UserChip key={user.user_id} user={user}/>)}</div></li>)}</ul>}</li>)}</ul>:<p className={u.note}>{phrase}</p>}</section>
-    {filled.length>0&&<FilledControls items={filled} note={gaps.length?phrase:''} finished={item=>!allFinished&&finished(item)}/>}
-  </>}{query.data?.items.length===0&&<Empty>Контрольные эпики ещё не созданы. Они формируются при настройке открытого сезона и его команд.</Empty>}</QueryState></section>;
+  const outstanding=(item:KkrControl)=>item.missing_count+item.open_tasks.length;
+  const gaps=items.filter(item=>outstanding(item)>0).sort((a,b)=>outstanding(b)-outstanding(a));
+  const filled=items.filter(item=>!outstanding(item));
+  const allFinished=items.every(finished),phrase=allFinished?controlFinished:controlOpen;
+  const missing=items.reduce((sum,item)=>sum+item.missing_count,0);
+  const open=items.reduce((sum,item)=>sum+item.open_tasks.length,0);
+  return <section className={`${u.stack} ${u.kkrControl}`} aria-label="Заполнение ККР">
+    <QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>
+      {items.length>0&&<>
+        <div className={`${u.summaryMeta} ${u.kkrSummary}`}><p>Закрыть задач · <strong>{open}</strong> · Заполнить ККР · <strong>{missing}</strong></p></div>
+        <section className={`${u.panel} ${u.kkrGaps}`} aria-label="Осталось сделать">
+          {gaps.length?<ul className={u.kkrGapList}>{gaps.map(item=><li key={item.control_id}>
+            <div className={u.panelHeader}><h2>{item.title}</h2></div>
+            {!personal&&<Responsibles users={item.responsibles}/>}
+            {item.open_tasks.length>0&&<>
+              <strong>Закрыть задачи · {item.open_tasks.length}</strong>
+              <ul className={u.detailList}>{item.open_tasks.map(task=><li key={task.task_id}>
+                <Link to={getTaskRoute(task)}>{task.task_key} · {task.title}</Link>
+              </li>)}</ul>
+            </>}
+            {item.missing_tasks.length>0&&<>
+              <strong>Заполнить ККР · {item.missing_count}</strong>
+              <ul className={u.detailList}>{item.missing_tasks.map(task=><li key={task.task_id}>
+                <Link to={`${getTaskRoute(task)}?kkr=1`}>{task.task_key} · {task.title}</Link>
+                {!personal&&<div className={w.row}>{task.missing_assignees.map(user=><UserChip key={user.user_id} user={user}/>)}</div>}
+              </li>)}</ul>
+            </>}
+          </li>)}</ul>:<p className={u.note}>{phrase}</p>}
+        </section>
+        {filled.length>0&&<FilledControls items={filled} note={gaps.length?phrase:''} finished={item=>!allFinished&&finished(item)}/>}
+      </>}
+      {query.data?.items.length===0&&<Empty>{personal?'Нет задач, которые нужно закрыть или оценить.':'В этом сезоне пока нет команд.'}</Empty>}
+    </QueryState>
+  </section>;
 }
 function Responsibles({users}:{users:KkrControl['responsibles']}) {
   return users.length?<div className={w.row}>{users.map(user=><UserChip key={user.user_id} user={user}/>)}</div>:<span className={w.muted}>—</span>;
@@ -101,12 +124,46 @@ function Responsibles({users}:{users:KkrControl['responsibles']}) {
 /** Folded until asked for: a row per filled queue, its responsibles one click away. The rows stay in the page while
  *  folded, so the browser's find opens the list on a queue name. `finished`: a row whose control ended apart from the others. */
 function FilledControls({items,note,finished}:{items:KkrControl[];note:string;finished:(item:KkrControl)=>boolean}) {
-  return <details className={u.disclosure}><summary><span>Заполнено · {items.length}</span><Glyph name="expand_more"/></summary><div className={u.disclosureBody}>{note&&<p className={u.note}>{note}</p>}<table className={`${u.sourcesTable} ${u.kkrTable}`}><thead><tr><th>Очередь</th><th>Ответственные</th><th>Без ККР</th></tr></thead><tbody>{items.map(item=><tr key={item.control_id}><td><Link to={getTaskRoute(item.task_id)}>{item.title}</Link>{finished(item)&&<small>{controlFinished}</small>}</td><td><Responsibles users={item.responsibles}/></td><td>{item.missing_count} без ККР</td></tr>)}</tbody></table></div></details>;
+  return <details className={u.disclosure}><summary><span>Заполнено · {items.length}</span><Glyph name="expand_more"/></summary><div className={u.disclosureBody}>{note&&<p className={u.note}>{note}</p>}<table className={`${u.sourcesTable} ${u.kkrTable}`}><thead><tr><th>Очередь</th><th>Ответственные</th><th>Без ККР</th></tr></thead><tbody>{items.map(item=><tr key={item.control_id}><td>{item.title}{finished(item)&&<small>{controlFinished}</small>}</td><td><Responsibles users={item.responsibles}/></td><td>{item.missing_count} без ККР</td></tr>)}</tbody></table></div></details>;
 }
 
-/** Rendered by the season's remind_kkr capability; the control list loads only on its own tab. */
+function sentTime(value:string) {
+  return new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(value));
+}
+
 export function SeasonKkrSummon({seasonId}:{seasonId:string}) {
   const client=useQueryClient();
-  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failed,setFailed]=useState(false);const saving=useRef(false);
-  return <div className={u.summon}><button type="button" className={u.primary} disabled={busy} aria-busy={busy} onClick={()=>{if(saving.current)return;saving.current=true;setBusy(true);setMessage('');setFailed(false);void kkrApi.remind(seasonId).then(async result=>{setMessage(`Призывов отправлено: ${result.comments_created}`);await client.invalidateQueries({queryKey:['kkr-control',seasonId]});}).catch(error=>{setFailed(true);setMessage(userMessage(error));}).finally(()=>{saving.current=false;setBusy(false);});}}><Glyph name="notifications"/>Призвать на заполнение</button>{message&&<p role={failed?'alert':'status'}>{message}</p>}</div>;
+  const timingKey=['kkr-control',seasonId,'timing'];
+  const timing=useQuery({queryKey:timingKey,queryFn:()=>kkrApi.reminderTiming(seasonId)});
+  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failed,setFailed]=useState(false);
+  const saving=useRef(false);
+  const [clock,setClock]=useState(Date.now);
+  const next=timing.data?.next_allowed_at;
+  const locked=!!next&&Date.parse(next)>clock;
+  useEffect(()=>{
+    if(!next||!locked)return;
+    const timeout=setTimeout(()=>setClock(Date.now()),Math.max(0,Date.parse(next)-Date.now())+100);
+    return ()=>clearTimeout(timeout);
+  },[next,locked,clock]);
+  async function send() {
+    if(saving.current||locked)return;
+    saving.current=true;
+    setBusy(true);setMessage('');setFailed(false);
+    try {
+      const result=await kkrApi.remind(seasonId);
+      client.setQueryData(timingKey,result);
+      setMessage(result.recipient_count?`Получателей · ${result.recipient_count}`:'Нет получателей для напоминания.');
+      await client.invalidateQueries({queryKey:['kkr-control',seasonId]});
+    } catch(error) {
+      setFailed(true);
+      setMessage(normalizeApiError(error).code==='kkr_reminder_cooldown'?'Напоминание уже отправлено.':userMessage(error));
+      await timing.refetch();
+    } finally {saving.current=false;setBusy(false);}
+  }
+  return <div className={u.summon}>
+    <button type="button" className={u.primary} disabled={busy||locked||timing.isLoading} aria-busy={busy} onClick={()=>void send()}>
+      <Glyph name="notifications"/>Призвать на заполнение</button>
+    {timing.data?.last_sent_at&&<p>Последняя отправка · {sentTime(timing.data.last_sent_at)} МСК{locked&&`. Повторно с ${sentTime(next)} МСК`}</p>}
+    {message&&<p role={failed?'alert':'status'}>{message}</p>}
+  </div>;
 }

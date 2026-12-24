@@ -116,7 +116,6 @@ POLICY = {
     "task.assign_others": TACHKI | AREA_LEADS | {BLOCK_HR,SUBEVENT_HR},
     # A direct invitation shares one task. Parent event roles do not carry it.
     "task.invite_assignee": ByState({"*": BLOCK_LEADS | SUB_LEADS, "closed": frozenset()}),
-    "task.remind": TACHKI | {BLOCK_MASTER, QUEUE_OWNER},
     "kkr.formula.edit": TACHKI | {HR_MASTER},
     "task.edit": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY} | AREA_LEADS, "closed": CLOSED_SEASON}),  # public task editing
     "task.review": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY,BLOCK_HR,SUBEVENT_HR} | AREA_LEADS, "closed": CLOSED_SEASON}),
@@ -605,6 +604,8 @@ def roles_for(action, state=None):
 def allowed(uid, action, kind=None, scope_id=None, *, state=None, rel=None):
     """Whether `uid` may perform `action` on the object; `rel` reuses computed relations."""
     rel = relations(uid, kind, scope_id) if rel is None else rel
+    if action == "kkr.remind" and SERVICE_ACCOUNT in rel:
+        return False
     return bool(rel & roles_for(action, state))
 
 
@@ -1049,6 +1050,3 @@ import sys as _sys
 _finish_queue_recovery = getattr(_sys.modules.get("queue_ownership"), "finish_startup_recovery", None)
 if _finish_queue_recovery is not None:
     _finish_queue_recovery()
-_finish_kkr_recovery = getattr(_sys.modules.get("kkr_control_hooks"), "finish_startup_recovery", None)
-if _finish_kkr_recovery is not None:
-    _finish_kkr_recovery()

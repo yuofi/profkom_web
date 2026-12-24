@@ -116,7 +116,15 @@ function SeasonCommand({ season, action, label, icon, onBusy, onDone, onBlocked 
 }
 type Tab = "overview" | "participants" | "analytics" | "history" | "control";
 const tabs = [{ id: "participants", title: "Участники и ККР", icon: "groups" }, { id: "analytics", title: "Аналитика", icon: "insights" }, { id: "history", title: "История ККР", icon: "sync" }, { id: "control", title: "Заполнение ККР", icon: "task_alt" }] as const;
-export function SeasonPage() { return <SeasonHub />; }
+export function SeasonPage() {
+  const { id = "" } = useParams();
+  const [params] = useSearchParams();
+  if (params.get("tab") === "pending") return <section className={u.page}>
+    <BrandedHeader className={u.header}><h1 className={w.title}>Задачи моих команд</h1></BrandedHeader>
+    <SeasonKkrControl seasonId={id} personal />
+  </section>;
+  return <SeasonHub />;
+}
 /** Old summary links lead to the season's one address; without the right they say why the summary is absent. */
 export function SummaryPage() {
   const { id = "" } = useParams(), { session } = useSession();

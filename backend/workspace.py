@@ -162,6 +162,11 @@ NOTIFICATION_PAGE = 30
 
 
 def notification_text(n, p, uid, extra):
+    if n.kind == "task_kkr_summon":
+        return extra["message"]
+    if n.kind == "task_reminder" and p.get("days_before") == 2:
+        deadline = dt(p["deadline_at"]).astimezone(ZoneInfo("Europe/Moscow"))
+        return f"До дедлайна 2 дня · {p['title']} · {deadline:%d.%m.%Y} МСК"
     if n.kind.startswith("block_deletion_"):
         labels = {"requested":"Запрошено удаление блока", "scheduled":"Удаление блока запланировано",
                   "reminder_1":"До удаления блока осталось 48 часов", "reminder_2":"До удаления блока осталось 24 часа",
@@ -272,7 +277,12 @@ def notification_views(s, uid, notifications, *, for_delivery=False):
         target = None
         allowed = True
         extra = {}
-        if n.kind == "broadcast" and isinstance(p.get("broadcast_id"), str):
+        if n.kind == "task_kkr_summon":
+            from kkr_control import notification
+            extra["message"] = notification(s, uid, p)
+            allowed = bool(extra["message"])
+            target = {"kind": "kkr_pending", "id": p["season_id"]}
+        elif n.kind == "broadcast" and isinstance(p.get("broadcast_id"), str):
             # Every active account reads a broadcast's page: never access_revoked.
             target = {"kind": "broadcast", "id": p["broadcast_id"]}
         elif n.kind in ("pgas_pilot.review", "pgas_pilot.approved"):

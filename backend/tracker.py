@@ -362,11 +362,6 @@ def enrich_task(session,task,result,uid,facts=None):
             if result.status!="cancelled" and can_change_status(session,task,uid,"in_progress",facts) and (not member or member.role!="assignee" or meta.status!="in_progress" or meta.legacy_mixed_statuses) and not new_row and not outsider:result.capabilities.append("take_task")
             if (not member or member.role not in {"assignee","watcher"}) and not outsider:result.capabilities.append("watch_task")
             if member and member.role=="watcher":result.capabilities.append("unwatch_task")
-            from tracker_collaboration import can_remind_assignees
-            if can_remind_assignees(task, meta, uid, queue):
-                if any(person.user_id not in {None, uid} for person in result.assignees):
-                    result.capabilities.append("remind_task_assignees")
-                result.capabilities.append("schedule_task_reminder")
             manages_roster = can_manage_task_roster(session,task,uid,facts)
             if manages_roster or can_invite_task_watcher(session,task,uid,queue,facts):
                 result.capabilities.append("add_task_watcher")
@@ -735,14 +730,6 @@ def change_status(task_id,uid,expected_revision,status,*,text="",links=None,file
                 _recalculate_assignment_contribution(session,row,task)
             if rows and task.season_id:
                 refresh(session,task.season_id,uid,"Изменён статус задачи")
-            if status == "cancelled":
-                from kkr_control import unlink_work
-                unlink_work(session,task_id)
-        if task.season_id and status=="closed" and not backlog:
-            from kkr_control import link_closed, sync_for_season
-            # Reconciled controls only gain this task's link; otherwise the full sync.
-            if not link_closed(session,[task.task_id],uid,touched=(task.task_id,)):
-                sync_for_season(session,task.season_id,uid,already_changed_task_ids=(task.task_id,))
         session.commit()
         return respond(session)
 

@@ -42,7 +42,6 @@ import { readTaskAddress } from "../../utils/routePrefetch";
 import { requestKey, type RequestKey } from "../../utils/clientId";
 import { markDescription, useDialogHold, useTaskCommand, useTaskFormCommand } from "./taskCommands";
 import { TaskStatusMenu } from "./TaskStatusMenu";
-import { TaskReminder } from "./TaskReminder";
 import { TrackerCommentMenu, type CommentMenuAction } from "./TrackerCommentMenu";
 import { taskStatus } from "./trackerStatus";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
@@ -140,9 +139,6 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
     </BrandedHeader>
     <div className={s.workspace}>
       <div className={s.main}>
-        {(can(task, "remind_task_assignees") || can(task, "schedule_task_reminder")) &&
-          <TaskReminder key={task.task_id} taskId={task.task_id} deadline={task.deadline_at}
-            canSendNow={can(task, "remind_task_assignees")} canSchedule={can(task, "schedule_task_reminder")} />}
         {task.chat_announcement && <TaskChatDelivery task={task} />}
         {reviewNotes.length > 0 && <section className={s.reviewNote} aria-label="Комментарий руководителя"><h2>Комментарий руководителя</h2>{reviewNotes.map(note => <MarkdownContent key={note} body={note} />)}</section>}
         {task.legacy_mixed_statuses && <p className={w.warning}>У этой задачи сохранены разные исторические результаты исполнителей. Они остаются в учёте; общий статус не заменяет прежние решения.</p>}

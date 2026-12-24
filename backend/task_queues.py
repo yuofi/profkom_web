@@ -143,6 +143,8 @@ def task_read(session, task, uid):
 
 def _task_read(session, task, uid):
     from support import owns_task
+    from tracker import is_control_task
+    if is_control_task(session, task.task_id):return False
     if owns_task(session, task.task_id, uid):return True
     queue=task_queue(session,task)
     if queue:
@@ -167,6 +169,8 @@ def readers_of(session, task, uids):
     from read_context import Calculation
     from support_models import FeedbackORM
     from tracker_collaboration_models import TaskAccessGrantORM
+    from tracker import is_control_task
+    if task and is_control_task(session, task.task_id):return set()
     ids = list(dict.fromkeys(uids))
     plain = [uid for uid in ids if isinstance(uid, int) and uid]
     # The comment itself is still unflushed; its row is read by none of these checks.
@@ -290,6 +294,9 @@ def readable_tasks(session, tasks, uid, *, known=None, rows=None):
     result=[]
     task_decisions=[]
     for task in values:
+        if task.task_id in controls:
+            task_decisions.append((task,False))
+            continue
         cached(session,"support.owns_task",(task.task_id,uid),
                lambda task=task:task.task_id in owned,copy_result=False)
         if task.task_id in owned:
@@ -839,10 +846,15 @@ def find_queue(session, address):
     return session.get(TaskQueueORM, alias.queue_id) if alias else None
 
 
+def archived_control_queue(session, queue):
+    from domain_models import KkrControlEpicORM
+    return queue.key == 'KKR' and session.query(KkrControlEpicORM.control_id).filter_by(queue_id=queue.queue_id).first() is not None
+
+
 def get(address,uid,*,include_assignable=True):
     with db._session() as session:
         queue=find_queue(session,address)
-        if not queue:raise NotFound('Queue not found')
+        if not queue or archived_control_queue(session,queue):raise NotFound('Queue not found')
         result=projection(session,queue,uid,include_assignable=include_assignable)
         if result['access']=='locked':
             raise Forbidden('Queue access is required','queue_access_required',queue=queue_ref(queue),
@@ -889,7 +901,7 @@ def catalog(uid,cursor=None):
     from models import ScopeRef
     with db._session() as session:
         rows=session.query(TaskQueueORM).filter_by(deleted_at=None).all() if active(session,uid) else []
-        page=cursor_page(rows,lambda q:(q.key,q.queue_id),cursor)
+        page=cursor_page([q for q in rows if not archived_control_queue(session,q)],lambda q:(q.key,q.queue_id),cursor)
         _prime_catalog(session,page.items,uid)
         scopes=[]
         if access.allowed(uid,'queue.create','chair','chair'):
