@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from database import AssignmentORM, ContributionORM, MasterBonusORM, SeasonORM, TaskTrackerORM, UserORM, db
-from domain_models import MembershipORM, SeasonCoefficientORM, SummaryVersionORM
+from database import AssignmentORM, ContributionORM, MasterBonusORM, SeasonORM, TaskORM, TaskTrackerORM, UserORM, db
+from domain_models import MembershipORM, SeasonCoefficientORM, SeasonFormulaORM, SummaryVersionORM
 from models import Block
 from test_block_hr_access import volunteer
 from test_kkr_iteration import batch, payload
@@ -95,7 +95,10 @@ def test_block_kkr_reads_filled_rows_only_and_keeps_scope_and_queue_privacy(clie
     assert result["block_id"] == block_id and result["season_id"] == work["season"]["season_id"]
     assert [row["task_id"] for row in result["tasks"]] == [task["task_id"]]
     assert result["tasks"][0]["task_key"] == task["task_key"]
-    assert result["tasks"][0]["assignments"] == [dict(assignee=task["assignments"][0]["assignee"], hours=2, evaluation=0, score=0)]
+    assert result["tasks"][0]["assignments"] == [dict(
+        assignee=task["assignments"][0]["assignee"], hours=2, evaluation=0, score=0,
+        effective_completed_at=saved["effective_completed_at"],
+    )]
     people = {row["user"]["user_id"]: row for row in result["people"]}
     assert set(people) == {actor.user_id, member.user_id, work["outside"].user_id, deputy.user_id}
     assert people[deputy.user_id]["deputy_bonus_score"] == pytest.approx(hidden_score / 2)
@@ -107,6 +110,30 @@ def test_block_kkr_reads_filled_rows_only_and_keeps_scope_and_queue_privacy(clie
     assert people[work["outside"].user_id]["volunteer_score"] == score
     assert people[actor.user_id]["task_count"] == 0
     assert people[actor.user_id]["master_bonus_score"] == pytest.approx(hidden_score)
+
+
+def test_task_details_use_the_accounting_dates_and_selected_season_factors(client, work):
+    from season_formula import DEFAULT_RULES
+
+    actor, task = work["master"], work["task"]
+    factors = dict(DEFAULT_RULES["criteria_factors"], creative=1.75, unique=0)
+    with db._session() as session:
+        session.add(SeasonFormulaORM(season_id=task["season_id"], revision=1,
+            rules_json=json.dumps(dict(DEFAULT_RULES, criteria_factors=factors))))
+        session.commit()
+    close_by_author(client, task["task_id"], actor)
+    command = payload(batch(client, task, actor))
+    command["criteria"].update(creative=True, unique=True)
+    command["dates"] = dict(starts_at="2026-12-01T22:00:00Z", deadline_at="2026-12-06T09:00:00Z")
+    command["reason"] = "Уточнённые сроки"
+    saved = ok(client.put(f"/api/tasks/{task['task_id']}/accounting-batch", headers=actor.headers, json=command))
+    item, = ok(block_summary(client, work, actor))["tasks"]
+    assert item["description"] == "Текст"
+    assert item["scope_kind"] == "block"
+    assert item["terms"] == dict(starts_at=saved["starts_at"], deadline_at=saved["deadline_at"],
+                                closed_at=saved["closed_at"], scope_factor=1,
+                                criteria_factors={"unique": 0, "creative": 1.75})
+    assert item["assignments"][0]["effective_completed_at"] == saved["assignments"][0]["effective_completed_at"]
 
 
 def test_block_kkr_closed_season_uses_frozen_scores_and_facts(client, work, superuser):
@@ -121,6 +148,7 @@ def test_block_kkr_closed_season_uses_frozen_scores_and_facts(client, work, supe
         revision = session.get(SeasonORM, sid).revision
     live = ok(block_summary(client, work, actor))
     assert live["tasks"][0]["total_score"] > 0
+    assert live["tasks"][0]["terms"]["scope_factor"] == 2
     master_live = next(person for person in live["people"] if person["user"]["user_id"] == actor.user_id)
     assert master_live["master_bonus_score"] == pytest.approx(live["tasks"][0]["total_score"])
     begun = ok(client.post(f"/api/seasons/{sid}/begin-summary", headers=superuser.headers, json={"expected_revision": revision}))
@@ -128,6 +156,9 @@ def test_block_kkr_closed_season_uses_frozen_scores_and_facts(client, work, supe
 
     with db._session() as session:
         session.get(AssignmentORM, aid).hours = 99
+        session.get(AssignmentORM, aid).effective_completed_at = None
+        session.get(TaskORM, task["task_id"]).deadline_at = None
+        session.get(TaskORM, task["task_id"]).criteria_json = '{"creative": true}'
         session.query(ContributionORM).filter_by(assignment_id=aid).one().score = None
         session.query(MasterBonusORM).filter_by(season_id=sid, recipient_user_id=actor.user_id).one().amount = 999
         session.query(SeasonCoefficientORM).filter_by(season_id=sid, source_kind="block").one().value = 7
@@ -152,6 +183,8 @@ def test_block_kkr_closed_season_uses_frozen_scores_and_facts(client, work, supe
         session.commit()
     legacy = ok(block_summary(client, work, actor))
     assert legacy["tasks"][0]["total_score"] == live["tasks"][0]["total_score"]
+    assert legacy["tasks"][0]["terms"] is None
+    assert legacy["tasks"][0]["assignments"][0]["effective_completed_at"] is None
     assert legacy["tasks"][0]["assignments"][0]["hours"] is None
     assert legacy["tasks"][0]["assignments"][0]["evaluation"] is None
     people = {row["user"]["user_id"]: row for row in legacy["people"]}

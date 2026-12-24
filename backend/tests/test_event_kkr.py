@@ -100,6 +100,9 @@ def test_parent_rollup_scoped_scores_siblings_and_merit_visibility(client, setup
             "recipients": [{"user_id": recipient.user_id, "hours": 1, "evaluation": 1,
                             "completed_at": (w["now"] + timedelta(hours=2)).isoformat()}],
         }))
+    stats = ok(client.get(f"/api/seasons/{season_id}/statistics", headers=superuser.headers))["items"]
+    children = [row for row in stats if row["source_kind"] in ("subevent", "head_merit")]
+    assert len(children) == 3 and all(row["parent_id"] == event_id for row in children)
     all_rows = people(client, parent, head)
     row = all_rows[org.user_id]
     assert row["task_count"] == 3 and row["hours"] == 9
@@ -120,6 +123,11 @@ def test_parent_rollup_scoped_scores_siblings_and_merit_visibility(client, setup
     assert client.get(sibling + "/kkr", headers=hr.headers).status_code == 403
     own_task, = ok(client.get(sub + "/kkr", headers=hr.headers))["tasks"]
     assert own_task["task_id"] == w["task"]["task_id"] and own_task["can_edit"]
+    assert own_task["scope_kind"] == "subevent"
+    assert own_task["description"] == "Private details"
+    assert own_task["terms"]["deadline_at"] == w["task"]["deadline_at"]
+    assert own_task["terms"]["criteria_factors"] == {}
+    assert own_task["assignments"][0]["effective_completed_at"]
     for task in other_tasks:
         correction = payload(batch(client, task, head))
         correction["assignments"][0]["effective_completed_at"] = w["now"].isoformat()

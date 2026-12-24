@@ -19,7 +19,37 @@ it('keeps block and event statistics distinct and saves a zero coefficient with 
  expect(page.container.querySelector('tbody')?.textContent).toContain('IT');expect(page.container.querySelector('tbody')?.textContent).not.toContain('Событие');
  await change(page.container.querySelector<HTMLInputElement>('input[aria-label="Коэффициент: IT"]')!,'0');await act(async()=>page!.container.querySelector('input[aria-label="Коэффициент: IT"]')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})));await waitForPage(page);
  expect(save).toHaveBeenCalledExactlyOnceWith('season-1',{source_kind:'block',source_id:'block-it',value:0,expected_revision:1});
- await act(async()=>[...page!.container.querySelectorAll('button')].find(button=>button.textContent==='Мероприятия')!.click());expect(page.container.querySelector('tbody')?.textContent).toContain('Событие');
+ await act(async()=>[...page!.container.querySelectorAll('button')].find(button=>button.textContent==='Событие')!.click());expect(page.container.querySelector('tbody')?.textContent).toContain('Событие');
+});
+it("separates event teams, head merits and chair work without changing coefficient targets", async () => {
+  const items: AccountingStatistic[] = [
+    row,
+    { ...row, source_kind: "subevent", source_id: "a1", title: "Квиз", parent_id: "a", parent_title: "До переименования" },
+    { ...row, source_kind: "subevent", source_id: "b1", title: "Почта", parent_id: "b", parent_title: "Новый год" },
+    { ...row, source_kind: "chair", source_id: "chair", title: "Работа председателя" },
+    { ...row, source_kind: "chair_merit", source_id: "s", title: "Особые заслуги председателя" },
+    { ...row, source_kind: "event", source_id: "a", title: "День математика" },
+    { ...row, source_kind: "head_merit", source_id: "a", title: "Особые заслуги главорга" },
+    { ...row, source_kind: "event", source_id: "b", title: "Новый год" },
+  ];
+  vi.spyOn(kkrApi, "statistics").mockResolvedValue({ items, preliminary: true });
+  const save = vi.spyOn(kkrApi, "coefficient").mockResolvedValue({ ...items[1], value: 2 });
+  page = await mountWorkspace(<SeasonStatistics seasonId="s" />);
+  await waitForPage(page);
+  const names = () => [...page!.container.querySelectorAll("tbody td:first-child")].map(cell => cell.textContent);
+  const select = (name: string) => act(async () => [...page!.container.querySelectorAll("button")].find(b => b.textContent === name)!.click());
+  expect(names()).toEqual(["IT"]);
+  await select("День математика");
+  expect(names()).toEqual(["День математика", "Квиз", "Особые заслуги главорга"]);
+  const input = page.container.querySelector<HTMLInputElement>('input[aria-label="Коэффициент: Квиз"]')!;
+  await change(input, "2");
+  await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  await waitForPage(page);
+  expect(save).toHaveBeenCalledWith("s", { source_kind: "subevent", source_id: "a1", value: 2, expected_revision: 1 });
+  await select("Новый год");
+  expect(names()).toEqual(["Новый год", "Почта"]);
+  await select("Председатель");
+  expect(names()).toEqual(["Работа председателя", "Особые заслуги председателя"]);
 });
 it('shows closed-season history as supplied and requests the configured last four seasons',async()=>{
  const fixture=createFixtures('chair');const read=vi.spyOn(kkrApi,'history').mockResolvedValue({seasons:[{season_id:'old',title:'Старый сезон',state:'closed'}],rows:[{participant_id:'p',user:fixture.user,group_number:'301',cells:[{season_id:'old',rank:3,total_score:-2,decisions:['nice'],preliminary:false}]}]});
@@ -82,15 +112,15 @@ it('offers current blocks absent from the historical summary snapshot',async()=>
  const input=page.container.querySelector<HTMLInputElement>('[data-field-name="history-block"] [role="combobox"]')!;await act(async()=>{input.focus();input.click();});await waitForPage(page);
  expect(document.querySelector('[role="listbox"]')?.textContent).toContain('Текущий новый блок');
 });
-it('keeps approved source A as a flat seven-column table with the parent on a secondary line',async()=>{
+it('groups old snapshots by the parent title without repeating it on every row',async()=>{
  const event:AccountingStatistic={...row,source_kind:'event',source_id:'event-stable-id',title:'Главное мероприятие',capabilities:[]};
  const child:AccountingStatistic={...row,source_kind:'subevent',source_id:'child-stable-id',title:'Регистрация и встреча гостей',parent_title:event.title,capabilities:[]};
  vi.spyOn(kkrApi,'statistics').mockResolvedValue({items:[event,child],preliminary:true});
  page=await mountWorkspace(<SeasonStatistics seasonId="season-1"/>);await waitForPage(page);
- await act(async()=>[...page!.container.querySelectorAll('button')].find(button=>button.textContent==='Мероприятия')!.click());
+ await act(async()=>[...page!.container.querySelectorAll('button')].find(button=>button.textContent===event.title)!.click());
  expect([...page.container.querySelectorAll('thead th')].map(cell=>cell.textContent)).toEqual(['Источник','Коэффициент','Задач','Организаторов','Задач / организатора','Средний ККР','Часов / задачу']);
  const rows=[...page.container.querySelectorAll('tbody tr')];expect(rows).toHaveLength(2);
- const cells=rows[1].querySelectorAll('td');expect(cells).toHaveLength(7);expect(cells[0].firstChild?.textContent).toBe(child.title);expect(cells[0].querySelector('small')?.textContent).toBe(event.title);
+ const cells=rows[1].querySelectorAll('td');expect(cells).toHaveLength(7);expect(cells[0].firstChild?.textContent).toBe(child.title);expect(cells[0].querySelector('small')).toBeNull();
  // The editable coefficient is the second column, in view without horizontal scrolling (SE-06).
  expect([...cells].slice(1).map(cell=>cell.textContent)).toEqual(['1','3','2','1,5','-2','3']);
  expect(page.container.querySelector('tbody input')).toBeNull();expect(page.container.querySelector('tbody details')).toBeNull();

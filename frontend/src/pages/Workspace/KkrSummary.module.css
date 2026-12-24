@@ -42,3 +42,33 @@
   .peopleTable tbody th, .peopleTable tbody td { padding: 6px 5px; border: 0; text-align: left; }
   .peopleTable td::before { content: attr(data-label); display: block; color: var(--on-surface-variant); font-size: 12px; font-weight: 400; }
 }
+
+.details { display: grid; gap: 12px; padding: 0 12px 14px; font-size: 14px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+.description { margin: 0; white-space: pre-wrap; line-height: 1.45; }
+.expand { margin-top: 4px; background: none; border: 0; padding: 3px 0; color: var(--primary); font: inherit; cursor: pointer; }
+.expand:hover { text-decoration: underline; }
+.dates { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; font-variant-numeric: tabular-nums; }
+.dates div { display: flex; align-items: baseline; gap: 7px; }
+.dates span { font-size: 13px; }
+.dates strong { color: var(--on-surface); margin: 0; font-weight: 500; }
+.factors { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.factor, .scope { border-radius: 8px; padding: 5px 9px; color: var(--on-surface); background: var(--surface-container-high); }
+.factor b, .scope b { margin-left: 3px; white-space: nowrap; color: var(--tertiary); }
+.scope b { color: var(--primary); }
+.taskTable { border-top: 1px solid var(--outline-variant); }
+.taskTable th:first-child { width: 36%; }
+.taskTable td:nth-child(2) { white-space: nowrap; }
+
+@media (max-width: 670px) {
+  .details { padding: 0 5px 12px; }
+  .dates { flex-direction: column; gap: 5px; }
+  .dates div { justify-content: space-between; }
+  .taskTable, .taskTable tbody { display: grid; }
+  .taskTable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .taskTable tr { display: grid; grid-template-columns: auto repeat(3, 1fr); align-items: baseline; padding-right: 12px; }
+  .taskTable tr + tr { border-top: 1px solid var(--outline-variant); }
+  .taskTable tbody th:first-child { grid-column: 1 / -1; width: auto; padding-bottom: 0; }
+  .taskTable tbody th, .taskTable tbody td { border: 0; font-size: 14px; }
+  .taskTable td:nth-child(2) { text-align: left; }
+  .taskTable td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 400; color: var(--on-surface-variant); }
+}

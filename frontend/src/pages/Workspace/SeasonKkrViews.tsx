@@ -17,11 +17,63 @@ import u from './SeasonWorkspace.module.css';
 import w from '../../components/Workspace/Workspace.module.css';
 const n=(value:number|null)=>value===null?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(value);
 
-export function SeasonStatistics({seasonId,summary}:{seasonId:string;summary?:SeasonSummary}) {
-  const query=useQuery({queryKey:['season-statistics',seasonId],queryFn:()=>kkrApi.statistics(seasonId)});
-  const [tab,setTab]=useState('block'),[active,setActive]=useState<string|null>(null);const guard=useGuardedAction();
-  const rows=query.data?.items.filter(row=>tab==='block'?['block','chair','chair_merit'].includes(row.source_kind):['event','subevent','head_merit'].includes(row.source_kind))??[];
-  return <section className={u.stack}><div className={u.chartModes}><button type="button" aria-pressed={tab==='block'} onClick={()=>guard(()=>{setActive(null);setTab('block');})}>Блоки</button><button type="button" aria-pressed={tab==='event'} onClick={()=>guard(()=>{setActive(null);setTab('event');})}>Мероприятия</button></div><QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}><div className={u.summaryWrap}><table className={`${u.summaryTable} ${u.statisticsTable}`}><thead><tr>{['Источник','Коэффициент','Задач','Организаторов','Задач / организатора','Средний ККР','Часов / задачу'].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{rows.map(row=>{const key=row.source_kind+':'+row.source_id;return <tr key={key}><td>{row.title}{row.parent_title&&<small className={u.statisticsParent}>{row.parent_title}</small>}</td><td>{row.capabilities.includes('edit_coefficient')?<CoefficientInput row={row} seasonId={seasonId} summary={summary} closed={query.data?.preliminary===false} open={active===key} onOpen={()=>active&&active!==key?guard(()=>setActive(key)):setActive(key)} onClose={()=>setActive(null)}/>:n(row.value)}</td><td>{n(row.task_count)}</td><td>{n(row.people_count)}</td><td>{n(row.tasks_per_person)}</td><td>{n(row.mean_kkr)}</td><td>{n(row.mean_person_hours)}</td></tr>;})}</tbody></table></div></QueryState></section>;
+type StatisticsGroup = { id: string; title: string; rows: AccountingStatistic[] };
+
+function statisticsGroups(items: AccountingStatistic[]) {
+  const blocks: StatisticsGroup = { id: "block", title: "Блоки", rows: [] };
+  const chair: StatisticsGroup = { id: "chair", title: "Председатель", rows: [] };
+  const other: StatisticsGroup = { id: "other", title: "Другие мероприятия", rows: [] };
+  const events = items.filter(row => row.source_kind === "event").map(row => ({
+    id: `event:${row.source_id}`, title: row.title, rows: [row],
+  }));
+  for (const row of items) {
+    if (row.source_kind === "block") blocks.rows.push(row);
+    else if (row.source_kind === "chair" || row.source_kind === "chair_merit") chair.rows.push(row);
+    else if (row.source_kind !== "event") {
+      // Older approved snapshots only kept the parent title for subevents.
+      const id = row.source_kind === "head_merit" ? row.source_id : row.parent_id;
+      const matches = events.filter(group => id ? group.id === `event:${id}` : group.title === row.parent_title);
+      (matches.length === 1 ? matches[0] : other).rows.push(row);
+    }
+  }
+  return [blocks, ...events, other, chair].filter(group => group.rows.length);
+}
+
+export function SeasonStatistics({ seasonId, summary }: { seasonId: string; summary?: SeasonSummary }) {
+  const query = useQuery({ queryKey: ["season-statistics", seasonId], queryFn: () => kkrApi.statistics(seasonId) });
+  const [tab, setTab] = useState("block");
+  const [active, setActive] = useState<string | null>(null);
+  const guard = useGuardedAction();
+  const groups = statisticsGroups(query.data?.items ?? []);
+  const current = groups.find(group => group.id === tab) ?? groups[0];
+
+  return <section className={u.stack}>
+    <div className={u.chartModes} role="group" aria-label="Источники ККР">
+      {groups.map(group => <button key={group.id} type="button" aria-pressed={current === group}
+        onClick={() => guard(() => { setActive(null); setTab(group.id); })}>{group.title}</button>)}
+    </div>
+    <QueryState loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
+      {current && <div className={u.summaryWrap} key={current.id}>
+        <table className={`${u.summaryTable} ${u.statisticsTable}`} aria-label={current.title}>
+          <thead><tr>{["Источник", "Коэффициент", "Задач", "Организаторов", "Задач / организатора", "Средний ККР", "Часов / задачу"]
+            .map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+          <tbody>{current.rows.map(row => {
+            const key = row.source_kind + ":" + row.source_id;
+            return <tr key={key}>
+              <td>{row.title}{current.id === "other" && row.parent_title && <small className={u.statisticsParent}>{row.parent_title}</small>}</td>
+              <td>{row.capabilities.includes("edit_coefficient")
+                ? <CoefficientInput row={row} seasonId={seasonId} summary={summary} closed={query.data?.preliminary === false}
+                    open={active === key} onOpen={() => active && active !== key ? guard(() => setActive(key)) : setActive(key)}
+                    onClose={() => setActive(null)} />
+                : n(row.value)}</td>
+              <td>{n(row.task_count)}</td><td>{n(row.people_count)}</td><td>{n(row.tasks_per_person)}</td>
+              <td>{n(row.mean_kkr)}</td><td>{n(row.mean_person_hours)}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>}
+    </QueryState>
+  </section>;
 }
 type CoefficientDraft={value:string;revision:number;baseline:number;summaryVersion?:number};
 /** Above this a coefficient is more often a typo than a weight: it is saved only after an explicit answer (owner 2026-10-31, SE-26). */

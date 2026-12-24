@@ -163,17 +163,19 @@
   .kkrTable td { display:block;padding:0;border:0; }
   .kkrTable td:nth-child(2) { grid-column:1 / -1;grid-row:2; }
 }
-/* The season switcher on the crumbs line of the header, dressed like the header's own buttons;
-   it serves every tab (D-07). Half its 32 px height rounds one line into a pill and keeps a long,
-   wrapped title inside the corners. */
-.crumbRow { display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;min-width:0;margin-bottom:10px; }
-.header .crumbRow .breadcrumbs { margin-bottom:0; }
-.seasonSelect { display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;font-size:12px;color:inherit; }
-.seasonSelect select:not([multiple]) { box-sizing:border-box;width:auto;min-width:0;max-width:100%;min-height:32px;padding:5px 12px;gap:10px;border:1px solid var(--background);border-radius:16px;background:var(--background);color:var(--primary);font:inherit;font-size:12px;text-align:left;cursor:pointer;transition:background .15s,box-shadow .15s; }
-.seasonSelect select:hover { background:var(--surface-container-low); }
-.seasonSelect select:focus { outline:none;border-color:var(--primary);box-shadow:0 0 0 1px var(--primary); }
-/* Over the participants table (D-07): search (about 40 %), order, then the version and «Скачать XLSX» at the
-   right edge; the filters fill the second row. A phone puts the version line first and folds the order. */
+/* The native selector covers the whole visible heading, including the chevron. */
+.seasonHeading { position: relative; display: flex; align-items: center; gap: 14px; width: fit-content; max-width: 100%; }
+.seasonHeading h1 { min-width: 0; overflow-wrap: anywhere; }
+.seasonHeading:has(select)::after { content: ""; flex: none; width: 10px; height: 10px; border: solid currentColor; border-width: 0 3px 3px 0; transform: translateY(-2px) rotate(45deg); }
+.seasonHeading select:not([multiple]) { position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.seasonHeading:focus-within { outline: 2px solid currentColor; outline-offset: 4px; border-radius: 6px; }
+.seasonHeading:has(select:hover) h1 { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.chartModes[aria-label] button { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 768px) {
+  .chartModes[aria-label] button { flex: 1 1 125px; }
+}
+/* Over the participants table (D-07): search (about 40 %), order, then the participant count and «Скачать XLSX» at the
+   right edge; the filters fill the second row. A phone puts the count first and folds the order. */
 .participantsBar { align-items:flex-end;gap:14px 12px; }
 .participantsBar>.barSearch { flex:0 1 40%; }
 .participantsBar>.barOrder { flex:0 1 260px; }
