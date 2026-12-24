@@ -465,12 +465,12 @@ def test_close_private_complete_work_masks_return_without_rewriting_saved_summar
 
 
 def test_task_queue_ref_says_whether_its_reader_may_open_the_queue(client,work,superuser,make_user):
-    from test_tracker_control_guards import control_for
+    from test_tracker_control_guards import legacy_control
     from test_website_support import setup_support,report,ok
-    w=work;tid,qid=control_for(w)
-    control=client.get('/api/tasks/'+tid,headers=w['master'].headers).json()
-    assert control['queue']['readable'] is False and client.get('/api/task-queues/'+qid,headers=w['master'].headers).status_code==403
-    assert client.get('/api/tasks/'+tid,headers=superuser.headers).json()['queue']['readable'] is True
+    w=work;tid,qid=legacy_control(w)
+    for actor in (w['master'],superuser):
+        assert client.get('/api/tasks/'+tid,headers=actor.headers).status_code==404
+        assert client.get('/api/task-queues/'+qid,headers=actor.headers).status_code==404
     assert get(client,w)['queue']['readable'] is True
     support_master,_=setup_support(client,superuser,make_user);author=make_user()
     ticket=ok(report(client,author)[0])['task_id']
