@@ -7666,6 +7666,5 @@ from queue_ownership import install_hooks as install_queue_ownership_hooks, reco
 install_queue_ownership_hooks()
 reconcile_queue_ownership()
 
-from kkr_control_hooks import install_hooks as install_kkr_control_hooks, reconcile_existing as reconcile_kkr_controls
+from kkr_control_hooks import install_hooks as install_kkr_control_hooks
 install_kkr_control_hooks()
-reconcile_kkr_controls()

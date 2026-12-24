@@ -243,24 +243,14 @@ Task creation offers observers from the selected queue's assignment candidates
 when the creator may assign others. Otherwise the creator may only watch the
 task themselves. A person already assigned as an executor is excluded.
 
-`POST /tasks/{task_id}/reminders` works in every queue, including support and KKR,
-for open or in-progress tasks with a work roster. The author, queue owner, master
-of the queue's block, chair and chair deputies can remind current assignees.
-The command requires task read access and skips the sender and anyone who
-cannot read the task. It requires a UUID `idempotency_key` and returns
-`recipient_count`. Delivery uses tracker notification preferences and the ordinary
-VK outbox. The command keeps task fields and accounting intact.
+The server schedules ordinary open and in-progress tasks with a deadline at
+12:00 Europe/Moscow two calendar days before that date. Manual commands and
+configurable schedules have been retired. On startup and deadline or status
+changes the worker reconciles the indexed schedules without backfilling past
+times. It checks the current readable assignees again at dispatch and uses
+one event key per task and deadline date. The notification and tracker outbox
+commit together with the schedule update.
 
-The task card's reminder menu reads and updates its optional schedule via
-GET/PUT /tasks/{task_id}/reminder-schedule. PUT accepts an expected_revision
-and days_before (1–90, or null to turn it off). One reminder is delivered to
-the current readable assignees at 12:00 Moscow time that many calendar days
-before the deadline. The server requires a future send time. Moving the
-deadline recalculates a pending reminder. Clearing the deadline, moving the
-send time into the past or completing the task clears it. An expired deadline
-or loss of the scheduler's access prevents delivery. The indexed batch worker
-uses the tracker notification outbox in the same transaction that marks the
-reminder as sent.
 Removing an assignee converts them to a watcher and preserves accounting. Current
 assignees can do this for themselves (`remove_self_task_assignee`). A watcher
 may unwatch themselves. Rejoin reuses the person's accounting row rather than adding

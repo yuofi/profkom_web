@@ -11,6 +11,8 @@ from test_retention_release_criteria import archive
 
 
 def test_purge_preserves_accounting_sources_and_cleans_only_typed_new_identities(client,work,superuser,make_user):
+    from test_tracker_control_guards import legacy_control
+    legacy_control(work)
     person=work['member'];other=make_user();task=work['task'];sid=task['season_id']
     with db._session() as s:
         control=s.query(KkrControlEpicORM).filter_by(season_id=sid,source_kind='block').one()

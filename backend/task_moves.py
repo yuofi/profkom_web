@@ -72,7 +72,6 @@ def destinations(task_id, uid):
 
 
 def move(task_id, uid, queue_id, expected_revision):
-    from kkr_control import link_closed, sync_for_season, unlink_work
     from season_summaries import refresh
     from support import is_support_queue
 
@@ -110,11 +109,8 @@ def move(task_id, uid, queue_id, expected_revision):
         if meta.task_type != BACKLOG and (
             previous_scope != (task.scope_kind,task.scope_id) or previous_season != season_id
         ):
-            unlink_work(session,task_id)
             for row in session.query(AssignmentORM).filter_by(task_id=task_id):
                 _recalculate_assignment_contribution(session,row,task)
             for sid in {previous_season,season_id} - {None}:
                 refresh(session,sid,uid,"Задача перенесена в другую очередь")
-            if season_id and public_status(meta.status) == "closed" and not link_closed(session,[task_id],uid,touched=(task_id,)):
-                sync_for_season(session,season_id,uid,already_changed_task_ids=(task_id,))
         return db.get_task(task_id,uid)

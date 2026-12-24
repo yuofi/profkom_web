@@ -20,7 +20,8 @@ export interface AccountingBatch extends AccountingDates { task_id: string; publ
 export interface AccountingSave { dates?: AccountingDates; expected_public_revision: number; expected_revision: number; criteria: Criteria; reason?: string; template_selection?: TemplateSelection; assignments: { assignment_id: string; expected_revision: number; hours: number | null; evaluation: -1 | 0 | 1 | 1.5 | null; excluded: boolean; effective_completed_at?: string; comment?: string | null }[] }
 export interface AccountingPreview { completion_at?: string | null; assignments: AccountingScore[] }
 export interface KkrHistory { seasons: { season_id: string; title: string; state: string }[]; rows: { participant_id: string; user: UserRef; group_number: string | null; cells: { season_id: string; rank: number | null; total_score: number | null; decisions: Decision[]; preliminary: boolean }[] }[] }
-export interface KkrControl { control_id: string; task_id: string; title: string; source_kind: string; source_id: string; status: string; responsibles: UserRef[]; missing_count: number; missing_tasks: { task_id: string; title: string; task_key: string | null; missing_assignees: UserRef[] }[] }
+export interface ReminderTiming { last_sent_at: string | null; next_allowed_at: string | null }
+export interface KkrControl { control_id: string; open_tasks: { task_id:string; task_key:string|null; title:string }[]; title: string; source_kind: string; source_id: string; status: string; responsibles: UserRef[]; missing_count: number; missing_tasks: { task_id: string; title: string; task_key: string | null; missing_assignees: UserRef[] }[] }
 export interface EventKkrPerson {
   user: UserRef;
   roles: ('event_leader' | 'event_deputy' | 'subevent_leader' | 'subevent_deputy' | 'organizer' | 'subevent_hr')[];
@@ -76,6 +77,7 @@ export const kkrApi = {
   previewFormula: (id: string, data: FormulaPreview) => request<FormulaImpact>('post', `/seasons/${idPath(id)}/kkr-formula/preview`, data),
   saveFormula: (id: string, data: FormulaPreview & { expected_summary_version: number; reason: string }) => request<SeasonFormula>('put', `/seasons/${idPath(id)}/kkr-formula`, data),
   history: (params: { count: number; search?: string; block_id?: string; course?: string }) => request<KkrHistory>('get', '/kkr/history', undefined, params),
-  controls: (id: string) => request<{ items: KkrControl[]; capabilities: string[] }>('get', `/seasons/${idPath(id)}/kkr-control`),
-  remind: (id: string) => request<{ comments_created: number }>('post', `/seasons/${idPath(id)}/kkr-control/remind`, {}),
+  controls: (id: string, personal = false) => request<{ items: KkrControl[]; capabilities: string[] }>('get', `/seasons/${idPath(id)}/kkr-control${personal ? '?personal=true' : ''}`),
+  reminderTiming: (id: string) => request<ReminderTiming>('get', `/seasons/${idPath(id)}/kkr-control?timing_only=true`),
+  remind: (id: string) => request<ReminderTiming & { recipient_count: number }>('post', `/seasons/${idPath(id)}/kkr-control/remind`, {}),
 };

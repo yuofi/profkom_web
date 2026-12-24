@@ -118,6 +118,7 @@ export function targetRoute(
     report: getReportRoute,
     material: getMaterialRoute,
     season: getSeasonRoute,
+    kkr_pending: id => `${getSeasonRoute(id)}?tab=pending`,
     pgas: getPgasRoute,
     pgas_review: id => pilotPath(true, id),
     pgas_pilot: id => pilotPath(false, id),

@@ -765,7 +765,7 @@ class Held:
 HELD = Held()
 
 # The page a notification opens: targetRoute of frontend/src/utils/routes.ts.
-ROUTES = {"event": "/events/{}", "subevent": "/subevents/{}", "task": "/tasks/{}", "task_queue": "/tasks/queues/{}",
+ROUTES = {"kkr_pending": "/seasons/{}?tab=pending", "event": "/events/{}", "subevent": "/subevents/{}", "task": "/tasks/{}", "task_queue": "/tasks/queues/{}",
           "block": "/blocks/{}", "report": "/reports/{}", "material": "/materials/{}", "season": "/seasons/{}",
           "pgas": "/pgas", "registrations": "/admin/registrations", "block_requests": "/blocks/requests",
           "meeting_event": "/meetings/event/{}", "meeting_subevent": "/meetings/subevent/{}",

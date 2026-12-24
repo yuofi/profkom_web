@@ -118,13 +118,12 @@ queue grants work independently of ordinary team membership, without granting KK
 or reports. Outsider mentions require author/queue-owner approval and grant only
 one task; revocation is rechecked in singular/batch/file reads and session revision.
 WEBSUPPORT reporters retain ordinary-reader metadata rights; only support staff share
-their ticket (GL-22). The managed KKR queue
-and control epics cannot be shared or manually modified; current managed roles govern
-control reads even for old ordinary grant rows. Control epics remain open all season,
-link ordinary closed work as related, and never create credit or close blockers.
-The KKR summon mentions each scope's leaders once if either count is positive.
-Count readable ordinary tasks still to close directly by season and scope, separately
-from linked closed tasks missing accounting. Keep both counts in the same comment.
+their ticket (GL-22). Legacy KKR control epics are archived and hidden from task reads.
+The season control view projects readable ordinary tasks directly. A manual
+HR summon sends one personal notification per leader across their teams with
+separate open-work and missing-accounting counts. A successful send starts a
+shared three-hour cooldown per season. Deadline reminders to assignees run
+automatically two calendar days before the deadline at noon Moscow time.
 
 An active block queue does not require an open season. Its tasks may start with null season_id; calendar/unresolved DTOs preserve null. First placement uses task_seasons.assign under public-editor or close-actor rights and validates dates and both directions of task relations. A close command may assign the first season atomically; closure and private accounting refuse missing season. Existing-season moves keep the correction workflow. The scoped task capability `carry_task_forward` lets the block master and deputies move unassessed, non-terminal tasks of their block only to the direct successor (both seasons open or summarizing). It grants no global `correct_season` rights. Event/subevent/chair/support rules are unchanged. Seasonless block chat announcements remain valid, but archive cancels pending delivery. The UI shows a compact red missing-season badge and requests a season before closing, using the shared task command queue.
 
