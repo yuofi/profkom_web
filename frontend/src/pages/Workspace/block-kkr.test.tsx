@@ -40,7 +40,12 @@ it("shows activists without scores alongside recorded work and keeps the tasks v
   block.members = block.members.filter(member => member.user.user_id !== inactive.user_id);
   block.members.push({ ...block.members[0], user: inactive, block_category: "member" });
   Object.assign(task, { title: "Проверить структуру отчёта", scope: { kind: "block", id: state.blocks[0].block_id }, season_id: season.season_id, status: "closed" });
-  Object.assign(accounting, { hours: 2, evaluation: 0, workflow_status: "not_completed" });
+  Object.assign(task, {
+    description: { format: "markdown", body: "Проверить заявки. ".repeat(20) + "Сверить список." },
+    starts_at: "2026-12-01T22:30:00Z", deadline_at: null, closed_at: "2026-12-06T09:00:00Z",
+  });
+  state.inputs.criteria = { unique: true, creative: false, fixed_time: true, in_person: false, external_communication: false };
+  Object.assign(accounting, { hours: 2, evaluation: 0, workflow_status: "not_completed", effective_completed_at: "2026-12-05T10:00:00Z" });
   state.tasks.push({ ...task, task_id: "unenvaluated-task", task_key: "TASK-111", title: "Ожидает учёта", assignments: [{ ...assignment, assignment_id: "unfilled-assignment" }] });
   state.assessments.push({ ...accounting, assignment_id: "unfilled-assignment", evaluation: null, workflow_status: "assigned" });
   const load = vi.spyOn(kkrApi, "block");
@@ -63,6 +68,21 @@ it("shows activists without scores alongside recorded work and keeps the tasks v
   await open(label("По задачам"));
   expect(page.container.textContent).toContain(task.title);
   expect(page.container.textContent).not.toContain("Ожидает учёта");
+  const dates = page.container.querySelector('[aria-label="Даты по Москве"]')!.textContent!.replace(/\s/g, " ");
+  expect(dates).toContain("2 дек. 2026");
+  expect(dates).toContain("Без срока");
+  expect(dates).toContain("6 дек. 2026");
+  expect(page.container.querySelector('td[data-label="Дата для ККР"]')!.textContent!.replace(/\s/g, " ")).toContain("5 дек. 2026");
+  const factors = page.container.querySelector('[aria-label="Коэффициенты ККР"]')!.textContent;
+  expect(factors).toContain("Задача уникальная ×1,2");
+  expect(factors).toContain("Выполняется в определённое время ×1,1");
+  expect(factors).not.toContain("творческого");
+  expect(page.container.textContent).not.toContain("Сверить список.");
+  const more = page.container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+  await act(async () => more.click());
+  expect(page.container.textContent).toContain("Сверить список.");
+  await act(async () => more.click());
+  expect(page.container.textContent).not.toContain("Сверить список.");
   const linkQuery = () => page!.container.querySelector<HTMLAnchorElement>(`a[href="/tasks/${task.task_key}"]`);
   expect(linkQuery()?.textContent).toContain(task.title);
   const edit = [...page.container.querySelectorAll("button")].find(button => button.textContent === "Изменить ККР")!;

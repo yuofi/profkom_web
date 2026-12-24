@@ -131,6 +131,33 @@ export function SummaryPage() {
   return <Navigate replace to={getSeasonRoute(id)} state={can(session, "view_summary") ? undefined : { notice: "Итоги сезона доступны председателю, заместителям и HR." }} />;
 }
 const tabRoute = (id: string, tab: Tab) => `${getSeasonRoute(id)}${tab === "participants" ? "" : `?tab=${tab}`}`;
+const periodDate = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", dateStyle: "long" });
+
+function SeasonHeading({ season, seasons, summary, onSelect, onEdit }: {
+  season: Season; seasons?: Season[]; summary?: SeasonSummary;
+  onSelect: (id: string) => void; onEdit: () => void;
+}) {
+  const current = season.is_current && season.state === "open";
+  return <div>
+    <SectionHomeLink to="/seasons" />
+    <nav className={u.breadcrumbs} aria-label="Путь сезона"><Link to="/seasons"><span aria-hidden="true">← </span>Все сезоны</Link></nav>
+    <div className={u.seasonHeading}>
+      <h1 className={w.title}>{season.title}</h1>
+      {seasons && <select aria-label="Выбранный сезон" value={season.season_id} onChange={event => onSelect(event.target.value)}>
+        {seasons.map(item => <option key={item.season_id} value={item.season_id}>{item.title}</option>)}
+      </select>}
+    </div>
+    <div className={u.period}>
+      <span title={dateRange(season)}>{periodDate.formatRange(new Date(season.starts_at), new Date(season.ends_at))}</span>
+      {can(season, "edit_season") && <button type="button" className={u.iconButton} aria-label="Редактировать сезон" onClick={onEdit}><Glyph name="edit" /></button>}
+    </div>
+    <div className={u.statusLine}>
+      {current ? <span className={u.state} data-state="open">Текущий сезон</span> : <State season={season} />}
+      {summary && <small>{summary.state === "approved" ? "Итоги утверждены" : "Предварительные итоги"}</small>}
+    </div>
+  </div>;
+}
+
 function SeasonHub({ initialTab = "participants" }: { initialTab?: Tab }) {
   const { id = "" } = useParams(), { session } = useSession();const navigate=useNavigate();const [params] = useSearchParams();const [editing, setEditing] = useState(false);
   const notice = (useLocation().state as { notice?: string } | null)?.notice;
@@ -142,8 +169,9 @@ function SeasonHub({ initialTab = "participants" }: { initialTab?: Tab }) {
   if (editing && season) return <UnsavedChangesScope><SeasonEditor key={id} season={season} onClose={() => setEditing(false)} /></UnsavedChangesScope>;
   return <section className={u.page}>
     <QueryState loading={query.isLoading} error={query.error} keepDataOnError={!!query.data} retry={() => void query.refetch()}>{season ? <>
-      {/* The season switcher sits on the crumbs line and serves every tab (D-07). */}
-      <BrandedHeader className={u.header}><div><SectionHomeLink to="/seasons" /><div className={u.crumbRow}><nav className={u.breadcrumbs} aria-label="Путь сезона"><Link to="/seasons">Сезоны</Link><span>›</span><span>{typeNames[season.type]}</span></nav>{allowed && <label className={u.seasonSelect}>Сезон<select aria-label="Выбранный сезон" value={id} onChange={e=>navigate(tabRoute(e.target.value, tab))}>{query.data?.items.map(item=><option key={item.season_id} value={item.season_id}>{item.title}</option>)}</select></label>}</div><h1 className={w.title}>{season.title}</h1><div className={u.period}><span>{dateRange(season)}</span>{can(season, "edit_season") && <button type="button" className={u.iconButton} aria-label="Редактировать сезон" onClick={() => setEditing(true)}><Glyph name="edit" /></button>}</div><div className={u.statusLine}><State season={season} />{season.is_current && <small>Текущий сезон</small>}{allowed && summary.data && <small>{summary.data.state === "approved" ? "Итоги утверждены" : "Предварительные итоги"} · Версия {summary.data.version}</small>}</div></div>
+      <BrandedHeader className={u.header}>
+        <SeasonHeading season={season} seasons={allowed ? query.data?.items : undefined} summary={allowed ? summary.data : undefined}
+          onSelect={next => navigate(tabRoute(next, tab))} onEdit={() => setEditing(true)} />
         <div className={u.headerActions}>{can(season, "remind_kkr") && <SeasonKkrSummon key={id} seasonId={id} />}
         {season.state === "closed" && can(session, "view_kkr") && <Link className={`${u.secondary} ${w.button}`} to={`${getSeasonRoute(id)}/sources`}><Glyph name="fact_check" />Подробные начисления</Link>}
         <SeasonManage season={season} summary={summary.data} onEdit={() => setEditing(true)} onBlocked={items => setBlocked(items.length ? { seasonId: id, items } : null)} /></div>
@@ -151,7 +179,7 @@ function SeasonHub({ initialTab = "participants" }: { initialTab?: Tab }) {
       {notice && <div role="status" className={u.panel}><p>{notice}</p></div>}
       {blocked?.seasonId === id && <section className={u.panel} aria-label="Препятствия закрытию"><div className={u.panelHeader}><h2><span role="alert">Сезон пока нельзя закрыть: {blocked.items.length} {plural(blocked.items.length, "препятствие", "препятствия", "препятствий")}</span></h2><button type="button" className={u.secondary} onClick={() => setBlocked(null)}>Скрыть</button></div><SeasonBlockers blockers={blocked.items} seasonId={id} /></section>}
       {allowed && <SeasonTabs seasonId={id} tab={tab} />}
-      {tab === "overview" || !allowed ? <SeasonOverview season={season} summary={summary.data} allowed={allowed} /> : tab === "participants" ? season.state === "planned" ? <SeasonNotOpen seasonId={id} /> : <QueryState loading={summary.isLoading} error={summary.error} keepDataOnError={!!summary.data} retry={() => void summary.refetch()}>{summary.data && <UnsavedChangesScope><SeasonDecisionEditors key={summary.data.season_id} summary={summary.data} /></UnsavedChangesScope>}</QueryState> : tab === "analytics" ? <section className={u.stack}><LazyPanel key={`formula:${id}`} title="Правила расчёта ККР"><SeasonKkrFormula seasonId={id} /></LazyPanel><SeasonStatistics seasonId={id} summary={summary.data} /><LazyPanel key={`analytics:${id}`} title="Динамика задач, часов и ККР"><SeasonAnalytics key={id} seasonId={id} /></LazyPanel></section> : tab === "control" ? <SeasonKkrControl seasonId={id} closed={season.state === "closed"} /> : <section className={u.stack}><div className={u.sectionHeading}><h2>История ККР по сезонам</h2></div><SeasonKkrHistory /><LazyPanel key={`versions:${id}`} title="Версии утверждённых итогов"><SummaryHistory key={id} seasonId={id} /></LazyPanel></section>}
+      {tab === "overview" || !allowed ? <SeasonOverview season={season} summary={summary.data} allowed={allowed} /> : tab === "participants" ? season.state === "planned" ? <SeasonNotOpen seasonId={id} /> : <QueryState loading={summary.isLoading} error={summary.error} keepDataOnError={!!summary.data} retry={() => void summary.refetch()}>{summary.data && <UnsavedChangesScope><SeasonDecisionEditors key={summary.data.season_id} summary={summary.data} /></UnsavedChangesScope>}</QueryState> : tab === "analytics" ? <section className={u.stack}><LazyPanel key={`formula:${id}`} title="Правила расчёта ККР"><SeasonKkrFormula seasonId={id} /></LazyPanel><SeasonStatistics key={id} seasonId={id} summary={summary.data} /><LazyPanel key={`analytics:${id}`} title="Динамика задач, часов и ККР"><SeasonAnalytics key={id} seasonId={id} /></LazyPanel></section> : tab === "control" ? <SeasonKkrControl seasonId={id} closed={season.state === "closed"} /> : <section className={u.stack}><div className={u.sectionHeading}><h2>История ККР по сезонам</h2></div><SeasonKkrHistory /><LazyPanel key={`versions:${id}`} title="Версии утверждённых итогов"><SummaryHistory key={id} seasonId={id} /></LazyPanel></section>}
       {allowed && <LazyPanel key={`workflow:${id}`} title="Работа сезона и управление итогами" initiallyOpen={params.get("panel") === "checks"}><SeasonOverview season={season} summary={summary.data} allowed={allowed} participants={tab !== "participants"} focusChecks={params.get("panel") === "checks"} /></LazyPanel>}
       <HistoryDisclosure kind="season" id={id} title="История названия и периода сезона" />
     </> : !query.isLoading && <><h1 className={w.title}>Сезон не найден</h1><Empty>Такого сезона нет. Возможно, ссылка устарела.</Empty><Link to="/seasons" className={u.secondary}>Все сезоны</Link></>}</QueryState>

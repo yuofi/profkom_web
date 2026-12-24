@@ -82,17 +82,16 @@ it("offers an event head the season's merits from the overview", async () => {
   expect([...page.container.querySelectorAll("a")].find(link => link.textContent?.startsWith("Заслуги и волонтёрство"))?.getAttribute("href")).toBe("/seasons/season-1/merits");
 });
 
-it.each(["chair", "chair-deputy", "hr", "hr-deputy"] as const)("puts the one season switcher on the header's crumbs line of every tab for %s (D-07)", async role => {
+it.each(["chair", "chair-deputy", "hr", "hr-deputy"] as const)("puts the one season switcher in the title of every tab for %s (D-07)", async role => {
   vi.spyOn(kkrApi, "controls").mockResolvedValue({ capabilities: [], items: [] });vi.spyOn(kkrApi, "statistics").mockResolvedValue({ items: [], preliminary: true });
   for (const tab of ["", "?tab=analytics", "?tab=history", "?tab=control"]) {
     await mount(routes, `/seasons/season-1${tab}`, role);
     const select = page!.container.querySelector<HTMLSelectElement>('header select[aria-label="Выбранный сезон"]')!;
     expect(select.value).toBe("season-1");
-    // Right after the crumbs, above the title, and nowhere else on the page.
-    const label = select.closest("label")!;
-    expect(label.firstChild?.textContent).toBe("Сезон");
-    expect(label.previousElementSibling?.getAttribute("aria-label")).toBe("Путь сезона");
-    expect(label.parentElement?.nextElementSibling?.tagName).toBe("H1");
+    expect(select.previousElementSibling?.tagName).toBe("H1");
+    expect(select.previousElementSibling?.textContent).toBe(select.selectedOptions[0].textContent);
+    expect(page!.container.querySelector('nav[aria-label="Путь сезона"] a')?.textContent).toBe("← Все сезоны");
+    expect(page!.container.querySelector("header")?.textContent).not.toContain("Версия");
     expect(page!.container.querySelectorAll('select[aria-label="Выбранный сезон"]')).toHaveLength(1);
     expect(page!.container.querySelector('nav[aria-label="Разделы сезона"]')).not.toBeNull();
   }

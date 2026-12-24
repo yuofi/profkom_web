@@ -87,9 +87,9 @@ def catalog(session, season_id, uid):
     values = []
     # One reader and one season state for every item of this read-only listing.
     editable = _can_edit(uid, season)
-    def add(kind, identity, title, parent=None):
+    def add(kind, identity, title, parent=None, parent_id=None):
         row = stored.get((kind, identity))
-        values.append(dict(source_kind=kind, source_id=identity, title=title, parent_title=parent,
+        values.append(dict(source_kind=kind, source_id=identity, title=title, parent_title=parent, parent_id=parent_id,
             value=row.value if row else 1.0, revision=row.revision if row else 1,
             capabilities=["edit_coefficient"] if editable else []))
     current_blocks = {name for (name,) in session.query(BlockORM.name)}
@@ -99,12 +99,12 @@ def catalog(session, season_id, uid):
     events = {row.event_id: row for row in session.query(EventORM).filter_by(season_id=season_id)}
     for sub in session.query(SubeventORM).order_by(SubeventORM.title):
         if sub.event_id in events:
-            add("subevent", sub.subevent_id, sub.title, events[sub.event_id].title)
+            add("subevent", sub.subevent_id, sub.title, events[sub.event_id].title, sub.event_id)
     add("chair", "chair", "Работа председателя")
     add("chair_merit", season_id, "Особые заслуги председателя")
     for event in sorted(events.values(), key=lambda item: item.title.casefold()):
         add("event", event.event_id, event.title)
-        add("head_merit", event.event_id, "Особые заслуги главорга", event.title)
+        add("head_merit", event.event_id, "Особые заслуги главорга", event.title, event.event_id)
     return values
 
 

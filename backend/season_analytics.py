@@ -15,12 +15,13 @@ from sqlalchemy.orm import joinedload
 
 import access
 from auth import get_current_user
-from database import (db, SeasonORM, SeasonSummaryORM, AssignmentORM, TaskORM,
+from database import (db, SeasonORM, SeasonSummaryORM, AssignmentORM, TaskORM, TaskTrackerORM, criteria_flags,
     ContributionORM, MeritORM, UserORM, _user_to_ref_dc)
 from domain_models import BlockMetaORM, SummaryVersionORM, AccountArchiveORM
 from errors import Forbidden, NotFound
 from models import User
-from season_coefficients import weighted_score
+from season_coefficients import factor_for, weighted_score
+from task_completion import kkr_issue_date
 
 MOSCOW = timezone(timedelta(hours=3))
 BLOCK_SOURCES = {"block_task", "block_volunteer", "master_bonus", "block_deputy_bonus"}
@@ -82,9 +83,29 @@ def _facts(session, tasks, assignments, contributions, merits, participant_ids, 
     return dict(version=1, accepted_assignments=accepted, contribution_dates=dates)
 
 
+def task_terms(session, task, meta):
+    """Inputs for reviewing a task, using the same issue date and seasonal rules as scoring."""
+    from season_formula import DEFAULT_RULES, season_rules
+
+    rules, _ = season_rules(session, task.season_id)
+    factors = (rules or DEFAULT_RULES)["criteria_factors"]
+    selected = criteria_flags(task.criteria_json)
+    return dict(
+        starts_at=kkr_issue_date(task.created_at, meta.starts_at if meta else None),
+        deadline_at=task.deadline_at,
+        closed_at=meta.closed_at if meta else None,
+        criteria_factors={key: factors[key] for key, enabled in selected.items() if enabled},
+        scope_factor=factor_for(session, task.season_id, task.scope_kind, task.scope_id),
+    )
+
+
 def snapshot_facts(session, season_id):
     """Called only while creating a NEW immutable approved version, never on GET."""
-    tasks = {row.task_id: row for row in session.query(TaskORM).filter_by(season_id=season_id)}
+    rows = session.query(TaskORM, TaskTrackerORM).outerjoin(
+        TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id
+    ).filter(TaskORM.season_id == season_id).all()
+    tasks = {task.task_id: task for task, _ in rows}
+    metadata = {task.task_id: meta for task, meta in rows}
     assignments = session.query(AssignmentORM).filter(AssignmentORM.task_id.in_(tasks)).all() if tasks else []
     contributions = session.query(ContributionORM).filter_by(season_id=season_id).all()
     merits = session.query(MeritORM).filter_by(season_id=season_id).all()
@@ -94,6 +115,7 @@ def snapshot_facts(session, season_id):
     by_assignment = {row.assignment_id: row for row in assignments}
     # Keep the existing block key readable by earlier releases. Accepted assignments
     # alone omit zero and negative evaluations, whose hours must also stay frozen.
+    facts["task_terms"] = {}
     facts["block_assessments"] = {}
     facts["event_assessments"] = {}
     for credit in contributions:
@@ -101,6 +123,9 @@ def snapshot_facts(session, season_id):
             continue
         assignment = by_assignment.get(credit.assignment_id)
         if assignment is not None:
+            tid = assignment.task_id
+            if credit.source_kind != "event_task" and tid not in facts["task_terms"]:
+                facts["task_terms"][tid] = task_terms(session, tasks[tid], metadata[tid])
             key = "block_assessments" if credit.source_kind == "block_task" else "event_assessments"
             facts[key][credit.contribution_id] = dict(assignment_id=assignment.assignment_id,
                                                       hours=assignment.hours, evaluation=assignment.evaluation)

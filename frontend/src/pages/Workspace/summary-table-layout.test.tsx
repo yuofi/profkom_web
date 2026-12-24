@@ -67,16 +67,16 @@ it("marks an empty past-marks cell so the phone card can leave it out", async ()
   expect(past[0].textContent).toBe("Нет отметок");
 });
 
-it("keeps search, order, version and XLSX in the first row and the five filters in the second (D-07)", async () => {
+it("keeps search, order, count and XLSX in the first row and the five filters in the second (D-07)", async () => {
   const { SeasonParticipants } = await import("./SeasonParticipants");
   const summary = createFixtures("chair").summary;
   page = await mountWorkspace(<SeasonParticipants summary={summary} />);
   const bar = page.container.querySelector('[aria-label="Фильтры участников"]')!, row = [...bar.children];
   expect(row[0].querySelector('input[type="search"]')).not.toBeNull();
   expect(row[1].querySelector('select[aria-label="Порядок"]')).not.toBeNull();
-  // «Предварительные итоги» stay in the header; the caption names the version and the count.
+  // «Предварительные итоги» stay in the header; the caption names the count.
   const count = summary.rows.length;
-  expect(row[2].querySelector("p")?.textContent).toBe(`Версия 1 · ${count} ${plural(count, "участник", "участника", "участников")}`);
+  expect(row[2].querySelector("p")?.textContent).toBe(`${count} ${plural(count, "участник", "участника", "участников")}`);
   expect(row[2].querySelector("button")?.textContent).toBe("Скачать XLSX");
   expect(row[3].tagName).toBe("DETAILS");
   expect([...row[3].querySelectorAll("[name]")].map(item => item.getAttribute("name"))).toEqual(["block__query", "block", "category", "is_master", "is_archived", "marks"]);
@@ -90,7 +90,7 @@ it("keeps the approval date in the caption of an approved summary (D-07)", async
   const { SeasonParticipants } = await import("./SeasonParticipants");
   const summary = { ...createFixtures("chair").summary, state: "approved" as const, version: 3, approved_at: "2026-10-20T10:00:00Z" };
   page = await mountWorkspace(<SeasonParticipants summary={summary} />);
-  expect(page.container.querySelector('[aria-label="Фильтры участников"] > div p')?.textContent).toMatch(new RegExp(`^Утверждено ${displayDate(summary.approved_at)} · Версия 3 · ${summary.rows.length} участник`));
+  expect(page.container.querySelector('[aria-label="Фильтры участников"] > div p')?.textContent).toMatch(new RegExp(`^Утверждено ${displayDate(summary.approved_at)} · ${summary.rows.length} участник`));
 });
 
 it("moves the one order select among the folded filters on a phone and back to the first row on a wide screen (D-07)", async () => {
@@ -114,7 +114,7 @@ it("moves the one order select among the folded filters on a phone and back to t
   } finally { vi.unstubAllGlobals(); }
 });
 
-it("puts the version line and XLSX first on a phone in the page order too, not by CSS order (D-07)", async () => {
+it("puts the participant count and XLSX first on a phone in the page order too, not by CSS order (D-07)", async () => {
   const { SeasonParticipants } = await import("./SeasonParticipants");
   const listeners = new Set<() => void>(), query = { matches: false, media: "(min-width: 769px)", addEventListener: (_: string, listener: () => void) => listeners.add(listener), removeEventListener: (_: string, listener: () => void) => listeners.delete(listener) };
   vi.stubGlobal("matchMedia", vi.fn(() => query));

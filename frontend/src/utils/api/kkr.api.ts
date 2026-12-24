@@ -2,7 +2,7 @@ import type { TemplateSelection } from './profileFeatures.api';
 import type { Criteria, Decision, UserRef } from './contract';
 import { idPath, request } from './request';
 export type CoefficientKind = 'block' | 'subevent' | 'event' | 'chair' | 'chair_merit' | 'head_merit';
-export interface Coefficient { source_kind: CoefficientKind; source_id: string; title: string; parent_title: string | null; value: number; revision: number; capabilities: string[] }
+export interface Coefficient { source_kind: CoefficientKind; source_id: string; title: string; parent_title: string | null; parent_id?: string | null; value: number; revision: number; capabilities: string[] }
 export interface FormulaRules {
   criteria_factors: Record<keyof Criteria, number>;
   urgency_bonus: number;
@@ -55,7 +55,22 @@ export interface ScopedKkrTask {
   task_id: string;
   task_key: string | null;
   title: string;
-  assignments: { assignee: UserRef; hours: number | null; evaluation: number | null; score: number }[];
+  description: string;
+  scope_kind: 'block' | 'subevent';
+  terms: {
+    starts_at: string;
+    deadline_at: string | null;
+    closed_at: string | null;
+    scope_factor: number;
+    criteria_factors: Partial<Record<keyof Criteria, number>>;
+  } | null;
+  assignments: {
+    assignee: UserRef;
+    effective_completed_at: string | null;
+    hours: number | null;
+    evaluation: number | null;
+    score: number;
+  }[];
   total_score: number;
 }
 export interface BlockKkr {

@@ -10,7 +10,7 @@ import { botConsoleMock } from "./botConsole";
 import { meritJournalMock } from "./meritJournal";
 import { blockLifecycleMock } from "./blockLifecycle";
 import { registrationFieldsSchema } from "../utils/contactFields";
-import { criteriaFactors } from "../utils/kkrCriteria";
+import { criteriaFactors, criteriaKeys } from "../utils/kkrCriteria";
 import type { BlockKkr, BlockKkrPerson } from "../utils/api/kkr.api";
 import {
   emptyCriteria,
@@ -2539,12 +2539,21 @@ export function installMockTransport(
             entry.hours = (entry.hours ?? 0) + (row.hours ?? 0);
             entry.task_score += score;
             entry.total_score += score;
-            return [{ assignee: entry.user, hours: row.hours, evaluation: row.evaluation, score }];
+            return [{ assignee: entry.user, effective_completed_at: row.effective_completed_at ?? null, hours: row.hours, evaluation: row.evaluation, score }];
           });
           const can_edit = publicStatus(task.status) === "closed" && task.capabilities.includes("view_assessment_inputs")
             && (taskInputs.get(task.task_id) ?? state.inputs).capabilities.includes("edit_assessment_inputs")
             && state.seasons.find(season => season.season_id === seasonId)?.state !== "closed";
-          return assignments.length ? [{ task_id: task.task_id, can_edit, task_key: task.task_key ?? null, title: task.title, assignments, total_score: assignments.reduce((sum, item) => sum + item.score, 0) }] : [];
+          const { criteria, assigned_at } = taskInputs.get(task.task_id) ?? state.inputs;
+          return assignments.length ? [{
+            task_id: task.task_id, can_edit, task_key: task.task_key ?? null, title: task.title,
+            description: task.description.body, scope_kind: "block" as const,
+            terms: {
+              starts_at: task.starts_at ?? task.created_at ?? assigned_at, deadline_at: task.deadline_at, closed_at: task.closed_at ?? null,
+              scope_factor: 1, criteria_factors: Object.fromEntries(criteriaKeys.filter(key => criteria[key]).map(key => [key, criteriaFactors[key]])),
+            },
+            assignments, total_score: assignments.reduce((sum, item) => sum + item.score, 0),
+          }] : [];
         });
         for (const merit of state.merits.filter(item => item.season_id === seasonId && item.source_kind === "block_volunteer" && item.scope?.id === block.block_id)) {
           for (const recipient of merit.recipients) {
