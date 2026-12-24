@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 import json
 from math import fsum
+from typing import Literal
 
 from pydantic import BaseModel
 from sqlalchemy import and_, or_
@@ -15,7 +16,7 @@ from directory import avatar_urls
 from domain_contract import UserReference
 from domain_models import KkrControlEpicORM, SummaryVersionORM
 from errors import NotFound
-from season_analytics import FACTS_KEY
+from season_analytics import FACTS_KEY, task_terms
 from season_coefficients import weighted_score
 from service_account import visible
 from task_queues import public_task_key, readable_tasks
@@ -30,6 +31,8 @@ class Credit:
     task_id: str | None = None
     hours: float | None = None
     evaluation: float | None = None
+    effective_completed_at: str | None = None
+    frozen_terms: dict | None = None
 
 
 ANONYMOUS = UserReference(user_id=None, display_name="Обезличенный участник", avatar_url=None)
@@ -39,7 +42,16 @@ class Assignment(BaseModel):
     assignee: UserReference
     hours: float | None
     evaluation: float | None
+    effective_completed_at: str | None
     score: float
+
+
+class TaskTerms(BaseModel):
+    starts_at: str
+    deadline_at: str | None
+    closed_at: str | None
+    criteria_factors: dict[str, float]
+    scope_factor: float
 
 
 class KkrTask(BaseModel):
@@ -47,6 +59,9 @@ class KkrTask(BaseModel):
     can_edit: bool
     task_key: str | None
     title: str
+    description: str
+    scope_kind: Literal["block", "subevent"]
+    terms: TaskTerms | None
     assignments: list[Assignment]
     total_score: float
 
@@ -60,12 +75,25 @@ def task_breakdown(tasks, by_person, refs):
                 by_task[credit.task_id].append(credit)
     result_tasks = []
     for tid, rows in by_task.items():
-        result_tasks.append(dict(**tasks[tid], total_score=fsum(row.score for row in rows), assignments=[
-            dict(assignee=refs[row.participant_id], hours=row.hours, evaluation=row.evaluation, score=row.score)
+        task = tasks[tid]
+        assignments = [
+            dict(assignee=refs[row.participant_id], hours=row.hours, evaluation=row.evaluation,
+                 effective_completed_at=row.effective_completed_at, score=row.score)
             for row in sorted(rows, key=lambda row: refs[row.participant_id].display_name.casefold())
-        ]))
+        ]
+        result_tasks.append(dict(task, terms=task["terms"] or rows[0].frozen_terms,
+                                 total_score=fsum(row.score for row in rows), assignments=assignments))
     result_tasks.sort(key=lambda row: (row["title"].casefold(), row["task_id"]))
     return result_tasks
+
+
+def _description(raw):
+    try:
+        value = json.loads(raw or "{}")
+    except ValueError:
+        return raw or ""
+    body = value.get("body") if isinstance(value, dict) else value
+    return body if isinstance(body, str) else ""
 
 
 def scoped_tasks(session, season, scopes, user_id, *, include_tasks=True):
@@ -96,9 +124,12 @@ def scoped_tasks(session, season, scopes, user_id, *, include_tasks=True):
              {queue.queue_id: queue for _, _, queue in rows if queue})
     visible = {task.task_id for task in readable_tasks(session, [task for task, _, _ in rows], user_id, known=known)}
     tasks = {
-        task.task_id: dict(task_id=task.task_id, title=task.title, can_edit=can_edit(task, meta), task_key=(
-            public_task_key(meta.task_number, queue.key if queue else None, meta.queue_number) if meta else None
-        ))
+        task.task_id: dict(
+            task_id=task.task_id, title=task.title, description=_description(task.description_json),
+            scope_kind=task.scope_kind, can_edit=can_edit(task, meta),
+            task_key=public_task_key(meta.task_number, queue.key if queue else None, meta.queue_number) if meta else None,
+            terms=task_terms(session, task, meta) if season.state != "closed" else None,
+        )
         for task, meta, queue in rows if task.task_id in visible
     } if include_tasks else {}
     assignments = {row.assignment_id: row for row in session.query(AssignmentORM).join(
@@ -126,7 +157,8 @@ def live_credits(session, raw, assignments):
         if assignment is None:
             yield Credit(row.participant_id, score, row.source_kind)
         else:
-            yield Credit(row.participant_id, score, row.source_kind, assignment.task_id, assignment.hours, assignment.evaluation)
+            yield Credit(row.participant_id, score, row.source_kind, assignment.task_id,
+                         assignment.hours, assignment.evaluation, assignment.effective_completed_at)
 
 
 def frozen_credits(session, season_id, sources, raw, assignments, *, area, require_live=()):
@@ -165,8 +197,12 @@ def frozen_credits(session, season_id, sources, raw, assignments, *, area, requi
             continue
         hours = historical_hours[assignment.task_id, participant]
         unique_assignment = assignment_counts[assignment.task_id, assignment.assignee_user_id] == 1
-        yield Credit(participant, score, kind, assignment.task_id,
-                     frozen.get("hours", hours[0] if len(hours) == 1 and unique_assignment else None), frozen.get("evaluation"))
+        yield Credit(
+            participant, score, kind, assignment.task_id,
+            frozen.get("hours", hours[0] if len(hours) == 1 and unique_assignment else None),
+            frozen.get("evaluation"), facts.get("contribution_dates", {}).get(credit_id),
+            frozen_terms=facts.get("task_terms", {}).get(assignment.task_id),
+        )
 
 
 def participant_refs(session, participants):

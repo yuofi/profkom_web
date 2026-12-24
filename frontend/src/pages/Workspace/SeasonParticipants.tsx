@@ -48,11 +48,11 @@ export function SeasonParticipants({ summary, renderDecisions, onFilterApply }: 
     .sort((a, b) => sort === "name" ? a.user.display_name.localeCompare(b.user.display_name, "ru") : sort === "score-asc" ? a.total_score - b.total_score || a.rank - b.rank : a.rank - b.rank);
   const order = <label className={wide ? u.barOrder : undefined}>Порядок<select aria-label="Порядок" value={sort} onChange={e => setSort(e.target.value)}><option value="rank">По месту в сводной</option><option value="score-asc">ККР по возрастанию</option><option value="name">По имени</option></select></label>;
   // «Предварительные итоги» are in the header; an approved summary keeps its date here.
-  const meta = <div className={`${u.summaryMeta} ${u.barMeta}`}><p>{summary.state === "approved" && `Утверждено ${displayDate(summary.approved_at)} · `}Версия {summary.version} · {summary.rows.length} {plural(summary.rows.length, "участник", "участника", "участников")}</p><button type="button" className={u.secondary} onClick={async () => {
+  const meta = <div className={`${u.summaryMeta} ${u.barMeta}`}><p>{summary.state === "approved" && `Утверждено ${displayDate(summary.approved_at)} · `}{summary.rows.length} {plural(summary.rows.length, "участник", "участника", "участников")}</p><button type="button" className={u.secondary} onClick={async () => {
       setExportError("");try { const blob = await seasonsApi.export(summary.season_id);const url = URL.createObjectURL(blob);const link = document.createElement("a");link.href = url;link.download = `kkr-${summary.season_id}.xlsx`;link.click();setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (error) { setExportError(userMessage(error)); }
     }}>Скачать XLSX</button></div>;
   return <section className={u.stack} aria-label="Участники и ККР">
-    {/* Two rows over the table: search, order, version and XLSX; then the filters. A phone puts the version line first
+    {/* Two rows over the table: search, order, count and XLSX; then the filters. A phone puts the count first
         (D-07), in the page order as well, so the keyboard meets it where it is seen. */}
     <div className={`${u.toolbar} ${u.participantsBar}`} aria-label="Фильтры участников">{!wide && meta}<label className={u.barSearch}>Поиск по имени или группе<input type="search" value={search} onChange={e => updateFilter(search, e.target.value, setSearch)} placeholder="Имя или группа" /></label>
       {wide && order}
