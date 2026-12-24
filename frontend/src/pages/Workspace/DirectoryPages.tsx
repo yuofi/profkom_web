@@ -29,6 +29,7 @@ import { displayDate } from "../../utils/dates";
 import { getBlockRoute } from "../../utils/routes";
 import { ParticipantCategoryPanel } from "./ParticipantCategoryPanel";
 import { useNarrowScreen } from "./useNarrowScreen";
+import { useDirectorySearch } from "./useDirectorySearch";
 import s from "../../components/Workspace/Workspace.module.css";
 const contactNameOrder = new Intl.Collator("ru", { sensitivity: "base" });
 const searchable = (value: string) => value.toLocaleLowerCase("ru").replaceAll("ё", "е");
@@ -97,12 +98,12 @@ export function DirectoryPage() {
   const blockCards = (!blockDirectory.error || canRetainData(blockDirectory.error) ? blockDirectory.data : undefined) ?? [];
   const leadership = useQuery({ queryKey: ["leadership"], queryFn: sessionApi.leadership });
   const leaders = !leadership.error || canRetainData(leadership.error) ? leadership.data : undefined;
-  const [search, setSearch] = useState("");
+  const { active: filtering, query: matches, search, setSearch, funding, setFunding } =
+    useDirectorySearch(query.isSuccess);
   const [block, setBlock] = useState("");
   const [category, setCategory] = useState("");
-  const [funding, setFunding] = useState("");
   const [course, setCourse] = useState("");
-  const emailExport = useMutation({ mutationFn: directoryApi.emails });
+  const emailExport = useMutation({ mutationFn: directoryApi.emails, gcTime: 0 });
   const emails = emailExport.data?.emails.join("; ") ?? "";
   const [copied, setCopied] = useState("");
   const [selected, setSelected] = useState<{ id: number; mode: "manage" } | null>(null);
@@ -144,10 +145,9 @@ export function DirectoryPage() {
   const courseOf = (p: { group_number?: string | number | null }) =>
     /^\d/.test(String(p.group_number ?? "").trim()) ? String(p.group_number).trim()[0] : "";
   const courses = Array.from(new Set(active.map(courseOf).filter(Boolean))).sort();
-  const filtered = query.data?.filter(
+  const filtered = (filtering ? matches.data : query.data)?.filter(
     (p) =>
       p.in_profcom &&
-      (!funding || (funding === "budget") === !!p.budget) &&
       (!course || courseOf(p) === course) &&
       (!category ||
         categoryByUser.get(p.user_id)?.category === category) &&
@@ -155,8 +155,7 @@ export function DirectoryPage() {
         p.blocks
           .split(",")
           .map((x) => x.trim())
-          .includes(block) || blockCards.some(item => item.name === block && item.master?.user.user_id === p.user_id)) &&
-      matchesSearch([p.surname, p.name, p.patronymic, p.group_number, p.email, p.tg, p.vk], search),
+          .includes(block) || blockCards.some(item => item.name === block && item.master?.user.user_id === p.user_id)),
   ).sort((a, b) =>
     contactNameOrder.compare(a.surname.trim(), b.surname.trim()) ||
     contactNameOrder.compare(a.name.trim(), b.name.trim()) ||
@@ -186,7 +185,10 @@ export function DirectoryPage() {
             Поиск
             <input
               type="search"
-              placeholder="Имя, группа, почта или ник"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={320}
+              placeholder="Имя, группа, почта, телефон или ник"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -293,10 +295,11 @@ export function DirectoryPage() {
           )}
         </details>
         <QueryState
-          loading={query.isLoading}
-          error={query.error}
+          loading={query.isLoading || (filtering && matches.isLoading)}
+          error={query.error || (filtering && matches.error)}
           retry={() => {
-            void query.refetch();
+            if (query.error || !filtering) void query.refetch();
+            else void matches.refetch();
           }}
         >
           {leadership.isError && <div role="alert" className={s.muted}>

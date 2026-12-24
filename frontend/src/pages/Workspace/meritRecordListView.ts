@@ -2,7 +2,7 @@
  *  every recipient with their own hours, evaluation and KKR (a record has no total of its own), the
  *  search and the five filters. GET /merits returns the season's whole readable list, so they run here. */
 import type { Contribution, Merit } from "../../utils/api/contract";
-import type { ContactInfoOut } from "../../utils/api/types";
+import type { ContactSummary } from "../../utils/api/types";
 import { capitalizeFirst, moscowDay } from "../../utils/calendar";
 import { meritTeam, teamLabel, teamTitle, teamValue, type TeamNames } from "./meritJournalView";
 import { metricValue } from "./seasonAnalyticsView";
@@ -29,7 +29,7 @@ export const kkr = (value: number) => kkrFormat.format(value).replace(/^-/, "−
 const hundredths = (value: number) => (Math.sign(value) * Math.round(Math.abs(value) * 100) || 0) / 100;
 
 const DEFAULT_AVATAR = "/avatars/default.svg";
-function personOf(id: number | null, contacts: Map<number, ContactInfoOut>, ref?: { display_name: string; avatar_url?: string | null }): Person {
+function personOf(id: number | null, contacts: Map<number, ContactSummary>, ref?: { display_name: string; avatar_url?: string | null }): Person {
   const contact = id === null ? undefined : contacts.get(id);
   const parts = contact ? [contact.surname, contact.name, contact.patronymic ?? ""] : (ref?.display_name ?? `Участник #${id}`).trim().split(/\s+/);
   const [surname = "", name = ""] = parts;
@@ -50,7 +50,7 @@ export function teamOf(merit: Merit, names?: TeamNames) {
   return { key: teamValue(team), name: teamLabel({ kind: team.kind, title: teamTitle(team, names) }) };
 }
 /** Newest work first; each recipient with their KKR from the season's contributions (null when unknown). */
-export function buildRows(items: Merit[], contributions: Contribution[] | undefined, contacts: ContactInfoOut[] | undefined, names?: TeamNames): RecordRow[] {
+export function buildRows(items: Merit[], contributions: Contribution[] | undefined, contacts: ContactSummary[] | undefined, names?: TeamNames): RecordRow[] {
   const known = new Map((contacts ?? []).map(contact => [contact.user_id, contact]));
   const scores = new Map<string, number | null>();
   for (const c of contributions ?? []) if (c.merit_id && c.user.user_id !== null) scores.set(`${c.merit_id}:${c.user.user_id}`, c.score === null ? null : hundredths(c.score));

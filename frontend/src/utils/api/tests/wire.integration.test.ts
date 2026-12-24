@@ -48,7 +48,10 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
   check("ParticipantCategory", await membershipApi.category(person.user_id));
   const presets = await directoryApi.avatars(); presets.items.forEach(p => check("AvatarPreset", p));
   check("ContactInfoOut", await directoryApi.avatar({ preset_id: presets.items[0].preset_id }));
-  (await directoryApi.contacts()).forEach(p => check("ContactInfoOut", p));
+  (await directoryApi.contacts()).forEach(p => check("ContactSummary", p));
+  const matches = await directoryApi.search({ q: person.email });
+  expect(matches.some(row => row.user_id === person.user_id)).toBe(true);
+  matches.forEach(p => check("ContactSummary", p));
   check("MeOut", (await authApi.getMe()).data);
   check("UserOut", await contactsApi.update(chair.user_id, { surname: "Тестовый" }));
   check("FormerContact", await directoryApi.saveFormer({ surname: "Бывший", name: "Участник", phone: "", email: "former@example.com", tg: "", vk: "", participation_periods: [{ from_year: 2021, to_year: 2023 }] }));

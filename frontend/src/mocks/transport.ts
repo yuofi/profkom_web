@@ -830,25 +830,31 @@ export function installMockTransport(
       if (method === "patch") Object.assign(state.profile, data);
       return [200, clone(state.profile)];
     }
-    if (path === "/contacts")
-      return [
-        200,
-        state.people
-          .filter((p) => !state.archived.some((a) => a.user_id === p.user_id))
-          .filter((p) => !url.searchParams.has("user_id") || String(p.user_id) === url.searchParams.get("user_id"))
-          .map((p) => ({
-            ...state.profile,
-            user_id: p.user_id,
-            name: p.display_name.split(" ")[0],
-            surname: p.display_name.split(" ")[1],
-            kkr_name: p.display_name,
-            email: `member${p.user_id}@example.com`,
-            photo_url:
-              p.user_id === state.session.user_id
-                ? state.profile.photo_url
-                : "/avatars/default.svg",
-          })),
-      ];
+    if (path === "/contacts" || path === "/contacts/filter") {
+      const byId = path === "/contacts" && url.searchParams.has("user_id");
+      const normalize = (text: string) => text.toLowerCase().replaceAll("ё", "е");
+      const terms = normalize(String(data?.q ?? "")).split(/\s+/).filter(Boolean);
+      const rows = state.people
+        .filter((p) => !state.archived.some((a) => a.user_id === p.user_id))
+        .filter((p) => !byId || String(p.user_id) === url.searchParams.get("user_id"))
+        .map((p) => ({
+          ...state.profile,
+          user_id: p.user_id,
+          name: p.display_name.split(" ")[0],
+          surname: p.display_name.split(" ")[1],
+          kkr_name: p.display_name,
+          email: `member${p.user_id}@example.com`,
+          photo_url: p.user_id === state.session.user_id ? state.profile.photo_url : "/avatars/default.svg",
+        }))
+        .filter((p) => {
+          if (data?.budget !== undefined && data.budget !== p.budget) return false;
+          if (data?.in_profcom !== undefined && data.in_profcom !== p.in_profcom) return false;
+          const fields = normalize([p.surname, p.name, p.patronymic, p.group_number, p.email, p.phone, p.tg, p.vk].join(" "));
+          return terms.every(term => fields.includes(term.replace(/^@/, "")));
+        });
+      return [200, byId ? rows : rows.map(({ user_id, surname, name, patronymic, group_number, blocks, in_profcom, photo_url }) =>
+        ({ user_id, surname, name, patronymic, group_number, blocks, in_profcom, photo_url }))];
+    }
     if (path === "/contacts/emails")
       return [
         200,

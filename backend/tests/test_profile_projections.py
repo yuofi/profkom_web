@@ -1,6 +1,6 @@
 """A single directory entry and the profile feature scopes in one pass.
 
-GET /contacts?user_id= is exactly the matching entries of the full filtered list
+GET /contacts?user_id= adds private fields only for a listed participant
 (an inactive, banned or unknown person yields []). features-context lists the
 same award and template scopes as two separate available_scopes passes, and
 features-flags is whether those lists are non-empty, for every kind of manager.
@@ -29,16 +29,21 @@ def people(client, setup_event, superuser, make_user):
 
 
 def test_single_contact_is_the_filtered_list_entry(client, people):
+    def summary(rows):
+        private = {"email", "phone", "vk", "tg", "location", "budget", "kkr_name", "participation_periods"}
+        assert all(private <= row.keys() for row in rows)
+        return [{key: value for key, value in row.items() if key not in private} for row in rows]
+
     w = people
     targets = [w["head"], w["lead"], w["outsider"], w["master"], w["banned"], w["archived"], w["superuser"]]
     for actor in (w["superuser"], w["outsider"], w["master"]):
         full = ok(client.get("/api/contacts", headers=actor.headers))
         for target in targets:
             single = ok(client.get("/api/contacts", headers=actor.headers, params={"user_id": target.user_id}))
-            assert single == [c for c in full if c["user_id"] == target.user_id]
+            assert summary(single) == [c for c in full if c["user_id"] == target.user_id]
             searched = ok(client.get("/api/contacts", headers=actor.headers,
                                      params={"user_id": target.user_id, "q": "Мастеров"}))
-            assert searched == [c for c in ok(client.get("/api/contacts", headers=actor.headers, params={"q": "Мастеров"}))
+            assert summary(searched) == [c for c in ok(client.get("/api/contacts", headers=actor.headers, params={"q": "Мастеров"}))
                                 if c["user_id"] == target.user_id]
         assert ok(client.get("/api/contacts", headers=actor.headers, params={"user_id": 987654})) == []
     assert ok(client.get("/api/contacts", headers=w["outsider"].headers, params={"user_id": w["head"].user_id}))

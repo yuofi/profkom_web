@@ -16,8 +16,8 @@ class ServiceLoginStateORM(Base):
 
 
 class ServiceLoginThrottleORM(Base):
-    """Service-account sign-in attempts per client address (a salted hash) in a fixed window:
-    taken before the password is checked, given back by a success."""
+    """Fixed password windows. The service account uses a salted hash of the IP,
+    ordinary accounts separate 'login:' keys (login_throttle.py)."""
     __tablename__ = "service_login_throttle"
     key = Column(String, primary_key=True)
     window = Column(Integer, nullable=False)

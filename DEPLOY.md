@@ -39,6 +39,37 @@ SSH, диагностика и Git-операции на текущем хост
 - При замене файла БД остановить целевой backend. Если нужно убрать `-wal`
   и `-shm`, делать это после остановки и перед заменой на проверенный снимок.
 
+### Снимок SQLite
+
+Задайте `SOURCE_DB` как путь к рабочей базе и `BACKUP_DB` как новое имя файла
+в закрытом каталоге на том же сервере. Запускайте команду от имени пользователя
+с доступом к базе. При любой ошибке остановите выкладку и не используйте
+незавершённый снимок.
+
+```bash
+python3 - "${SOURCE_DB:?}" "${BACKUP_DB:?}" <<'PY'
+import os
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+source, target = map(Path, sys.argv[1:])
+uri = source.resolve(strict=True).as_uri() + "?mode=ro"
+with closing(sqlite3.connect(uri, uri=True, timeout=10)) as live:
+    mode = live.execute("PRAGMA journal_mode").fetchone()
+    os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    with closing(sqlite3.connect(target)) as copy:
+        live.backup(copy, pages=256, sleep=0.1)
+        if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise SystemExit("SQLite integrity check failed")
+        if copy.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise SystemExit("SQLite foreign key check failed")
+        if copy.execute("PRAGMA journal_mode").fetchone() != mode:
+            raise SystemExit("SQLite journal mode changed")
+PY
+```
+
 ## 4. Переключить и проверить
 
 Заменить только нужные сервисы. Для обновления frontend база и backend

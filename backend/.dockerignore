@@ -18,4 +18,10 @@ htmlcov
 *.sql
 *.log
 temp.txt
+**/temp.txt
+**/КМБ.md*
+**/KMB.md*
+**/*.pem
+**/*.key
+**/*.sqlite*
 docs

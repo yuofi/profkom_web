@@ -56,6 +56,13 @@ it("keeps a service deputy outside membership and handles vacant leadership and 
 it("loads all blocks and leaders using three shared reads, retaining requests and block navigation", async () => {
   transport = installMockTransport("organizer", { delay: 0 });page = await mountWorkspace(<Routes><Route path="/blocks" element={<BlocksPage />} /><Route path="/blocks/requests" element={<p>Заявки открыты</p>} /></Routes>, { path: "/blocks", role: "organizer" });await waitForPage(page);
   expect(page.container.querySelector('[aria-label="Структура Профкома"]')).not.toBeNull();for (const block of transport.state.blocks) expect(page.container.querySelector(`a[href="/blocks/${block.block_id}"]`)).not.toBeNull();for (const url of ["/blocks", "/leadership", "/contacts"]) expect(transport.adapter.history.get.filter(item => item.url === url)).toHaveLength(1);expect(transport.adapter.history.get.some(item => /^\/blocks\//.test(item.url ?? ""))).toBe(false);
+  const directory = page.client.getQueryData<object[]>(["contacts"])!;
+  expect(directory.length).toBeGreaterThan(0);
+  for (const row of directory) {
+    for (const key of ["email", "phone", "vk", "tg", "location", "budget", "participation_periods"]) {
+      expect(row).not.toHaveProperty(key);
+    }
+  }
   await act(async () => page!.container.querySelector<HTMLAnchorElement>('a[href="/blocks/requests"]')!.click());expect(page.container.textContent).toContain("Заявки открыты");
 });
 it("resolves a service deputy regardless of ordinary membership and retains lazy authorized profile previews", async () => {
@@ -141,16 +148,14 @@ it("«Назад» returns to the expanded branches and the search; a new visit 
   for (const toggle of toggles()) expect(toggle.getAttribute("aria-expanded")).toBe("false");
 });
 
-it("the tree keeps only the latest views of its visits in the tab's storage (PE-36)", async () => {
+it("removes old saved searches and never stores new ones on disk (PE-36)", async () => {
   const f = fixture();
-  for (let index = 0; index < 25; index += 1) sessionStorage.setItem(`profkom-organization-tree:/blocks:old-${index}`, JSON.stringify({ search: "", expanded: [], at: index + 1 }));
+  sessionStorage.setItem("profkom-organization-tree:/blocks:old", JSON.stringify({ search: "Прежний участник" }));
   sessionStorage.setItem("profkom-auth-notice", "{}");
-  page = await mountWorkspace(<Routes><Route path="/blocks" element={<OrganizationTree blocks={f.blocks} leadership={f.leadership} people={f.people} />} /></Routes>, { path: "/blocks" });
-  await act(async () => toggles()[0].click());
-  const views = Object.keys(sessionStorage).filter(key => key.startsWith("profkom-organization-tree:"));
-  expect(views).toHaveLength(20);
-  expect(views.filter(key => key.includes(":old-"))).toHaveLength(19);
-  expect(views.some(key => key.endsWith(":old-24"))).toBe(true);expect(views.some(key => key.endsWith(":old-5"))).toBe(false);
+  page = await mountWorkspace(<OrganizationTree blocks={f.blocks} leadership={f.leadership} people={f.people} />, { path: "/blocks" });
+  await change(page.container.querySelector<HTMLInputElement>('input[type="search"]')!, "Новый участник");
+  expect(Object.keys(sessionStorage).filter(key => key.startsWith("profkom-organization-tree:"))).toEqual([]);
+  expect(JSON.stringify(sessionStorage)).not.toContain("Новый участник");
   expect(sessionStorage.getItem("profkom-auth-notice")).toBe("{}");
 });
 

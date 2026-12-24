@@ -55,15 +55,18 @@ it("the participant page is titled with the person's full name (PE-25)", async (
   await waitForPage(page);
   expect(page.container.querySelector("h1")?.textContent).toBe("Заголовков Пётр Ильич");
 });
-it("shows a participant from an already loaded directory at once and refuses a malformed id without a request", async () => {
+it("uses the cached name only while loading contact details and refuses a malformed id without a request", async () => {
   const person = { ...createFixtures("chair").profile, user_id: 77, surname: "Кэшированный", name: "Участник", in_profcom: true };
   let release!: (value: typeof person[]) => void;
   const one = vi.spyOn(directoryApi, "contact").mockImplementation(() => new Promise(resolve => { release = resolve; }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });client.setQueryData(["contacts"], [person]);
   page = await mountWorkspace(<Routes><Route path="/contacts/:id" element={<MemberProfilePage />} /></Routes>, { path: "/contacts/77", client });
   expect(page.container.textContent).toContain("Кэшированный Участник");expect(one).toHaveBeenCalledWith(77);
+  expect(page.container.querySelector('a[href^="mailto:"], a[href^="tel:"]')).toBeNull();
+  expect(client.getQueryData(["contacts", "one", 77])).toBeUndefined();
   await act(async () => release([{ ...person, surname: "Свежий" }]));await waitForPage(page);
   expect(page.container.textContent).toContain("Свежий Участник");
+  expect(page.container.querySelector('a[href^="mailto:"]')?.textContent).toContain(person.email);
   await page.cleanup();one.mockClear();
   page = await mountWorkspace(<Routes><Route path="/contacts/:id" element={<MemberProfilePage />} /></Routes>, { path: "/contacts/abc" });await waitForPage(page);
   expect(one).not.toHaveBeenCalled();expect(page.container.textContent).toContain("Профиль участника недоступен");

@@ -10,6 +10,7 @@ import { AppErrorPage } from "./components/Workspace/PageErrorBoundary";
 import { createsMerits, readsMerits } from "./pages/Workspace/meritAccess";
 import { useSession } from "./utils/session";
 import { isTaskQueueKey } from "./utils/routes";
+import { prepareLoginAddress } from "./utils/loginAddress";
 const EventsListPage = lazy(() =>
   import("./pages/Workspace/EventPages").then((m) => ({
     default: m.EventsListPage,
@@ -173,6 +174,7 @@ function MeritRoute() {
   return createsMerits(session) || readsMerits(session) ? <Outlet /> : <DeniedPage title="Учёт выполненной работы">Раздел недоступен для вашей роли.</DeniedPage>;
 }
 
+prepareLoginAddress();
 const router = createBrowserRouter(createRoutesFromElements(
   <Route element={<AppShell />} errorElement={<AppErrorPage />}>
                 <Route path="/auth" element={<GreetingPage />} />

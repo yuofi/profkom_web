@@ -19,9 +19,9 @@ afterEach(async () => { await page?.cleanup();page = undefined;mock?.restore();m
 it("persists independent channels/categories and says which channels do not send yet", async () => {
   page = await mountWorkspace(<NotificationPreferences />);
   await waitForPage(page, () => !!page!.container.querySelector('input[aria-label="Изменения тикетов трекера: Почта"]'));
-  expect(page.container.textContent).toContain("Почта и Telegram пока не подключены: выбор сохраняется на будущее.");
+  expect(page.container.textContent).toContain("Почта пока не подключена: выбор сохраняется на будущее.");
   // Plain explanations, not error-coloured warnings (PE-25).
-  const notes = Array.from(page.container.querySelectorAll("p")).filter((p) => /не подключены|В VK/.test(p.textContent ?? ""));
+  const notes = Array.from(page.container.querySelectorAll("p")).filter((p) => /не подключена|В VK/.test(p.textContent ?? ""));
   expect(notes).toHaveLength(2);
   for (const note of notes) expect(note.className).not.toMatch(/warning/);
   const checkbox = page.container.querySelector<HTMLInputElement>('input[aria-label="Изменения тикетов трекера: Почта"]')!;

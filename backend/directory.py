@@ -191,48 +191,96 @@ def contact_data(c):
         }
 
 
-def contacts(q=None, group_number=None, blocks=None, in_profcom=None, budget=None, user_id=None):
-    result = []
-    search = (q or "").strip().removeprefix("@").casefold()
-    from database import BlockORM
+def _normalized(value):
+    return value.casefold().replace("ё", "е")
 
+
+def _digits(value):
+    return "".join(char for char in value if char.isdecimal())
+
+
+def _matches_contact(contact, terms, phone):
+    """Match words in any order, including a handle with or without the leading @."""
+    if phone and phone in _digits(contact.phone):
+        return True
+    searchable = _normalized(" ".join((
+        contact.surname, contact.name, contact.patronymic, contact.group_number,
+        contact.phone, contact.email, contact.tg, contact.vk,
+    )))
+    return all(term in searchable for term in terms)
+
+
+def contacts(
+    q=None, group_number=None, blocks=None, in_profcom=None, budget=None,
+    user_id=None, *, summary=False,
+):
+    """Apply one visibility policy to the directory, profile, and explicit email export.
+
+    The list loads avatars in batches. A plain list does not even read contact
+    channels. When searching, only the server uses them to select matching rows.
+    """
+    from sqlalchemy.orm import contains_eager, load_only
+    from block_lifecycle import archived_identities
+    from database import BlockORM, ContactInfoORM, _contact_orm_to_dc
+    from domain_models import BlockMetaORM
+    from service_account import visible
+
+    search = _normalized((q or "").strip())
+    terms = [word.removeprefix("@") for word in search.split()]
+    phone = _digits(search) if all(char.isdecimal() or char in "+()- " for char in search) else ""
     wanted = [x.strip() for x in (blocks or "").split(",") if x.strip()]
-    with db._session() as s:
-        from block_lifecycle import archived_identities
-        archived = archived_identities(s)
-        names = {b.name for b in s.query(BlockORM) if b.name not in archived}
-        from domain_models import BlockMetaORM
 
-        aliases = {m.block_id: m.legacy_name for m in s.query(BlockMetaORM)}
-    wanted = [aliases.get(x, x) for x in wanted]
-    if any(x not in names for x in wanted):
-        return []
-    # user_id narrows the same filtered list to one person without reading the rest.
-    rows = db.list_contacts() if user_id is None else [c for c in [db.get_contact(user_id)] if c]
-    for c in rows:
-        u = db.get_user(c.user_id)
-        # list_contacts already filters the service account (service_account.visible); one target too.
-        if not u or u.account_state != "active" or u.banned or u.is_service:
-            continue
-        if group_number is not None and c.group_number != str(group_number):
-            continue
-        if in_profcom is not None and c.in_profcom != in_profcom:
-            continue
-        if budget is not None and c.budget != budget:
-            continue
-        if any(not db.is_block_member(c.user_id, x) for x in wanted):
-            continue
-        if (
-            search
-            and search
-            not in " ".join(
-                str(getattr(c, k, ""))
-                for k in ("surname", "name", "patronymic", "phone", "email", "tg", "vk")
-            ).casefold()
-        ):
-            continue
-        result.append(contact_data(c))
-    return result
+    with db._session() as s:
+        archived = archived_identities(s)
+        if wanted:
+            aliases = {m.block_id: m.legacy_name for m in s.query(BlockMetaORM)}
+            wanted = [aliases.get(x, x) for x in wanted]
+            names = {b.name for b in s.query(BlockORM) if b.name not in archived}
+            if any(x not in names for x in wanted):
+                return []
+
+        query = (
+            s.query(ContactInfoORM)
+            .join(ContactInfoORM.user)
+            .options(contains_eager(ContactInfoORM.user).load_only(UserORM.user_id, UserORM.photo_url))
+            .filter(visible(), UserORM.account_state == "active", UserORM.banned.is_(False))
+            .order_by(ContactInfoORM.user_id)
+        )
+        if user_id is not None:
+            query = query.filter(ContactInfoORM.user_id == user_id)
+        if group_number is not None:
+            query = query.filter(ContactInfoORM.group_number == str(group_number))
+        if in_profcom is not None:
+            query = query.filter(ContactInfoORM.in_profcom == in_profcom)
+        if budget is not None:
+            query = query.filter(ContactInfoORM.budget == budget)
+        if summary:
+            columns = [
+                ContactInfoORM.user_id, ContactInfoORM.surname, ContactInfoORM.name,
+                ContactInfoORM.patronymic, ContactInfoORM.group_number, ContactInfoORM.blocks,
+                ContactInfoORM.in_profcom,
+            ]
+            if terms:
+                columns.extend([ContactInfoORM.phone, ContactInfoORM.email, ContactInfoORM.tg, ContactInfoORM.vk])
+            query = query.options(load_only(*columns))
+
+        rows = [
+            c for c in query
+            if (not terms or _matches_contact(c, terms, phone))
+            and all(db.is_block_member(c.user_id, block) for block in wanted)
+        ]
+        if not summary:
+            return [contact_data(_contact_orm_to_dc(c)) for c in rows]
+
+        avatars = avatar_urls(s, (c.user for c in rows))
+        return [
+            dict(
+                user_id=c.user_id, surname=c.surname, name=c.name, patronymic=c.patronymic,
+                group_number=c.group_number, in_profcom=c.in_profcom, photo_url=avatars[c.user_id],
+                blocks=",".join(name for name in c.blocks.split(",") if name and name not in archived),
+            )
+            for c in rows
+        ]
 
 
 def register_routes(router):

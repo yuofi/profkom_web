@@ -47,3 +47,59 @@ def test_kmb_correction_is_idempotent_preserves_other_source_and_reports_counts_
         report = json.loads(session.get(MigrationORM, 'kmb-bold-spacing-20261028').report_json)
         assert len(report) == 2 and all(entry['changed_lines'] == 1 for entry in report)
         assert all('Synthetic name' not in str(entry) for entry in report)
+
+
+def test_kmb_remains_editable_without_source_files(client, superuser, user):
+    from scripts.preset_db import preset_guides
+
+    preset_guides()
+    with db._session() as session:
+        assert not session.query(MaterialORM).filter_by(kind="kmb").count()
+        session.add(GuideORM(title="КМБ", text="First edition", description="", owner_block="none"))
+        session.commit()
+    preset_guides()
+    with db._session() as session:
+        mid = session.query(MaterialORM).filter_by(kind="kmb").one().material_id
+    url = f"/api/materials/{mid}"
+    assert client.get(url).status_code == 401
+    first = client.get(url, headers=user.headers).json()
+    assert first["published_content"]["body"] == "First edition"
+    patch = {"expected_revision": first["revision"], "content": {"format": "markdown", "body": "Second edition"}}
+    assert client.patch(url, headers=user.headers, json=patch).status_code == 403
+    draft = client.patch(url, headers=superuser.headers, json=patch)
+    assert draft.status_code == 200
+    preset_guides()
+    assert client.get(url, headers=user.headers).json()["published_content"] == first["published_content"]
+    published = client.post(url + "/publish", headers=superuser.headers,
+                            json={"expected_revision": draft.json()["revision"]})
+    assert published.status_code == 200
+    preset_guides()
+    assert client.get(url, headers=user.headers).json()["published_content"]["body"] == "Second edition"
+
+
+def test_editor_can_create_kmb_on_an_empty_installation(client, superuser, user):
+    from scripts.preset_db import preset_guides
+
+    preset_guides()
+    data = {
+        "kind": "kmb",
+        "title": "КМБ",
+        "content": {"format": "markdown", "body": "Created after installation"},
+    }
+    assert client.post("/api/materials", headers=user.headers, json=data).status_code == 403
+    created = client.post("/api/materials", headers=superuser.headers, json=data)
+    assert created.status_code == 200
+    url = "/api/materials/" + created.json()["material_id"]
+    published = client.post(
+        url + "/publish",
+        headers=superuser.headers,
+        json={"expected_revision": created.json()["revision"]},
+    )
+    assert published.status_code == 200
+    preset_guides()
+    visible = client.get(url, headers=user.headers).json()
+    assert visible["kind"] == "kmb"
+    assert visible["published_content"]["body"] == "Created after installation"
+    assert client.get(url).status_code == 401
+    with db._session() as session:
+        assert session.query(MaterialORM).filter_by(kind="kmb").count() == 1

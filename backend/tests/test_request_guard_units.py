@@ -9,6 +9,7 @@ from sqlalchemy import event
 
 import auth
 import database
+from access import actor_id
 from auth import precheck_access_token
 from database import engine
 
@@ -68,17 +69,23 @@ def test_refused_token_opens_no_unit_of_work(client, make_user):
 
 def test_guard_reads_the_account_in_a_worker_thread(client, make_user, monkeypatch):
     actor = make_user()
-    original = auth.get_current_user
+    # The guard resolves Bearer requests directly. A route may also resolve
+    # the account through its own FastAPI dependency.
+    original = auth._bearer_user
     seen = []
 
     def recorded(token):
-        try:
-            asyncio.get_running_loop()
-            seen.append("event loop")
-        except RuntimeError:
-            seen.append("worker thread")
+        # Only the guard runs before the request's actor has been set.
+        if actor_id.get() is None:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                seen.append("worker thread")
+            else:
+                seen.append("event loop")
         return original(token)
-    monkeypatch.setattr(auth, "get_current_user", recorded)
+
+    monkeypatch.setattr(auth, "_bearer_user", recorded)
     assert client.get("/api/session", headers=actor.headers).status_code == 200
     assert client.get("/api/tasks", headers=actor.headers).status_code == 200
     assert seen == ["worker thread", "worker thread"]

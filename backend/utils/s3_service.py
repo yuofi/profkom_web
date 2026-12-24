@@ -92,5 +92,5 @@ def upload_image_from_url(url: str, folder: str = "avatars") -> str:
             public_url = f"https://global.s3.cloud.ru/{settings.S3_BUCKET_NAME}/{object_name}"
             return public_url
     except Exception as e:
-        logging.error(f"Failed to upload image from {url} to S3: {e}")
+        logging.error("Failed to upload image to S3 (%s)", type(e).__name__)
         return None

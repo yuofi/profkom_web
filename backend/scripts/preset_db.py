@@ -15,7 +15,9 @@ import uuid
 
 def preset_guides():
     existing = {g.title for g in db.list_guides()}
-    for name in ("гайды", "информация", "КМБ"):
+    # КМБ is managed in the authenticated catalogue. Existing legacy rows
+    # are still mapped below, but no public source tree should contain its text.
+    for name in ("гайды", "информация"):
         path = Path(__file__).resolve().parents[1] / "md" / f"{name}.md"
         if name not in existing and path.is_file():
             db.create_guide(

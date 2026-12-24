@@ -106,6 +106,22 @@ it.each(["pending", "rejected", "active"] as const)("A03: password and VK login 
   }
 });
 
+it("shows the password retry delay and keeps OneTap available", async () => {
+  adapter = new MockAdapter(api);
+  adapter.onPost("/auth/browser/login").reply(429, { detail: "retry later" }, { "Retry-After": "82" });
+  page = await mountWorkspace(<HelmetProvider><GreetingPage /></HelmetProvider>, { session: null });
+  const toggle = () => page!.container.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click();
+  await act(async () => toggle());
+  await change(field(page.container, "email"), "student@example.org");
+  await change(field(page.container, "password"), "synthetic-password");
+  await submit(page.container.querySelector("form")!);
+  expect(page.container.querySelector('[role="alert"]')?.textContent).toContain("через 2 мин");
+  expect(adapter.history.post).toHaveLength(1);
+  await act(async () => toggle());
+  expect(page.container.textContent).toContain("VK test");
+  expect(page.container.querySelector('[role="alert"]')).toBeNull();
+});
+
 it("A03: VK SDK and API failures are visible", async () => {
   adapter = new MockAdapter(api);
   // As backend/vk_auth.py answers when VK ID does not respond: a legacy string detail.

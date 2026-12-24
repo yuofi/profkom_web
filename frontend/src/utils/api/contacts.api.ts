@@ -1,9 +1,12 @@
 import { api } from "./index";
-import type { ContactInfoOut, ProfileUpdate, UserOut } from "./types";
+import type { ContactSummary, ProfileUpdate, UserOut } from "./types";
+
+// Historical event pages may still read roles from an older backend.
+type LegacySummary = ContactSummary & { events_roles?: string };
 
 export const contactsApi = {
-  getAll: async (): Promise<ContactInfoOut[]> => {
-    const response = await api.get<ContactInfoOut[]>("/contacts");
+  getAll: async (): Promise<LegacySummary[]> => {
+    const response = await api.get<LegacySummary[]>("/contacts");
     return response.data;
   },
 

@@ -11,7 +11,11 @@ import re
 import subprocess
 import sys
 
-FORBIDDEN = re.compile(r"\.(csv|db|sqlite3?)(-wal|-shm|-journal)?$", re.I)
+FORBIDDEN = re.compile(
+    r"\.(csv|db|sqlite3?)(-wal|-shm|-journal)?$|\.(pem|key)$"
+    r"|(?:^|/)(?:KMB|КМБ)\.md(?:\.gz)?$|^backend/temp\.txt$",
+    re.I,
+)
 # Repository-relative paths of *.sql files that may be committed.
 ALLOWED_SQL = frozenset()
 
