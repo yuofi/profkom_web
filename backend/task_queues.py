@@ -406,8 +406,10 @@ def task_readers(session, task, uids):
     """
     from support import is_support_queue, _leaders
     from support_models import FeedbackORM, SupportStaffORM
+    from tracker import is_control_task
+    if not task or is_control_task(session,task.task_id):return set()
     ids={uid for uid in uids if uid and active(session,uid)}
-    if not task or not ids:return set()
+    if not ids:return set()
     queue=task_queue(session,task)
     if not queue:return {uid for uid in ids if task_read(session,task,uid)}
     readers={row[0] for row in session.query(FeedbackORM.user_id).filter(FeedbackORM.task_id==task.task_id)}
