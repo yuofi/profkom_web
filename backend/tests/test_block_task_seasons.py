@@ -345,26 +345,26 @@ def test_carry_forward_preserves_links_and_existing_credits(client, work, superu
     assert transfer(client, actor, reopened, target).status_code == 403
 
 
-def test_carry_forward_reopened_task_moves_control_link_only_on_next_closure(client, work, superuser):
-    from test_tracker_control_guards import control_for
+def test_carry_forward_reopened_task_leaves_control_link_archived(client, work, superuser):
+    from test_tracker_control_guards import legacy_control
     from test_v13_tracker import close_by_author
 
     task, actor = work["task"], work["master"]
-    source_control, _ = control_for(work)
+    source_control, _ = legacy_control(work)
     target = successor(client, superuser)
-    control = read_task(client, actor, {"task_id": source_control})
-    assert "carry_task_forward" not in control["capabilities"]
-    assert transfer(client, actor, control, target).status_code in (403, 404)
+    assert client.get('/api/tasks/'+source_control,headers=actor.headers).status_code==404
     closed = close_by_author(client, task["task_id"], actor)
-    assert any(link["task"]["task_id"] == source_control for link in closed["links"])
+    assert not closed['links']
     reopened = ok(client.post(f"/api/tasks/{task['task_id']}/status", headers=actor.headers,
                               json={"expected_revision": closed["revision"], "status": "open"}))
     ok(transfer(client, actor, reopened, target))
     moved = read_task(client, actor, task)
     assert not moved["links"]
-    target_control, _ = control_for({**work, "task": moved})
     closed = close_by_author(client, task["task_id"], actor)
-    assert [link["task"]["task_id"] for link in closed["links"]] == [target_control]
+    assert not closed["links"]
+    result=ok(client.get(f"/api/seasons/{target}/kkr-control?personal=true",headers=actor.headers))
+    assert any(t["task_id"]==task["task_id"] for team in result["items"] for t in team["missing_tasks"])
+
 
 
 def test_carry_forward_cannot_reveal_unreadable_private_ticket(client, work, superuser):

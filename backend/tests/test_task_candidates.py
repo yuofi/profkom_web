@@ -4,7 +4,7 @@ import access
 from task_queues import task_readers, _task_read
 from test_v13_tracker import work  # noqa: F401
 from test_tracker_queues import make_queue, request_grant, create_in, legacy_queue
-from test_tracker_control_guards import control_for
+from test_tracker_control_guards import legacy_control
 from test_website_support import setup_support, report, ok
 from test_tracker_reader_policy import accounting
 
@@ -70,7 +70,7 @@ def test_batch_readers_match_task_read_for_every_person_and_queue_kind(client, w
     created = client.post('/api/tasks', headers=w['outside'].headers, json={'queue_id': independent['queue_id'], 'season_id': w['task']['season_id'],
                           'title': 'Без команды', 'description': '', 'deadline_at': w['task']['deadline_at']})
     assert created.status_code == 200, created.text
-    control, _ = control_for(w)
+    control, _ = legacy_control(w)
     support_master, _ = setup_support(client, superuser, make_user); author = make_user()
     ticket = ok(report(client, author)[0])['task_id']
     archived = make_user()
@@ -86,7 +86,7 @@ def test_batch_readers_match_task_read_for_every_person_and_queue_kind(client, w
     assert {w['master'].user_id, w['member'].user_id, w['outside'].user_id, superuser.user_id} <= readers[block_task]
     assert member_of.user_id in readers[private_task] and w['member'].user_id not in readers[private_task]
     assert readers[created.json()['task_id']] >= {w['member'].user_id, author.user_id} and archived.user_id not in readers[created.json()['task_id']]
-    assert w['master'].user_id in readers[control] and w['outside'].user_id not in readers[control]
+    assert not readers[control]
     assert readers[ticket] == {author.user_id, support_master.user_id}
 
 
@@ -109,9 +109,8 @@ def test_candidates_mark_who_can_be_assigned_and_closed_tasks_offer_only_readers
     added = client.post(path + '/assignees/' + str(w['master'].user_id) + '/add', headers=superuser.headers, json={'expected_revision': task['revision']})
     assert added.status_code == 200, added.text
 
-    control, _ = control_for(w)
-    in_control = offered(superuser, '/api/tasks/' + control)
-    assert w['master'].user_id in in_control and w['outside'].user_id not in in_control
+    control, _ = legacy_control(w)
+    assert client.get('/api/tasks/' + control + '/mention-candidates',headers=superuser.headers).status_code==404
 
     support_master, _ = setup_support(client, superuser, make_user); author = make_user()
     ticket = '/api/tasks/' + ok(report(client, author)[0])['task_id']
