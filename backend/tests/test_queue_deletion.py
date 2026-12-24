@@ -63,14 +63,15 @@ def test_service_can_delete_and_system_queues_are_protected(client,work,monkeypa
     service_account.sync();uid,headers=service(client);actor=SimpleNamespace(user_id=uid,headers=headers)
     q=make_queue(client,work)
     assert remove(client,q,actor).status_code==200
-    for key in ('KKR','WEBSUPPORT'):
-        with db._session() as s:
-            existing=s.query(TaskQueueORM).filter_by(key=key).first()
-            q={'queue_id':existing.queue_id,'revision':existing.revision} if existing else None
-        if q is None:q=legacy_queue(client,work['master'],key)
-        # WEBSUPPORT identity is also reserved, even before its support configuration exists.
-        assert 'delete_queue' not in client.get('/api/task-queues/'+q['queue_id'],headers=actor.headers).json()['capabilities']
-        assert remove(client,q,actor).status_code==403
+    from test_tracker_control_guards import legacy_control
+    _, qid = legacy_control(work)
+    assert client.get('/api/task-queues/'+qid,headers=headers).status_code==404
+    assert remove(client,{'queue_id':qid,'revision':1},actor).status_code==403
+
+    # WEBSUPPORT is also reserved before its support configuration exists.
+    q=legacy_queue(client,work['master'],'WEBSUPPORT')
+    assert 'delete_queue' not in client.get('/api/task-queues/'+q['queue_id'],headers=headers).json()['capabilities']
+    assert remove(client,q,actor).status_code==403
 
 
 @pytest.mark.parametrize('kind,role,accepted',[
