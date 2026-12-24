@@ -604,8 +604,6 @@ def roles_for(action, state=None):
 def allowed(uid, action, kind=None, scope_id=None, *, state=None, rel=None):
     """Whether `uid` may perform `action` on the object; `rel` reuses computed relations."""
     rel = relations(uid, kind, scope_id) if rel is None else rel
-    if action == "kkr.remind" and SERVICE_ACCOUNT in rel:
-        return False
     return bool(rel & roles_for(action, state))
 
 

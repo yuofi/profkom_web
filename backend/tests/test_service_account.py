@@ -420,6 +420,9 @@ def test_chair_only_actions(client, configured, make_user):
     opened = client.post(f"/api/seasons/{s.json()['season_id']}/open", headers=headers,
                          json={"expected_revision": s.json()["revision"]})
     assert opened.status_code == 200, opened.text
+    # Like other global capabilities, an explicit season-wide summon remains available to root.
+    result = client.post(f"/api/seasons/{s.json()['season_id']}/kkr-control/remind", headers=headers)
+    assert result.status_code == 200 and result.json()["recipient_count"] == 0
     lead = client.get("/api/leadership", headers=headers).json()
     r = client.put("/api/leadership/deputies", headers=headers,
                    json={"user_ids": [deputy.user_id], "expected_revision": lead["revision"]})
