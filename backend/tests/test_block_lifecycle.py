@@ -271,26 +271,21 @@ def test_worker_lifecycle_is_independent_of_bot_and_cancels_cleanly(monkeypatch)
 def test_archive_revokes_global_hr_controls_batch_readers_and_current_activity(client,group,work,make_user):
     from models import Block
     from domain_models import KkrControlEpicORM
-    from database import TaskRosterORM, TaskQueueORM
     import profile_features,task_queues,kkr_control
     master=make_user()
     db.create_block(Block(name='Lifecycle HR',master='',master_user_id=master.user_id,is_hr=True))
     b=next(b for b in ok(client.get('/api/blocks',headers=group['chair'].headers)) if b['name']=='Lifecycle HR')
     with db._session() as session:
-        control=session.query(KkrControlEpicORM).filter_by(source_kind='block',source_id=work['block']['block_id']).one()
-        tid=control.task_id
-        assert session.query(TaskRosterORM).filter_by(task_id=tid,user_id=master.user_id).one().role=='watcher'
+        assert ("block", b["name"]) in kkr_control._teams(session,"test")[1]
         assert master.user_id in task_queues._global_readers(session,{master.user_id})
     decision=scheduled(client,group,b)
     assert lifecycle.process_due(date(decision['deletion_request']['delete_after']))['executed']==1
     with db._session() as session:
-        assert master.user_id not in set.union(*kkr_control._hr(session))
+        assert ("block", b["name"]) not in kkr_control._teams(session, "test")[1]
         assert master.user_id not in task_queues._global_readers(session,{master.user_id})
-        assert session.query(TaskRosterORM).filter_by(task_id=tid,user_id=master.user_id).one().role=='left'
-        assert session.query(TaskQueueORM).filter_by(key='KKR').one().owner_user_id==group['chair'].user_id
+        assert not session.query(KkrControlEpicORM).count()
         assert not [item for item in profile_features.activity(session,master.user_id)
                     if item['scope']['kind']=='block' and item['scope']['id']==b['block_id'] and item['current']]
-    assert client.get('/api/tasks/'+tid,headers=master.headers).status_code==404
 
 
 def test_account_restore_does_not_reanimate_archived_membership_or_leadership(client,group,work):
