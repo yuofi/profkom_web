@@ -22,6 +22,8 @@ def _grant(s, task_id, uid, source="mention", active=True):
 
 
 def test_batched_task_readability_matches_per_task_policy(client, work, superuser, make_user):
+    from test_tracker_control_guards import legacy_control
+    legacy_control(work)
     w = work
     public = make_queue(client, w, key="OPEN")
     private = make_queue(client, w, key="HIDE", private=True)
@@ -32,7 +34,7 @@ def test_batched_task_readability_matches_per_task_policy(client, work, superuse
     banned = make_user()
     peer = make_user()
     with db._session() as s:
-        # The season's KKR control task of this block (created when it opened).
+        # The season's KKR control task of this block (archived).
         tasks.append(s.query(KkrControlEpicORM.task_id).filter_by(season_id=w["season"]["season_id"]).first()[0])
         _grant(s, tasks[2], w["outside"].user_id)
         _grant(s, tasks[3], w["outside"].user_id, active=False)

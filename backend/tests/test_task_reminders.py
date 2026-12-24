@@ -11,13 +11,10 @@ import task_reminders as reminders
 from test_v13_tracker import work  # noqa: F401
 
 
-def schedule_path(work):
-    return f"/api/tasks/{work['task']['task_id']}/reminder-schedule"
-
-
-def put(client, work, actor, days_before, revision=1):
-    return client.put(schedule_path(work), headers=actor.headers,
-                      json={"days_before": days_before, "expected_revision": revision})
+def schedule(work):
+    with db._session() as session:
+        row=session.get(TaskReminderScheduleORM,work["task"]["task_id"])
+        return dict(due_at=row.due_at, revision=row.revision, sent_at=row.sent_at, days_before=row.days_before)
 
 
 def recipient_ids():
@@ -25,36 +22,20 @@ def recipient_ids():
         return [uid for uid, in session.query(NotificationORM.user_id).filter_by(kind="task_reminder")]
 
 
-def test_schedule_permissions_dates_and_revision(client, work, superuser):
-    master, member, outsider = (work[name] for name in ("master", "member", "outside"))
-    path = schedule_path(work)
-    deadline = dt(work["task"]["deadline_at"])
-    assert put(client, work, outsider, 2).status_code == 404
-    assert client.get(path, headers=member.headers).status_code == 403
-    assert put(client, work, member, 2).status_code == 403
-
-    empty = client.get(path, headers=master.headers)
-    assert empty.json() == {"revision": 1, "days_before": None, "due_at": None, "sent_at": None}
-    for invalid in [0, 91, True, 1.5]:
-        assert put(client, work, master, invalid).status_code == 422
-    assert put(client, work, master, 90).json()["detail"]["code"] == "task_reminder_in_past"
-
-    saved = put(client, work, master, 2)
-    assert saved.status_code == 200, saved.text
-    due_at = dt(saved.json()["due_at"])
-    assert due_at.astimezone(reminders.MOSCOW).hour == 12
-    assert due_at.astimezone(reminders.MOSCOW).date() == deadline.astimezone(reminders.MOSCOW).date() - timedelta(days=2)
-    assert put(client, work, superuser, None).status_code == 409
-    updated = put(client, work, superuser, None, saved.json()["revision"])
-    assert updated.json() == {"revision": 3, "days_before": None, "due_at": None, "sent_at": None}
-    assert reminders.process_due(due_at) == 0
+def test_moscow_calendar_and_restart(work):
+    assert reminders.due_time('2026-12-23T21:15:00Z') == dt('2026-12-22T09:00:00Z')
+    saved = schedule(work)
+    assert saved['days_before'] == 2
+    assert dt(saved['due_at']) == reminders.due_time(work['task']['deadline_at'])
+    reminders.seed()
+    assert schedule(work) == saved
     assert not recipient_ids()
 
 
 def test_deadline_change_reschedules_and_sends_only_once(client, work, superuser):
-    master, member = work["master"], work["member"]
+    member = work['member']
     task = work["task"]
-    saved = put(client, work, master, 2).json()
+    saved = schedule(work)
     old_due = dt(saved["due_at"])
     new_deadline = dt(task["deadline_at"]) - timedelta(days=3)
     path = f"/api/tasks/{task['task_id']}/assessment-inputs"
@@ -65,57 +46,70 @@ def test_deadline_change_reschedules_and_sends_only_once(client, work, superuser
         "reason": "Сдвиг срока в синтетической задаче",
     })
     assert response.status_code == 200, response.text
-    saved = client.get(schedule_path(work), headers=master.headers).json()
+    saved = schedule(work)
     due_at = dt(saved["due_at"])
     assert due_at == old_due - timedelta(days=3)
-    assert saved["revision"] == 3
+    assert saved["revision"] == 2
 
     assert reminders.process_due(due_at - timedelta(seconds=1)) == 0
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(reminders.process_due, (due_at, due_at))) == [0, 1]
     assert reminders.process_due(due_at + timedelta(seconds=30)) == 0
     assert recipient_ids() == [member.user_id]
-    final = client.get(schedule_path(work), headers=master.headers).json()
+    final = schedule(work)
     assert final["due_at"] is None and dt(final["sent_at"]) == due_at
-    assert final["revision"] == 4
+    assert final["revision"] == 3
 
 
-def test_completion_clears_the_reminder_even_if_reopened(client, work):
-    task, master = work["task"], work["master"]
-    saved = put(client, work, master, 2).json()
-    for status in ("completed", "open"):
-        response = client.post(f"/api/tasks/{task['task_id']}/status", headers=master.headers,
-                               json={"expected_revision": task["revision"], "status": status})
-        assert response.status_code == 200, response.text
-        task = response.json()
-    assert client.get(schedule_path(work), headers=master.headers).json()["due_at"] is None
-    assert reminders.process_due(dt(saved["due_at"])) == 0
+def test_no_delivery_after_completion(client,work):
+    task=work['task']
+    due=dt(schedule(work)['due_at'])
+    result=client.post(f"/api/tasks/{task['task_id']}/status",headers=work['master'].headers,
+                       json={"status":"completed","expected_revision":task['revision']})
+    assert result.status_code==200,result.text
+    assert schedule(work)['due_at'] is None
+    assert reminders.process_due(due)==0
     assert not recipient_ids()
 
 
-def test_due_reminder_checks_recipient_and_scheduler_rights(client, work, superuser):
-    task, master, member = work["task"], work["master"], work["member"]
-    saved = put(client, work, superuser, 2).json()
-    due = dt(saved["due_at"])
-    db.update_user(superuser.user_id, banned=True)
-    assert reminders.process_due(due) == 0
-    state = client.get(schedule_path(work), headers=master.headers).json()
-    assert state["due_at"] is None
-    saved = put(client, work, master, 2, state["revision"]).json()
-    db.update_user(member.user_id, banned=True)
-    assert reminders.process_due(dt(saved["due_at"])) == 0
-    assert not recipient_ids()
+def test_no_late_backfill_or_backlog(client, work):
+    from test_tracker_stage2 import second
+    task=second(client,work,task_type='backlog',assignees=[],deadline_at=None)
     with db._session() as session:
-        assert session.get(TaskReminderScheduleORM, task["task_id"]).due_at is None
-
-
-def test_no_deadline(client, work):
-    with db._session() as session:
-        session.get(TaskORM, work["task"]["task_id"]).deadline_at = None
+        assert session.get(TaskReminderScheduleORM,task['task_id']) is None
+        row=session.get(TaskORM,work['task']['task_id'])
+        row.deadline_at=(reminders.now()+timedelta(days=1)).isoformat()
         session.commit()
-    response = put(client, work, work["master"], 2)
-    assert response.status_code == 422, response.text
-    assert response.json()["detail"]["code"] == "task_reminder_deadline_required"
+    reminders.seed()
+    assert schedule(work)['due_at'] is None
+
+
+def test_reconcile_replaces_manual_schedule(work):
+    original=schedule(work)
+    with db._session() as session:
+        row=session.get(TaskReminderScheduleORM,work['task']['task_id'])
+        row.actor_user_id=work['master'].user_id
+        row.days_before=4
+        row.due_at=(dt(original['due_at'])-timedelta(days=2)).isoformat()
+        session.commit()
+    reminders.seed()
+    assert schedule(work)['due_at']==original['due_at']
+    assert schedule(work)['days_before']==2
+
+
+def test_recheck_assignees_when_due(client, work, make_user):
+    task=work['task']
+    due=dt(schedule(work)['due_at'])
+    new=make_user()
+    path=f"/api/tasks/{task['task_id']}/assignees/"
+    change=client.post(path+str(new.user_id)+'/add',headers=work['master'].headers,
+                       json={'expected_revision':task['revision']})
+    assert change.status_code==200,change.text
+    change=client.post(path+str(work['member'].user_id)+'/remove',headers=work['master'].headers,
+                       json={'expected_revision':change.json()['revision']})
+    assert change.status_code==200,change.text
+    assert reminders.process_due(due)==1
+    assert recipient_ids()==[new.user_id]
 
 
 def test_old_database_adds_reminder_schedule_on_startup_twice(work, tmp_path):

@@ -1,23 +1,18 @@
-"""One durable, optional reminder per task. The notification and consumption commit together."""
+"""One automatic reminder per ordinary task and Moscow deadline date."""
 import asyncio
 from datetime import datetime, time, timedelta, timezone
 import logging
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends
-from pydantic import BaseModel, Field
 from sqlalchemy import event, inspect, or_, select
 from sqlalchemy.orm import Session
 
-from auth import get_current_user, recheck_current_user
-from database import TaskORM, TaskReminderScheduleORM, TaskTrackerORM, db
-from errors import Forbidden, InvalidInput, revision_conflict
+from database import TaskORM, TaskReminderScheduleORM, TaskTrackerORM, db, UserORM
+from notifications import emit
 from participation import dt
-from task_queues import active, task_queue
-from tracker import metadata, visible_task
-from tracker_collaboration import can_remind_assignees, notify_assignees
-from tracker_status import BACKLOG, public_status
-from validation import Command
+from service_account import visible
+from tracker import participants
+from tracker_status import public_status
 
 
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -34,67 +29,21 @@ def stamp(at):
     return at.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
-def due_time(deadline, days_before):
+def due_time(deadline, days_before=2):
     if not deadline:
         return None
     day = dt(deadline).astimezone(MOSCOW).date() - timedelta(days=days_before)
     return datetime.combine(day, time(12), MOSCOW).astimezone(timezone.utc)
 
 
-class ScheduleOut(BaseModel):
-    revision: int
-    days_before: int | None
-    due_at: str | None
-    sent_at: str | None
-
-
-class ScheduleIn(Command):
-    expected_revision: int = Field(ge=1, strict=True)
-    days_before: int | None = Field(ge=1, le=90, strict=True)
-
-
-def projection(row):
-    if row is None:
-        return ScheduleOut(revision=1, days_before=None, due_at=None, sent_at=None)
-    return ScheduleOut(revision=row.revision, days_before=row.days_before,
-                       due_at=row.due_at, sent_at=row.sent_at)
-
-
-def authorized_task(session, task_id, actor):
-    task = visible_task(session, task_id, actor)
-    if not can_remind_assignees(task, metadata(session, task), actor, task_queue(session, task)):
-        raise Forbidden("You cannot configure reminders for this task")
-    return task
-
-
-def update_schedule(task_id, cur, payload):
-    with db.atomic(), db._session() as session:
-        actor = recheck_current_user(cur, working=True).user_id
-        task = authorized_task(session, task_id, actor)
-        row = session.get(TaskReminderScheduleORM, task_id)
-        if projection(row).revision != payload.expected_revision:
-            raise revision_conflict()
-
-        due_at = None
-        if payload.days_before is not None:
-            due = due_time(task.deadline_at, payload.days_before)
-            if due is None:
-                raise InvalidInput("A deadline is required", "task_reminder_deadline_required")
-            if due <= now():
-                raise InvalidInput("The scheduled reminder is already past", "task_reminder_in_past")
-            due_at = stamp(due)
-
-        if row is None:
-            if due_at is None:
-                return projection(None)
-            row = TaskReminderScheduleORM(task_id=task_id, revision=1)
-            session.add(row)
-        row.revision += 1
-        row.days_before = payload.days_before
-        row.due_at = due_at
-        row.actor_user_id = actor if due_at is not None else None
-        row.retry_at = row.sent_at = None
-        return projection(row)
+def anonymize(session, uid, _old_pid, _new_pid):
+    """Cancel pending actions of a purged author. Keep the fact of a past send."""
+    schedules = session.query(TaskReminderScheduleORM).filter_by(actor_user_id=uid)
+    for row in schedules:
+        if row.sent_at is None:
+            clear(row)
+        else:
+            row.actor_user_id = None
 
 
 def clear(row, *, sent_at=None):
@@ -105,36 +54,80 @@ def clear(row, *, sent_at=None):
     row.revision += 1
 
 
-@event.listens_for(Session, "before_flush")
-def sync_schedule_with_task(session, _context, _instances):
-    changed_ids = set()
-    for item in session.dirty:
-        if isinstance(item, TaskORM) and inspect(item).attrs.deadline_at.history.has_changes():
-            changed_ids.add(item.task_id)
-        elif isinstance(item, TaskTrackerORM):
-            attrs = inspect(item).attrs
-            if attrs.status.history.has_changes() or attrs.task_type.history.has_changes():
-                changed_ids.add(item.task_id)
-    if not changed_ids:
-        return
+def desired_time(task, meta):
+    if not task or not meta or meta.task_type != "task" or public_status(meta.status) not in {"open", "in_progress"}:
+        return None
+    return due_time(task.deadline_at)
 
-    rows = session.execute(select(TaskReminderScheduleORM, TaskORM, TaskTrackerORM)
-        .join(TaskORM, TaskORM.task_id == TaskReminderScheduleORM.task_id)
-        .join(TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id)
-        .where(TaskReminderScheduleORM.task_id.in_(changed_ids), TaskReminderScheduleORM.due_at.is_not(None)))
-    for row, task, meta in rows:
-        if meta.task_type == BACKLOG or public_status(meta.status) not in {"open", "in_progress"}:
-            clear(row)
-            continue
-        due = due_time(task.deadline_at, row.days_before)
-        if due is None:
-            clear(row)
-        elif stamp(due) != row.due_at:
-            if due <= now():
+
+def reconcile(session, task_ids=None):
+    """Reuse the indexed queue. Supersede manual schedules and never backfill past noon."""
+    at = now()
+    query = session.query(TaskORM, TaskTrackerORM, TaskReminderScheduleORM).join(
+        TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id
+    ).outerjoin(TaskReminderScheduleORM, TaskReminderScheduleORM.task_id == TaskORM.task_id)
+    if task_ids is None:
+        query = query.filter(or_(TaskReminderScheduleORM.due_at.is_not(None),
+            (TaskTrackerORM.task_type == "task") & TaskORM.deadline_at.is_not(None)
+            & TaskTrackerORM.status.in_(("open", "in_progress", "assigned", "help_required", "needs_revision"))))
+    else:
+        query = query.filter(TaskORM.task_id.in_(task_ids))
+    for task, meta, row in query:
+        due = desired_time(task, meta)
+        if row and row.actor_user_id is None and due and row.due_at == stamp(due):
+            continue  # never drop a queued event when a worker restarts after noon
+        if not due or due <= at:
+            if row and row.due_at:
                 clear(row)
-            else:
-                row.due_at, row.retry_at = stamp(due), None
-                row.revision += 1
+            continue
+        if row is None:
+            row = TaskReminderScheduleORM(task_id=task.task_id, revision=0)
+            session.add(row)
+        row.revision += 1
+        row.days_before, row.due_at = 2, stamp(due)
+        row.actor_user_id = row.retry_at = row.sent_at = None
+
+
+@event.listens_for(Session, "before_flush")
+def track(session, _context, _instances):
+    for obj in (*session.new, *session.dirty):
+        if not isinstance(obj, (TaskORM, TaskTrackerORM)):
+            continue
+        fields = ("deadline_at",) if isinstance(obj, TaskORM) else ("status", "task_type")
+        if obj in session.new or any(inspect(obj).attrs[f].history.has_changes() for f in fields):
+            session.info.setdefault("deadline_changes", set()).add(obj.task_id)
+
+
+@event.listens_for(Session, "before_commit")
+def sync_schedule_with_task(session):
+    if session.info.get("profkom_read_context") is not None:
+        return
+    session.flush()
+    ids = list(session.info.pop("deadline_changes", ()))
+    for i in range(0, len(ids), 400):
+        reconcile(session, ids[i:i+400])
+
+
+@event.listens_for(Session, "after_rollback")
+def reset_changes(session):
+    session.info.pop("deadline_changes", None)
+
+
+def seed():
+    with db.atomic(), db._session() as session:
+        reconcile(session)
+
+
+def notify_assignees(session, task, due):
+    assigned = {a.assignee_user_id for a in participants(session, task.task_id) if a.status != "cancelled"}
+    recipients = [uid for uid, in session.query(UserORM.user_id).filter(
+        UserORM.user_id.in_(assigned), UserORM.account_state == "active",
+        UserORM.banned.is_(False), visible()
+    ) if db.can_read_task(uid, task, session)]
+    emit(session, recipients, "task_reminder",
+         dict(task_id=task.task_id, title=task.title, deadline_at=task.deadline_at, days_before=2),
+         f"deadline:{task.task_id}:{stamp(due)}")
+    return len(recipients)
 
 
 def process_due(at=None):
@@ -155,18 +148,13 @@ def process_due(at=None):
                         or (row.retry_at and row.retry_at > timestamp)):
                     continue
                 task = session.get(TaskORM, task_id)
-                actor = row.actor_user_id
-                if (not task or not task.deadline_at or dt(task.deadline_at) <= at
-                        or not active(session, actor) or not db.can_read_task(actor, task, session)
-                        or not can_remind_assignees(task, metadata(session, task), actor, task_queue(session, task))):
+                meta = session.query(TaskTrackerORM).filter_by(task_id=task_id).first()
+                current_due = desired_time(task, meta)
+                if (row.actor_user_id is not None or not current_due or stamp(current_due) != row.due_at
+                        or at.astimezone(MOSCOW).date() != current_due.astimezone(MOSCOW).date()):
                     clear(row)
                     continue
-                current_due = stamp(due_time(task.deadline_at, row.days_before))
-                if current_due > timestamp:
-                    row.due_at, row.retry_at = current_due, None
-                    row.revision += 1
-                    continue
-                count = notify_assignees(session, task, None, f"task-reminder-scheduled:{task_id}:{revision}")
+                count = notify_assignees(session, task, current_due)
                 clear(row, sent_at=timestamp if count else None)
             sent += count
         except Exception:
@@ -176,18 +164,6 @@ def process_due(at=None):
                 if row is not None and row.revision == revision and row.due_at is not None:
                     row.retry_at = stamp(at + timedelta(minutes=5))
     return sent
-
-
-def register_routes(router):
-    @router.get("/tasks/{task_id}/reminder-schedule", response_model=ScheduleOut)
-    def get_schedule(task_id: str, cur=Depends(get_current_user)):
-        with db._session() as session:
-            authorized_task(session, task_id, cur.user_id)
-            return projection(session.get(TaskReminderScheduleORM, task_id))
-
-    @router.put("/tasks/{task_id}/reminder-schedule", response_model=ScheduleOut)
-    def put_schedule(task_id: str, payload: ScheduleIn, cur=Depends(get_current_user)):
-        return update_schedule(task_id, cur, payload)
 
 
 def register_worker(app):
@@ -205,6 +181,7 @@ def register_worker(app):
                 pass
 
     async def start():
+        await asyncio.to_thread(seed)
         loop = asyncio.get_running_loop()
         stop = asyncio.Event()
         running[loop] = stop, loop.create_task(run(stop))

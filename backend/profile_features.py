@@ -316,6 +316,8 @@ def collect_delivery_event(session, recipient, kind, payload, event_key, prefere
         return
     channels = json.loads(row.preferences_json).get(category, {})
     reference = next(((k.removesuffix("_id"), str(payload[k])) for k in ("task_id", "request_id", "registration_user_id", "pgas_entry_id", "entry_id", "block_id") if payload.get(k) is not None), None)
+    if kind == "task_kkr_summon" and payload.get("season_id"):
+        reference = ("season", payload["season_id"])
     if reference is None:
         return
     created = now()

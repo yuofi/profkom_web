@@ -170,10 +170,6 @@ def correct(kind, id, revision, target_id, reason, uid):
             if kind == "event":
                 obj.season_id = target_id
                 obj.revision += 1
-            if carry_forward:
-                # A reopened, unassessed task may still be linked to the old KKR epic.
-                from kkr_control import unlink_work
-                unlink_work(s, id)
             for item in [*tasks, *merits]:
                 if isinstance(item,TaskORM):
                     from tracker import metadata, activity

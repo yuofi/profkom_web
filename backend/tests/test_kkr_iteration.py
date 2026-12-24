@@ -404,136 +404,62 @@ def test_coefficients_scale_raw_once_and_zero(client,work,superuser):
     with db._session() as session:assert sum(c.score or 0 for c in session.query(ContributionORM).filter_by(season_id=sid))==raw
 
 
-def test_control_idempotent_remains_open_when_complete(client,work,superuser,make_user):
-    hr=make_user();db.create_block(Block(name='Control HR',master='',is_hr=True))
+def test_control_projection_follows_current_leaders_without_synthetic_tasks(client, work, make_user, make_hr):
+    hr, _=make_hr(block_name='Reminder HR')
+    task=work['task']
+    path=f"/api/seasons/{task['season_id']}/kkr-control"
+    def mine(actor):
+        return client.get(path+'?personal=true',headers=actor.headers).json()['items']
+    assert not mine(work['member'])
+    assert mine(work['master'])[0]['open_tasks'][0]['task_id']==task['task_id']
+    other=make_user()
+    db.set_block_leader(work['block']['name'],other.user_id)
+    assert not mine(work['master'])
+    close_task(task)
+    assert mine(other)[0]['missing_count']==1
+    assert mine(other)[0]['missing_tasks'][0]['missing_assignees']==[]
+    assert 'task_id' not in client.get(path,headers=hr.headers).json()['items'][0]
     with db._session() as session:
-        session.get(BlockORM,'Control HR').master_user_id=hr.user_id
-        session.add(RoleAssignmentORM(role_assignment_id='control-hr-master',user_id=hr.user_id,role='master',scope_kind='block',scope_id='Control HR',revision=1));session.commit()
-    task=work['task'];close_task(task)
-    from kkr_control import sync_for_season
-    with db.atomic():
-      with db._session() as session:
-        sync_for_season(session,task['season_id'],superuser.user_id)
-        count=session.query(KkrControlEpicORM).count()
-        from tracker_collaboration_models import TaskAccessGrantORM
-        grants={ (g.task_id,g.user_id):(g.granted_at,g.granted_by_user_id,g.source) for g in session.query(TaskAccessGrantORM)}
-        sync_for_season(session,task['season_id'],superuser.user_id)
-        assert session.query(KkrControlEpicORM).count()==count
-        assert {(g.task_id,g.user_id):(g.granted_at,g.granted_by_user_id,g.source) for g in session.query(TaskAccessGrantORM)}==grants
-        assert all(session.query(TaskTrackerORM).filter_by(task_id=r.task_id).one().status=='open' for r in session.query(KkrControlEpicORM))
-    response=client.get('/api/seasons/'+task['season_id']+'/kkr-control',headers=superuser.headers)
-    assert response.status_code==200,response.text
-    assert any(row['missing_count'] for row in response.json()['items'])
+        assert session.query(KkrControlEpicORM).count()==0
 
 
-def test_control_gets_are_read_only_and_no_accounting_on_epic(client,work,superuser):
-    from sqlalchemy import event
-    from database import engine
-    sid=work['task']['season_id'];statements=[]
-    def trace(_c,_cur,statement,_params,_context,_many):statements.append(statement.strip().split()[0].upper())
-    event.listen(engine,'before_cursor_execute',trace)
-    try:
-        result=client.get('/api/seasons/'+sid+'/kkr-control',headers=superuser.headers)
-        assert result.status_code==200,result.text
-        assert not set(statements)&{'INSERT','UPDATE','DELETE'}
-    finally:event.remove(engine,'before_cursor_execute',trace)
-    assert result.json()['items']
-    control=result.json()['items'][0]
-    response=client.get('/api/tasks/'+control['task_id']+'/accounting-batch',headers=superuser.headers)
-    assert response.status_code in (409,422)
-
-
-def test_control_leader_transfer_revokes_old_single_grant(client,work,superuser,make_user):
-    sid=work['task']['season_id']
-    controls=client.get('/api/seasons/'+sid+'/kkr-control',headers=superuser.headers).json()['items']
-    control=next(item for item in controls if item['source_kind']=='block')
-    old=work['master'];new=make_user()
-    assert client.get('/api/tasks/'+control['task_id'],headers=old.headers).status_code==200
-    card=client.get('/api/blocks/'+work['block']['block_id'],headers=superuser.headers).json()
-    response=client.put('/api/blocks/'+work['block']['block_id']+'/leader',headers=superuser.headers,json=dict(user_id=new.user_id,expected_revision=card['revision']))
-    assert response.status_code==200,response.text
-    assert client.get('/api/tasks/'+control['task_id'],headers=new.headers).status_code==200
-    assert client.get('/api/tasks/'+control['task_id'],headers=old.headers).status_code in (403,404)
-    result=client.get('/api/seasons/'+sid+'/kkr-control',headers=superuser.headers).json()['items']
-    assert next(item for item in result if item['control_id']==control['control_id'])['responsibles'][0]['user_id']==new.user_id
-
-
-def test_control_hooks_fallback_chair_and_successful_season_end(client,work,superuser):
-    task=work['task'];sid=task['season_id']
+def test_shared_summon_cooldown_without_mentions(client,work,hr_roles,monkeypatch):
+    from database import NotificationORM
+    import kkr_control
+    path=f"/api/seasons/{work['task']['season_id']}/kkr-control"
+    result=client.post(path+'/remind',headers=hr_roles['master'].headers)
+    assert result.status_code==200,result.text
+    assert result.json()['recipient_count']==1
+    retry=client.post(path+'/remind',headers=hr_roles['deputy'].headers)
+    assert retry.status_code==409 and retry.json()['detail']['code']=='kkr_reminder_cooldown'
+    timing=client.get(path+'?timing_only=true',headers=hr_roles['deputy'].headers).json()
+    assert timing['next_allowed_at']==result.json()['next_allowed_at']
     with db._session() as session:
-        control=session.query(KkrControlEpicORM).filter_by(season_id=sid,source_kind='block').one()
-        from database import TaskQueueORM
-        assert session.get(TaskQueueORM,control.queue_id).owner_user_id==superuser.user_id
-    season=client.get('/api/seasons',headers=superuser.headers).json()
-    season=next(s for s in season if s['season_id']==sid) if isinstance(season,list) else next(s for s in season['items'] if s['season_id']==sid)
-    response=client.post('/api/seasons/'+sid+'/begin-summary',headers=superuser.headers,json=dict(expected_revision=season['revision']))
-    assert response.status_code==200,response.text
-    response=client.post('/api/seasons/'+sid+'/close',headers=superuser.headers,json=dict(expected_revision=response.json()['revision']))
-    assert response.status_code==409,response.text
-    assert all(item['status']=='open' for item in client.get('/api/seasons/'+sid+'/kkr-control',headers=superuser.headers).json()['items'])
-    close_task(task);value=batch(client,task,superuser);data=payload(value);data['assignments'][0]['excluded']=True
-    assert client.put('/api/tasks/'+task['task_id']+'/accounting-batch',headers=superuser.headers,json=data).status_code==200
-    response=client.post('/api/seasons/'+sid+'/close',headers=superuser.headers,json=dict(expected_revision=season['revision']+1))
-    assert response.status_code==200,response.text
-    assert all(item['status']=='closed' for item in client.get('/api/seasons/'+sid+'/kkr-control',headers=superuser.headers).json()['items'])
-
-
-def test_reminders_use_normal_mentions_and_allow_repeats(client,work,superuser,make_hr):
-    hr,_=make_hr(block_name='Reminder HR')
-    task=work['task'];sid=task['season_id'];close_task(task)
-    with db._session() as session:
-        from database import NotificationORM
-        before=session.query(NotificationORM).filter_by(user_id=work['master'].user_id,kind='task_mention').count()
-    path='/api/seasons/'+sid+'/kkr-control/remind'
-    assert client.post(path,headers=work['master'].headers).status_code==403
-    for _ in range(2):
-        result=client.post(path,headers=hr.headers)
-        assert result.status_code==200,result.text
-        assert result.json()['comments_created']==1
-    with db._session() as session:
-        assert session.query(NotificationORM).filter_by(user_id=work['master'].user_id,kind='task_mention').count()==before+2
-    controls=client.get('/api/seasons/'+sid+'/kkr-control',headers=hr.headers).json()['items']
-    control=next(item for item in controls if item['source_kind']=='block' and item['source_id']==work['block']['block_id'])
-    comments=client.get('/api/tasks/'+control['task_id']+'/comments',headers=hr.headers)
-    assert comments.status_code==200,comments.text
-    assert len(comments.json()['items'])==2
-    for comment in comments.json()['items']:
-        assert comment['task_id']==control['task_id'] and comment['author']['user_id']==hr.user_id
-        assert [person['user_id'] for person in comment['mentioned_users']]==[work['master'].user_id]
-        assert f'[Участник {work["master"].user_id}](/contacts/{work["master"].user_id})' in comment['content']['body']
-        assert 'Задач к закрытию — **0**' in comment['content']['body']
-        assert 'Закрытых задач без ККР — **1**' in comment['content']['body']
+        assert not session.query(NotificationORM).filter_by(kind='task_mention').count()
+        assert session.query(NotificationORM).filter_by(kind='task_kkr_summon').one().user_id==work['master'].user_id
+    monkeypatch.setattr(kkr_control,'now',lambda:kkr_control.dt(timing['next_allowed_at']))
+    assert client.post(path+'/remind',headers=hr_roles['deputy'].headers).status_code==200
 
 
 def test_reminder_counts_open_and_closed_work_separately(client, work, make_hr):
     from test_tracker_stage2 import second
     from test_v13_tracker import close_by_author
-
+    from database import NotificationORM
+    import json
     hr, _ = make_hr(block_name='Reminder HR')
     path = f"/api/seasons/{work['task']['season_id']}/kkr-control"
-    controls = client.get(path, headers=hr.headers).json()['items']
-    control = next(row for row in controls if row['source_id'] == work['block']['block_id'])
-    comments = f"/api/tasks/{control['task_id']}/comments"
-
-    def summon(unclosed, missing):
-        response = client.post(path + '/remind', headers=hr.headers)
-        assert response.status_code == 200, response.text
-        assert response.json()['comments_created'] == 1
-        messages = client.get(comments, headers=hr.headers).json()['items']
-        assert any(f'Задач к закрытию — **{unclosed}**' in row['content']['body'] and
-                   f'Закрытых задач без ККР — **{missing}**' in row['content']['body']
-                   for row in messages)
-
-    # A task is not linked to the control until closure. Its deadline is still ahead.
-    summon(1, 0)
-    for status in ('in_progress', 'completed'):
-        task = second(client, work)
-        response = client.post(f"/api/tasks/{task['task_id']}/status", headers=work['master'].headers,
-                               json=dict(status=status, expected_revision=task['revision']))
-        assert response.status_code == 200, response.text
-    summon(3, 0)
-    close_by_author(client, work['task']['task_id'], work['master'])
-    summon(2, 1)
+    for status in ('in_progress','completed'):
+        task=second(client,work)
+        result=client.post(f"/api/tasks/{task['task_id']}/status",headers=work['master'].headers,
+                           json=dict(status=status,expected_revision=task['revision']))
+        assert result.status_code==200,result.text
+    close_by_author(client,work['task']['task_id'],work['master'])
+    result=client.post(path+'/remind',headers=hr.headers)
+    assert result.status_code==200,result.text
+    with db._session() as session:
+        row=session.query(NotificationORM).filter_by(kind='task_kkr_summon').one()
+        team,=json.loads(row.payload_json)['teams']
+        assert team['open']==2 and team['missing']==1
 
 
 def test_reminder_skips_non_work_cancelled_seasonless_and_filled_tasks(client, work, make_hr):
@@ -555,7 +481,7 @@ def test_reminder_skips_non_work_cancelled_seasonless_and_filled_tasks(client, w
     assert response.status_code == 200, response.text
     response = client.post(f"/api/seasons/{task['season_id']}/kkr-control/remind", headers=hr.headers)
     assert response.status_code == 200, response.text
-    assert response.json()['comments_created'] == 0
+    assert response.json()['recipient_count'] == 0
 
 
 def test_reminder_keeps_sibling_subevents_and_recipients_separate(client, hierarchy, make_hr):
@@ -572,15 +498,15 @@ def test_reminder_keeps_sibling_subevents_and_recipients_separate(client, hierar
     close_by_author(client, to_close['task_id'], head)
 
     path = f"/api/seasons/{hierarchy['season']['season_id']}/kkr-control"
-    assert require(client.post(path + '/remind', headers=hr.headers))['comments_created'] == 2
+    assert require(client.post(path + '/remind', headers=hr.headers))['recipient_count'] == 2
     items = require(client.get(path, headers=hr.headers))['items']
     for sub, leader, unclosed, missing in [(first, 'responsible_a', 1, 0), (second, 'responsible_b', 0, 1)]:
         control = next(row for row in items if row['source_id'] == sub['subevent_id'])
-        comments = require(client.get(f"/api/tasks/{control['task_id']}/comments", headers=hr.headers))
-        comment, = comments['items']
-        assert [user['user_id'] for user in comment['mentioned_users']] == [hierarchy[leader].user_id]
-        assert f'Задач к закрытию — **{unclosed}**' in comment['content']['body']
-        assert f'Закрытых задач без ККР — **{missing}**' in comment['content']['body']
+        person=hierarchy[leader]
+        personal=require(client.get(path+'?personal=true',headers=person.headers))['items']
+        only,=personal
+        assert only['source_id']==control['source_id']
+        assert len(only['open_tasks'])==unclosed and only['missing_count']==missing
 
 
 def test_immediate_mark_does_not_reconcile_controls(client,work,superuser,monkeypatch):
@@ -589,18 +515,11 @@ def test_immediate_mark_does_not_reconcile_controls(client,work,superuser,monkey
     sid=work['task']['season_id'];summary=db.get_season_summary(sid,superuser.user_id)
     statements=[]
     def trace(_c,_cur,statement,_params,_context,_many):statements.append(statement.lower())
-    import kkr_control_hooks
-    reconciliations=[]
-    original=kkr_control_hooks.reconcile
-    def reconcile(*args,**kwargs):
-        reconciliations.append(True);return original(*args,**kwargs)
-    monkeypatch.setattr(kkr_control_hooks,'reconcile',reconcile)
     event.listen(engine,'before_cursor_execute',trace)
     try:
         response=client.put('/api/seasons/'+sid+'/summary/decisions/'+str(work['member'].user_id),headers=superuser.headers,
             json=dict(expected_version=summary.version,decisions=['nice']))
         assert response.status_code==200,response.text
-        assert not reconciliations
         assert not any('kkr_control_epics' in sql and sql.lstrip().split()[0] in {'insert','update','delete'} for sql in statements)
     finally:event.remove(engine,'before_cursor_execute',trace)
 
@@ -718,8 +637,6 @@ def test_summary_coefficient_sql_regression_has_constant_mapping_queries(work,su
 def test_legacy_reserved_queue_collision_refuses_without_hijacking(client,superuser,make_user):
     from datetime import datetime,timedelta,timezone
     from database import SeasonORM,TaskQueueORM,TaskORM
-    from errors import Conflict
-    from kkr_control import sync_for_season
     other=make_user();stamp=datetime.now(timezone.utc)
     with db._session() as session:
         # A synthetic pre-migration snapshot, before managed controls existed.
@@ -729,10 +646,8 @@ def test_legacy_reserved_queue_collision_refuses_without_hijacking(client,superu
         session.add(__import__('database').TaskQueueORM(queue_id='legacy-collision-queue',name='Existing user queue',key='KKR',
             scope_kind='queue',scope_id='legacy-collision-queue',owner_user_id=other.user_id,is_private=False,is_default=False,next_task_number=1,revision=3,created_at=now()))
         session.commit()
-    with pytest.raises(Conflict) as refused:
-      with db.atomic():
-        with db._session() as session:sync_for_season(session,'legacy-collision-season',superuser.user_id)
-    assert refused.value.code=='control_queue_conflict'
+    controls=client.get('/api/seasons/legacy-collision-season/kkr-control',headers=superuser.headers)
+    assert controls.status_code==200
     with db._session() as session:
         queue=session.get(TaskQueueORM,'legacy-collision-queue')
         assert queue.name=='Existing user queue' and queue.owner_user_id==other.user_id and not queue.is_private and queue.revision==3
@@ -743,9 +658,9 @@ def test_existing_read_repair_never_bootstraps_control_on_get(client,work,superu
     from domain_models import BlockMetaORM
     db.create_block(Block(name='Read repair legacy block',master=''))
     with db._session() as session:
-        # Since GL-05 create_block, a write, makes the block identity and with it its control.
+        # Since GL-05 create_block, a write, makes the block identity without a control ticket.
         meta=session.query(BlockMetaORM).filter_by(legacy_name='Read repair legacy block').one()
-        assert session.query(KkrControlEpicORM).filter_by(source_kind='block',source_id=meta.block_id).count()==1
+        assert session.query(KkrControlEpicORM).filter_by(source_kind='block',source_id=meta.block_id).count()==0
         before=session.query(KkrControlEpicORM).count()
     response=client.get('/api/blocks',headers=superuser.headers)
     assert response.status_code==200,response.text
@@ -755,7 +670,7 @@ def test_existing_read_repair_never_bootstraps_control_on_get(client,work,superu
         assert session.query(BlockMetaORM).filter_by(legacy_name='Read repair legacy block').one().block_id==meta.block_id
     person=make_user();db.set_block_leader('Read repair legacy block',person.user_id)
     with db._session() as session:
-        assert session.query(KkrControlEpicORM).filter_by(source_kind='block',source_id=meta.block_id).count()==1
+        assert session.query(KkrControlEpicORM).filter_by(source_kind='block',source_id=meta.block_id).count()==0
 
 
 @pytest.mark.parametrize('second_kind',['block_volunteer','block_task'],ids=['source-sum','participant-total'])
@@ -907,12 +822,7 @@ def test_reminder_circle_is_the_hr_master_and_the_hr_deputy(client,work,remind_r
     response=client.post('/api/seasons/'+sid+'/kkr-control/remind',headers=actor.headers)
     assert response.status_code==(200 if permitted else 403),response.text
     if permitted:
-        # The summon is a real mention in the block's control ticket, written by the caller.
-        assert response.json()['comments_created']==1
-        items=client.get('/api/seasons/'+sid+'/kkr-control',headers=actor.headers).json()['items']
-        control=next(item for item in items if item['source_kind']=='block' and item['source_id']==work['block']['block_id'])
-        comments=client.get('/api/tasks/'+control['task_id']+'/comments',headers=actor.headers).json()['items']
-        assert [comment['author']['user_id'] for comment in comments]==[actor.user_id]
+        assert response.json()['recipient_count']==1
 
 
 @pytest.mark.parametrize('state',['planned','closed'])

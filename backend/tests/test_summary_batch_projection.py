@@ -68,6 +68,8 @@ def test_mark_with_a_hundred_people_and_six_hundred_credits_has_bounded_sql(clie
 
 
 def test_batch_mask_matches_uncached_policy_after_real_grant_role_staff_and_account_changes(client,work,superuser,make_user):
+    from test_tracker_control_guards import legacy_control
+    legacy_control(work)
     from support_models import SupportConfigORM,SupportStaffORM,FeedbackORM
     master,member,outside=work['master'],work['member'],work['outside'];sid=work['task']['season_id'];stamp=now()
     with db.atomic():

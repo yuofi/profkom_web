@@ -106,7 +106,7 @@ def test_ticket_author_keeps_executor_actions_without_the_sharing_right(client, 
     assert "manage_task_access" in ordinary["capabilities"]
 
 
-def test_report_author_and_queue_owner_can_remind_support_assignee(client, superuser, make_user):
+def test_support_has_no_manual_reminders(client, superuser, make_user):
     master, settings = setup_support(client, superuser, make_user)
     author, assignee, staff, outsider = (make_user() for _ in range(4))
     ok(req(client, master, "put", "/support/staff", {
@@ -122,12 +122,11 @@ def test_report_author_and_queue_owner_can_remind_support_assignee(client, super
     def send(actor):
         return req(client, actor, "post", path + "/reminders", {"idempotency_key": str(uuid.uuid4())})
 
-    for actor in (author, master):
-        assert "remind_task_assignees" in ok(req(client, actor, "get", path))["capabilities"]
-        assert ok(send(actor)) == {"recipient_count": 1}
-    assert "remind_task_assignees" not in ok(req(client, staff, "get", path))["capabilities"]
-    assert send(staff).status_code == 403
+    for actor in (author, master, staff):
+        assert "remind_task_assignees" not in ok(req(client, actor, "get", path))["capabilities"]
+        assert send(actor).status_code == 404
     assert send(outsider).status_code == 404
+
 
 
 def test_support_staff_assignment_revocation_and_private_notes(client, superuser, make_user):

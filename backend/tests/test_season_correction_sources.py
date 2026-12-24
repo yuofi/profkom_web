@@ -41,7 +41,7 @@ def test_event_move_preview_counts_same_complete_hierarchy_without_mutation(clie
         assert (session.query(SeasonCorrectionORM).count(), session.query(AuditLogORM).count()) == before
 
 
-def test_event_move_keeps_control_epics_in_original_season_and_creates_target_controls(client,merit_context):
+def test_event_move_changes_projection_without_creating_epics(client,merit_context):
     from datetime import datetime,timedelta,timezone
     from database import TaskORM,TaskTrackerORM
     from domain_models import KkrControlEpicORM
@@ -62,7 +62,7 @@ def test_event_move_keeps_control_epics_in_original_season_and_creates_target_co
         assert session.get(TaskORM,task['task_id']).season_id==target['season_id']
         assert all(session.get(TaskORM,task_id).season_id==source['season_id'] for task_id in originals.values())
         targets={r.source_kind:r.task_id for r in session.query(KkrControlEpicORM).filter_by(season_id=target['season_id']) if r.source_id in {eid,context['subevent']['subevent_id']}}
-        assert targets.keys()==originals.keys() and all(targets[k]!=originals[k] for k in targets)
+        assert not targets and not originals
         assert session.query(ContributionORM).count()==before_credits
     previous=request(client,chair,'GET',f"/seasons/{source['season_id']}/kkr-control")['items']
     current=request(client,chair,'GET',f"/seasons/{target['season_id']}/kkr-control")['items']

@@ -35,6 +35,7 @@ from test_bot_api import BOT, HASH, at, body, sql
 from test_bot_link import application, confirm, issue, register
 from test_retention_release_criteria import archive
 from test_v13_registration import filled, vk_applicant
+from test_event_head_descendant_access import hierarchy  # noqa:F401
 from test_v13_tracker import work  # noqa: F401
 
 WORK, REPORT, PREFS = "/api/bot/v1/work", "/api/bot/v1/report", "/api/profile/me/notification-preferences"
@@ -530,6 +531,7 @@ def test_the_route_map_mirrors_the_frontend_target_route():
 
 
 @pytest.mark.parametrize("kind,ident,path", [
+    ("kkr_pending", "winter", "/seasons/winter?tab=pending"),
     ("event", "e-1", "/events/e-1"), ("subevent", "s-1", "/subevents/s-1"), ("task", "task-1", "/tasks/task-1"),
     ("task_queue", "q-1", "/tasks/queues/q-1"), ("block", "b-1", "/blocks/b-1"), ("report", "r-1", "/reports/r-1"),
     ("material", "m-1", "/materials/m-1"), ("season", "x-1", "/seasons/x-1"), ("pgas", "12", "/pgas"),
@@ -1039,3 +1041,26 @@ def test_a_report_with_50_results_reads_the_rows_once(client, enabled, make_user
     assert len([s for s in statements if s.startswith("UPDATE notification_delivery_events")]) == 1
     states = [vk_row(d["delivery_id"])["state"] for d in handed]
     assert states == ["sent"] * 40 + ["pending"] * 5 + ["failed"] * 3 + ["denied"] * 2
+
+
+def test_personal_kkr_groups_two_responsibilities_at_delivery(client, enabled, hierarchy, make_hr, superuser):
+    from test_event_head_descendant_access import payload, require
+    hr, _=make_hr(block_name='Reminder HR')
+    first, second=hierarchy['subs']
+    lead=second['leaders'][0]
+    person=hierarchy['responsible_a']
+    require(client.put('/api/role-assignments/'+lead['role_assignment_id']+'/deputies', headers=superuser.headers,
+                       json={'expected_revision':lead['revision'],'user_ids':[person.user_id]}))
+    for sub, organizer in [(first,'organizer_a'),(second,'organizer_b')]:
+        require(client.post('/api/tasks',headers=hierarchy['head'].headers,json=payload(hierarchy,sub,hierarchy[organizer])))
+    sid=hierarchy['season']['season_id']
+    linked(person.user_id,12345)
+    prefer(person.user_id,tracker=('vk',))
+    result=require(client.post(f'/api/seasons/{sid}/kkr-control/remind',headers=hr.headers))
+    assert result['recipient_count']==2
+    delivery,=poll(client)
+    assert delivery['peer_id']==12345
+    assert delivery['text'].endswith(f'/seasons/{sid}?tab=pending')
+    assert all(sub['title'] in delivery['text'] for sub in (first,second))
+    assert 'Итого — закрыть задач: 2' in delivery['text']
+    assert len(rows(user_id=person.user_id,channel='vk'))==1
