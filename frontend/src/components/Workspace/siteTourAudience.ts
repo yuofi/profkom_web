@@ -1,11 +1,11 @@
+import { pilot } from "../../utils/api/collection.api";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { Participation, Session } from "../../utils/api/contract";
 import { eventsApi } from "../../utils/api/events.api";
 import { membershipApi } from "../../utils/api/membership.api";
 import { keys } from "../../utils/api/queryKeys";
-import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import { workspaceApi, type Workday } from "../../utils/api/workspace.api";
-import { getBlockRoute, getEventRoute, getEventTasksRoute, getTaskCreateRoute } from "../../utils/routes";
+import { getBlockRoute, getEventRoute } from "../../utils/routes";
 import { can, isWorkingSession } from "../../utils/session";
 import { genericSiteTourLeadershipStep, getSiteTourLeadershipSteps, type SiteTourLeadershipTeam, type SiteTourTeamRole } from "./siteTourLeadershipSteps";
 import { useSiteTourPreview, type SiteTourPreviewRole } from "./siteTourPreview";
@@ -55,7 +55,6 @@ function teamId(scope: SiteTourLeadershipTeam) {
 
 type AudienceContext = {
   approvals?: Workday["approvals"];
-  canCreateTask?: boolean;
   participation?: Participation;
   teams?: readonly SiteTourLeadershipTeam[];
   previewRole?: SiteTourPreviewRole;
@@ -67,19 +66,7 @@ const decisionsStep: SiteTourStep = {
   anchor: "main #workspace-decisions",
   title: "Требует решения",
   body: "Здесь собраны заявки, которые ждут твоего ответа. Число рядом с разделом показывает, сколько заявок можно рассмотреть.",
-  points: ["Открой нужный раздел из карточки, чтобы прочитать заявку и принять решение."],
-};
-
-const newTaskStep: SiteTourStep = {
-  group: "tracker",
-  to: getTaskCreateRoute(),
-  anchor: "main form",
-  title: "Новая задача",
-  body: "Выбери доступную очередь и опиши, какой результат ждёшь от задачи.",
-  points: [
-    "Укажи дедлайн, если он известен. Список исполнителей зависит от очереди и твоих прав.",
-    "Для знакомства с формой достаточно её открыть.",
-  ],
+  points: ["Открой нужный раздел и проверь, кто подал заявку и в какой блок. Сверь этап согласования, прежде чем принимать решение."],
 };
 
 function coveredActions(steps: readonly SiteTourStep[]) {
@@ -124,13 +111,18 @@ export function buildSiteTourSteps(session: Session, context: AudienceContext = 
       if (role) scopedSteps.push(genericSiteTourLeadershipStep(kind, role));
     }
   }
-  const showSubeventTasks = !selected.some(({ scope }) => scope.kind === "subevent") && (
-    (!previewRole && session.service_account) || selected.some(({ scope }) => scope.kind === "event") || previewRole === "organizer" ||
-    context.participation?.events.some(item => item.roles.some(role => role !== "subevent_hr"))
-  );
   const myBlock = context.participation?.blocks[0];
   const myEvent = context.participation?.events[0];
-  const intro = base.filter(step => step.group !== "tracker").map(step => {
+  const closing = base.filter(step => step.group === "contacts" || step.group === "resources" || step.group === "tracker");
+  const intro = base.filter(step => {
+    if (closing.includes(step)) return false;
+    if (step.title === "Ачивки") return pilot && !session.service_account && !previewRole;
+    if (step.title === "С чего начать в своём блоке") return !!myBlock;
+    if (session.service_account || previewRole) {
+      return !["История участия", "Как с тобой связаться", "Что присылать вне сайта", "Как вступить в блок"].includes(step.title);
+    }
+    return true;
+  }).map(step => {
     if (previewRole && step.title === "Мой профиль") {
       return {
         ...step, anchor: 'main section:has(> div > a[href="/support"])',
@@ -145,33 +137,23 @@ export function buildSiteTourSteps(session: Session, context: AudienceContext = 
       return { ...step, to: "/profile/settings", anchor: "main h1",
         prompt: "Привязка бота и настройки участника описаны в этом шаге." };
     }
+    if (step.title === "С чего начать в своём блоке" && myBlock) {
+      return { ...step, to: getBlockRoute(myBlock.block_id), anchor: 'main [aria-label="Действия блока"]' };
+    }
     if (step.title === "Карточка блока" && myBlock) {
-      return { ...step, to: getBlockRoute(myBlock.block_id), anchor: 'main [aria-label="Действия блока"]', follow: undefined, views: undefined };
+      return { ...step, to: getBlockRoute(myBlock.block_id), anchor: 'main section:has(> div > [data-site-tour-anchor="block-leaders"])', prompt: undefined, follow: undefined, views: undefined };
     }
     if (step.title === "Подмероприятия" && myEvent) {
-      return { ...step, to: getEventRoute(myEvent.event_id), anchor: "main #subevents", follow: undefined, views: undefined };
+      return { ...step, to: getEventRoute(myEvent.event_id), anchor: "main #subevents", prompt: undefined, follow: undefined, views: undefined };
     }
     return step;
   })
     .flatMap(step => step.title === "Сегодня" && context.approvals?.some(item => item.count > 0) ? [step, decisionsStep] : [step]);
-  const exampleTaskScope = previewRole && context.teams?.find(example => can(example.team, "create_task"));
-  const organizerExample = previewRole === "organizer" && context.teams?.find(example => example.kind === "subevent");
-  const showTaskCreation = context.canCreateTask && (!previewRole || !scopedSteps.some(step => step.to.startsWith("/tasks/new")));
-  const tracker = base.filter(step => step.group === "tracker" && (showSubeventTasks || step.title !== "Задачи подмероприятия"))
-    .flatMap(step => {
-      if (step.title === "Задачи подмероприятия" && organizerExample) {
-        return [{ ...step, to: getEventTasksRoute({ kind: "subevent", id: teamId(organizerExample) }),
-          anchor: 'main [aria-label="Активные фильтры"]', follow: undefined, views: undefined }];
-      }
-      if (step.title !== "Трекер" || !showTaskCreation) return [step];
-      const to = exampleTaskScope ? getTaskCreateRoute({ scope: { kind: exampleTaskScope.kind, id: teamId(exampleTaskScope) } }) : newTaskStep.to;
-      return [step, { ...newTaskStep, to }];
-    });
   return [
     ...intro,
     ...scopedSteps,
     ...getSiteTourRoleSteps(session, { hrRole }),
-    ...tracker,
+    ...closing,
   ];
 }
 
@@ -187,9 +169,6 @@ export function useSiteTourAudience(session: Session, enabled: boolean, previewR
   const actual = enabled && role === "root";
   const home = useQuery({ queryKey: [...keys.dashboard, "home", false], queryFn: () => workspaceApi.home(), enabled: actual, retry: false });
   const participation = useQuery({ queryKey: keys.participation, queryFn: workspaceApi.participation, enabled: actual, retry: false });
-  const createTask = useQuery({
-    queryKey: [...keys.tasks, "queues", "create-access"], queryFn: taskQueuesApi.createAccess, enabled: actual, retry: false,
-  });
   const discoverCurators = actual && !session.service_account;
   const catalogue = useQuery({ queryKey: keys.blocks, queryFn: membershipApi.blocks, enabled: discoverCurators, retry: false });
   const hrEvents = discoverCurators ? participation.data?.events.filter(event => event.roles.includes("subevent_hr")) ?? [] : [];
@@ -234,10 +213,9 @@ export function useSiteTourAudience(session: Session, enabled: boolean, previewR
     steps: buildSiteTourSteps(session, {
       approvals: home.isError ? undefined : home.data?.approvals,
       participation: participation.data,
-      canCreateTask: !createTask.isError && createTask.data?.can_create_task,
       teams: [...knownTeams, ...activeTeams],
     }),
-    loading: actual && (home.isLoading || participation.isLoading || createTask.isLoading || discoverCurators && catalogue.isLoading
+    loading: actual && (home.isLoading || participation.isLoading || discoverCurators && catalogue.isLoading
       || subevents.some(query => query.isLoading) || teams.some(team => team.isLoading)),
   };
 }

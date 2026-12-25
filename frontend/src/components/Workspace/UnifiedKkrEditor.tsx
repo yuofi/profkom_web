@@ -1,3 +1,4 @@
+import { practiceMode } from "../../utils/demoData";
 import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Task } from '../../utils/api/contract';
@@ -62,6 +63,25 @@ function BatchEditor({task,saved,target,onClose}:{task:Task;saved:AccountingBatc
   const initialStart = taskDateDraft(baseline.starts_at ?? baseline.created_at, baseline.starts_all_day);
   const initialDeadline = taskDateDraft(baseline.deadline_at, baseline.deadline_all_day);
   const [dates, setDates] = useState<{start?: typeof initialStart; deadline?: typeof initialDeadline}>({});
+  useEffect(()=>{
+    if (!practiceMode) return;
+    function example(e:Event){
+      const what=(e as CustomEvent).detail;
+      if(what==="criteria"||what==="correct")setDraft(v=>({...v,criteria:{...v.criteria,creative:true,...(what==="correct"?{external_communication:true}:{})}}));
+      if(what==="hours"||what==="grades"||what==="omit"||what==="note")setDraft(v=>({...v,assignments:v.assignments.map((row,i)=>{
+        if(what==="hours")return {...row,hours:[2,1.5,1][i]??1};
+        if(what==="grades")return {...row,evaluation:i===0?1.5 as const:1 as const};
+        if(what==="note"&&!i)return {...row,comment:"Сама придумала и нарисовала карту аудиторий. Она получилась настолько понятной, что её взяли для навигации на всех площадках."};
+        if(what==="omit"&&i===2)return {...row,excluded:true};
+        return row;
+      })}));
+      if(what==="dates"){
+        const when=(n:number)=>({value:new Date(Date.now()+n*86400000).toISOString().slice(0,10),allDay:true});
+        setDates({start:when(-1),deadline:when(4)});setReason("Начали вчера, а публикацию перенесли на три дня раньше.");
+      }
+    }
+    window.addEventListener("kkr-example",example);return ()=>window.removeEventListener("kkr-example",example)
+  },[]);
   const start = dates.start ?? initialStart;
   const deadline = dates.deadline ?? initialDeadline;
   const startChanged = taskDateChanged(start, initialStart);

@@ -369,3 +369,16 @@
   .panel p { font-size: 14px; }
   .panel .actions { margin-top: 10px; }
 }
+
+@media (max-width: 480px) {
+  .complete .actions button { width: 100%; }
+  .complete .actions { margin-top: 8px; }
+}
+
+/* The last card on a short page needs room to scroll above the guide. */
+body:has(.layer[data-site-tour-active])::after {
+  content: "";
+  display: block;
+  height: min(66dvh, 590px);
+  pointer-events: none;
+}

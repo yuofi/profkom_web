@@ -127,6 +127,32 @@ def test_account_switch_rejects_previous_context_for_read_and_write(client, user
     assert client.get(SECURE + "/api/session").status_code == 401
 
 
+def test_site_tour_acknowledgment_requires_current_browser_context_and_origin(client, user):
+    from registration import ensure_application
+
+    with db._session() as session:
+        ensure_application(session, user.user_id).site_tour_pending = True
+        session.commit()
+
+    _, context = sign_in(client, user)
+    session_url = SECURE + "/api/session"
+    acknowledge = session_url + "/site-tour/acknowledge"
+    db.update_user(user.user_id, must_change_password=True)
+    assert client.get(session_url).json()["site_tour_pending"] is False
+    assert client.post(acknowledge, headers=write_headers(context)).status_code == 403
+    db.update_user(user.user_id, must_change_password=False)
+
+    assert client.post(acknowledge, headers=write_headers(context, Origin="https://elsewhere.test")).status_code == 403
+    assert client.post(acknowledge, headers=write_headers("previous-session")).status_code == 409
+    assert client.get(session_url).json()["site_tour_pending"] is True
+
+    result = client.post(acknowledge, headers=write_headers(context))
+    assert result.status_code == 204 and result.content == b""
+    assert client.get(session_url).json()["site_tour_pending"] is False
+    sign_in(client, user, context)
+    assert client.get(session_url).json()["site_tour_pending"] is False
+
+
 def test_rejects_mixed_credentials_and_retired_contract(client, user, monkeypatch):
     _, context = sign_in(client, user)
     assert client.get(SECURE + "/api/session", headers=user.headers).status_code == 401

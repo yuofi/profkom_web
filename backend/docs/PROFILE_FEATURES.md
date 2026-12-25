@@ -110,3 +110,29 @@ rollback, public history, atomic avatar replacement/discard and retention. Front
 draft application and cache revocation; the avatar regression checks common Save.
 `profile-features.integration.test.tsx` drives the actual profile/award/assessment UI
 against a disposable nonce-guarded localhost API with synthetic accounts and storage.
+
+## Automatic collection
+
+Set `ACHIEVEMENT_PILOT=1` on the API and `VITE_ACHIEVEMENT_PILOT=true` at
+frontend build time. The API initializes a separate achievement_pilot table.
+The manual ledger stays independent. To disable the collection, withdraw the
+frontend flag and then the API flag. Keep the table for previously earned badges.
+
+Run `ACHIEVEMENT_PILOT=1 pytest tests/test_achievement_pilot.py` and repeat without
+the flag to check that the endpoint is absent.
+
+POST /profile/me/collection refreshes the caller's one-time automatic awards on
+entry, profile visits and guide or discovery actions. The pilot dates awards at
+first detection. It counts distinct closed ordinary tasks with accepted assignments
+(1/50/100 completed, 1/25 delegated to other people), closed bug tickets (1/10),
+distinct started seasons intersecting participation intervals (9/12), current or
+historical leadership, the VK link and three general guides. The pilot recognises
+published common guide titles and the participant guide ID. Guide completion,
+discovery and browser time zone are user-reported. No privileges or points depend on them.
+
+GET /profiles/{user_id}/collection applies the directory ACL. Others receive only
+visible earned badges. The shelf shows the first twelve. The full view also keeps
+the separate manual grants, history and management. POST /profile/me/collection/ideas
+uses normal rate-limited support tickets with the [Ачивка] prefix and a UUID retry
+key. Configure WEBSUPPORT for IT and the service account in the local fixture for
+automatic assignment. A disconnected queue retains pending reports.

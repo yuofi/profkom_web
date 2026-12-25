@@ -259,7 +259,7 @@ export function BlockPage() {
             {/* The master with the deputies and the block's HR read together (D-05). */}
             <Card>
               <div className={s.between}>
-                <h2>Руководство</h2>
+                <h2 data-site-tour-anchor="block-leaders">Руководство</h2>
                 {(can(b, "manage_leaders") || can(b.master, "manage_deputies")) && (
                   <button type="button" className={s.button} onClick={() => setLeadership(true)}><Glyph name="edit" />Изменить руководство</button>
                 )}

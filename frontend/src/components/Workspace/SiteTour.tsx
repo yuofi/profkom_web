@@ -1,17 +1,17 @@
+import { tourCompleted } from "../../utils/api/collection.api";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useLocation } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Session } from "../../utils/api/contract";
 import { sessionApi } from "../../utils/api/session.api";
-import { isDemoMode } from "../../utils/demoData";
 import { sessionIdentity, useSession } from "../../utils/session";
 import { useConfirmedNavigation } from "./unsavedChangesHooks";
 import { Glyph } from "./WorkspaceUI";
 import { useSiteTourAudience } from "./siteTourAudience";
 import { SITE_TOUR_PREVIEW_ROLES, type SiteTourPreviewRole } from "./siteTourPreview";
 import { followSiteTourLink, getSiteTourGroups, type SiteTourStep, siteTourView } from "./siteTourSteps";
-import { canUseSiteTour, SITE_TOUR_REQUEST_EVENT } from "./siteTourLaunch";
+import { canUseSiteTour, SITE_TOUR_REQUEST_EVENT, TRACKER_GUIDE_MATERIAL_ID } from "./siteTourLaunch";
 import styles from "./SiteTour.module.css";
 
 type Frame = { left: number; top: number; width: number; height: number };
@@ -52,7 +52,7 @@ function useSpotlight(selector: string | undefined, address: string, panel: RefO
       if (current && box && box.width && box.height && card) {
         const narrow = window.innerWidth <= 700;
         const margin = narrow ? 14 : 22;
-        const gap = 14;
+        const gap = 21;
         const rightEdge = window.innerWidth - margin;
         const beside = box.left - gap < rightEdge && box.right + gap > rightEdge - card.width;
         const screenHeight = window.innerHeight;
@@ -61,7 +61,7 @@ function useSpotlight(selector: string | undefined, address: string, panel: RefO
         const outOfView = box.top < 12 || box.bottom > screenHeight - 12;
         const needsRoom = beside && !fitsLeft && box.top < card.height + margin + gap &&
           box.bottom > screenHeight - card.height - margin - gap;
-        if (!browsing && (outOfView || needsRoom) && Math.abs(box.top - preferredTop) > 1) {
+        if (!browsing && !panel.current?.querySelector('nav[aria-label="Разделы гайда"]') && (outOfView || needsRoom) && Math.abs(box.top - preferredTop) > 1) {
           window.scrollBy({ top: box.top - preferredTop, behavior: "instant" });
           box = current.getBoundingClientRect();
         }
@@ -139,7 +139,7 @@ function TourDialog({ completed, preparing = false, onContinue, onClose, saving,
     {!completed && <button className={styles.close} type="button" aria-label="Закрыть гайд" onClick={onClose} disabled={saving}><Glyph name="close" /></button>}
     <span className={styles.welcomeIcon} aria-hidden="true">{completed ? <Glyph name="check" /> : <TourStar />}</span>
     <h2 id={title} ref={heading} tabIndex={-1}>{completed ? "Гайд пройден" : "Знакомство с сайтом Профкома"}</h2>
-    <p>{completed ? "Если захочешь вернуться к гайду, открой его по звезде." : preview
+    <p>{completed ? "Чтобы пройти гайд ещё раз, нажми на жёлтую звезду. Инструкции по трекеру и другим разделам ты найдёшь в «Гайдах»." : preview
       ? "Список шагов зависит от выбранной роли. Страницы открываются с правами root."
       : "Посмотри, с чего начать день, кто работает в твоих командах и где обсуждают задачи. Гайд откроет нужные разделы прямо на сайте."}</p>
     {!completed && preview && <fieldset className={styles.rolePicker} disabled={saving}>
@@ -165,8 +165,8 @@ function TourDialog({ completed, preparing = false, onContinue, onClose, saving,
   </dialog>;
 }
 
-function TourStep({ index, steps, go, close, saving, saveError, preview }: SaveState & {
-  index: number; steps: readonly SiteTourStep[]; go: (index: number) => void; close: () => void;
+function TourStep({ index, steps, go, close, onTracker, saving, saveError, preview }: SaveState & {
+  index: number; steps: readonly SiteTourStep[]; go: (index: number) => void; close: () => void; onTracker: () => void;
   preview?: { label: string; choose: () => void };
 }) {
   const location = useLocation();
@@ -184,12 +184,19 @@ function TourStep({ index, steps, go, close, saving, saveError, preview }: SaveS
   const selectedStep = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const restoreMenuFocus = useRef(false);
+  const stepBody = useRef<HTMLDivElement>(null);
+  const stepScroll = useRef(0);
+  const openMenu = () => {
+    stepScroll.current = stepBody.current?.scrollTop ?? 0;
+    setMenuOpen(true);
+  };
   useLayoutEffect(() => {
     if (menuOpen) {
       selectedStep.current?.scrollIntoView?.({ block: "nearest" });
       selectedStep.current?.focus({ preventScroll: true });
     } else if (restoreMenuFocus.current) {
       restoreMenuFocus.current = false;
+      if (stepBody.current) stepBody.current.scrollTop = stepScroll.current;
       menuButton.current?.focus({ preventScroll: true });
     } else heading.current?.focus({ preventScroll: true });
   }, [activeKey, menuOpen]);
@@ -199,7 +206,7 @@ function TourStep({ index, steps, go, close, saving, saveError, preview }: SaveS
     setMenuOpen(false);
   };
 
-  return <div className={styles.layer}>
+  return <div className={styles.layer} data-site-tour-active="">
     {spotlight?.frame && <div className={styles.spotlight} style={spotlight.frame} data-site-tour-spotlight="" aria-hidden="true" />}
     <section ref={panel} className={`${styles.panel} ${spotlight?.placement.top ? styles.panelTop : ""}`}
       style={{
@@ -221,12 +228,13 @@ function TourStep({ index, steps, go, close, saving, saveError, preview }: SaveS
         <button ref={menuButton} type="button" className={styles.stepPicker} aria-label="Разделы гайда"
           aria-describedby={`${menuId}-step`} aria-expanded={menuOpen}
           aria-controls={menuOpen ? menuId : undefined} disabled={saving}
-          onClick={() => menuOpen ? dismissMenu() : setMenuOpen(true)}>
+          onClick={menuOpen ? dismissMenu : openMenu}>
           <Glyph name="menu_book" />
           <span className={styles.pickerCaption}><span>Разделы гайда</span><strong id={`${menuId}-step`}>{step.title}</strong></span>
           <Glyph name={menuOpen ? "expand_less" : "expand_more"} />
         </button>
-        <button className={styles.close} type="button" aria-label="Закрыть гайд" onClick={close} disabled={saving}><Glyph name="close" /></button>
+        <button className={styles.close} type="button" aria-label={menuOpen ? "Вернуться к текущему шагу" : "Закрыть гайд"}
+          onClick={menuOpen ? dismissMenu : close} disabled={saving}><Glyph name="close" /></button>
       </div>
       {preview && <button className={styles.roleSwitch} type="button" onClick={preview.choose} disabled={saving}>
         <span>Роль для просмотра <strong>{preview.label}</strong></span>
@@ -248,10 +256,13 @@ function TourStep({ index, steps, go, close, saving, saveError, preview }: SaveS
             </li>)}
           </ul>
         </section>)}
-      </nav> : <div className={styles.panelBody} key={activeKey} data-site-tour-body="" tabIndex={0}>
+      </nav> : <div ref={stepBody} className={styles.panelBody} key={activeKey} data-site-tour-body="" tabIndex={0}>
         <h2 id={titleId} ref={heading} tabIndex={-1}>{step.title}</h2>
         <p>{step.body}</p>
         <ul className={styles.points}>{step.points.map(point => <li key={point}>{point}</li>)}</ul>
+        {step.group === "tracker" && <button type="button" className={styles.sectionLink} disabled={saving} onClick={onTracker}>
+          Открыть гайд по трекеру <Glyph name="arrow_back" className={styles.forward} />
+        </button>}
         {view?.prompt && <p className={styles.tip}>{view.prompt}</p>}
         {!view && <button className={styles.sectionLink} type="button" onClick={() => go(index)} disabled={saving}>
           Открыть раздел <Glyph name="arrow_back" className={styles.forward} />
@@ -311,8 +322,8 @@ function SiteTour({ session, className, paused }: { session: Session; className:
     return () => window.removeEventListener(SITE_TOUR_REQUEST_EVENT, restart);
   }, [restart]);
 
-  const demoPending = isDemoMode && session.site_tour_pending === true;
-  const open = paused ? null : current ?? (!dismissed && demoPending ? "welcome" : null);
+  const tourPending = session.site_tour_pending === true;
+  const open = paused ? null : current ?? (!dismissed && tourPending ? "welcome" : null);
   const preview = session.service_account === true ? { role: previewRole, change: setPreviewRole } : undefined;
   const previewLabel = preview && SITE_TOUR_PREVIEW_ROLES.find(option => option.value === preview.role)?.label;
   const chooseRole = () => {
@@ -336,7 +347,11 @@ function SiteTour({ session, className, paused }: { session: Session; className:
         details.current.set(stepKey(previous), address);
       }
     }
-    if (index === steps.length) { setCurrent("complete");return; }
+    if (index === steps.length) {
+      if (!session.service_account) void tourCompleted(query, session.user_id).catch(() => undefined);
+      setCurrent("complete");
+      return;
+    }
     const step = steps[index];
     const key = stepKey(step);
     const followed = followSiteTourLink(step, pathname);
@@ -355,13 +370,14 @@ function SiteTour({ session, className, paused }: { session: Session; className:
       target?.focus({ preventScroll: true });
     });
   };
-  const close = () => {
+  const close = (afterClose?: () => void) => {
     if (saving) return;
-    if (demoPending) {
+    const finish = () => { dismiss();afterClose?.(); };
+    if (tourPending) {
       // Keep the welcome visible while saving, even if a session refresh reaches us first.
       if (current === null) setCurrent("welcome");
-      acknowledge(undefined, { onSuccess: dismiss });
-    } else dismiss();
+      acknowledge(undefined, { onSuccess: finish });
+    } else finish();
   };
   return <>
     <button type="button" ref={button} className={className} aria-label="Интерактивный гайд"
@@ -371,8 +387,12 @@ function SiteTour({ session, className, paused }: { session: Session; className:
     {open !== null && createPortal(open === "welcome" || open === "complete"
       ? <TourDialog completed={open === "complete"} preparing={open === "welcome" && loading}
           onContinue={() => go(open === "welcome" ? 0 : steps.length - 1)}
-          onClose={close} saving={saving} saveError={saveError} preview={preview} />
-      : <TourStep index={Math.max(0, position)} steps={steps} go={go} close={close} saving={saving} saveError={saveError}
+          onClose={() => close()} saving={saving} saveError={saveError} preview={preview} />
+      : <TourStep index={Math.max(0, position)} steps={steps} go={go} close={() => close()} saving={saving} saveError={saveError}
+          onTracker={() => close(() => {
+            if (!session.service_account) void tourCompleted(query, session.user_id).catch(() => undefined);
+            navigate(`/materials/${TRACKER_GUIDE_MATERIAL_ID}`);
+          })}
           preview={previewLabel ? { label: previewLabel, choose: chooseRole } : undefined} />, document.body)}
   </>;
 }

@@ -178,7 +178,7 @@ export function DirectoryPage() {
       }
     >
       <div className={s.stack}>
-        <div className={s.filters}>
+        <div className={s.filters} data-site-tour-anchor="contact-search">
           <label className={`${s.field} ${s.search}`}>
             Поиск
             <input
@@ -192,7 +192,7 @@ export function DirectoryPage() {
             />
           </label>
         </div>
-        <details
+        <details data-site-tour-anchor="contact-filters"
           className={`${s.details} ${s.filterDetails}`}
           open={filtersOpen}
           onToggle={(e) => setFiltersOpen(e.currentTarget.open)}

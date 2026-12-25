@@ -34,7 +34,7 @@ export function SupportPage() {
           {!visibleReports?.items.length && !reports.isLoading && <Empty>Обращений пока нет.</Empty>}
           <div className={s.stack}>{visibleReports?.items.map(report => <Card key={report.report_id} title={report.title}><p className={s.muted}>{report.kind === "bug" ? "Ошибка" : "Предложение"} · {report.task_key ?? "Ожидает создания тикета"}</p><MarkdownContent body={report.body} />{report.contact && <p>Контакт для ответа: {report.contact}</p>}{report.task_id && <Link to={getTaskRoute(report.task_id)}>Открыть тикет</Link>}</Card>)}</div>
         </QueryState></section> : null}
-        <section><h2>Мои обращения</h2><QueryState loading={mine.isLoading} error={mine.error} keepDataOnError={!!ownReports}>
+        <section data-site-tour-anchor="my-reports"><h2>Мои обращения</h2><QueryState loading={mine.isLoading} error={mine.error} keepDataOnError={!!ownReports}>
           {!ownReports?.items.length && !mine.isLoading && <Empty>Отправьте обращение кнопкой с жучком на любой странице.</Empty>}
           <div className={s.stack}>{ownReports?.items.map(report => <Card key={report.report_id} title={report.title}>
             <div className={s.badges}><Badge tone={report.state === "withdrawn" ? "rose" : report.task_id ? "mint" : "yellow"}>{report.state === "withdrawn" ? "Отозвано" : report.task_id ? "Передано в поддержку" : "Ожидает тикета"}</Badge><small className={s.muted}>Отправлено {displayDate(report.created_at)}</small></div>

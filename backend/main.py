@@ -410,6 +410,7 @@ class SessionOut(BaseModel):
     bot_link: Optional[SessionBotLinkOut] = None
     # The service (root) account (SERVICE_ACCOUNT.md): never offered as a person; its refusals are explained
     service_account: bool = False
+    site_tour_pending: bool = False
 
 
 # ─────────────────────────────────────────────────────────────
@@ -2035,6 +2036,7 @@ def get_session(request: Request, response: Response, cur: User = Depends(get_cu
     with db._session() as session:
         application = ensure_application(session, cur.user_id, persist=False)
         reg_status, resubmit = application.status, can_resubmit(application)
+        site_tour_pending = bool(application.site_tour_pending)
     link = bot_link.summary(cur)  # from the users row already read: no SQL
     if acc_state == "pending":
         return SessionOut(
@@ -2086,7 +2088,23 @@ def get_session(request: Request, response: Response, cur: User = Depends(get_cu
         events_roles=cur.events_roles or "[]",
         bot_link=link,
         service_account=bool(cur.is_service),
+        site_tour_pending=(
+            site_tour_pending and acc_state == "active" and reg_status == "approved"
+            and not cur.is_service and not (link and link["blocked"])
+        ),
     )
+
+
+@router.post("/session/site-tour/acknowledge", status_code=204)
+def acknowledge_site_tour(cur: User = Depends(get_current_user)) -> Response:
+    from domain_models import RegistrationORM
+
+    with db._session() as session:
+        application = session.get(RegistrationORM, cur.user_id)
+        if application is not None and application.site_tour_pending:
+            application.site_tour_pending = False
+            session.commit()
+    return Response(status_code=204)
 
 
 @router.get("/leadership", response_model=LeadershipOut)
@@ -4042,6 +4060,10 @@ register_material_routes(router)
 from directory import register_routes as register_directory_routes
 from profile_features import register_routes as register_profile_feature_routes
 register_profile_feature_routes(router)
+from database import ACHIEVEMENT_PILOT
+if ACHIEVEMENT_PILOT:
+    import achievement_pilot
+    achievement_pilot.register_routes(router)
 from history import register_routes as register_history_routes
 register_history_routes(router)
 register_directory_routes(router)

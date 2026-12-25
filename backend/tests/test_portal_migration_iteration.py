@@ -62,3 +62,33 @@ with db._session() as s:
             observed.append({name: connection.execute('SELECT COUNT(*) FROM "'+name+'"').fetchone()[0]
                              for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")})
     assert observed[0] == observed[1]
+
+
+def test_site_tour_migration_leaves_existing_approvals_unmarked(tmp_path):
+    root = Path(__file__).resolve().parents[2] / "backend"
+    database = tmp_path / "legacy-tour.db"
+    env = {**os.environ, "DATABASE_PATH": str(database), "APP_ENV": "test", "ADMIN_NAME": "", "ADMIN_PASSWORD": ""}
+    seed = '''
+import main
+from database import db
+from models import User, ContactInfo
+from registration import ensure_application
+
+user = db.create_user_with_contact(ContactInfo(0, "legacy-tour@example.com", name="Legacy"), User(0, "legacy"))
+with db._session() as session:
+    ensure_application(session, user.user_id)
+    session.commit()
+'''
+    initialized = subprocess.run([sys.executable, "-c", seed], cwd=root, env=env, capture_output=True, text=True)
+    assert initialized.returncode == 0, initialized.stderr[-3000:]
+    with sqlite3.connect(database) as connection:
+        connection.execute("ALTER TABLE registration_applications DROP COLUMN site_tour_pending")
+        previous = connection.execute("SELECT * FROM registration_applications").fetchall()
+    assert len(previous) == 1 and previous[0][1] == "approved"
+
+    for _ in range(2):
+        imported = subprocess.run([sys.executable, "-c", "import main"], cwd=root, env=env, capture_output=True, text=True)
+        assert imported.returncode == 0, imported.stderr[-3000:]
+        with sqlite3.connect(database) as connection:
+            assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+            assert connection.execute("SELECT * FROM registration_applications").fetchall() == [previous[0] + (0,)]

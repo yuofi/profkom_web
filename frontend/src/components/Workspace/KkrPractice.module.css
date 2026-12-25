@@ -1,0 +1,72 @@
+body:has(.layer) [data-kkr-focus] { scroll-margin-block: 20px; }
+.ring {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 2px solid #ffdf57;
+  box-shadow: 0 0 0 1px rgb(34 30 10 / 48%), 0 0 0 4px rgb(255 223 87 / 10%);
+}
+:global(body:has(main [role="menu"][aria-label="Выбор статуса задачи"])) .ring { visibility:hidden; }
+.preview {
+  position:relative;
+  max-width:min(515px,calc(100vw - 32px));
+}
+.roles {display:grid;gap:8px;margin:18px 0 0;}
+.roles label {display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--outline-variant);border-radius:12px;cursor:pointer;}
+.roles label:has(:checked){background:color-mix(in srgb,var(--accent-yellow) 8%,transparent);border-color:var(--accent-yellow)}
+.roles input{accent-color:var(--accent-yellow);width:16px;height:16px;flex-shrink:0;}
+.roles small{display:block;color:var(--on-surface-variant);font-size:14px;line-height:1.35;margin-top:3px}
+.layer{position:fixed;inset:0;pointer-events:none;z-index:1501}
+.layer .guide {z-index:1;max-height:calc(100dvh - 28px);width:min(404px,calc(100vw - 28px));inset-inline-end:14px;inset-block-end:14px;padding:16px;}
+.layer .guide.top{inset-block-start:14px;inset-block-end:auto;}
+.layer .guide.left{inset-inline-start:14px;inset-inline-end:auto;}
+.layer .guide h2{font-size:21px;margin-bottom:7px;}
+.layer .guide p{font-size:15px;line-height:1.43;}
+.layer .guide header{display:flex;align-items:center;gap:6px;color:var(--accent-yellow);font-size:13px;font-weight:650;}
+.layer .guide header span {flex:1}
+.layer .guide header button{border:none;background:none;cursor:pointer;color:var(--on-surface-variant);width:30px;height:30px;padding:4px;display:grid;place-items:center;border-radius:8px;}
+.layer .guide header button:hover{background:var(--surface-container-high)}
+.layer .guide progress{margin:8px 0 14px}
+.layer .guide footer{margin-top:14px;justify-content:space-between}
+.layer .guide footer button {min-height:36px;font-size:14px;line-height:1.2;padding:8px 13px;}
+
+.layer .guide.compact{width:max-content;padding:6px 12px;}
+@media (max-width:640px){
+ .layer .guide{padding:12px;max-height:48dvh}
+ .layer .guide h2{font-size:18px;}
+ .layer .guide p{font-size:14px;}
+ .layer .guide progress{margin:5px 0 10px}
+ .layer .guide footer{margin-top:10px}
+}
+
+.past:not([hidden]) {
+  isolation: isolate;
+  z-index: 0;
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: var(--background);
+  pointer-events: auto;
+  overscroll-behavior: contain;
+}
+.past > dialog[open] {
+  position: relative;
+  margin: 16px auto;
+  inset: auto;
+}
+
+/* The status picker can extend over the bottom of a narrow viewport. */
+:global(body:has(main [role="menu"][aria-label="Выбор статуса задачи"])) .layer .guide {
+  visibility: hidden;
+}
+
+@media (max-width: 890px) {
+  /* Leave room to scroll the last control above the fixed panel. */
+  body:has(.layer[data-practice-panel="tracker"]) main::after {
+    content: "";
+    display: block;
+    height: min(45dvh, 310px);
+  }
+  .layer[data-practice-panel="tracker"] .guide[data-step="3"] {padding: 9px 12px;}
+  .layer[data-practice-panel="tracker"] .guide[data-step="3"] progress {margin: 3px 0 5px;}
+}

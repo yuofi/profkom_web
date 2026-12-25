@@ -392,3 +392,46 @@ span.icon {
 @media (prefers-reduced-motion: reduce) {
   .progress::before { animation: none; width: 100%; opacity: 0.6; }
 }
+
+/* Зимний вечер. Decorations stay outside the interactive elements. */
+.shell[data-winter] .brand,
+.shell[data-winter] .nav a[aria-current] { position: relative; }
+.shell[data-winter] .brand::before,
+.shell[data-winter] .nav a[aria-current]::before,
+.shell[data-winter] .profile::before,
+.shell[data-winter] .mobile .nav::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background: center / contain no-repeat;
+}
+.shell[data-winter] .brand::before {
+  background-image: url("/winter/hat.svg");
+  width: 36px;
+  height: 26px;
+  left: -5px;
+  top: calc(50% - 37px);
+  transform: rotate(-18deg);
+}
+.shell[data-winter] .nav a[aria-current]::before {
+  top: -8px;
+  right: 12px;
+  width: 79px;
+  height: 10px;
+  background-image: url("/winter/snowRidge.svg");
+}
+.shell[data-winter] .profile::before,
+.shell[data-winter] .mobile .nav::after {
+  position: static;
+  display: block;
+  background-image: url("/winter/gifts.svg");
+  background-position: left bottom;
+  width: 100%;
+  height: clamp(38px, 8vh, 82px);
+}
+.shell[data-winter] .profile { border: 0; padding: 0; }
+.shell[data-winter] .profile a { border-top: 1px solid var(--surface-variant); }
+.shell[data-winter] .mobile .nav::after { height: 44px; }
+@media(max-width:960px) {
+  .shell[data-winter] .brand::before { width: 32px; top: calc(50% - 34px); }
+}

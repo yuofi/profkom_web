@@ -1,3 +1,4 @@
+import { practiceMode } from "../../utils/demoData";
 import { TaskClassificationMenu } from "./TaskClassificationMenu";
 import { TaskChatDelivery } from "./TaskChatAnnouncement";
 import { TrackerFavoriteButton } from "./TrackerFavoriteButton";
@@ -354,6 +355,28 @@ function TaskComments({ task, order, query }: { task: Task; order: "newest" | "o
 function CommentComposer({ task, comment, onSaved, editorRef }: { task: Task; comment?: Comment; onSaved?: () => void; editorRef?: Ref<MarkdownEditorHandle> }) {
   const [draft,setDraft]=useState(()=>newCommentMentionDraft(comment?.content.body??""));const mentions=draft.pending.flatMap(item=>item.user.user_id===null?[]:[item.user.user_id]);const mentionedUsers=commentMentionUsers(draft,comment?.mentioned_users);const { perform } = useWorkspaceActions();
   const [files,setFiles]=useState<FileRef[]>(comment?.attachments??[]),[uploading,setUploading]=useState(false),[saving,setSaving]=useState(false),[filesOpen,setFilesOpen]=useState(false);
+  useEffect(()=>{
+    if (!practiceMode) return;
+    function example(e:Event){
+      if(comment)return;
+      const which=(e as CustomEvent).detail;
+      const samples: Record<string,string>={
+        "tracker-result":"Сначала лекция, потом вопросы из зала. Предлагаю начать с двух вопросов.\n\n1. Как выбрать тему первого исследования?\n2. Где найти научного руководителя?",
+        draft:"Сверили программу с лекторами. Собираем макет.",
+        ping:"Афиша готова, посмотрите, пожалуйста, время второй лекции.",
+        feedback:"Вторую лекцию перенесли на 14:30. Исправьте время на афише.",
+        fix:"Исправила время на 14:30. Ещё по своей инициативе нарисовала карту аудиторий, чтобы гости быстрее нашли нужную лекцию."
+      };
+      if(!Object.hasOwn(samples,which))return;
+      const next=newCommentMentionDraft(samples[which]);
+      if (which==="tracker-result") {
+        setDraft(current=>current.body.trim()?current:next);
+        return;
+      }
+      setDraft(which==="ping"&&task.created_by?addCommentMention(next,task.created_by):next);
+    }
+    window.addEventListener("kkr-example",example);return ()=>window.removeEventListener("kkr-example",example)
+  },[comment,task.created_by]);
   const attachmentButton=useRef<HTMLButtonElement>(null),sent=useRef<RequestKey["current"]>(null),hint=useId();
   const images = useTaskImageUploads(task.task_id, draft.body, "comment");
   const { body, pending } = images;
@@ -386,7 +409,7 @@ function CommentComposer({ task, comment, onSaved, editorRef }: { task: Task; co
       onImageFiles={(input, insert) => images.add(input, 100 - allFiles.length - pending.length, insert)}
       renderPreview={() => body.trim() ? <TaskMarkdownWithImages body={body} mentionUsers={mentionedUsers} files={allFiles} pending={pending} /> : <p className={w.muted}>Здесь появится отформатированный текст.</p>}
       footer={<><button ref={attachmentButton} type="button" className={s.commentAttachment} disabled={uploading||saving} onClick={()=>setFilesOpen(!filesOpen)} aria-label="Прикрепить файлы к комментарию" aria-haspopup="dialog" aria-expanded={filesOpen}><Glyph name="attach_file"/><span>Прикрепить файлы{files.length?` · ${files.length}`:""}</span></button><TaskMentionPicker taskId={task.task_id} value={mentions} readersOnly={task.queue?.key==="WEBSUPPORT"||task.queue?.key==="KKR"} onChange={ids=>setDraft(draft=>keepCommentMentions(draft,ids))} onMentionUser={user=>setDraft(draft=>addCommentMention(draft,user))} /></>}/>
-    <p className={s.commentImageHint} id={hint}>Вставьте картинку из буфера или перетащите её в поле.</p>
+    <p className={s.commentImageHint} data-tracker-author-selected={task.created_by?.user_id && mentions.includes(task.created_by.user_id) || undefined} id={hint}>Вставьте картинку из буфера или перетащите её в поле.</p>
     <TaskInlineImageStatus images={images} onRemove={removeFile} />
     {allFiles.length>0&&<section className={s.commentDraftFiles} aria-label="Файлы в черновике комментария"><Attachments files={allFiles}/><div className={w.row}>{allFiles.map(file=><button type="button" key={file.file_id} className={s.subtleButton} disabled={uploading||saving} aria-label={`Убрать файл из комментария: ${file.name}`} onClick={()=>removeFile(file.file_id)}>× {file.name}</button>)}</div></section>}
     <AnchoredPopover open={filesOpen} anchorRef={attachmentButton} label="Файлы комментария" onRequestClose={()=>setFilesOpen(false)} busy={uploading||saving} width={440}>

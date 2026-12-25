@@ -1,13 +1,13 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useId, useRef, useState } from "react";
+import { type ReactNode, lazy, Suspense, useCallback, useLayoutEffect, useId, useRef, useState } from "react";
 import type { MaterialText } from "../../utils/api/contract";
 import { MarkdownContent } from "./MarkdownContent";
 import s from "./MaterialContent.module.css";
 const GuideEmbeds = lazy(() => import("./GuideEmbeds").then(module => ({ default: module.GuideEmbeds })));
 const JournalGuide = lazy(() => import("./JournalGuide").then(module => ({ default: module.JournalGuide })));
 
-export function MaterialContent({ body = "", content, materialId, title = "Гайд", description, showToc = true }: { body?: string; content?: MaterialText; materialId?: string; title?: string; description?: string; showToc?: boolean }) {
+export function MaterialContent({ headerAction, body = "", content, materialId, title = "Гайд", description, showToc = true }: { headerAction?: ReactNode; body?: string; content?: MaterialText; materialId?: string; title?: string; description?: string; showToc?: boolean }) {
   const instance = useId(), id = materialId ?? instance;
-  return content?.format === "journal-v1" ? <Suspense fallback={<p role="status">Подготавливаем оформление…</p>}><JournalGuide content={content} materialId={id} title={title} description={description} showToc={showToc} /></Suspense>
+  return content?.format === "journal-v1" ? <Suspense fallback={<p role="status">Подготавливаем оформление…</p>}><JournalGuide headerAction={headerAction} content={content} materialId={id} title={title} description={description} showToc={showToc} /></Suspense>
     : <StandardMaterialContent body={body} content={content} materialId={id} showToc={showToc} />;
 }
 

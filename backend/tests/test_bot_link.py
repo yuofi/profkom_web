@@ -666,7 +666,13 @@ def test_session_bot_link(client, enabled, make_user, monkeypatch):
 
 
 def test_after_the_deadline_an_active_account_works_only_when_linked(client, enabled, make_user, monkeypatch):
+    from registration import ensure_application
+
     user = make_user()
+    with db._session() as session:
+        ensure_application(session, user.user_id).site_tour_pending = True
+        session.commit()
+
     assert client.get("/api/blocks", headers=user.headers).status_code == 200
     deadline(monkeypatch, 60)  # before the deadline: only the banner
     assert client.get("/api/blocks", headers=user.headers).status_code == 200
@@ -677,7 +683,10 @@ def test_after_the_deadline_an_active_account_works_only_when_linked(client, ena
     legacy = client.get("/api/contacts", headers=user.headers)  # an old route keeps a plain detail
     assert legacy.status_code == 403 and legacy.json() == {"detail": auth.BOT_LINK_REQUIRED}
     # Still open: the session, registration, the link routes, the bot console (its own rights), auth.
-    assert client.get("/api/session", headers=user.headers).json()["bot_link"]["blocked"] is True
+    session = client.get("/api/session", headers=user.headers).json()
+    assert session["bot_link"]["blocked"] is True
+    assert session["site_tour_pending"] is False
+    assert client.post("/api/session/site-tour/acknowledge", headers=user.headers).status_code == 403
     assert client.get("/api/registrations/me", headers=user.headers).status_code == 200
     assert client.get(ME, headers=user.headers).json()["blocked"] is True
     console = client.get("/api/bot/console/status", headers=user.headers)
@@ -694,6 +703,7 @@ def test_after_the_deadline_an_active_account_works_only_when_linked(client, ena
     # did not answer about does not.
     confirm(client, shown, 100, token="unknown", when=at(-5)).raise_for_status()
     assert client.get("/api/blocks", headers=user.headers).status_code == 200
+    assert client.get("/api/session", headers=user.headers).json()["site_tour_pending"] is True
     report(client, vk_events=[ev(100, "message_deny", at(-4))])
     assert err(client.get("/api/blocks", headers=user.headers)) == "bot_link_required"
     report(client, vk_events=[ev(100, "message_allow", at(-3))], tokens=[tk(100, "invalid", at(-3))])

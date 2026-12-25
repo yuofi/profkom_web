@@ -91,7 +91,10 @@ describe("role-specific site tour", () => {
     const steps = buildSiteTourSteps(activeSession(assignments), { approvals: [], participation, teams: scopedTeams });
     const titles = steps.map(step => step.title);
     expect(titles).toEqual(expect.arrayContaining(["Рабочее пространство", "Сегодня", "Мои команды", "Трекер"]));
-    expect(titles.includes("Задачи подмероприятия")).toBe(assignments.length > 0);
+    expect(titles.slice(-7)).toEqual(["Контакты", "Как найти людей из блока", "Если человек уже кикнулся", "Гайды",
+      "Как пользоваться статьёй", "ПГАС", "Трекер"]);
+    expect(titles).toContain("С чего начать в своём блоке");
+    expect(new Set(titles).size).toBe(titles.length);
     expect(titles).not.toContain("Требует решения");
     expect(titles).not.toContain("Новая задача");
     for (const group of sensitiveGroups) expect(groupSteps(steps, group)).toEqual([]);
@@ -99,11 +102,12 @@ describe("role-specific site tour", () => {
     expect(scopesFrom(steps)).not.toContain(foreignBlock.block_id);
   });
 
-  it("only adds the common creation demo after creation access is confirmed", () => {
-    const session = activeSession([], ["read", "create_task"]);
-    expect(buildSiteTourSteps(session).some(step => step.title === "Новая задача")).toBe(false);
-    const steps = buildSiteTourSteps(session, { canCreateTask: true });
-    expect(steps.find(step => step.title === "Новая задача")?.to).toMatch(/^\/tasks\/new(?:\?|$)/);
+  it("keeps the common tracker intro last and leaves practice to its own guide", () => {
+    const steps = buildSiteTourSteps(activeSession([], ["read", "create_task"]));
+    expect(steps.filter(step => step.group === "tracker")).toEqual([steps.at(-1)]);
+    expect(steps.some(step => step.title === "С чего начать в своём блоке")).toBe(false);
+    expect(steps.slice(-2).map(step => step.to)).toEqual([ "/pgas?archive", "/tasks"]);
+    expect(steps.some(step => step.to.startsWith("/tasks/new"))).toBe(false);
   });
 
   it("gives a master links for the assigned block and only shows current decisions", () => {
@@ -228,11 +232,11 @@ describe("role-specific site tour", () => {
   });
 });
 
-it("keeps the production launcher restricted to a working service account", () => {
+it("offers the launcher to working accounts only", () => {
   const chairman = { ...createFixtures("chair").session, service_account: false, site_tour_pending: true };
   const root: Session = { ...activeSession([]), user_id: 91017, service_account: true };
-  expect(canUseSiteTour(activeSession([master, responsible]))).toBe(false);
-  expect(canUseSiteTour(chairman)).toBe(false);
+  expect(canUseSiteTour(activeSession([master, responsible]))).toBe(true);
+  expect(canUseSiteTour(chairman)).toBe(true);
   expect(canUseSiteTour(root)).toBe(true);
   expect(canUseSiteTour({ ...root, account_state: "archived" })).toBe(false);
 });
