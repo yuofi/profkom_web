@@ -35,8 +35,10 @@
 .form label { gap:8px }
 .form input,.form textarea { box-sizing:border-box; color:inherit; font:inherit; width:100%; padding:11px 12px; background:var(--surface); border-radius:10px; border:1px solid var(--outline); resize:vertical }
 .progress { width:100%; accent-color:var(--primary); height:8px }
-.duck { cursor:pointer; position:absolute; top:var(--duck-top,140px); right:5px; width:28px; height:28px; padding:0; border:0; background:none; border-radius:50%; transform:rotate(15deg); z-index:2 }
-.duck img { width:100%; border-radius:50% }
+.duck { cursor:pointer; position:absolute; width:32px; height:32px; padding:0; border:0; background:none; border-radius:50%; z-index:2 }
+.duck[hidden], :global(body:has([data-site-tour-active],[data-practice-panel])) .duck { display:none }
+.duck img { width:16px; height:16px; border-radius:50%; opacity:.6; transform:rotate(-23deg); filter:saturate(.6) }
+.duck:is(:hover,:focus-visible) img { opacity:1; transform:scale(1.35); filter:none }
 @media (max-width:620px) { .grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px 10px } .badge { font-size:.84rem } .dialog { padding:24px 18px } .tabs { gap:4px 12px; font-size:.86rem } }
 @media (prefers-reduced-motion:reduce) { .art { transition:none } }
 .linkTitle { width:100%; border:0; background:none; padding:0; font-family:inherit; cursor:pointer }

@@ -1,3 +1,5 @@
+import { isReload, rememberGuide } from "../../utils/guideResume";
+import { tourBounds } from "./tourBounds";
 import { tourCompleted } from "../../utils/api/collection.api";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -39,14 +41,14 @@ function useSpotlight(selector: string | undefined, address: string, panel: RefO
     const stopAutoScroll = () => { browsing = true; };
     const measure = () => {
       pending = 0;
-      const current = root.querySelector(selector) ?? root.querySelector("main h1");
+      const current = Array.from(root.querySelectorAll(selector)).find(el => el.getClientRects().length > 0) ?? root.querySelector("main h1");
       if (current && current !== target) {
         resize?.disconnect();
         resize?.observe(root);
         resize?.observe(current);
         if (panel.current) resize?.observe(panel.current);
       }
-      let box = current?.getBoundingClientRect();
+      let box = current ? tourBounds(current) : undefined;
       const card = panel.current?.getBoundingClientRect();
       let placement = bottomPlacement;
       if (current && box && box.width && box.height && card) {
@@ -63,7 +65,7 @@ function useSpotlight(selector: string | undefined, address: string, panel: RefO
           box.bottom > screenHeight - card.height - margin - gap;
         if (!browsing && !panel.current?.querySelector('nav[aria-label="Разделы гайда"]') && (outOfView || needsRoom) && Math.abs(box.top - preferredTop) > 1) {
           window.scrollBy({ top: box.top - preferredTop, behavior: "instant" });
-          box = current.getBoundingClientRect();
+          box = tourBounds(current);
         }
         if (beside && box.bottom > screenHeight - margin - gap - card.height && box.top < screenHeight) {
           if (fitsLeft) placement = { top: false, left: Math.floor(box.left - card.width - gap) };
@@ -90,7 +92,7 @@ function useSpotlight(selector: string | undefined, address: string, panel: RefO
     const schedule = () => { if (!pending) pending = window.requestAnimationFrame(measure); };
     const resize = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
     const mutation = new MutationObserver(schedule);
-    mutation.observe(root, { childList: true, subtree: true });
+    mutation.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "open", "aria-hidden", "class"] });
     resize?.observe(root);
     window.addEventListener("scroll", schedule, { capture: true, passive: true });
     window.addEventListener("resize", schedule);
@@ -134,7 +136,7 @@ function TourDialog({ completed, preparing = false, onContinue, onClose, saving,
   }, []);
 
   const appearance = completed ? styles.complete : preview ? styles.previewWelcome : "";
-  return <dialog ref={dialog} className={`${styles.welcome} ${appearance}`} aria-labelledby={title}
+  return <dialog data-site-tour-active="" ref={dialog} className={`${styles.welcome} ${appearance}`} aria-labelledby={title}
     onCancel={event => { event.preventDefault();onClose(); }}>
     {!completed && <button className={styles.close} type="button" aria-label="Закрыть гайд" onClick={onClose} disabled={saving}><Glyph name="close" /></button>}
     <span className={styles.welcomeIcon} aria-hidden="true">{completed ? <Glyph name="check" /> : <TourStar />}</span>
@@ -297,9 +299,18 @@ function SiteTour({ session, className, paused }: { session: Session; className:
   const navigate = useConfirmedNavigation();
   const location = useLocation();
   const { pathname, search, hash } = location;
-  const [current, setCurrent] = useState<TourPosition>(null);
+  const [resume] = useState(() => {
+    if (!isReload()) return null;
+    const saved = history.state?.profkomTour;
+    if (saved?.id !== session.user_id || saved.service !== !!session.service_account) return null;
+    const role = SITE_TOUR_PREVIEW_ROLES.find(item => item.value === saved.role)?.value ?? "root";
+    const current: TourPosition = saved.at === "welcome" || saved.at === "complete" ? saved.at
+      : typeof saved.at?.stepKey === "string" ? { stepKey: saved.at.stepKey } : null;
+    return { current, role };
+  });
+  const [current, setCurrent] = useState<TourPosition>(resume?.current ?? null);
   const [dismissed, setDismissed] = useState(false);
-  const [previewRole, setPreviewRole] = useState<SiteTourPreviewRole>("root");
+  const [previewRole, setPreviewRole] = useState<SiteTourPreviewRole>(resume?.role ?? "root");
   const button = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const details = useRef(new Map<string, string>());
@@ -332,6 +343,13 @@ function SiteTour({ session, className, paused }: { session: Session; className:
   };
   const { steps, loading } = useSiteTourAudience(session, open !== null, preview?.role);
   const position = current && typeof current === "object" ? steps.findIndex(step => stepKey(step) === current.stepKey) : -1;
+
+  useLayoutEffect(() => {
+    if (!current && !history.state?.profkomTour) return;
+    rememberGuide("profkomTour", current ? {
+      id: session.user_id, service: !!session.service_account, role: previewRole, at: current,
+    } : null);
+  }, [location.key, current, session.user_id, session.service_account, previewRole]);
 
   // When the reader opens a real link, show the next matching step.
   if (position >= 0 && position + 1 < steps.length &&
@@ -384,7 +402,7 @@ function SiteTour({ session, className, paused }: { session: Session; className:
       title="Интерактивный гайд" aria-expanded={open !== null} onClick={restart}>
       <TourStar />
     </button>
-    {open !== null && createPortal(open === "welcome" || open === "complete"
+    {open !== null && !(position < 0 && typeof open === "object" && loading) && createPortal(open === "welcome" || open === "complete"
       ? <TourDialog completed={open === "complete"} preparing={open === "welcome" && loading}
           onContinue={() => go(open === "welcome" ? 0 : steps.length - 1)}
           onClose={() => close()} saving={saving} saveError={saveError} preview={preview} />

@@ -307,7 +307,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
       "Открой мероприятие по названию. В обзоре можно сверить общие даты и узнать, кто из главоргов координирует подготовку.",
     ],
     to: "/events",
-    anchor: "main [aria-label=\"Лента мероприятий\"] li:first-of-type, main [aria-label=\"Лента мероприятий\"]",
+    anchor: "main [aria-label=\"Лента мероприятий\"] li:first-of-type",
   },
   {
     group: "teams",
@@ -337,7 +337,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
     follow: { from: event, link: subeventLink },
     views: [
       { path: event, anchor: subeventLink, prompt: "Открой подмероприятие по названию." },
-      { path: subevent, anchor: 'main section:has(> div > nav[aria-label="Вкладки мероприятия"]), main nav[aria-label="Вкладки мероприятия"]' },
+      { path: subevent, anchor: 'main nav[aria-label="Вкладки мероприятия"]' },
     ],
   },
   {
@@ -349,7 +349,7 @@ export const siteTourSteps: readonly SiteTourStep[] = [
       "Чтобы вернуться к программе, нажми на название общего мероприятия над заголовком.",
     ],
     to: "/events",
-    anchor: "main [aria-label=\"Лента мероприятий\"]",
+    anchor: 'main [aria-label="Лента мероприятий"] li:first-of-type',
     follow: { from: event, link: subeventLink },
     views: [
       { path: event, anchor: "main #subevents", prompt: "Выбери подмероприятие, чтобы посмотреть его команду." },

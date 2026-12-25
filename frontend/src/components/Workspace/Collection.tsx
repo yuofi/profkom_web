@@ -1,3 +1,6 @@
+import { practiceMode } from "../../utils/demoData";
+import { AwardCelebration } from "./AwardCelebration";
+import { HiddenDuck } from "./HiddenDuck";
 import { PARTICIPANT_GUIDE_MATERIAL_ID, TRACKER_GUIDE_MATERIAL_ID, KKR_GUIDE_MATERIAL_ID } from "./siteTourLaunch";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -7,7 +10,6 @@ import { Card, Page, QueryState, RouteLink } from "./WorkspaceUI";
 import { ProfileAchievements } from "./ProfileAchievements";
 import { CollectionView } from "./CollectionView";
 import { collectionOf, reorderBadges, suggestIdea, keyFor, update, visit } from "../../utils/api/collection.api";
-import s from "./Collection.module.css";
 import w from "./Workspace.module.css";
 
 export function CollectionCard({ id, full = false }: { id:number; full?:boolean }) {
@@ -46,8 +48,12 @@ export function CollectionPage({id}: {id:number}) {
   </Page>;
 }
 
-const spots = ["/","/blocks","/events","/calendar","/tasks","/contacts","/materials"];
 export function PilotVisit({id}: {id:number}) {
+  if (practiceMode) return null;
+  return <CollectionActivity id={id}/>;
+}
+
+function CollectionActivity({id}: {id:number}) {
   const {pathname} = useLocation();
   const client = useQueryClient();
   const state = useQuery({queryKey:keyFor(id),queryFn:visit,staleTime:60000,retry:false});
@@ -55,10 +61,11 @@ export function PilotVisit({id}: {id:number}) {
     mutationFn:(path:string)=>update("find",path),
     onSuccess:data=>client.setQueryData(keyFor(id),data),
   });
-  const index = spots.indexOf(pathname);
-  if (!state.data?.found || index<0 || state.data.found.includes(pathname)) return null;
-  return <button aria-label="Уточка" className={s.duck} style={{top:128+index*73}}
-    disabled={found.isPending} onClick={()=>found.mutate(pathname)}><img alt="" src="/achievements/duck.jpg"/></button>;
+  return <>
+    <AwardCelebration id={id} collection={state.data} />
+    {state.data?.found && !state.data.found.includes(pathname) &&
+      <HiddenDuck key={pathname} path={pathname} busy={found.isPending} collect={()=>found.mutate(pathname)} />}
+  </>;
 }
 
 export function ReadGuide({id, material}: {id:number; material:string}) {

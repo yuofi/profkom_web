@@ -48,11 +48,11 @@ export function trackerPracticeSteps(): PracticeStep[] {
   }
   function mark(title: string, text: string, index: number) {
     const item = () => visible(checklist)?.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[index];
-    step(title, text, checklist, "Отметить пункт", () => item()?.click(), () => !!item()?.checked && !item()?.disabled);
+    step(title, text, checklist + " li:nth-child("+(index+1)+") > label", "Отметить пункт", () => item()?.click(), () => !!item()?.checked && !item()?.disabled);
   }
   function tab(title: string, text: string, name: string, label: string) {
     const button = "#task-tab-" + name;
-    step(title, text, '[aria-label="Сведения о задаче"]', label, click(button),
+    step(title, text, button, label, click(button),
       () => visible(button)?.getAttribute("aria-selected") === "true");
   }
 
@@ -196,6 +196,6 @@ export function trackerPracticeSteps(): PracticeStep[] {
   section = "После сдачи";
   step("Кто заполнит ККР",
     "Задача на памятку создана. Исполнитель сдаст результат в комментарии и поставит «Выполнена». После закрытия задачи мастер блока или ответственный за подмероприятие сможет оценить работу. Для них есть отдельный гайд по ККР.",
-    "main h1", "К гайду по ККР");
+    'main nav[aria-label="Путь задачи"]', "К гайду по ККР");
   return steps;
 }

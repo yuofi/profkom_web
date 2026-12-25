@@ -1,7 +1,8 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
-import {practiceMode,nextKkr} from "../../utils/demoData";
-import {useNavigate} from "react-router-dom";
+import {rememberGuide} from "../../utils/guideResume";
+import {practiceMode,nextKkr,resumeStep} from "../../utils/demoData";
+import {useLocation,useNavigate} from "react-router-dom";
 import {getMaterialRoute} from "../../utils/routes";
 import {trackerPracticeSteps, type PracticeStep as Step} from "./trackerPracticeSteps";
 import {placePractice,drawPracticeRing} from "./practiceLayout";
@@ -69,7 +70,7 @@ function stepsFor(role:Role) {
   step("Очередь уже выбрана",master?"Проверь, что выбрана очередь INFO. Поручим Дарье собрать новости факультета. Подставь пример и проверь поля.":"Проверь очередь TASK и сезон Дня математика. Поручим Дарье согласовать темы лекций. Подставь пример и проверь поля.",queue,"Заполнить пример",()=>example("short"));
   step("Первое поручение","У задачи есть заголовок, описание, срок и исполнитель. Можно поправить текст. Дальше создадим задачу и посмотрим, какой ключ ей присвоит трекер.",title);
   issue();
-  step("Тикет создан","Ключ в шапке состоит из кода очереди и номера. По нему удобно найти задачу или отправить ссылку. Теперь выдадим второе поручение прямо из трекера.","main h1");
+  step("Тикет создан","Ключ в шапке состоит из кода очереди и номера. По нему удобно найти задачу или отправить ссылку. Теперь выдадим второе поручение прямо из трекера.",'main nav[aria-label="Путь задачи"]');
  section="Трекер";
  link("Второй путь через трекер","Открой «Трекер» в меню сайта. Здесь можно завести задачу напрямую, даже если ты не заходил на страницу команды.","/tasks","В трекер","aside");
  link("Новая задача","Нажми «Создать задачу». На этот раз очередь выберем в самой форме.","/tasks/new","Открыть форму");
@@ -112,11 +113,11 @@ function stepsFor(role:Role) {
  status("Прими работу","Как автор проверь результат и выбери «Закрыта». Откроется окно учёта работы. Если закрыть окно, к нему можно вернуться из тикета.","Закрыта");
  section="Заполнение ККР";
  step("Общие признаки","Для афиши отметь творческий подход. Признаки общие для всех исполнителей. «Выполняется в определённое время» выбирай, когда важен конкретный момент. Например, провести квиз в 18:00. Сдать афишу до 18:00 — это просто дедлайн.",'dialog[open] fieldset:has([name=creative])',"Отметить",()=>example("criteria"),()=>!!field('dialog[open] [name=creative]')?.checked);
- step("Часы у каждого свои","Запиши фактическое время каждого. Полтора часа можно ввести как 1,5. Если все работали поровну, удобно сначала заполнить часы и оценку для всех.",row,"Внести часы",()=>example("hours"));
- step("Оцени результат","За выполненное задание ставь 1. Оценку 1,5 ставь только тогда, когда активист по своей инициативе сделал что-то сверх плана и результат получился выдающимся. Если задание не выполнено, ставь 0, когда обошлось без последствий, и −1, если команда пострадала.",row,"Поставить оценки",()=>example("grades"));
+ step("Часы у каждого свои","Запиши фактическое время каждого. Полтора часа можно ввести как 1,5. Если все работали поровну, удобно сначала заполнить часы и оценку для всех.",row+' li:first-child label:has(input[aria-label^="Часы:"])',"Внести часы",()=>example("hours"));
+ step("Оцени результат","За выполненное задание ставь 1. Оценку 1,5 ставь только тогда, когда активист по своей инициативе сделал что-то сверх плана и результат получился выдающимся. Если задание не выполнено, ставь 0, когда обошлось без последствий, и −1, если команда пострадала.",row+' li:first-child > div:has([aria-label^="Оценка:"])',"Поставить оценки",()=>example("grades"));
  step("Поясни оценку","Комментарий необязателен. Марии поставили 1,5 за карту, которую она придумала сама. Карта получилась настолько удачной, что её использовали на всех площадках. Объясни это в комментарии.",row+' textarea',"Добавить пояснение",()=>example("note"));
- step("Ноль или исключение","Третий человек оказался в задаче по ошибке. Выбери «Исключить». В отличие от нулевой оценки, такое поручение не войдёт в статистику.",row+" li:last-child","Исключить",()=>example("omit"),()=>!!field(row+' li:last-child input[aria-label^="Исключить"]')?.checked);
- step("Сверь баллы","В столбце «ККР» баллы рассчитываются автоматически по часам, оценке, признакам и срокам. У исключённого исполнителя стоит прочерк. Попробуй изменить часы и сравнить результат.",row);
+ step("Ноль или исключение","Третий человек оказался в задаче по ошибке. Выбери «Исключить». В отличие от нулевой оценки, такое поручение не войдёт в статистику.",row+' li:last-child label:has(input[aria-label^="Исключить"])',"Исключить",()=>example("omit"),()=>!!field(row+' li:last-child input[aria-label^="Исключить"]')?.checked);
+ step("Сверь баллы","В столбце «ККР» баллы рассчитываются автоматически по часам, оценке, признакам и срокам. У исключённого исполнителя стоит прочерк. Попробуй изменить часы и сравнить результат.",row+' li:first-child output');
  function save(){
   step("Сохрани ККР","Нажми «Сохранить ККР». Дождись подтверждения в окне. Если есть ошибка, её можно исправить прямо здесь.",finish,"Сохранить ККР",()=>visible(finish)?.click(),reportSaved);
   step("ККР сохранён","Данные записаны в учебный тикет. Закрой окно, чтобы увидеть сводку в задаче.",'dialog[open] [aria-label="Закрыть окно"]',"Закрыть окно",()=>visible('dialog[open] [aria-label="Закрыть окно"]')?.click(),()=>!visible(inDialog));
@@ -124,7 +125,7 @@ function stepsFor(role:Role) {
  save();
  section="Исправления";
  step("Открой оценки ещё раз","Нажми на карточку «ККР заполнен». Если сразу после закрытия оценки не внесли, здесь будет «Заполнить ККР».",card,"Изменить ККР",()=>visible(card)?.click(),()=>!!visible(row));
- step("Добавь пропущенный признак","Для афиши пришлось согласовать программу с приглашёнными лекторами извне. Отметь общение с людьми вне вуза и сравни баллы.",'dialog[open] fieldset:has([name=creative])',"Отметить",()=>example("correct"),()=>!!field('dialog[open] [name=external_communication]')?.checked);
+ step("Добавь пропущенный признак","Для афиши пришлось согласовать программу с приглашёнными лекторами извне. Отметь общение с людьми вне вуза и сравни баллы.",'dialog[open] label:has([name=external_communication])',"Отметить",()=>example("correct"),()=>!!field('dialog[open] [name=external_communication]')?.checked);
  step("Где изменить сроки","Раскрой «Изменить даты задачи». Здесь можно поправить дату начала и дедлайн сразу для всех исполнителей.","dialog[open] details:has([name=starts_at]) summary","Открыть даты",()=>visible("dialog[open] details:has([name=starts_at]) summary")?.click(),()=>!!visible('dialog[open] details[open] input[name=starts_at]'));
  step("Исправь даты","Дата начала служит датой выдачи для расчёта ККР. Дедлайн может совпадать с ней или быть позже. В примере мы начали вчера, а публикацию перенесли на три дня раньше.","dialog[open] details:has([name=starts_at])","Изменить даты",()=>example("dates"));
  step("Объясни причину","Укажи, почему сроки изменились. Это обязательное поле. Проверь новые начисления перед сохранением.","dialog[open] textarea[name=completion_reason]");
@@ -138,7 +139,7 @@ function Welcome({close,forTracker,available}:{close:()=>void,forTracker:boolean
  const ref=useRef<HTMLDialogElement>(null);
  const [role,setRole]=useState<Role>(available[0]??"master");
  useEffect(()=>{const d=ref.current!;d.showModal();return ()=>d.close()},[]);
- return <dialog ref={ref} className={s.welcome+" "+k.preview} onCancel={close} aria-label={forTracker?"Интерактивный гайд по трекеру":"Интерактивный гайд по ККР"}>
+ return <dialog data-practice-panel="welcome" ref={ref} className={s.welcome+" "+k.preview} onCancel={close} aria-label={forTracker?"Интерактивный гайд по трекеру":"Интерактивный гайд по ККР"}>
   <button className={s.close} aria-label="Закрыть" onClick={close}><Glyph name="close"/></button>
   <div className={s.welcomeIcon}><Glyph name="fact_check"/></div>
   {forTracker?<><h2>Как сдать задачу в трекере</h2>
@@ -169,6 +170,12 @@ export function KkrPractice(){
 
  const [ready,setReady]=useState(false);
  const nav=useNavigate();
+ const {key: routeKey}=useLocation();
+ const [resume, resumeAt]=useState(()=>practiceMode && Number.isInteger(resumeStep) && resumeStep>0 && resumeStep<flow.length ? resumeStep : 0);
+ const restoring=!!practiceMode && index>=0 && index<resume;
+ useLayoutEffect(()=>{
+  if(practiceMode && index>=0) rememberGuide("profkomPractice", {lesson:practiceMode, next:nextKkr, index:restoring?resume:cursor});
+ },[routeKey,index,cursor,resume,restoring]);
  const previous=cursor<index;
  const step=index<0?undefined:flow[cursor];
  const end=index===flow.length-1;
@@ -250,9 +257,8 @@ export function KkrPractice(){
    if(container){container.hidden=true;container.replaceChildren()}
   };
  },[index,cursor,host,next,previous,step]);
- if(welcome && (welcome==="tracker"||allowed.length))return <Welcome available={allowed} forTracker={welcome==="tracker"} close={()=>setWelcome(null)}/>;
- if(!step)return null;
- const advance=()=>{
+ const advance=useCallback(()=>{
+  if(!step)return;
   if(previous){goTo(cursor+1);return}
   if(end){location.assign(getMaterialRoute(returnToTracker ? TRACKER_GUIDE_MATERIAL_ID : KKR_GUIDE_MATERIAL_ID));return}
   if(step.target.startsWith("aside nav")&&!visible(step.target)){nav(step.target.includes("/events")?"/events":"/tasks");return}
@@ -261,11 +267,31 @@ export function KkrPractice(){
   if(!step.done||step.actor&&step.target===composer)next();
   else if(step.done())next();
 
- };
+ },[step,previous,cursor,end,nav,next]);
+
+ // Only the isolated training document has the mock transport and a nonzero
+ // resume position. Rebuild its fixtures via the same actions as the guide.
+ useEffect(()=>{
+  if(!restoring || !step || !practiceMode) return;
+  const timeout=window.setTimeout(()=>resumeAt(0),4500);
+  let frame=0;
+  const run=()=>{
+   if(!visible(step.target) && !step.target.startsWith("aside nav")){
+    frame=requestAnimationFrame(run);
+    return;
+   }
+   advance();
+  };
+  const delay=window.setTimeout(run,110);
+  return ()=>{clearTimeout(delay);clearTimeout(timeout);cancelAnimationFrame(frame)};
+ },[restoring,step,advance]);
+ if(welcome && (welcome==="tracker"||allowed.length))return <Welcome available={allowed} forTracker={welcome==="tracker"} close={()=>setWelcome(null)}/>;
+ if(!step)return null;
  return createPortal(<div data-practice-panel={tracker?"tracker":"kkr"} className={k.layer}>
   <div className={k.past+" "+layout.controls} hidden inert ref={past}/>
+  {restoring && <div role="status" className={k.restoring}>Возвращаемся к шагу «{flow[resume].title}»…</div>}
   <div data-guide-ring="" ref={ring} hidden className={k.ring} aria-hidden="true"/>
-  <section ref={guide} onPointerDown={tracker ? event => event.stopPropagation() : undefined} className={[s.panel,k.guide,pos[0]==="t"?k.top:"",pos[1]==="l"?k.left:"",small?k.compact:""].join(" ")} aria-label={tracker?"Гайд по трекеру":"Гайд по ККР"} data-step={cursor}>
+  <section ref={guide} inert={restoring} onPointerDown={tracker ? event => event.stopPropagation() : undefined} className={[s.panel,k.guide,pos[0]==="t"?k.top:"",pos[1]==="l"?k.left:"",small?k.compact:""].join(" ")} aria-label={tracker?"Гайд по трекеру":"Гайд по ККР"} data-step={cursor}>
    <header><span>{tracker?"Трекер":"ККР"} · {step.section}{previous?" · Просмотр":""}</span>
     <button aria-label={small?"Развернуть гайд":"Свернуть гайд"} onClick={()=>collapse(!small)}><Glyph name={small?"expand_less":"expand_more"}/></button>
     <button aria-label="Закрыть гайд" onClick={()=>{location.assign(getMaterialRoute(tracker?TRACKER_GUIDE_MATERIAL_ID:KKR_GUIDE_MATERIAL_ID))}}><Glyph name="close"/></button>

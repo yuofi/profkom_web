@@ -9,3 +9,5 @@ export const nextKkr = practiceMode === "tracker" && new URLSearchParams(locatio
 
 // Only startDevelopmentMocks registers the synthetic journal files.
 export const demoGuideImages = new Map<string, string>();
+
+export const resumeStep = practiceMode ? Number(new URLSearchParams(location.search).get("resume")) : 0;
