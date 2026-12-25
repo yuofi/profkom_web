@@ -659,7 +659,7 @@ def patch_files(task_id,uid,expected_revision,file_ids,*,increment_revision=True
 
 
 def change_status(task_id,uid,expected_revision,status,*,text="",links=None,file_ids=None,message=None,evaluation=None,review_note=None,reason=None,evaluations=None,legacy_assignment=None,require_result=False,respond=None,season_id=None,season_supplied=False):
-    """Readers change working status; only the author/fallback owner closes/reopens.
+    """Readers change working status. Team leaders can also close eligible tasks.
 
     ``respond(session)`` replaces the full task DTO answer (legacy assignment commands)."""
     if respond is None:respond=lambda session:db.get_task(task_id,uid)
@@ -726,7 +726,13 @@ def change_status(task_id,uid,expected_revision,status,*,text="",links=None,file
         meta.public_statuses_json=json.dumps(public);meta.public_revisions_json=json.dumps(revisions);task.revision+=1
         if old!=status:
             description="Изменён статус задачи"
-            if {old,status} & TERMINAL_STATUSES and uid!=task.created_by_user_id:description+=" владельцем очереди: автор недоступен"
+            if {old,status} & TERMINAL_STATUSES and uid!=task.created_by_user_id:
+                from service_account import is_service_id
+                if not is_service_id(uid):
+                    if can_close(session, task, uid):
+                        description += " владельцем очереди: автор недоступен"
+                    else:
+                        description = "Задача закрыта руководителем команды"
             activity(session,task,"status_changed",uid,description,at=stamp,before=old,after=status)
         recipients={m.user_id for m in roster(session,task_id) if m.role in {"assignee","watcher"}} | {task.created_by_user_id}
         kind="task_status_changed"

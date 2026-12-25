@@ -1,6 +1,6 @@
 """Closing team tickets must not also delegate cancellation or reopening."""
 import pytest
-from database import db, SeasonORM
+from database import db, SeasonORM, TaskActivityORM
 from test_be04_reports_dashboard_calendar import test_event_hierarchy, test_season  # noqa: F401
 from test_task_guest_assignment import set_deputies
 from test_tracker_queues import make_queue, create_in
@@ -31,6 +31,11 @@ def test_subevent_close(client, test_event_hierarchy, make_user, by_deputy):
     transition(client, task, team["head_org"], "closed", 403)
     transition(client, task, actor, "cancelled", 403)
     transition(client, task, actor, "closed")
+    with db._session() as session:
+        event = session.query(TaskActivityORM).filter_by(
+            task_id=task["task_id"], kind="status_changed", to_status="closed").one()
+        assert event.actor_user_id == actor.user_id
+        assert event.description == "Задача закрыта руководителем команды"
     transition(client, task, actor, "open", 403)
     transition(client, task, author, "open")
     transition(client, task, author, "cancelled")
