@@ -18,7 +18,8 @@ old databases. VK and S3 are mocked.
 
 For `tests/test_nginx_delivery.py`, use an nginx binary supporting
 `add_header_inherit` and set `NGINX_BIN` to its absolute path. CI installs
-nginx 1.31.8 in a separate environment. Without a binary on PATH or in
+the glibc binary from the official `nginx:1.31.8` image in the runner's
+temporary directory. Without a binary on PATH or in
 `NGINX_BIN` the local delivery tests are skipped.
 
 | Change | Addressed by |

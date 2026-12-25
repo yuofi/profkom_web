@@ -25,10 +25,11 @@ jobs:
 
       - name: Install nginx with add_header_inherit for delivery tests
         run: |
-          prefix="$RUNNER_TEMP/nginx"
-          "$CONDA/bin/conda" create --yes --prefix "$prefix" --override-channels -c conda-forge 'nginx=1.31.8'
-          nginx="$prefix/sbin/nginx"
-          if [ ! -x "$nginx" ]; then nginx="$prefix/bin/nginx"; fi
+          # Use the glibc build. pytest launches the binary directly on loopback.
+          nginx="$RUNNER_TEMP/nginx"
+          container=$(docker create nginx:1.31.8)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/sbin/nginx" "$nginx"
           "$nginx" -V
           echo "NGINX_BIN=$nginx" >> "$GITHUB_ENV"
 
