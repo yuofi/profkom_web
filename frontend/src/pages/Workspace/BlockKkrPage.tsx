@@ -1,0 +1,57 @@
+import { useQuery } from "@tanstack/react-query";
+import { Navigate, useParams, useSearchParams } from "react-router-dom";
+import { DeniedPage, Empty, Page, QueryState, RouteLink } from "../../components/Workspace/WorkspaceUI";
+import { kkrApi } from "../../utils/api/kkr.api";
+import { membershipApi } from "../../utils/api/membership.api";
+import { seasonsApi } from "../../utils/api/seasons.api";
+import { keys } from "../../utils/api/queryKeys";
+import { getBlockKkrRoute, getBlockRoute } from "../../utils/routes";
+import { can } from "../../utils/session";
+import w from "../../components/Workspace/Workspace.module.css";
+import { KkrTabs, KkrTasksTable } from "./KkrTasksTable";
+import { KkrPeopleTable } from "./KkrPeopleTable";
+import s from "./KkrSummary.module.css";
+
+export function BlockKkrPage() {
+  const { id = "" } = useParams();
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") === "tasks" ? "tasks" : "people";
+  const block = useQuery({ queryKey: [...keys.blocks, id], queryFn: () => membershipApi.block(id, { include_deputies: true }) });
+  const allowed = !block.error && can(block.data, "view_block_kkr");
+  const canonical = block.data?.block_id === id;
+  const seasons = useQuery({ queryKey: keys.seasons, queryFn: seasonsApi.list, enabled: allowed && canonical });
+  const options = [...(seasons.data?.items ?? [])].sort((a, b) => b.sequence_number - a.sequence_number);
+  const chosen = options.find(season => season.season_id === params.get("season_id"))
+    ?? options.find(season => season.is_current) ?? options.find(season => season.state === "open")
+    ?? options.find(season => season.state !== "planned") ?? options[0];
+  const seasonId = chosen?.season_id ?? "";
+  const summary = useQuery({ queryKey: [...keys.blockKkr, id, seasonId], queryFn: () => kkrApi.block(id, seasonId), enabled: allowed && canonical && !!seasonId });
+  const back = { to: getBlockRoute(id), label: "К блоку" };
+  const title = block.data ? `ККР блока «${block.data.name}»` : "ККР блока";
+  if (block.data && !block.error && !canonical) {
+    return <Navigate replace to={{ pathname: getBlockKkrRoute(block.data.block_id), search: params.toString() }} />;
+  }
+  if (block.data && !block.error && !allowed) {
+    return <DeniedPage title={title} back={back}>ККР блока доступен мастеру, его заместителям и HR этого блока.</DeniedPage>;
+  }
+  return <Page title={title} actions={<RouteLink to={back.to}>{back.label}</RouteLink>}>
+    <QueryState loading={block.isLoading || seasons.isLoading} error={block.error ?? seasons.error}
+      retry={() => void (block.error ? block.refetch() : seasons.refetch())}>
+      {allowed && (chosen ? <section className={s.panel}>
+        <div className={s.controls}>
+          <KkrTabs label="Сводка ККР блока" seasonId={seasonId} />
+          <label className={`${w.field} ${s.season}`}>Сезон
+            <select value={seasonId} onChange={event => {
+              const next = new URLSearchParams(params);
+              next.set("season_id", event.target.value);
+              setParams(next);
+            }}>{options.map(season => <option key={season.season_id} value={season.season_id}>{season.title}</option>)}</select>
+          </label>
+        </div>
+        <QueryState loading={summary.isLoading} error={summary.error} retry={() => void summary.refetch()}>
+          {summary.data && (view === "tasks" ? <KkrTasksTable key={seasonId} tasks={summary.data.tasks} /> : <KkrPeopleTable kind="block" people={summary.data.people} masterId={block.data?.master?.user.user_id} />)}
+        </QueryState>
+      </section> : <Empty>Сезонов пока нет.</Empty>)}
+    </QueryState>
+  </Page>;
+}

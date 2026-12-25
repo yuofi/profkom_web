@@ -8,6 +8,10 @@ pnpm-debug.log*
 lerna-debug.log*
 .env
 *.db
+# SQLite WAL files of a local database (PB-31)
+*.db-wal
+*.db-shm
+*.db-journal
 
 node_modules
 dist
@@ -28,6 +32,25 @@ dist-ssr
 stats.html
 certs/*
 *.pem
+*.key
+/backend/temp.txt
+KMB.md
+KMB.md.gz
+КМБ.md
+КМБ.md.gz
 profcom.session.sql
 graphify-out
 .gemini
+
+# Playwright
+test-results
+playwright-report
+
+# Data files never go into the repository (FIX_PLAN 0.5); see backend/scripts/repo_hygiene.py
+*.csv
+*.sqlite
+*.sqlite3
+*.session.sql
+
+# Server-local nginx blocks (routes of other services, may hold private paths)
+/nginx-extra/

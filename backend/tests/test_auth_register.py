@@ -28,6 +28,10 @@ VALID_BODY: dict[str, Any] = {
     "password": "Passw0rd!",
     "group_number": 305,
     "tg": "@ivan_durov",
+    "phone": "+7 900 000-00-00",
+    "vk": "https://vk.com/ivan_test",
+    "residence": "Москва",
+    "funding": "budget",
 }
 
 
@@ -152,27 +156,27 @@ def test_контакт_сохраняет_переданные_поля(client)
     assert contact.name == "Иван", "Имя должно сохраняться"
     assert contact.patronymic == "Иванович", "Отчество должно сохраняться"
     assert contact.tg == "@ivan_durov", "Телеграм должен сохраняться как есть, вместе с @"
+    assert contact.phone == "+7 900 000-00-00", "Телефон должен сохраняться"
+    assert contact.vk == "https://vk.ru/ivan_test", "Ссылка VK должна сохраняться"
+    assert contact.location == "Москва", "Место жительства должно сохраняться"
 
 
 def test_серверные_поля_контакта_по_умолчанию_пустые(client):
-    """location/blocks/phone/vk/photo_url на регистрации не заполняются."""
+    """blocks/photo_url на регистрации не заполняются."""
     client.post(REGISTER_URL, json=body())
     contact = db.get_contact(db.get_user_by_email("ivan@test.ru").user_id)
 
-    assert contact.location == "", "location при регистрации должен быть пустым"
     assert contact.blocks == "", "blocks при регистрации должен быть пустым"
-    assert contact.phone == "", "phone при регистрации должен быть пустым"
-    assert contact.vk == "", "vk при регистрации должен быть пустым"
     assert contact.photo_url is None, "photo_url при регистрации должен быть None"
 
 
 def test_флаги_пользователя_по_умолчанию(client):
-    """budget=True, in_profcom=False, kkr_score=0, banned/super_user/admin=False."""
+    """budget по выбору заявителя, in_profcom=False, kkr_score=0, banned/super_user/admin=False."""
     client.post(REGISTER_URL, json=body())
     user = db.get_user_by_email("ivan@test.ru")
     contact = db.get_contact(user.user_id)
 
-    assert contact.budget is True, "budget по умолчанию должен быть True"
+    assert contact.budget is True, "budget должен соответствовать выбору funding=budget"
     assert contact.in_profcom is False, "in_profcom по умолчанию должен быть False"
     assert user.kkr_score == 0, "kkr_score нового пользователя должен быть 0"
     assert user.banned is False, "Новый пользователь не должен быть забанен"
@@ -227,11 +231,9 @@ def test_refresh_token_сохранён_в_базе_и_привязан_к_по�
     ("name", "surname", "expected"),
     [
         ("Иван", "Иванов", "Иван Иванов"),
-        ("Иван", "", "Иван"),
-        ("", "Иванов", "Иванов"),
         ("  Иван  ", "  Иванов  ", "Иван Иванов"),
     ],
-    ids=["имя_и_фамилия", "только_имя", "только_фамилия", "с_лишними_пробелами"],
+    ids=["имя_и_фамилия", "с_лишними_пробелами"],
 )
 def test_kkr_name_собирается_как_имя_фамилия(client, name, surname, expected):
     """kkr_name = 'имя фамилия', непустые части обрезаются по краям."""
@@ -245,43 +247,34 @@ def test_kkr_name_собирается_как_имя_фамилия(client, name
     [("", ""), ("   ", ""), ("", "\t"), ("  ", "   ")],
     ids=["оба_пустые", "имя_пробелы", "фамилия_таб", "оба_пробелы"],
 )
-def test_kkr_name_падает_на_email_если_имя_и_фамилия_пустые(client, name, surname):
-    """Когда имя и фамилия пусты (или из пробелов), kkr_name = email."""
-    client.post(REGISTER_URL, json=body(name=name, surname=surname))
-    contact = db.get_contact(db.get_user_by_email("ivan@test.ru").user_id)
-    assert contact.kkr_name == "ivan@test.ru", (
-        f"Ожидали подстановку email в kkr_name, получили {contact.kkr_name!r}"
-    )
+def test_пустые_имя_или_фамилия_дают_422(client, name, surname):
+    """Имя и фамилия обязательны уже при регистрации (решение 29, AUTH-16); пробелы не считаются."""
+    response = client.post(REGISTER_URL, json=body(name=name, surname=surname))
+    assert response.status_code == 422, f"Ожидали 422, получили {response.status_code}: {response.text}"
+    assert row_counts()["users"] == 0, "Неполная регистрация не должна создавать пользователя"
 
 
-def test_имя_и_фамилия_необязательны(client):
-    """Без name/surname/patronymic регистрация проходит, поля пустые."""
-    payload = {k: v for k, v in VALID_BODY.items() if k not in ("name", "surname", "patronymic")}
+def test_отсутствие_отчества_требует_явного_подтверждения(client):
+    """Явное подтверждение отсутствия отчества разрешает пустое значение."""
+    payload = {k: v for k, v in VALID_BODY.items() if k != "patronymic"}
+    payload["no_patronymic"] = True
     response = client.post(REGISTER_URL, json=payload)
 
     assert response.status_code == 201, f"Ожидали 201, получили {response.status_code}: {response.text}"
     contact = db.get_contact(db.get_user_by_email("ivan@test.ru").user_id)
-    assert (contact.name, contact.surname, contact.patronymic) == ("", "", ""), (
-        "Непереданные ФИО должны сохраняться пустыми строками"
-    )
+    assert contact.patronymic == "", "Непереданное отчество должно сохраняться пустой строкой"
 
 
 # ═══════════════════════════════════════════════════════════
 #  4. Выданные токены реально работают
 # ═══════════════════════════════════════════════════════════
-def test_выданный_access_token_работает_на_profile_me(client):
-    """Access-токен из ответа регистрации пускает в GET /api/profile/me."""
-    tokens = client.post(REGISTER_URL, json=body()).json()
-
-    response = client.get("/api/profile/me", headers={"Authorization": f"Bearer {tokens['access_token']}"})
-
-    assert response.status_code == 200, f"Ожидали 200, получили {response.status_code}: {response.text}"
-    data = response.json()
-    assert data["email"] == "ivan@test.ru", "Профиль должен принадлежать зарегистрированному пользователю"
-    assert data["kkr_name"] == "Иван Иванов", "kkr_name в профиле должен совпадать с выведенным при регистрации"
-    assert data["group_number"] == "305", "group_number в профиле — строка '305'"
-    assert data["has_password"] is True, "has_password должен быть True после регистрации с паролем"
-    assert data["admin"] is False and data["super_user"] is False, "Новый пользователь без прав"
+def test_новый_access_даёт_заявку_без_рабочего_профиля(client):
+    tokens=client.post(REGISTER_URL,json=body()).json();headers={'Authorization':'Bearer '+tokens['access_token']}
+    assert client.get('/api/profile/me',headers=headers).status_code==403
+    session=client.get('/api/session',headers=headers).json()
+    assert session['account_state']=='pending' and session['capabilities']==[]
+    own=client.get('/api/registrations/me',headers=headers)
+    assert own.status_code==200 and own.json()['fields']['email']=='ivan@test.ru'
 
 
 def test_выданный_refresh_token_работает_на_auth_refresh(client):
@@ -365,12 +358,6 @@ def test_регистр_домена_в_email_нормализуется_и_да
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="БАГ: проверка уникальности email регистрозависима — db.get_user_by_email сравнивает "
-           "строки побайтово (database.py:537), а UNIQUE-индекс ux_contact_info_email тоже BINARY "
-           "(database.py:270). Ivan@test.ru регистрируется поверх ivan@test.ru (main.py:246)",
-)
 def test_регистр_локальной_части_email_не_позволяет_завести_второй_аккаунт(client):
     """Ivan@test.ru — тот же адрес, что ivan@test.ru: второй регистрации быть не должно."""
     client.post(REGISTER_URL, json=body(email="ivan@test.ru"))
@@ -387,7 +374,7 @@ def test_регистр_локальной_части_email_не_позволя�
 # ═══════════════════════════════════════════════════════════
 #  6. Валидация (422)
 # ═══════════════════════════════════════════════════════════
-@pytest.mark.parametrize("field", ["email", "password", "group_number", "tg"])
+@pytest.mark.parametrize("field", ["email", "password", "group_number", "tg", "surname", "name", "phone", "vk", "residence", "funding"])
 def test_отсутствие_обязательного_поля_даёт_422(client, field):
     """Каждое обязательное поле при отсутствии даёт 422 missing."""
     payload = {k: v for k, v in VALID_BODY.items() if k != field}
@@ -402,12 +389,12 @@ def test_отсутствие_обязательного_поля_даёт_422(c
 
 
 def test_пустое_тело_перечисляет_все_обязательные_поля(client):
-    """Пустой JSON → 422 со всеми четырьмя обязательными полями."""
+    """Пустой JSON сообщает и об отсутствующем решении по отчеству."""
     response = client.post(REGISTER_URL, json={})
 
     assert response.status_code == 422, f"Ожидали 422, получили {response.status_code}"
     missing = {loc[1] for loc in error_locations(response)}
-    assert missing == {"email", "password", "group_number", "tg"}, (
+    assert missing == set(["email", "password", "group_number", "tg", "surname", "name", "patronymic", "phone", "vk", "residence", "funding"]), (
         f"Ожидали ошибки по всем обязательным полям, получили {missing}"
     )
 
@@ -514,11 +501,11 @@ def test_валидный_tg_принимается(client, tg):
     "tg",
     [
         "", "abcd", "@abcd", "a" * 33, "@" + "a" * 33, "иванов_дуров", "ab cde", "@ab cde",
-        "dur.ov", "dur-ov", "@@durov", "durov@", "  durov  ", "дуров", "durov!", "@",
+        "dur.ov", "dur-ov", "@@durov", "durov@", "дуров", "durov!", "@",
     ],
     ids=["пусто", "4_символа", "собака_и_4", "33_символа", "собака_и_33", "кириллица",
          "пробел_внутри", "собака_и_пробел", "точка", "дефис", "две_собаки", "собака_в_конце",
-         "пробелы_по_краям", "только_кириллица", "восклицание", "одна_собака"],
+         "только_кириллица", "восклицание", "одна_собака"],
 )
 def test_невалидный_tg_даёт_422(client, tg):
     """Всё, что не проходит паттерн/длину, отклоняется с 422."""
@@ -549,11 +536,6 @@ def test_неверный_тип_поля_даёт_422(client, field, value):
     assert row_counts()["users"] == 0, "Пользователь не должен создаваться при неверном типе поля"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="БАГ: RegisterIn.password не имеет min_length (main.py:83) — регистрация с пустым "
-           "паролем проходит и создаёт аккаунт, в который пускает login с пустой строкой",
-)
 def test_пустой_пароль_отклоняется(client):
     """Пустая строка не является паролем."""
     response = client.post(REGISTER_URL, json=body(password=""))
@@ -562,28 +544,22 @@ def test_пустой_пароль_отклоняется(client):
     assert row_counts()["users"] == 0, "Аккаунт с пустым паролем создаваться не должен"
 
 
-def test_пустой_пароль_всё_равно_хешируется(client):
-    """
-    Пока пустой пароль принимается (см. xfail выше) — он обязан хотя бы храниться хешем,
-    иначе login начнёт считать аккаунт VK-аккаунтом без пароля.
-    """
-    response = client.post(REGISTER_URL, json=body(password=""))
-    assert response.status_code == 201, "Фиксируем текущее поведение: пустой пароль принимается"
-
-    user = db.get_user_by_email("ivan@test.ru")
-    assert user.hashed_password.startswith("$2"), "Даже пустой пароль должен храниться bcrypt-хешем"
-    assert user.hashed_password != "", "Пустой хеш означал бы 'аккаунт только через VK'"
+def test_пустой_пароль_не_создаёт_аккаунт(client):
+    r=client.post(REGISTER_URL,json=body(password=''))
+    assert r.status_code==422
+    assert db.get_user_by_email('ivan@test.ru') is None
 
 
-def test_очень_длинные_строки_принимаются_и_сохраняются(client):
-    """Ограничения длины на ФИО нет — проверяем, что данные не режутся и не падают."""
-    long_name = "Ю" * 5000
-    response = client.post(REGISTER_URL, json=body(name=long_name, surname=""))
-
+def test_длина_имени_ограничена_как_в_заявке(client):
+    """Имя до 100 символов сохраняется целиком; длиннее — 422, как в полях заявки."""
+    longest = "Ю" * 100
+    response = client.post(REGISTER_URL, json=body(name=longest))
     assert response.status_code == 201, f"Ожидали 201, получили {response.status_code}: {response.text}"
     contact = db.get_contact(db.get_user_by_email("ivan@test.ru").user_id)
-    assert len(contact.name) == 5000, f"Имя не должно обрезаться, длина: {len(contact.name)}"
-    assert contact.kkr_name == long_name, "kkr_name должен собираться из полного имени"
+    assert contact.name == longest, f"Имя не должно обрезаться, длина: {len(contact.name)}"
+
+    response = client.post(REGISTER_URL, json=body(email="other@test.ru", name="Ю" * 101))
+    assert response.status_code == 422, f"Ожидали 422, получили {response.status_code}"
 
 
 def test_очень_длинный_пароль_обрабатывается(client):
@@ -637,25 +613,10 @@ def test_юникод_в_фио_сохраняется_без_потерь(clien
     ],
     ids=lambda v: next(iter(v)),
 )
-def test_лишние_поля_в_теле_игнорируются(client, extra):
-    """Клиент не может выставить себе права или счёт через неизвестные поля."""
-    response = client.post(REGISTER_URL, json=body(**extra))
-
-    assert response.status_code == 201, f"Лишнее поле не должно ломать запрос: {response.text}"
-    user = db.get_user_by_email("ivan@test.ru")
-    contact = db.get_contact(user.user_id)
-
-    assert user.admin is False, "admin из тела запроса должен игнорироваться"
-    assert user.super_user is False, "super_user из тела запроса должен игнорироваться"
-    assert user.banned is False, "banned из тела запроса должен игнорироваться"
-    assert user.kkr_score == 0, "kkr_score из тела запроса должен игнорироваться"
-    assert user.blocks == "", "blocks из тела запроса должен игнорироваться"
-    assert user.photo_url is None, "photo_url из тела запроса должен игнорироваться"
-    assert contact.budget is True, "budget всегда True при регистрации"
-    assert contact.in_profcom is False, "in_profcom всегда False при регистрации"
-    assert verify_password(VALID_BODY["password"], user.hashed_password), (
-        "Хеш должен считаться от переданного пароля, а не браться из тела запроса"
-    )
+def test_лишние_поля_в_теле_отклоняются(client, extra):
+    response=client.post(REGISTER_URL,json=body(**extra))
+    assert response.status_code==422,response.text
+    assert db.get_user_by_email('ivan@test.ru') is None
 
 
 # ═══════════════════════════════════════════════════════════
@@ -744,12 +705,6 @@ def test_две_регистрации_с_разными_email_независи�
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="БАГ: _sync_admin_rights вызывается на создании пользователя (database.py:512) и выдаёт "
-           "admin=True любому, чей kkr_name ('имя фамилия') совпал с block.master/block.hr — "
-           "самоназначение админом через регистрацию (main.py:249)",
-)
 def test_регистрация_под_именем_мастера_блока_не_даёт_админку(client, make_block):
     """Совпадение ФИО с мастером блока не должно давать права администратора."""
     make_block(name="Медиа", master="Иван Иванов")
@@ -761,11 +716,6 @@ def test_регистрация_под_именем_мастера_блока_н
     assert user.admin is False, "Регистрация не должна выдавать admin по совпадению ФИО с мастером блока"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="БАГ: тот же _sync_admin_rights (database.py:512) выдаёт admin=True при совпадении "
-           "kkr_name с block.hr — самоназначение админом через регистрацию (main.py:249)",
-)
 def test_регистрация_под_именем_hr_блока_не_даёт_админку(client, make_block):
     """То же самое для поля hr."""
     make_block(name="Медиа", master="Кто-то Другой", hr="Иван Иванов")

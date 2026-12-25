@@ -1,80 +1,47 @@
-import { Navigate, Outlet, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { useMe } from "../../utils/me";
-import { filterRoles, canEditGuide } from "../../utils/filterRoles";
-import { guidesApi } from "../../utils/api/guides.api";
-import { blocksApi } from "../../utils/api/blocks.api";
-import { getDocRoute } from "../../utils/routes";
-import { PendingApprovalPage } from "../fallback/PendingApproval";
+import { lazy, Suspense } from "react";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { useSession, isActiveSession } from '../../utils/session';
+import { Loading, ErrorState } from '../../components/Workspace/WorkspaceUI';
+import { canRetainData, normalizeApiError } from '../../utils/api/request';
+import { useMe } from '../../utils/me';
+import { WorkspaceSkeleton } from '../../components/Workspace/WorkspaceLayout';
+import s from "./wrappers.module.css";
 
-export const ProtectedRoute = () => {
-  const user = useMe();
+// Pending, rejected, temporary-password and overdue-bot screens are rare: their forms are not part of
+// every member's first download (PF-11).
+const AccountStatePage = lazy(() => import("../Workspace/SessionPages").then(m => ({ default: m.AccountStatePage })));
+const PasswordChangePage = lazy(() => import("../Workspace/SessionPages").then(m => ({ default: m.PasswordChangePage })));
+const BotLinkRequiredPage = lazy(() => import("../Workspace/SessionPages").then(m => ({ default: m.BotLinkRequiredPage })));
 
-  if (!user) {
-    return <Navigate to="/auth" replace />;
-  }
-  
-  if (user.in_profcom === false && !user.super_user) {
-    return <PendingApprovalPage />;
-  }
-
-  return <Outlet />;
-};
-
-interface ExtendedRouteProps {
-  allowedRoles?: Array<'admin' | 'super_user'>;
+/** The confirmed session stays while a poll fails for a moment: the page and its drafts too. */
+function SessionOffline({ retry }: { retry: () => void }) {
+  return <p role="status" className={s.offline}>
+    Нет связи с сервером. Повторяем проверку…
+    <button type="button" onClick={retry}>Повторить</button>
+  </p>;
 }
 
-export const ExtendedRoute = ({ allowedRoles }: ExtendedRouteProps) => {
+export const ProtectedRoute = () => {
+  const { session, loading, error, profileError, refresh } = useSession();
   const user = useMe();
-
-  if (!user) {
-    return <Navigate to="/" replace />;
-  }
-
-  if (user.super_user) {
-    return <Outlet />;
-  }
-
-  if (!filterRoles(allowedRoles, user)) {
-    return <Navigate to="/" replace />;
-  }
-
-  return <Outlet />;
-};
-
-export const GuideEditRoute = () => {
-  const user = useMe();
-  const { id } = useParams<{ id: string }>();
-
-  const { data: guide, isLoading: isGuideLoading, isError } = useQuery({
-    queryKey: ["guide", id, user?.user_id ?? "anon"],
-    queryFn: () => guidesApi.getById(id!),
-    enabled: !!id,
-    retry: false,
-  });
-
-  const { data: blocks, isLoading: isBlocksLoading } = useQuery({
-    queryKey: ["blocks"],
-    queryFn: blocksApi.getAll,
-    enabled: !!user,
-  });
-
-  if (!user) {
-    return <Navigate to="/auth" replace />;
-  }
-
-  if (isGuideLoading || isBlocksLoading) {
-    return <div>Загрузка редактора...</div>;
-  }
-
-  if (isError || !guide) {
-    return <Navigate to="/" replace />;
-  }
-
-  if (!canEditGuide(guide, user, blocks)) {
-    return <Navigate to={getDocRoute(guide.guide_id)} replace />;
-  }
-
-  return <Outlet />;
+  const { pathname, search, hash } = useLocation();
+  if (loading) return <WorkspaceSkeleton />;
+  // A transient failure of a later poll keeps the confirmed session (GL-02); the end of the
+  // session, a refusal or a first check that failed still close the workspace.
+  if (error && (!session || !canRetainData(error)))
+    return normalizeApiError(error).status === 401
+      // An ended or missing session returns here after the login (GL-13); a logout does not.
+      ? <Navigate to="/auth" replace state={{ from: pathname + search + hash }} />
+      : <ErrorState error={error} retry={refresh} />;
+  if (!session) return <Navigate to="/auth" replace />;
+  if (session.password_change_required) return <Suspense fallback={<Loading />}><PasswordChangePage /></Suspense>;
+  if (!isActiveSession(session)) return <Suspense fallback={<Loading />}><AccountStatePage /></Suspense>;
+  // After BOT_LINK_DEADLINE an active account without a working VK link has only this step;
+  // the temporary password above comes first (BOT_API.md, «Привязка VK»).
+  if (session.bot_link?.blocked) return <Suspense fallback={<Loading />}><BotLinkRequiredPage /></Suspense>;
+  // Profile forms take their initial values from this record. Mount them only
+  // after it arrives, while other pages can fetch alongside the profile.
+  if (!user && (pathname === "/profile" || pathname.startsWith("/profile/")))
+    return profileError ? <ErrorState error={profileError} retry={refresh} /> : <Loading />;
+  return <>{error ? <SessionOffline retry={refresh} /> : null}<Outlet /></>;
 };

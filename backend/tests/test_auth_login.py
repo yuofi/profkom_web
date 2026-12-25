@@ -32,7 +32,6 @@ REFRESH_URL = "/api/auth/refresh"
 PROFILE_ME_URL = "/api/profile/me"
 
 INVALID_CREDENTIALS = "Invalid credentials"
-NO_PASSWORD = "No password set for this account. Please login via VK."
 BANNED = "User is banned"
 OLD_REQUIRED = "Old password is required"
 OLD_INVALID = "Invalid old password"
@@ -270,11 +269,6 @@ def test_пароль_только_из_пробелов_работает_как
     assert client.post(LOGIN_URL, json={"email": actor.email, "password": "   "}).status_code == 401
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="БАГ: длина пароля нигде не ограничена, bcrypt молча обрезает его до 72 байт — "
-           "первые 72 байта достаточны для входа (main.py:298, auth.py:40)",
-)
 def test_пароль_длиннее_72_байт_не_должен_обрезаться(client, make_user):
     """Пароль из 100 символов не должен пускать по первым 72."""
     actor = make_user(password="A" * 100)
@@ -282,11 +276,6 @@ def test_пароль_длиннее_72_байт_не_должен_обреза�
     assert r.status_code == 401, "Усечённый до 72 байт пароль не должен подходить"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="БАГ: пароль длиннее 4096 символов роняет passlib (PasswordSizeError) — "
-           "неаутентифицированный 500 на /api/auth/login (main.py:307)",
-)
 def test_гигантский_пароль_не_должен_ронять_сервер(client, user):
     """Пароль на 5000 символов должен приводить к 401/422, а не к исключению."""
     r = client.post(LOGIN_URL, json={"email": user.email, "password": "B" * 5000})
@@ -296,12 +285,12 @@ def test_гигантский_пароль_не_должен_ронять_сер
 # ═════════════════════════════════════════════════════════════
 #  4. login — аккаунт без пароля, бан, порядок проверок
 # ═════════════════════════════════════════════════════════════
-def test_аккаунт_без_пароля_отправляют_в_вк(client, make_user):
-    """hashed_password пуст (VK-only) → 401 с подсказкой про VK."""
+def test_аккаунт_без_пароля_не_раскрывает_привязку_вк(client, make_user):
+    """Пустой hashed_password (VK-only) даёт ту же ошибку, что и неверный пароль."""
     actor = make_user(password=None)
     r = client.post(LOGIN_URL, json={"email": actor.email, "password": "любой"})
     assert r.status_code == 401, f"Ожидался 401, получено {r.status_code}: {r.text}"
-    assert r.json()["detail"] == NO_PASSWORD
+    assert r.json()["detail"] == INVALID_CREDENTIALS
 
 
 def test_аккаунт_без_пароля_не_пускают_и_с_пустым_паролем(client, make_user):
@@ -309,7 +298,7 @@ def test_аккаунт_без_пароля_не_пускают_и_с_пусты
     actor = make_user(password=None)
     r = client.post(LOGIN_URL, json={"email": actor.email, "password": ""})
     assert r.status_code == 401, f"Ожидался 401, получено {r.status_code}: {r.text}"
-    assert r.json()["detail"] == NO_PASSWORD
+    assert r.json()["detail"] == INVALID_CREDENTIALS
 
 
 def test_забаненный_с_верным_паролем_получает_403(client, make_user):
@@ -339,11 +328,11 @@ def test_порядок_проверок_пароль_раньше_бана(clie
 
 
 def test_порядок_проверок_отсутствие_пароля_раньше_бана(client, make_user):
-    """Забаненный VK-only аккаунт сообщает про VK, а не про бан."""
+    """Ответ скрывает и наличие VK, и бан."""
     actor = make_user(password=None, banned=True)
     r = client.post(LOGIN_URL, json={"email": actor.email, "password": "что-угодно"})
     assert r.status_code == 401, f"Ожидался 401, получено {r.status_code}: {r.text}"
-    assert r.json()["detail"] == NO_PASSWORD
+    assert r.json()["detail"] == INVALID_CREDENTIALS
 
 
 def test_порядок_проверок_email_раньше_всего(client, make_user):
@@ -449,12 +438,11 @@ def test_домен_email_регистронезависим(client, make_user):
     assert r.status_code == 200, f"Домен должен сравниваться без учёта регистра, получено {r.status_code}: {r.text}"
 
 
-def test_локальная_часть_email_регистрозависима(client, make_user):
-    """Регистр до @ не нормализуется — это осознанное поведение EmailStr, фиксируем его."""
+def test_локальная_часть_email_регистронезависима(client, make_user):
+    """Email нормализуется без учёта регистра — вход с CaseUser@example.com работает."""
     actor = make_user(email="caseuser@example.com")
     r = client.post(LOGIN_URL, json={"email": "CaseUser@example.com", "password": actor.password})
-    assert r.status_code == 401, f"Ожидался 401, получено {r.status_code}: {r.text}"
-    assert r.json()["detail"] == INVALID_CREDENTIALS
+    assert r.status_code == 200, f"Ожидался 200, получено {r.status_code}: {r.text}"
 
 
 # ═════════════════════════════════════════════════════════════
@@ -710,10 +698,11 @@ def test_повторная_смена_пароля_работает(client, use
     )
     assert first.status_code == 200, first.text
 
+    fresh=client.post('/api/auth/login',json=dict(email=user.email,password='New-Pass-1111')).json()['access_token']
     second = client.post(
         CHANGE_URL,
         json={"old_password": "New-Pass-1111", "new_password": "New-Pass-2222"},
-        headers=user.headers,
+        headers={"Authorization":"Bearer "+fresh},
     )
     assert second.status_code == 200, f"Вторая смена должна пройти, получено {second.status_code}: {second.text}"
     assert auth_module.verify_password("New-Pass-2222", stored_hash(user.user_id))
@@ -819,7 +808,8 @@ def test_вк_аккаунт_после_установки_пароля_треб
     actor = make_user(password=None)
     client.post(CHANGE_URL, json={"new_password": "Vk-Pass-1234"}, headers=actor.headers)
 
-    r = client.post(CHANGE_URL, json={"new_password": "Vk-Pass-9999"}, headers=actor.headers)
+    fresh={'Authorization':'Bearer '+client.post('/api/auth/login',json=dict(email=actor.email,password='Vk-Pass-1234')).json()['access_token']}
+    r = client.post(CHANGE_URL, json={"new_password": "Vk-Pass-9999"}, headers=fresh)
     assert r.status_code == 400, f"Ожидался 400, получено {r.status_code}: {r.text}"
     assert r.json()["detail"] == OLD_REQUIRED
 
@@ -852,11 +842,6 @@ def test_некорректный_new_password_даёт_422(client, user, body):
     ["", " ", "   ", "\t", "\n"],
     ids=["пусто", "один_пробел", "пробелы", "таб", "перевод_строки"],
 )
-@pytest.mark.xfail(
-    strict=True,
-    reason="БАГ: ChangePasswordIn.new_password не имеет min_length и не проверяется на пустоту — "
-           "пользователь может установить пустой пароль или пароль из пробелов (main.py:183, main.py:328)",
-)
 def test_пустой_новый_пароль_должен_отклоняться(client, user, new_password):
     """Пустой/пробельный новый пароль должен отвергаться (422/400)."""
     r = client.post(
@@ -868,18 +853,9 @@ def test_пустой_новый_пароль_должен_отклонятьс�
 
 
 def test_последствия_пустого_нового_пароля_вход_по_пустой_строке(client, user):
-    """Фиксация текущего поведения: после установки пустого пароля вход идёт по пустой строке."""
-    assert client.post(
-        CHANGE_URL,
-        json={"old_password": user.password, "new_password": ""},
-        headers=user.headers,
-    ).status_code == 200
-
-    r = client.post(LOGIN_URL, json={"email": user.email, "password": ""})
-    assert r.status_code == 200, (
-        "Текущее поведение: пустой пароль реально пускает в аккаунт — "
-        f"получено {r.status_code}: {r.text}"
-    )
+    r=client.post(CHANGE_URL,headers=user.headers,json=dict(old_password=user.password,new_password=''))
+    assert r.status_code==422
+    assert client.post('/api/auth/login',json=dict(email=user.email,password=user.password)).status_code==200
 
 
 def test_короткий_новый_пароль_принимается(client, user):
@@ -915,11 +891,6 @@ def test_длинный_новый_пароль_принимается(client, u
     assert r.status_code == 200, f"Ожидался 200, получено {r.status_code}: {r.text}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="БАГ: new_password длиннее 4096 символов роняет passlib (PasswordSizeError) → 500 "
-           "вместо 422 (main.py:340)",
-)
 def test_гигантский_новый_пароль_не_должен_ронять_сервер(client, user):
     """Новый пароль на 5000 символов должен приводить к 422/400, а не к исключению."""
     r = client.post(
@@ -973,12 +944,6 @@ def test_новый_пароль_после_смены_пускает(client, us
     assert set(r.json()) == {"access_token", "refresh_token", "token_type"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="БАГ (безопасность): change_password не вызывает revoke_all_user_tokens — "
-           "все ранее выданные refresh-токены (в т.ч. у угонщика) переживают смену пароля "
-           "и позволяют бесконечно продлевать доступ (main.py:328-342)",
-)
 def test_смена_пароля_должна_отзывать_refresh_токены(client, user):
     """После смены пароля старые refresh-токены обязаны перестать работать."""
     old_refresh = client.post(
@@ -996,15 +961,7 @@ def test_смена_пароля_должна_отзывать_refresh_токе�
     assert r.status_code == 401, f"Старый refresh-токен должен быть отозван, получено {r.status_code}: {r.text}"
 
 
-def test_смена_пароля_не_отзывает_текущий_access_токен(client, user):
-    """Фиксация поведения stateless-JWT: выданный access-токен живёт до истечения TTL."""
-    client.post(
-        CHANGE_URL,
-        json={"old_password": user.password, "new_password": "New-Pass-1234"},
-        headers=user.headers,
-    )
-    r = client.get(PROFILE_ME_URL, headers=user.headers)
-    assert r.status_code == 200, (
-        "Текущее поведение: access-токен продолжает действовать после смены пароля — "
-        f"получено {r.status_code}: {r.text}"
-    )
+def test_смена_пароля_отзывает_текущий_access_токен(client, user):
+    r=client.post(CHANGE_URL,json=dict(old_password=user.password,new_password='New-Pass-1234'),headers=user.headers)
+    assert r.status_code==200
+    assert client.get(PROFILE_ME_URL,headers=user.headers).status_code==401

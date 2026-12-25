@@ -14,18 +14,20 @@ export interface RefreshResponse {
 }
 
 // То, что отправляется при регистрации пользователя
+export type Gender = "unspecified" | "female" | "male";
 export interface UserIn {
+  gender?: Gender;
   name: string;
   surname: string;
   patronymic: string;
+  no_patronymic?: boolean;
   password: string;
-  kkr_score?: number;
   group_number: number;
   tg: string;
-  blocks?: string;
-  banned?: boolean; 
-  super_user?: boolean;
-  admin?: boolean;
+  phone: string;
+  vk: string;
+  funding: "budget" | "contract";
+  residence: string;
   email: string;
 }
 
@@ -37,22 +39,23 @@ export interface LoginIn {
 // То, что приходит с бэкенда при запросе профиля
 export interface UserOut {
   user_id: number;
-  email: string;
-  name: string;
-  surname: string;
-  patronymic: string;
-  kkr_score: number;
-  group_number: number;
+  kkr_name: string;
+  /** Legacy only; never display or use as a contribution source. */
+  kkr_score?: number;
+  /** null when the stored group is not a number yet (an unfinished VK application). */
+  group_number: number | null;
   blocks: string;
   banned: boolean;
   super_user: boolean;
   admin: boolean;
+  pgas_admin: boolean;
   photo_url?: string;
   events_roles?: string;
 }
 
 // Данные контакта (используется при регистрации)
 export interface ContactInfoIn {
+  participation_periods?: { from_year: number; to_year: number }[];
   surname: string;
   name: string;
   patronymic: string;
@@ -71,10 +74,17 @@ export interface ContactInfoIn {
 
 
 export interface ContactInfoOut extends ContactInfoIn {
-  kkr_score: number;
+  gender?: Gender;
+  /** Legacy only; absent in safe API responses. */
+  kkr_score?: number;
   user_id: number;
   events_roles?: string;
 }
+
+/** The directory list, pickers and previews never receive profile-only fields. */
+export type ContactSummary = Pick<ContactInfoOut,
+  "user_id" | "surname" | "name" | "patronymic" | "group_number" | "blocks" | "in_profcom" | "photo_url"
+>;
 
 export interface MeOut extends ContactInfoOut  {
     banned: boolean;
@@ -86,6 +96,8 @@ export interface MeOut extends ContactInfoOut  {
 
 
 export interface ProfileUpdate {
+  gender?: Gender;
+  participation_periods?: { from_year: number; to_year: number }[];
   surname?: string;
   name?: string;
   patronymic?: string;
@@ -104,35 +116,11 @@ export interface ProfileUpdate {
 }
 
 export interface ContactFilter {
+  gender?: Gender;
   group_number?: number;
   blocks?: string;
   in_profcom?: boolean;
   budget?: boolean;
-}
-
-export interface GuideIn {
-  title: string;
-  owner_block?: string;
-  text?: string;
-  description?: string;
-  original_link?: string | null; 
-}
-
-export interface GuideUpdate {
-  title?: string;
-  owner_block?: string;
-  text?: string;
-  description?: string;
-  original_link?: string | null;
-}
-
-export interface GuideOut {
-  guide_id: number;
-  title: string;
-  owner_block: string;
-  text: string;
-  description?: string;
-  original_link?: string | null;
 }
 
 export interface BlockOut {
@@ -164,6 +152,7 @@ export interface PgasEntryIn {
   file_url: string;
   file_name?: string;
   file_type?: string;
+  half_year?: 1 | 2;
 }
 
 export interface PgasEntryOut {
@@ -175,4 +164,67 @@ export interface PgasEntryOut {
   file_type: string;
   created_at: string;
   uploaded_by: number | null;
+  half_year?: 1 | 2 | null;
+  revision?: number;
 }
+
+export type PilotKind = "project1" | "project2" | "main" | "sub" | "support" | "reps";
+export interface PilotChoice {
+  key: string;
+  kind: PilotKind;
+  section: string;
+  title: string;
+  name: string;
+}
+export interface PilotRow extends PilotChoice {
+  id: string;
+  revision: number;
+  batch: string;
+  status: "review" | "approved" | "signing" | "published";
+  season: string;
+  started: string;
+  due: string | null;
+  file: string | null;
+  count: number;
+  changes: number;
+}
+export interface PilotSigners {
+  revision: number;
+  signers: [string, string][];
+}
+export interface PilotRegistry {
+  options: PilotChoice[];
+  seasons: { id: string; title: string }[];
+  settings: PilotSigners;
+  documents: PilotRow[];
+}
+export interface PilotMember {
+  id: string;
+  uid?: number;
+  name: string;
+  group: string;
+  course?: number;
+  days: number;
+  source: string;
+  score: number | null;
+  initial: number | null;
+  role: number;
+}
+export interface PilotDoc extends Omit<PilotRow, "count" | "changes"> {
+  directory: { uid: number; name: string; group: string }[];
+  people: PilotMember[];
+  removed: PilotMember[];
+  history: { at: string; actor: string; text: string }[];
+  signers: PilotSigners["signers"];
+  meta: Record<string, string | number | null>;
+  day?: string;
+  attendance?: number;
+  description: string | null;
+}
+export type PilotAction =
+  | { action: "role"; person: string; role: number }
+  | { action: "remove" | "restore"; person: string }
+  | { action: "add"; uid: number }
+  | { action: "rep"; person?: string; name: string; group: string; course: number }
+  | { action: "details"; details: Record<string, unknown> }
+  | { action: "approve" | "return" | "review" | "sign" | "publish" | "unpublish" | "discard" };

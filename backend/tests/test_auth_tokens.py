@@ -318,11 +318,6 @@ class TestRefreshErrors:
     def test_метод_get_не_поддерживается(self, client):
         assert _get(client, REFRESH_URL).status_code == 405
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="БАГ: refresh_tokens() не проверяет пользователя — забаненному выдаётся "
-               "новая пара токенов со статусом 200 (auth.py:139, main.py:517)",
-    )
     def test_refresh_забаненного_пользователя_отклоняется(self, client, banned_user):
         """
         Забаненному пользователю нельзя выдавать новые токены.
@@ -335,11 +330,6 @@ class TestRefreshErrors:
             f"забаненному не должны выдаваться новые токены, получили {resp.status_code}"
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="БАГ: refresh_tokens() не проверяет существование пользователя — осиротевшая "
-               "строка refresh_tokens позволяет чеканить токены для удалённого id (auth.py:139)",
-    )
     def test_refresh_для_несуществующего_пользователя_отклоняется(self, client):
         """
         Строка refresh_tokens может пережить пользователя (FK в SQLite не включены),
@@ -461,11 +451,6 @@ class TestLogout:
         assert resp.status_code == 401
         assert resp.json()["detail"] == DETAIL_USER_NOT_FOUND
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="БАГ: logout отзывает токен из куки без проверки владельца — любой "
-               "аутентифицированный пользователь может разлогинить чужую сессию (main.py:538-546)",
-    )
     def test_logout_не_отзывает_чужой_refresh_токен(self, client, user, make_user):
         """
         Пользователь A предъявляет свой access-токен и чужую refresh-куку.
@@ -543,32 +528,15 @@ class TestLogoutAll:
         assert resp.status_code == 200, "чужая сессия обязана продолжать работать"
 
     def test_идемпотентность(self, client, user):
-        """Второй вызов подряд — тоже 200 и по-прежнему ноль строк."""
-        first = _post(client, LOGOUT_ALL_URL, headers=user.headers)
-        second = _post(client, LOGOUT_ALL_URL, headers=user.headers)
+        first=_post(client,LOGOUT_ALL_URL,headers=user.headers)
+        second=_post(client,LOGOUT_ALL_URL,headers=user.headers)
+        assert first.status_code==200 and second.status_code==401
+        assert _refresh_rows(user.user_id)==0
 
-        assert first.status_code == 200
-        assert second.status_code == 200
-        assert second.json() == {"detail": "Logged out from all devices"}
-        assert _refresh_rows(user.user_id) == 0
+    def test_access_токен_отзывается_после_logout_all(self, client, user):
+        _post(client,LOGOUT_ALL_URL,headers=user.headers)
+        assert _get(client,ME_URL,headers=user.headers).status_code==401
 
-    def test_access_токен_продолжает_работать_после_logout_all(self, client, user):
-        """
-        Access-токены не хранятся в базе и не отзываются — после logout-all
-        уже выданный access живёт до истечения ACCESS_TOKEN_EXPIRE_MINUTES.
-        """
-        _post(client, LOGOUT_ALL_URL, headers=user.headers)
-
-        resp = _get(client, ME_URL, headers=user.headers)
-        assert resp.status_code == 200, (
-            "документируем текущее поведение: выданный access-токен переживает logout-all"
-        )
-
-    @pytest.mark.xfail(
-        strict=True,
-        reason="БАГ: logout-all не вызывает delete_cookie — браузер остаётся с мёртвой "
-               "refresh-кукой, в отличие от logout (main.py:551-555)",
-    )
     def test_кука_не_очищается(self, client, user):
         """
         logout-all не гасит куку refresh_token, в отличие от logout.
@@ -648,9 +616,9 @@ class TestAccessTokenSemantics:
         assert set(body) == {
             "user_id", "email", "surname", "name", "patronymic", "kkr_name",
             "group_number", "location", "blocks", "phone", "vk", "tg",
-            "budget", "in_profcom", "photo_url", "kkr_score",
+            "budget", "in_profcom", "photo_url", "participation_periods",
             "banned", "super_user", "admin", "pgas_admin", "has_password",
-            "events_roles",
+
         }, f"состав полей MeOut изменился: {sorted(body)}"
 
         assert body["user_id"] == actor.user_id and isinstance(body["user_id"], int)
@@ -669,7 +637,7 @@ class TestAccessTokenSemantics:
         assert body["budget"] is True
         assert body["in_profcom"] is True
         assert body["photo_url"] == "https://example.test/a.jpg"
-        assert body["kkr_score"] == 0 and isinstance(body["kkr_score"], int)
+        assert "kkr_score" not in body and "events_roles" not in body
         assert body["banned"] is False
         assert body["super_user"] is False
         assert body["admin"] is False
@@ -807,11 +775,6 @@ class TestAccessTokenSemantics:
         resp = _get(client, ME_URL, headers=banned_user.headers)
         assert resp.status_code == 200, "после снятия бана доступ должен восстановиться"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="БАГ: int(payload['sub']) без обработки ValueError — токен с нечисловым sub "
-               "вызывает необработанное исключение и 500 вместо 401 (auth.py:97)",
-    )
     def test_нечисловой_sub_отклоняется_с_401(self, client, user):
         """
         auth.py:97 делает int(payload["sub"]) без обработки ошибок.
@@ -825,11 +788,6 @@ class TestAccessTokenSemantics:
         assert resp.status_code == 401, f"ожидали 401, получили {resp.status_code}"
         assert resp.json()["detail"] == DETAIL_ACCESS_BAD
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="БАГ: payload['sub'] по ключу без обработки KeyError — токен без claim sub "
-               "вызывает необработанное исключение и 500 вместо 401 (auth.py:97)",
-    )
     def test_отсутствующий_sub_отклоняется_с_401(self, client, user):
         """
         auth.py:97 обращается к payload["sub"] по ключу.

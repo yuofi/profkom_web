@@ -6,7 +6,6 @@ import { ProfileChip } from "./ProfileChip";
 import { Avatar } from "../Avatar/Avatar";
 import VKIcon from "../../assets/vk.svg?react";
 import TelegramIcon from "../../assets/telegram.svg?react";
-import Cookies from "js-cookie";
 import { useState } from "react";
 import { contactsApi } from "../../utils/api/contacts.api";
 import { useQueryClient, useMutation } from "@tanstack/react-query";
@@ -15,7 +14,8 @@ import { parseContent, stringifyContent } from "../../utils/parsing";
 import { parseProfileUrl } from "../../utils/parsing";
 import { logger } from "../../utils/logger";
 import { useNavigate } from "react-router-dom";
-import { authApi } from "../../utils/api/auth.api";
+import { useLogout } from "../../utils/hooks/useLogout";
+import { personName } from "../../utils/personName";
 interface ProfileBadgeProps {
   user: ContactInfoOut | null;
   readOnly?: boolean;
@@ -50,21 +50,9 @@ export const ProfileBadge = ({
     user ? stringifyContent(mapUserToInfo(user)) : "",
   );
   const navigate = useNavigate();
-  const [photoUrl, setPhotoUrl] = useState(user?.photo_url);
   const queryClient = useQueryClient();
 
-  async function handleLogout() {
-    try {
-      await authApi.logout();
-    } catch (e) {
-      console.error(e);
-    }
-    Cookies.remove("access_token");
-    queryClient.setQueryData(["currentUser"], null);
-    queryClient.removeQueries();
-    navigate("/auth", { replace: true });
-    // window.location.href = "/auth";
-  }
+  const { logout: handleLogout, busy: loggingOut, error: logoutError } = useLogout();
 
   const updateMutation = useMutation({
     mutationFn: (data: ProfileUpdate) =>
@@ -91,10 +79,12 @@ export const ProfileBadge = ({
     try {
       await contactsApi.update(user.user_id, { photo_url: url });
       // Invalidate both current user and contacts list
-      queryClient.invalidateQueries({ queryKey: ["currentUser"] });
-      queryClient.invalidateQueries({ queryKey: ["contacts"] });
+      // The avatar shown is the profile's: the reread brings the new one.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["currentUser"] }),
+        queryClient.invalidateQueries({ queryKey: ["contacts"] }),
+      ]);
       logger.log("Profile photo updated successfully");
-      setPhotoUrl(url);
     } catch (error) {
       console.error("Failed to update profile photo:", error);
     }
@@ -136,9 +126,10 @@ export const ProfileBadge = ({
 
       {/* Аватар */}
       <Avatar
-        src={photoUrl}
+        src={user.photo_url}
         size={compact ? 96 : 140}
         mode={isEditing ? "edit" : "view"}
+        name={personName(user)}
         onUpload={handlePhotoUpload}
         className={styles.avatarOverride}
       />
@@ -163,6 +154,8 @@ export const ProfileBadge = ({
               href={parseProfileUrl(user.vk, "vk.com")}
               target="_blank"
               rel="noopener noreferrer"
+              aria-label="VK"
+              title="VK"
               style={{ textDecoration: "none" }}
             >
               <ProfileChip
@@ -176,6 +169,8 @@ export const ProfileBadge = ({
               href={parseProfileUrl(user.tg, "t.me")}
               target="_blank"
               rel="noopener noreferrer"
+              aria-label="Telegram"
+              title="Telegram"
               style={{ textDecoration: "none" }} // чтобы не было стандартного подчеркивания ссылок
             >
               <ProfileChip
@@ -185,9 +180,6 @@ export const ProfileBadge = ({
             </a>
           )}
         </div>
-        <ProfileChip variant="primary" iconName="bar_chart">
-          {user.kkr_score ?? 0} ккр
-        </ProfileChip>
       </div>
 
       {/* Полоса-разделитель */}
@@ -195,14 +187,29 @@ export const ProfileBadge = ({
 
       {/* Контакты */}
       <div className={styles.contacts}>
-        {user.phone && (
+        {user.phone && (/\d/.test(user.phone) ? (
+          <a className={styles.contactLink} href={`tel:${user.phone.replace(/[^+\d]/g, "")}`} aria-label={`Позвонить: ${user.phone}`}>
+            <ProfileChip variant="iconBg" label="телефон" iconName="call">
+              {user.phone}
+            </ProfileChip>
+          </a>
+        ) : (
+          // An old phone without digits has nothing to call: it stays plain text.
           <ProfileChip variant="iconBg" label="телефон" iconName="call">
             {user.phone}
           </ProfileChip>
+        ))}
+        {user.email ? (
+          <a className={styles.contactLink} href={`mailto:${user.email}`} aria-label={`Написать: ${user.email}`}>
+            <ProfileChip variant="iconBg" label="почта" iconName="mail">
+              {user.email}
+            </ProfileChip>
+          </a>
+        ) : (
+          <ProfileChip variant="iconBg" label="почта" iconName="mail">
+            {user.email}
+          </ProfileChip>
         )}
-        <ProfileChip variant="iconBg" label="почта" iconName="mail">
-          {user.email}
-        </ProfileChip>
         {user.location && (
           <ProfileChip variant="iconBg" label="локация" iconName="location_on">
             {user.location}
@@ -213,18 +220,19 @@ export const ProfileBadge = ({
         <div className={styles.actions}>
           <Button
             variant="transparent"
-            disabled={false}
-            onClick={() => handleLogout()}
+            disabled={loggingOut}
+            onClick={() => void handleLogout()}
           >
-            <Icon name="move_item" size={20} />
+            <Icon name="move_item" size={20} aria-hidden="true" />
             выйти
           </Button>
+          {logoutError && <p role="alert">{logoutError}</p>}
           <Button
             variant="primary"
             disabled={false}
             onClick={() => navigate("/profile/edit")}
           >
-            <Icon name="edit" size={20} />
+            <Icon name="edit" size={20} aria-hidden="true" />
             редактировать
           </Button>
         </div>

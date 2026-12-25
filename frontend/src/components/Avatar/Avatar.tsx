@@ -5,12 +5,20 @@ import styles from "./Avatar.module.css";
 import clsx from "clsx";
 import { Image } from "../Image/Image";
 
+const DEFAULT_AVATAR = "/avatars/default.svg";
+
 interface AvatarProps {
   src?: string;
   size?: number;
   mode?: "view" | "edit" | "disable";
   onUpload?: (url: string) => void;
   className?: string;
+  loading?: "lazy" | "eager";
+  /** The person shown: the photo is named «Фото: <имя>», without it «Фото профиля». */
+  name?: string;
+  /** "" where the avatar only accompanies a name shown next to it and opens nothing:
+   *  a zoomable avatar is a button and needs its name. */
+  alt?: string;
 }
 
 export const Avatar: React.FC<AvatarProps> = ({
@@ -19,6 +27,9 @@ export const Avatar: React.FC<AvatarProps> = ({
   mode = "view",
   onUpload,
   className,
+  loading,
+  name,
+  alt,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -49,20 +60,25 @@ export const Avatar: React.FC<AvatarProps> = ({
       return <div className={styles.loader} />;
     }
 
-    const imageSrc = src?.trim();
+    const imageSrc = src?.trim() || DEFAULT_AVATAR;
 
     if (imageSrc) {
       return (
         <Image
           src={imageSrc}
-          alt="Avatar"
+          alt={alt ?? (name ? `Фото: ${name}` : "Фото профиля")}
           className={styles.image}
           disableModal={mode === "edit" || mode === "disable"}
+          loading={loading}
+          // A file the reader may no longer open, or a session that just ended.
+          onError={(e) => {
+            if (!e.currentTarget.src.endsWith(DEFAULT_AVATAR)) e.currentTarget.src = DEFAULT_AVATAR;
+          }}
         />
       );
     }
 
-    return <Icon name="account_circle" size={size} filled={true} />;
+    return <Icon name="account_circle" size={size} filled={true} aria-hidden="true" />;
   };
 
   return (
@@ -94,7 +110,7 @@ export const Avatar: React.FC<AvatarProps> = ({
 
       {mode === "edit" && !isUploading && (
         <div className={styles.overlay}>
-          <Icon name="add_a_photo" size={size * 0.4} />
+          <Icon name="add_a_photo" size={size * 0.4} aria-hidden="true" />
         </div>
       )}
 
