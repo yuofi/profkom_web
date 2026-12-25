@@ -70,3 +70,15 @@ body:has(.layer) [data-kkr-focus] { scroll-margin-block: 20px; }
   .layer[data-practice-panel="tracker"] .guide[data-step="3"] {padding: 9px 12px;}
   .layer[data-practice-panel="tracker"] .guide[data-step="3"] progress {margin: 3px 0 5px;}
 }
+.restoring {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: auto;
+  display: grid;
+  place-content: center;
+  padding: 28px;
+  background: var(--surface);
+  color: var(--primary);
+  text-align: center;
+}
