@@ -76,17 +76,25 @@ def test_reorder_only_own_visible_awards(client, make_user):
 
 
 @pilot
-def test_guides(client, make_user):
+def test_guides(client, make_user, work):
     u = make_user()
     assert act(client, u, "read", "unknown").status_code == 404
     assert "start" in ok(act(client, u, "tour"))["earned"]
     with db._session() as s:
-        for mid, title in [("a", "Гайд по ККР"), ("b", "Трекер"), ("c", "Сайт")]:
-            s.add(MaterialORM(material_id=mid, kind="guide", title=title, created_at=now(), published_body="Текст"))
+        site = "dd268682-8837-4b24-a072-d053cab7fadb"
+        tracker = "6d7192f2-74cb-4967-9e35-3938e8a0b15c"
+        kkr = "897ffde7-b9cc-486f-bc99-042401ecaf97"
+        for mid in [site, tracker, kkr, "other"]:
+            s.add(MaterialORM(material_id=mid, kind="guide", title="Гайд по ККР", created_at=now(),
+                              owner_block_id=work["block"]["block_id"], catalog_section="general",
+                              audience="block" if mid == kkr else "everyone", published_body="Текст"))
         s.commit()
-    assert ok(act(client, u, "read", "c"))["scores"]["excellent"] == 1
-    assert "kkr" in ok(act(client, u, "read", "a"))["earned"]
-    assert "excellent" in ok(act(client, u, "read", "b"))["earned"]
+    assert act(client, u, "read", "other").status_code == 404
+    assert act(client, u, "read", kkr).status_code == 404
+    u = work["member"]
+    assert ok(act(client, u, "read", site))["scores"]["excellent"] == 1
+    assert "kkr" in ok(act(client, u, "read", kkr))["earned"]
+    assert "excellent" in ok(act(client, u, "read", tracker))["earned"]
 
 
 @pilot

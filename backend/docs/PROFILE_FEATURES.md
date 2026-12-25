@@ -132,11 +132,11 @@ first detection. It counts distinct closed ordinary tasks with accepted assignme
 (1/50/100 completed, 1/25 delegated to other people), closed bug tickets (1/10),
 distinct started seasons intersecting participation intervals (9/12), current or
 historical leadership, the VK link and three general guides. The pilot recognises
-published common guide titles and the participant guide ID. Guide completion,
+the three published material IDs and checks reader access independently of ownership. Guide completion,
 discovery and browser time zone are user-reported. No privileges or points depend on them.
 
 GET /profiles/{user_id}/collection applies the directory ACL. Others receive only
-visible earned badges. The shelf shows the first twelve. The full view also keeps
+visible earned badges. The shelf shows the first ten. The full view also keeps
 the separate manual grants, history and management. POST /profile/me/collection/ideas
 uses normal rate-limited support tickets with the [Ачивка] prefix and a UUID retry
 key. Configure WEBSUPPORT for IT and the service account in the local fixture for

@@ -19,7 +19,6 @@ import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
 import { GUIDES_SECTION_LABEL } from "../../components/Workspace/sections";
-import { isDemoMode } from "../../utils/demoData";
 import { kkrPracticeRoles, TRACKER_GUIDE_MATERIAL_ID, requestTrackerPractice, KKR_GUIDE_MATERIAL_ID, requestKkrPractice, canUseSiteTour, PARTICIPANT_GUIDE_MATERIAL_ID, requestSiteTour } from "../../components/Workspace/siteTourLaunch";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { canRetainData, normalizeApiError } from "../../utils/api/request";
@@ -217,9 +216,9 @@ export function MaterialPage() {
           {m.published_content ? <Suspense fallback={loading}><MaterialContent headerAction={tourButton} content={m.published_content} materialId={m.material_id} title={m.title} description={m.description} /></Suspense> : <Empty>Материал ещё готовится. Опубликованный текст появится здесь.</Empty>}
           {m.original_link && <a className={s.linkButton} href={m.original_link} target="_blank" rel="noopener noreferrer">Открыть оригинал</a>}
         </Reading>
-        {pilot && session && !session.service_account && m.published_content && !m.owner_block_id &&
-          (m.kind === "guide" || (isDemoMode && [PARTICIPANT_GUIDE_MATERIAL_ID, KKR_GUIDE_MATERIAL_ID, TRACKER_GUIDE_MATERIAL_ID].includes(m.material_id))) &&
-          <ReadGuide key={m.material_id} id={session.user_id} material={m.material_id} title={m.title}/>}
+        {pilot && session && !session.service_account && m.published_content &&
+          [PARTICIPANT_GUIDE_MATERIAL_ID, KKR_GUIDE_MATERIAL_ID, TRACKER_GUIDE_MATERIAL_ID].includes(m.material_id) &&
+          <ReadGuide key={m.material_id} id={session.user_id} material={m.material_id}/>}
         {m.audience && <div className={u.audience}><MaterialAudience material={m} /></div>}
       </>}
     </QueryState>}

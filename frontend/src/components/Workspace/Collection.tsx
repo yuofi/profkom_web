@@ -1,3 +1,4 @@
+import { PARTICIPANT_GUIDE_MATERIAL_ID, TRACKER_GUIDE_MATERIAL_ID, KKR_GUIDE_MATERIAL_ID } from "./siteTourLaunch";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -60,13 +61,13 @@ export function PilotVisit({id}: {id:number}) {
     disabled={found.isPending} onClick={()=>found.mutate(pathname)}><img alt="" src="/achievements/duck.jpg"/></button>;
 }
 
-export function ReadGuide({id, material, title}: {id:number; material:string; title:string}) {
+export function ReadGuide({id, material}: {id:number; material:string}) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error,setError] = useState(false);
   const state = useQuery({queryKey:keyFor(id), queryFn:visit,staleTime:60000});
-  const key = material==="dd268682-8837-4b24-a072-d053cab7fadb" || /сайт/i.test(title) ? "site"
-    : /ккр/i.test(title) ? "kkr" : /трекер/i.test(title) ? "tracker" : null;
+  const key = material === PARTICIPANT_GUIDE_MATERIAL_ID ? "site"
+    : material === KKR_GUIDE_MATERIAL_ID ? "kkr" : material === TRACKER_GUIDE_MATERIAL_ID ? "tracker" : null;
   if (!key) return null;
   const read = state.data?.read?.includes(key);
   return <div className={w.row}>

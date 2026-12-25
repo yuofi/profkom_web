@@ -65,17 +65,17 @@ def seasons(s, uid, stamp):
                if row.starts_at and row.ends_at and instant(row.starts_at) <= instant(stamp))
 
 
+GUIDES = {
+    SITE_GUIDE: "site",
+    "6d7192f2-74cb-4967-9e35-3938e8a0b15c": "tracker",
+    "897ffde7-b9cc-486f-bc99-042401ecaf97": "kkr",
+}
+
+
 def guide(m):
-    if not m or m.deleted or not m.published_body or m.owner_block_id or m.kind != "guide":
+    if not m or m.deleted or not m.published_body or m.kind != "guide":
         return None
-    title = m.title.casefold()
-    if m.material_id == SITE_GUIDE or "сайт" in title:
-        return "site"
-    if "ккр" in title:
-        return "kkr"
-    if "трекер" in title:
-        return "tracker"
-    return None
+    return GUIDES.get(m.material_id)
 
 
 def progress(s, user, read, stamp):
