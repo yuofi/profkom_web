@@ -27,7 +27,8 @@ import type { ArchivedAccount, FormerContact, ParticipantCategory } from "../../
 import { can, useSession } from "../../utils/session";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { displayDate } from "../../utils/dates";
-import { getBlockRoute } from "../../utils/routes";
+import { ContactLinks } from "./ContactLinks";
+import { getBlockRoute, getContactRoute } from "../../utils/routes";
 import { ParticipantCategoryPanel } from "./ParticipantCategoryPanel";
 import { useNarrowScreen } from "./useNarrowScreen";
 import { useDirectorySearch } from "./useDirectorySearch";
@@ -47,46 +48,6 @@ function Category({ category, pending, chair, deputy, master, leadershipKnown, b
   const labels = { chair: "Председатель", deputy: "Зам председателя", master: "Мастер", activist: "Активист", junior: "Джун" };
   return role ? <span className={`${s.badge} ${d.roleBadge}`} data-contact-role={role}>{labels[role]}</span>
     : <span>{pending ? "Категория загружается…" : "Категория недоступна"}</span>;
-}
-function ContactLinks({
-  email,
-  phone,
-  tg,
-  vk,
-}: {
-  email: string;
-  phone: string;
-  tg: string;
-  vk: string;
-}) {
-  const safe = (link: string, prefix: string) =>
-    /^https?:\/\//i.test(link) ? link : `${prefix}${link.replace(/^@/, "")}`;
-  return (
-    <div className={s.contactLinks}>
-      {email && <a href={`mailto:${email}`}><Glyph name="mail" />{email}</a>}
-      {phone && <a href={`tel:${phone.replace(/[^+\d]/g, "")}`}><Glyph name="call" />{phone}</a>}
-      {tg && (
-        <a
-          href={safe(tg, "https://t.me/")}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Glyph name="send" />
-          Telegram
-        </a>
-      )}
-      {vk && (
-        <a
-          href={safe(vk, "https://vk.com/")}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <span className={d.vkIcon} aria-hidden="true" />
-          VK
-        </a>
-      )}
-    </div>
-  );
 }
 export function DirectoryPage() {
   const { session } = useSession();
@@ -360,6 +321,7 @@ export function DirectoryPage() {
   );
 }
 function FormerForm({ contact }: { contact?: FormerContact }) {
+  const linked = contact?.profile_user_id != null;
   const { perform, refresh } = useWorkspaceActions();
   return (
     <div className={d.formerForm}><ActionForm
@@ -374,8 +336,7 @@ function FormerForm({ contact }: { contact?: FormerContact }) {
           surname: "Фамилия",
           name: "Имя",
           patronymic: "Отчество",
-          phone: "Телефон",
-          email: "Почта",
+          ...(linked ? {} : { phone: "Телефон", email: "Почта" }),
           tg: "Telegram",
           vk: "VK",
         }).map(([name, label]): Field => ({
@@ -385,19 +346,18 @@ function FormerForm({ contact }: { contact?: FormerContact }) {
           required: ["surname", "name"].includes(name),
           value: (contact?.[name as keyof FormerContact] as string) ?? "",
         })),
-        {
+        ...(linked ? [] : [{
           name: "periods",
           label: "Периоды участия: каждый с новой строки, например 2020–2022",
           type: "textarea",
           required: true,
           value:
-            contact?.participation_periods
-              .map((p) => `${p.from_year}–${p.to_year}`)
+            contact?.participation_periods?.map((p) => `${p.from_year}–${p.to_year}`)
               .join("\n") ?? "",
-        },
+        } satisfies Field]),
       ]}
       onSubmit={async (v, expectedRevision) => {
-        const periods = text(v, "periods")
+        const periods = linked ? [] : text(v, "periods")
           .split("\n")
           .filter(Boolean)
           .map((line) => {
@@ -412,11 +372,13 @@ function FormerForm({ contact }: { contact?: FormerContact }) {
               surname: text(v, "surname"),
               name: text(v, "name"),
               patronymic: text(v, "patronymic"),
-              phone: text(v, "phone"),
-              email: text(v, "email"),
+              ...(linked ? {} : {
+                phone: text(v, "phone"),
+                email: text(v, "email"),
+                participation_periods: periods,
+              }),
               tg: text(v, "tg"),
               vk: text(v, "vk"),
-              participation_periods: periods,
               ...(contact ? { expected_revision: expectedRevision! } : {}),
             },
             contact?.contact_id,
@@ -438,7 +400,7 @@ export function FormerContactsPage() {
   return (
     <Page
       title="Бывшие участники"
-      description="Контактные карточки с периодами участия."
+      description="Профили и контактные карточки бывших участников Профкома."
       actions={
         <div className={s.row}>
           <RouteLink to="/contacts">Действующие контакты</RouteLink>
@@ -469,7 +431,9 @@ export function FormerContactsPage() {
                 key={p.contact_id}
                 title={`${p.surname} ${p.name} ${p.patronymic ?? ""}`}
               >
-                {p.participation_periods.length ? (
+                {p.profile_user_id != null ? (
+                  <Link to={getContactRoute(p.profile_user_id)}>Открыть профиль</Link>
+                ) : p.participation_periods?.length ? (
                   <p>
                     {p.participation_periods
                       .map((period) => `${period.from_year}–${period.to_year}`)
@@ -478,7 +442,7 @@ export function FormerContactsPage() {
                 ) : (
                   <p className={s.muted}>Периоды не указаны</p>
                 )}
-                <ContactLinks {...p} />
+                <ContactLinks tg={p.tg} vk={p.vk} email={p.profile_user_id ? undefined : p.email} phone={p.profile_user_id ? undefined : p.phone} />
                 {can(session, "edit_former_contacts") && (
                   <details className={s.details}>
                     <summary>Редактировать карточку</summary>

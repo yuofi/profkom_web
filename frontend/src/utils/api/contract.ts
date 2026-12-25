@@ -1081,18 +1081,29 @@ export interface AvatarPreset {
   title: string;
   image_url: string;
 }
+export interface FormerProfile {
+  user_id: number;
+  surname: string;
+  name: string;
+  patronymic: string | null;
+  tg: string;
+  vk: string;
+  avatar_url: string | null;
+  achievements: { title: string; description: string; icon: string; issued_at: string }[];
+}
 export interface FormerContact {
   contact_id: string;
+  profile_user_id?: number | null;
   revision: number;
   capabilities: string[];
   surname: string;
   name: string;
   patronymic?: string | null;
-  phone: string;
-  email: string;
+  phone?: string;
+  email?: string;
   tg: string;
   vk: string;
-  participation_periods: { from_year: number; to_year: number }[];
+  participation_periods?: { from_year: number; to_year: number }[];
 }
 export interface ArchivedAccount {
   user_id: number;

@@ -24,6 +24,11 @@ audit reasons, scores, task content or working links. Imported assignments witho
 interval remain explicitly undated. The profile separates current blocks/events from
 the chronological history. Read failures remove cached information.
 
+Archived and cleared accounts use the restricted `GET /profiles/{id}/former`
+view instead. It shows the selected avatar, name, Telegram, VK and non-revoked
+award snapshots. The original profile URL still works. Activity, private notes,
+revocation history and new grants are unavailable. See [retention](ACCOUNT_RETENTION.md).
+
 ## Manual achievements
 
 The catalogue has an explicit global/block/event scope and a finite local-icon set.

@@ -23,6 +23,16 @@ jobs:
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
+      - name: Install nginx with add_header_inherit for delivery tests
+        run: |
+          # Use the glibc build. pytest launches the binary directly on loopback.
+          nginx="$RUNNER_TEMP/nginx"
+          container=$(docker create nginx:1.31.8)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/sbin/nginx" "$nginx"
+          "$nginx" -V
+          echo "NGINX_BIN=$nginx" >> "$GITHUB_ENV"
+
       - name: Collection without an explicit path stays inside tests/
         working-directory: ./backend
         run: |

@@ -130,17 +130,19 @@ def test_automatic_former_card_is_unique_and_revisioned_without_overwriting_edit
     cards = ok(client.get("/api/contacts/archive", headers=superuser.headers))["items"]
     assert len(cards) == 1 and cards[0]["revision"] == 1
     old = cards[0]
-    fields = {key: value for key, value in old.items() if key not in {"contact_id", "revision", "capabilities"}}
+    fields = {key: old[key] for key in ("surname", "name", "patronymic", "vk", "tg")}
     url = f"/api/contacts/archive/{old['contact_id']}"
     assert client.patch(url, headers=superuser.headers, json=fields).status_code == 422
+    assert client.patch(url, headers=superuser.headers,
+        json={**fields, "phone": "hidden", "expected_revision": old["revision"]}).status_code == 422
     edited = ok(client.patch(url, headers=superuser.headers,
-        json={**fields, "phone": "independent edited contact", "expected_revision": old["revision"]}))
+        json={**fields, "tg": "@edited_contact", "expected_revision": old["revision"]}))
     assert edited["revision"] == 2
     assert client.patch(url, headers=superuser.headers, json={**fields, "expected_revision": 1}).status_code == 409
     ok(client.post(f"/api/accounts/{actor.user_id}/restore", headers=superuser.headers, json={"master_conflicts": []}))
     ok(client.post(f"/api/accounts/{actor.user_id}/archive", headers=superuser.headers, json={"reason": "Synthetic second leave"}))
     cards = ok(client.get("/api/contacts/archive", headers=superuser.headers))["items"]
-    assert len(cards) == 1 and cards[0]["phone"] == edited["phone"] and cards[0]["revision"] == 2
+    assert len(cards) == 1 and cards[0]["tg"] == edited["tg"] == "@edited_contact" and cards[0]["revision"] == 2
 
 
 def test_rename_never_binds_an_unproved_legacy_snapshot_by_name(client, work, superuser):

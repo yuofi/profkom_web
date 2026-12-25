@@ -38,6 +38,28 @@ it("INT-CAT-01: category batch wire matches individual reads for editors and ord
   }
 });
 
+it("former members keep a restricted profile on the same ID until restored", async () => {
+  const { user_id } = await liveParticipant("former-profile");
+  await liveLogin();
+  await directoryApi.archive(user_id, "Тест профиля");
+  try {
+    expect(await directoryApi.contact(user_id)).toEqual([]);
+    const former = await directoryApi.formerProfile(user_id);
+    expect(wireIssues("FormerProfile", former)).toEqual([]);
+    expect(former?.user_id).toBe(user_id);
+    const card = (await directoryApi.former()).items.find(c => c.profile_user_id === user_id);
+    expect(wireIssues("FormerContact", card)).toEqual([]);
+    for (const record of [card, former]) {
+      expect(record).not.toHaveProperty("email");
+      expect(record).not.toHaveProperty("phone");
+    }
+  } finally {
+    await directoryApi.restore(user_id, []);
+  }
+  expect(await directoryApi.formerProfile(user_id)).toBeNull();
+  expect(await directoryApi.contact(user_id)).toHaveLength(1);
+});
+
 it("INT-06: actual response shapes, null relations and populated IDs match the public DTOs", async () => {
   const errors: string[] = [];
   const check = <T,>(name: string, value: T): T => { errors.push(...wireIssues(name, value)); return value; };
@@ -133,9 +155,10 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
   expect(corrected.deadline_at).toBe(recorded.deadline_at);
   const blockKkr = check("BlockKkr", await kkrApi.block(blocks.find(block => block.is_hr)!.block_id, season.season_id));
   expect(blockKkr.tasks.find(item => item.task_id === task.task_id)?.assignments).toEqual([
-    { assignee: task.assignments[0].assignee, hours: 2, evaluation: 1, score: recorded.assignments[0].score },
+    { assignee: task.assignments[0].assignee, hours: 2, evaluation: 1, score: corrected.assignments[0].score,
+      effective_completed_at: corrected.assignments[0].effective_completed_at },
   ]);
-  expect(blockKkr.people.find(item => item.user.user_id === chair.user_id)?.task_score).toBe(recorded.assignments[0].score);
+  expect(blockKkr.people.find(item => item.user.user_id === chair.user_id)?.task_score).toBe(corrected.assignments[0].score);
 
   (await kkrApi.coefficients(season.season_id)).items.forEach(row => check("Coefficient", row));
   (await kkrApi.statistics(season.season_id)).items.forEach(row => check("AccountingStatistic", row));

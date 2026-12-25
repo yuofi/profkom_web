@@ -111,3 +111,22 @@ it("mock readiness rejects unknown seasons and ordinary readers and never marks 
   mock.restore();mock = installMockTransport("organizer", { delay: 0 });
   await expect(seasonsApi.readiness("season-1")).rejects.toMatchObject({ status: 403 });
 });
+it("linked cards open the previous profile and their editor never sends private fields", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  mock.state.former = [];
+  await directoryApi.archive(105, "Тест");
+  page = await mountWorkspace(<FormerContactsPage />);
+  await waitForPage(page);
+  expect(page.container.querySelector('a[href="/contacts/105"]')).toBeTruthy();
+  const form = page.container.querySelector<HTMLFormElement>("form")!;
+  expect(form.querySelector('[name="phone"],[name="email"],[name="periods"]')).toBeNull();
+  await change(field(form, "tg"), "@former105");
+  await submit(form);
+  await waitForPage(page);
+  const body = JSON.parse(mock.adapter.history.patch.at(-1)!.data);
+  expect(Object.keys(body).sort()).toEqual(["expected_revision", "name", "patronymic", "surname", "tg", "vk"]);
+  expect((await directoryApi.formerProfile(105))?.tg).toBe("@former105");
+  await directoryApi.restore(105, []);
+  expect(await directoryApi.formerProfile(105)).toBeNull();
+  expect((await directoryApi.former()).items).toHaveLength(0);
+});

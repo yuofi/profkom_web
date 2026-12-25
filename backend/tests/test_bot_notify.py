@@ -527,7 +527,10 @@ def test_the_route_map_mirrors_the_frontend_target_route():
     source = ROUTES_TS.read_text(encoding="utf-8")
     builders = source[source.index("const builders"):]
     builders = builders[:builders.index("};")]
-    assert set(re.findall(r"^\s*(\w+):", builders, re.M)) == set(bot_api.ROUTES)
+    # Pilot notices are deliberately confined to the site's notification bell.
+    site_only = {"pgas_review", "pgas_pilot"}
+    assert site_only.isdisjoint(bot_api.ROUTES)
+    assert set(re.findall(r"^\s*(\w+):", builders, re.M)) == set(bot_api.ROUTES) | site_only
 
 
 @pytest.mark.parametrize("kind,ident,path", [

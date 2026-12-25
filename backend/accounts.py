@@ -2,7 +2,6 @@
 
 import json
 import secrets
-import uuid
 from dataclasses import asdict
 from pydantic import BaseModel, ConfigDict, Field
 from fastapi import Depends, HTTPException
@@ -200,15 +199,8 @@ def _archive(uid, reason, actor):
             fail(409, "Only approved accounts can be archived")
         stamp = now()
         contact = s.get(ContactInfoORM, uid)
-        # An independent snapshot survives retention; never guess the owner of
-        # an existing manually-created card or overwrite its editor's changes.
-        from domain_models import FormerContactORM, ProfileMetadataORM
-        if contact and not s.query(FormerContactORM).filter_by(source_user_id=uid).first():
-            profile = s.get(ProfileMetadataORM, uid)
-            fields = {key: getattr(contact, key) for key in ("surname", "name", "patronymic", "phone", "email", "tg", "vk")}
-            fields["participation_periods"] = json.loads(profile.participation_periods_json or "[]") if profile else []
-            s.add(FormerContactORM(contact_id=str(uuid.uuid4()), source_user_id=uid, revision=1,
-                fields_json=json.dumps(fields, ensure_ascii=False), created_at=stamp, updated_at=stamp))
+        from former_profiles import preserve_card
+        preserve_card(s, uid, stamp, rearchive=True)
         owned = s.query(RoleAssignmentORM).filter_by(user_id=uid).all()
         principals = {r.role_assignment_id for r in owned}
         roles = owned + [

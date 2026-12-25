@@ -215,7 +215,11 @@ def test_cleanup_deletes_old_avatars_only(client, superuser, make_user):
     assert purge("2024-01-01T00:00:00+00:00", False)["purged_count"] == 2
     with db._session() as s:
         keys = {r.object_key for r in s.query(ObjectDeletionORM)}
-    assert "avatars/old.png" in keys
+    # The original bucket photo remains selected in the former member profile.
+    assert "avatars/old.png" not in keys
+    profile = client.get(f"/api/profiles/{old.user_id}/former", headers=superuser.headers)
+    assert profile.json()["avatar_url"].endswith("/avatars/old.png")
+    assert db.get_user(sealed.user_id).photo_url is None
     assert not any(k.startswith("sealed/file-someone-else") for k in keys)
 
 

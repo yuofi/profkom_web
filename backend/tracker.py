@@ -16,6 +16,8 @@ from sqlalchemy import event
 from sqlalchemy.inspection import inspect
 from sqlalchemy.orm import Session
 
+from former_profiles import work_author
+
 from database import (db, SessionLocal, engine, TaskORM, AssignmentORM, SubmissionORM,
     TaskTrackerORM, TaskRosterORM, TaskActivityORM, TaskSubmissionORM, CommentORM, FileRecordORM,
     SeasonORM, BlockORM, SubeventORM, EventORM, UserORM, AuditLogORM, _user_to_ref_dc,
@@ -274,7 +276,7 @@ def can_work(session,task,uid,facts=None):
 
 
 def _submission_dict(session,row,shared=True):
-    ref=_user_to_ref_dc(session.get(UserORM,row.created_by_user_id))
+    ref=work_author(session,row.created_by_user_id)
     return dict(submission_id=row.submission_id,submitted_at=row.submitted_at,
         submitted_by=asdict(ref) if ref else None,text=json.loads(row.text_json),
         links=json.loads(row.links_json),files=_file_refs(session,json.loads(row.files_json)))
@@ -306,7 +308,7 @@ def enrich_task(session,task,result,uid,facts=None):
     result.assignees=[user for user in result.assignees if user is not None]
     result.watchers=[_user_to_ref_dc(session.get(UserORM,m.user_id)) for m in roster(session,task.task_id) if m.role=="watcher"]
     result.watchers=[user for user in result.watchers if user is not None]
-    result.created_by=_user_to_ref_dc(session.get(UserORM,task.created_by_user_id))
+    result.created_by=work_author(session,task.created_by_user_id)
     result.created_at=task.created_at
     result.updated_at=meta.public_updated_at
     owner=session.get(BlockORM,task.scope_id) if task.scope_kind=="block" else session.get(SubeventORM,task.scope_id) if task.scope_kind=="subevent" else session.get(EventORM,task.scope_id) if task.scope_kind=="event" else None
@@ -634,10 +636,10 @@ def history(task_id,uid):
         events=session.query(TaskActivityORM).filter_by(task_id=task_id).order_by(TaskActivityORM.created_at,TaskActivityORM.event_id).all()
         result=[]
         if not any(e.kind=="task_created" for e in events):
-            ref=_user_to_ref_dc(session.get(UserORM,task.created_by_user_id))
+            ref=work_author(session,task.created_by_user_id)
             result.append(dict(event_id="created:"+task_id,kind="task_created",created_at=task.created_at,actor=asdict(ref) if ref else None,description="Задача создана",from_status=None,to_status=None,changes=[]))
         for row in events:
-            ref=_user_to_ref_dc(session.get(UserORM,row.actor_user_id)) if row.actor_user_id else None
+            ref=work_author(session,row.actor_user_id) if row.actor_user_id else None
             result.append(dict(event_id=row.event_id,kind=row.kind,created_at=row.created_at,actor=asdict(ref) if ref else None,description=row.description,from_status=row.from_status,to_status=row.to_status,changes=public_changes(session,row,uid)))
         return result
 

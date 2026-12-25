@@ -161,6 +161,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('GET', '/api/calendar'),
     ('GET', '/api/contacts'),
     ('GET', '/api/contacts/archive'),
+    ('GET', '/api/profiles/{user_id}/former'),
     ('GET', '/api/contacts/emails'),
     ('GET', '/api/dashboard'),
     ('GET', '/api/events'),

@@ -23,7 +23,18 @@ async function openSeason() {
 }
 async function addLink(kind:TaskLinkKind,target:Task){
  await act(async()=>page!.container.querySelector<HTMLButtonElement>('[aria-label="Добавить связь"]')!.click());await waitForPage(page!);let modal=dialog("Добавить связь");expect(modal).toBeDefined();await act(async()=>modal.querySelector<HTMLInputElement>(`input[type="radio"][name="relation_kind"][value="${kind}"]`)!.click());
- modal=dialog("Добавить связь");const box=modal.querySelector<HTMLInputElement>('[role="combobox"]')!;await act(async()=>box.focus());await waitForPage(page!,()=>!![...modal.querySelectorAll('[role="option"]')].find(el=>el.querySelector("strong")?.textContent===target.task_key));const option=[...modal.querySelectorAll<HTMLElement>('[role="option"]')].find(el=>el.querySelector("strong")?.textContent===target.task_key)!;await act(async()=>option.click());await submit(modal.querySelector("form")!);await waitForPage(page!,()=>!dialog("Добавить связь"));
+ modal=dialog("Добавить связь");
+ const box=modal.querySelector<HTMLInputElement>('[role="combobox"]')!;
+ await act(async()=>box.focus());
+ // The picker shows only the first page. Search by key even if earlier tests
+ // have filled the current season with more recently edited tasks.
+ await change(box,target.task_key!);
+ const option=()=>[...modal.querySelectorAll<HTMLElement>('[role="listbox"][aria-busy="false"] [role="option"]')]
+   .find(el=>el.querySelector("strong")?.textContent===target.task_key);
+ await waitForPage(page!,()=>!!option());
+ await act(async()=>option()!.click());
+ await submit(modal.querySelector("form")!);
+ await waitForPage(page!,()=>!dialog("Добавить связь"));
 }
 it("edits real planning/checklists, joins one epic and several ordinary relations through +, and renders public diffs over HTTP",async()=>{
  const worker=await liveParticipant("stage2-ui");await liveLogin();const season=await openSeason();

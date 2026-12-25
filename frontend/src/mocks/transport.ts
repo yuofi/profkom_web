@@ -2821,6 +2821,8 @@ export function installMockTransport(
     if (parts[0] === "registrations") {
       if (!state.session.capabilities.includes("review_registrations"))
         return denied();
+      if (state.archived.some(a => a.user_id === queueApplication.user_id))
+        return method === "get" ? list([]) : fail(404, "not_found", "Заявка не найдена");
       if (method === "get") {
         const status = url.searchParams.get("status");
         return list(!status || status === queueApplication.status ? [clone(queueApplication)] : []);
@@ -2867,7 +2869,17 @@ export function installMockTransport(
       return [200, categoryRead(category)];
     }
     if (path === "/contacts/archive") {
-      if (method === "get") return list(state.former.map(contact => ({ ...clone(contact), capabilities: state.global ? ["edit_former_contact"] : [] })));
+      if (method === "get") return list(state.former
+        .filter(c => !c.profile_user_id || state.archived.some(a => a.user_id === c.profile_user_id))
+        .map(contact => {
+          const result = { ...clone(contact), capabilities: state.global ? ["edit_former_contact"] : [] };
+          if (!state.global || contact.profile_user_id) {
+            delete result.phone;
+            delete result.email;
+          }
+          if (contact.profile_user_id) delete result.participation_periods;
+          return result;
+        }));
       if (!state.global) return denied();
       if ("expected_revision" in data) return fail(422, "validation_error", "Unexpected creation revision", { errors: [{ loc: ["body", "expected_revision"], msg: "Extra inputs are not permitted" }] });
       const invalid = extraInputs(data, ["surname", "name", "patronymic", "phone", "email", "tg", "vk", "participation_periods"]);
@@ -2885,6 +2897,8 @@ export function installMockTransport(
       if (!state.global) return denied();
       const contact = state.former.find((c) => c.contact_id === parts[2]);
       if (!contact) return fail(404, "not_found", "Контакт не найден");
+      if (contact.profile_user_id && !state.archived.some(a => a.user_id === contact.profile_user_id)) return fail(404, "not_found", "Контакт не найден");
+      if (contact.profile_user_id && (data.phone || data.email || (data.participation_periods as unknown[])?.length)) return fail(422, "validation_error", "Недоступные поля");
       const invalid = extraInputs(data, ["surname", "name", "patronymic", "phone", "email", "tg", "vk", "participation_periods"]);
       if (invalid) return invalid;
       if (!Number.isInteger(data.expected_revision) || Number(data.expected_revision) < 1) return fail(422, "validation_error", "Expected revision is required", { errors: [{ loc: ["body", "expected_revision"], msg: "A positive integer is required" }] });
@@ -2936,6 +2950,11 @@ export function installMockTransport(
           );
         const person = state.people.find((p) => p.user_id === Number(parts[1]));
         if (!person) return fail(404, "not_found", "Аккаунт не найден");
+        if (!state.former.some(c => c.profile_user_id === person.user_id)) {
+          const [name, surname] = person.display_name.split(" ");
+          state.former.push({ contact_id: id("former"), revision: 1, profile_user_id: person.user_id,
+            capabilities: ["edit_former_contact"], surname, name, tg: "", vk: "" });
+        }
         if (!account)
           state.archived.push({
             user_id: person.user_id!,

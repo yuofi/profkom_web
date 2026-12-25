@@ -426,6 +426,10 @@ def test_an_adopted_avatar_is_deleted_with_its_account_unless_shared(client, sup
     g = make_guide(text=f"![]({bucket('avatars/shared.png')})")
     client.get(f"/api/materials/legacy-guides/{g.guide_id}", headers=superuser.headers).raise_for_status()
     run_adopt("--apply")
+    # Replace the two adopted photos. Selected avatars now survive retention.
+    for victim in (alone, shared):
+        response = client.put("/api/profile/me/avatar", headers=victim.headers, json={"preset_id":"sun"})
+        assert response.status_code == 200
     for victim in (alone, shared):
         archive(victim.user_id, "Leave", superuser.user_id)
         with db._session() as s:

@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { profileFeaturesApi, type Achievement, type AchievementGrant, type FeaturesContext } from "../../utils/api/profileFeatures.api";
 import { canRetainData } from "../../utils/api/request";
 import { displayDate } from "../../utils/dates";
+import type { FormerProfile } from "../../utils/api/contract";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import type { IconName } from "../icons";
 import { ActionForm } from "./ActionForm";
@@ -16,6 +17,21 @@ import w from "./Workspace.module.css";
 import s from "./ProfileFeatures.module.css";
 const iconLabels: Record<string, string> = { workspace_premium: "Награда", celebration: "Праздник", school: "Знания", badge: "Участие", fact_check: "Результат", groups: "Команда" };
 const icon = (name: string) => <Glyph name={(Object.hasOwn(iconLabels, name) ? name : "workspace_premium") as IconName} />;
+/** Read-only snapshots. Never request the catalogue, grant notes or controls. */
+export function FormerAchievements({ achievements }: Pick<FormerProfile, "achievements">) {
+  return <Card title="Достижения">
+    {achievements.length ? <div className={s.badges}>
+      {achievements.map((award, index) => (
+        <article className={s.badge} key={`${award.issued_at}:${index}`}>
+          {icon(award.icon)}
+          <h3>{award.title}</h3>
+          {award.description && <p>{award.description}</p>}
+          <time className={w.muted} dateTime={award.issued_at}>{displayDate(award.issued_at)}</time>
+        </article>
+      ))}
+    </div> : <Empty>Нет выданных наград.</Empty>}
+  </Card>;
+}
 export function ProfileAchievements({ userId }: { userId: number }) {
   const query = useQuery({ queryKey: ["profileAchievements", userId], queryFn: () => profileFeaturesApi.achievements(userId) });
   const catalogue = useQuery({ queryKey: ["achievements", userId], queryFn: () => profileFeaturesApi.catalogue(userId) });

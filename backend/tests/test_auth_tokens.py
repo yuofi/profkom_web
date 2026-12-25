@@ -617,8 +617,7 @@ class TestAccessTokenSemantics:
             "user_id", "email", "surname", "name", "patronymic", "kkr_name",
             "group_number", "location", "blocks", "phone", "vk", "tg",
             "budget", "in_profcom", "photo_url", "participation_periods",
-            "banned", "super_user", "admin", "pgas_admin", "has_password",
-
+            "banned", "super_user", "admin", "pgas_admin", "has_password", "gender",
         }, f"состав полей MeOut изменился: {sorted(body)}"
 
         assert body["user_id"] == actor.user_id and isinstance(body["user_id"], int)
@@ -627,6 +626,7 @@ class TestAccessTokenSemantics:
         assert body["name"] == "Иван"
         assert body["patronymic"] == "Сергеевич"
         assert body["kkr_name"] == "Иван Петров"
+        assert body["gender"] == "unspecified"
         assert body["group_number"] == "205" and isinstance(body["group_number"], str)
         assert body["location"] == "ДСЛ"
         # blocks в базе выставляется только через существующие блоки (_sync_blocks_for_user)

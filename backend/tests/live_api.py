@@ -89,6 +89,10 @@ def serve():
         ADMIN_NAME="",
         ADMIN_PASSWORD="",
     )
+    if args.integration_suite:
+        # Both rich-guide round trips require writing inserts. Set the test
+        # feature flag before settings are imported, independent of local .env.
+        os.environ["GUIDE_HTML_EMBEDS_ENABLED"] = "true"
     from scripts.preset_db import set_admin
     from database import db
     from models import Block

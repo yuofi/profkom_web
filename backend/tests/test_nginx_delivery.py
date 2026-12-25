@@ -37,8 +37,10 @@ def free_port():
         return s.getsockname()[1]
 
 
-def wait_for(port):
+def wait_for(port, process=None):
     for _ in range(200):
+        if process is not None and process.poll() is not None:
+            pytest.fail("nginx failed to start: " + process.stdout.read().decode(errors="replace"))
         with socket.socket() as s:
             if s.connect_ex(("127.0.0.1", port)) == 0:
                 return
@@ -150,7 +152,7 @@ def site(mock_s3, monkeypatch, tmp_path):
     nginx = subprocess.Popen([NGINX, "-p", str(tmp_path), "-c", "nginx.conf", "-g", "daemon off;"],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
-        wait_for(port)
+        wait_for(port, nginx)
         yield dict(url=f"http://127.0.0.1:{port}", storage=storage)
     finally:
         nginx.terminate()
@@ -355,7 +357,7 @@ def test_nginx_compresses_api_json_but_never_tokens_or_files(tmp_path):
     nginx = subprocess.Popen([NGINX, "-p", str(tmp_path), "-c", "nginx.conf", "-g", "daemon off;"],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
-        wait_for(port)
+        wait_for(port, nginx)
         gz = {"Accept-Encoding": "gzip"}
         compressed = [("GET", "/api/tasks?limit=20"), ("POST", "/api/feedback")]
         plain = [("GET", "/api/session"), ("POST", "/api/auth/login"), ("POST", "/api/auth/refresh"), ("POST", "/api/files/upload-intents"),

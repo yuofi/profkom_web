@@ -121,13 +121,14 @@ def permitted(session, fr, uid, write=False):
 
         owner = db.get_user(int(fr.owner_id))
         meta = session.get(ProfileMetadataORM, int(fr.owner_id))
-        return bool(
-            owner
-            and owner.account_state == "active"
-            and not owner.banned
-            and meta
-            and meta.avatar_file_id == fr.file_id
-        )
+        if not owner or not meta or meta.avatar_file_id != fr.file_id:
+            return False
+        if owner.account_state == "active":
+            return not owner.banned
+        from former_profiles import FORMER_STATES, card_for
+        return (owner.account_state in FORMER_STATES and not owner.is_service
+                and fr.purpose == "avatar" and fr.state == "completed"
+                and card_for(session, owner.user_id) is not None)
     if fr.owner_kind == "block":
         from database import BlockORM
         from domain_models import BlockMetaORM

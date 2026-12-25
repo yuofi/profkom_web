@@ -2221,8 +2221,8 @@ def _task_orm_to_dc(session: Session, t: TaskORM, current_user_id: Optional[int]
 
 
 def _comment_orm_to_dc(session: Session, c: CommentORM, current_user_id: Optional[int] = None) -> CommentDC:
-    u = session.get(UserORM, c.author_user_id)
-    author_ref = _user_to_ref_dc(u) or UserRefDC(user_id=c.author_user_id, display_name=f"Участник {c.author_user_id}", avatar_url=None)
+    from former_profiles import work_author
+    author_ref = work_author(session, c.author_user_id) or UserRefDC(user_id=c.author_user_id, display_name=f"Участник {c.author_user_id}", avatar_url=None)
     from tracker import can_edit_comment, can_comment
     caps = ["edit_comment"] if current_user_id and can_edit_comment(session,c,current_user_id) else []
     task = session.get(TaskORM, c.task_id) if current_user_id else None
@@ -2322,8 +2322,6 @@ def _file_orm_to_dc(f: FileRecordORM) -> FileRecordDC:
 
 
 def _report_orm_to_dc(session: Session, r: ReportORM, current_user_id: Optional[int] = None, is_editor: bool = False) -> ReportDC:
-    u = session.get(UserORM, r.created_by_user_id)
-    author_ref = _user_to_ref_dc(u) or UserRefDC(user_id=r.created_by_user_id, display_name=f"Участник {r.created_by_user_id}", avatar_url=None)
     fids = []
     try:
         fids = json.loads(r.files_json or "[]")
@@ -2381,8 +2379,8 @@ def _report_orm_to_dc(session: Session, r: ReportORM, current_user_id: Optional[
 
 
 def _report_version_orm_to_dc(session: Session, rv: ReportVersionORM) -> ReportVersionDC:
-    u = session.get(UserORM, rv.published_by_user_id)
-    pub_ref = _user_to_ref_dc(u) or UserRefDC(user_id=rv.published_by_user_id, display_name=f"Участник {rv.published_by_user_id}", avatar_url=None)
+    from former_profiles import work_author
+    pub_ref = work_author(session, rv.published_by_user_id) or UserRefDC(user_id=rv.published_by_user_id, display_name=f"Участник {rv.published_by_user_id}", avatar_url=None)
     fids = []
     try:
         fids = json.loads(rv.files_json or "[]")

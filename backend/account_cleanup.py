@@ -72,12 +72,17 @@ JSON_COLUMNS = {
 MARKDOWN_COLUMNS = {("reports", "content_json"), ("reports", "draft_content_json"), ("report_versions", "content_json")}
 CORE_TABLES = set("users contact_info guides block pgas_entries refresh_tokens external_identities leadership role_assignments seasons report_series events subevents meetings notifications season_corrections tasks task_queues task_queue_requests task_queue_members task_tracker task_checklist task_links task_favorites task_roster task_activity task_submissions assignments submissions task_comments file_records merits contributions master_bonuses season_summaries season_decisions reports report_versions report_editors audit_logs registration_applications participation_intervals block_metadata memberships block_applications category_revisions domain_migrations scope_tenures summary_versions materials profile_metadata former_contacts account_archives object_deletions event_workspace_metadata season_coefficients kkr_control_epics task_mention_requests task_access_grants".split())
 CORE_TABLES.update({"material_render_artifacts", "block_deletion_requests", "browser_sessions", "block_request_intake", "season_kkr_formulas", "task_queue_addresses", "task_queue_key_aliases"})
+# PGAS records are independent of the login lifecycle. Do not rewrite a signed
+# document, its roster/history, or the shared signer settings. In particular,
+# never load the binary files in the per-account loop.
+DOCUMENT_TABLES = frozenset({"pgas_pilot_docs", "pgas_pilot_files", "pgas_pilot_settings"})
 # Callback modules own their exact typed identity fields; no guessed JSON identifiers.
 CALLBACKS = (("profile_features_models", "profile_features"), ("support_models", "support"),
              ("history_models", "history"), ("bot_models", "bot_api"),
              ("service_account_models", "service_account"))
 # vk_user_id: the VK of the bot link in the account's own audit entries (BOT_API.md, stage 2).
-PRIVATE_FIELDS = {"surname", "name", "patronymic", "kkr_name", "group_number", "location", "residence", "phone", "email", "tg", "vk", "photo_url", "vk_user_id"}
+PRIVATE_FIELDS = {"surname", "name", "patronymic", "kkr_name", "group_number", "location", "residence", "phone", "email", "tg", "vk", "photo_url", "vk_user_id",
+                  "gender", "budget", "funding", "in_profcom", "participation_periods", "no_patronymic"}
 
 
 def _retention_policy():
@@ -88,7 +93,7 @@ def _retention_policy():
     # run before bot_api removes the authoritative account link.
     from task_chat import RETENTION_TABLES, anonymize as anonymize_chat
     from task_reminders import TaskReminderScheduleORM, anonymize as anonymize_reminders
-    external = set(RETENTION_TABLES) | {TaskReminderScheduleORM.__tablename__}
+    external = set(RETENTION_TABLES) | DOCUMENT_TABLES | {TaskReminderScheduleORM.__tablename__}
     known.update(external)
     callbacks = [anonymize_chat, anonymize_reminders]
     for models_name, service_name in CALLBACKS:
@@ -163,6 +168,41 @@ def _identity_json(value, uid, old_pid, new_pid, *, owned_contact=False, actors=
     return value
 
 
+def _retain_avatar(session, user, has_card, stamp):
+    """Keep the one published photo, retiring drafts and superseded objects only."""
+    from directory import PRESETS
+    from legacy_files import canonical_url, legacy_key
+    from profile_features import retire_avatar
+
+    uid = user.user_id
+    meta = session.get(ProfileMetadataORM, uid)
+    avatars = session.query(FileRecordORM).filter_by(owner_kind="avatar", owner_id=str(uid)).all()
+    chosen = None
+    if meta:
+        chosen = next((f for f in avatars if has_card and f.file_id == meta.avatar_file_id
+                       and f.state == "completed" and f.purpose == "avatar"), None)
+        meta.participation_periods_json = "[]"
+        meta.avatar_file_id = chosen.file_id if chosen else None
+        if not has_card or chosen or meta.preset_id not in PRESETS:
+            meta.preset_id = None
+        if not chosen and not meta.preset_id:
+            session.delete(meta)
+    legacy = legacy_key(user.photo_url) if user.photo_url else None
+    # Retain an old bucket photo only if no newer picture or preset replaced it.
+    keep_legacy = legacy and has_card and not chosen and not (meta and meta.preset_id)
+    user.photo_url = canonical_url(legacy) if keep_legacy else None
+    for file in avatars:
+        if file is not chosen:
+            retire_avatar(session, file)
+    if legacy and not keep_legacy:
+        session.flush()
+        shared = session.query(FileRecordORM.file_id).filter_by(storage_key=legacy).first()
+        if not shared and not any(legacy_key(url) == legacy for url, in
+                                  session.query(UserORM.photo_url).filter(UserORM.photo_url.isnot(None))):
+            if not session.get(ObjectDeletionORM, legacy):
+                session.add(ObjectDeletionORM(object_key=legacy, requested_at=stamp))
+
+
 def purge(as_of=None, dry_run=True):
     as_of = dt(as_of) if as_of else datetime.now(timezone.utc)
     with db.atomic(write=not dry_run):
@@ -179,6 +219,9 @@ def purge(as_of=None, dry_run=True):
                 u, archive = s.get(UserORM, uid), s.get(AccountArchiveORM, uid)
                 if not u or u.account_state != "archived":
                     continue
+                # Idempotently upgrade older linked cards during the same transaction.
+                from former_profiles import preserve_card
+                card = preserve_card(s, uid, as_of.isoformat())
                 old_pid = archive.anonymous_participant_id or f"participant-{uid}"
                 new_pid = archive.anonymous_participant_id or "anonymous-" + str(uuid.uuid4())
                 # Only typed participant columns and registered JSON identity fields.
@@ -195,7 +238,12 @@ def purge(as_of=None, dry_run=True):
                             if raw is None:
                                 continue
                             # Raw report Markdown never enters this branch.
-                            own_contact = table.name == "audit_logs" and record.get("target_kind") in {"registration", "profile", "contact", "user"} and record.get("target_id") == str(uid)
+                            own_contact = table.name == "audit_logs" and (
+                                (record["target_kind"] in {"registration", "profile", "contact", "user"}
+                                 and record["target_id"] == str(uid))
+                                or (card is not None and record["target_kind"] == "former_contact"
+                                    and record["target_id"] == card.contact_id)
+                            )
                             cleaned = _identity_json(json.loads(raw), uid, old_pid, new_pid,
                                 owned_contact=own_contact, actors=(table.name in {"block_applications", "task_comments"} and column == "history_json"))
                             if table.name == "kkr_control_epics" and column == "managed_json" and "users" in cleaned:
@@ -206,15 +254,20 @@ def purge(as_of=None, dry_run=True):
                                 cleaned = [person for person in cleaned if person != uid]
                             if cleaned != json.loads(raw):
                                 updates[column] = json.dumps(cleaned, ensure_ascii=False)
-                        if table.name == "audit_logs" and record["changed_by_user_id"] == uid:
-                            updates["changed_by_user_id"] = 0
+                        if table.name == "audit_logs":
+                            if record["changed_by_user_id"] == uid:
+                                updates["changed_by_user_id"] = 0
+                            # The free-form registration and departure reasons
+                            # are also stored separately from the account snapshot.
+                            if record["target_kind"] in {"registration", "account"} and record["target_id"] == str(uid):
+                                updates["reason"] = None
                         for name in {"block_deletion_requests": ("first_user_id", "second_user_id"),
                                      "block_metadata": ("hr_user_id",), "event_workspace_metadata": ("hr_user_id", "closed_by_user_id"),
                                      "season_coefficients": ("updated_by_user_id",),
                                      "task_access_grants": ("granted_by_user_id",),
                                      "task_mention_requests": ("decided_by_user_id",),
                                      "task_comments": ("deleted_by_user_id",),
-                                     "task_activity": ("actor_user_id",), "summary_versions": ("changed_by_user_id",)}.get(table.name, ()):
+                                     "summary_versions": ("changed_by_user_id",)}.get(table.name, ()):
                             if record[name] == uid:
                                 updates[name] = None
                         if updates:
@@ -225,37 +278,19 @@ def purge(as_of=None, dry_run=True):
                 s.query(TaskMentionRequestORM).filter((TaskMentionRequestORM.target_user_id == uid) |
                     (TaskMentionRequestORM.requested_by_user_id == uid)).delete(synchronize_session=False)
                 s.query(TaskAccessGrantORM).filter_by(user_id=uid).delete(synchronize_session=False)
-                # Capture object addresses before removing account-owned metadata.
-                from file_access import key, sealed_key
-                from legacy_files import legacy_key
-                avatars = s.query(FileRecordORM).filter_by(owner_kind="avatar", owner_id=str(uid)).all()
-                object_keys = {address for file in avatars for address in
-                               ((file.storage_key,) if file.storage_key else (key(file.file_id), sealed_key(file.file_id)))}
-                if u.photo_url and legacy_key(u.photo_url):
-                    object_keys.add(legacy_key(u.photo_url))
-                shared = {address for (address,) in s.query(FileRecordORM.storage_key).filter(
-                    FileRecordORM.storage_key.in_(object_keys), ~((FileRecordORM.owner_kind == "avatar") & (FileRecordORM.owner_id == str(uid))))}
-                for other in s.query(UserORM).filter(UserORM.user_id != uid):
-                    if other.photo_url and legacy_key(other.photo_url) in object_keys:
-                        shared.add(legacy_key(other.photo_url))
-                for address in sorted(object_keys - shared):
-                    if not s.get(ObjectDeletionORM, address):
-                        s.add(ObjectDeletionORM(object_key=address, requested_at=as_of.isoformat()))
-                s.query(FileRecordORM).filter_by(owner_kind="avatar", owner_id=str(uid)).delete(synchronize_session=False)
+                _retain_avatar(s, u, card is not None, as_of.isoformat())
                 delete_user_credentials(s, uid)
-                for cls in (ExternalIdentityORM, RoleAssignmentORM, ProfileMetadataORM, RegistrationORM):
+                for cls in (ExternalIdentityORM, RoleAssignmentORM, RegistrationORM):
                     s.query(cls).filter_by(user_id=uid).delete(synchronize_session=False)
                 s.query(NotificationORM).filter_by(user_id=uid).delete(synchronize_session=False)
                 for cls in (MembershipORM, ParticipationORM, ScopeTenureORM):
                     s.query(cls).filter_by(user_id=uid).update({"user_id": None}, synchronize_session=False)
-                from domain_models import FormerContactORM
-                s.query(FormerContactORM).filter_by(source_user_id=uid).update({"source_user_id": None}, synchronize_session=False)
                 for callback in callbacks:
                     callback(s, uid, old_pid, new_pid)
                 contact = s.get(ContactInfoORM, uid)
                 if contact:
                     s.delete(contact)
-                u.hashed_password = ""; u.photo_url = None; u.group_number = ""; u.blocks = ""; u.events_roles = "[]"
+                u.hashed_password = ""; u.must_change_password = False; u.group_number = ""; u.blocks = ""; u.events_roles = "[]"
                 u.super_user = False; u.admin = False; u.pgas_admin = False; u.banned = True; u.account_state = "purged"
                 u.session_version += 1
                 archive.snapshot_json = "{}"; archive.reason = "Истёк срок хранения аккаунта"

@@ -24,7 +24,7 @@ import { seasonsApi } from "../../utils/api/seasons.api";
 import { richText, type FileRef, type Report, type Subevent } from "../../utils/api/contract";
 import { can } from "../../utils/session";
 import { displayDate, moscowInput, toUtc } from "../../utils/dates";
-import { getEventRoute, getMeetingRoute, getReportRoute, getSubeventRoute } from "../../utils/routes";
+import { getContactRoute, getEventRoute, getMeetingRoute, getReportRoute, getSubeventRoute } from "../../utils/routes";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import s from "../../components/Workspace/Workspace.module.css";
 const template =
@@ -301,7 +301,9 @@ export function ReportPage() {
                     <details key={v.version} className={s.details}>
                       <summary>
                         Версия {v.version} · {displayDate(v.published_at)} ·{" "}
-                        {v.published_by.display_name}
+                        {v.published_by?.user_id
+                          ? <RouteLink to={getContactRoute(v.published_by.user_id)}>{v.published_by.display_name}</RouteLink>
+                          : v.published_by?.display_name ?? "Бывший участник"}
                       </summary>
                       <h3>{v.title}</h3>
                       <Markdown content={v.content} />
