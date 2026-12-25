@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import { telegramField, vkField, patronymicField, patronymicDecision, isValidGroupNumber } from './contactFields';
+import { genderField, telegramField, vkField, patronymicField, patronymicDecision, isValidGroupNumber } from './contactFields';
 
 export { isValidGroupNumber };
 
@@ -36,6 +36,7 @@ export const SignInValidationSchema = z.object({
 });
 
 export const ProfileValidationSchema = z.object({
+  gender: genderField.optional(),
   // The server refuses a blank surname or name too (PE-03).
   surname: z.string().trim().min(1, "Укажите фамилию"),
   name: z.string().trim().min(1, "Укажите имя"),

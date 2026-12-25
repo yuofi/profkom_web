@@ -191,7 +191,7 @@ it("a refused closure explains that only the author closes the task", async () =
   page = await mountWorkspace(<TaskStatusMenu task={task} />);
   await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click());await settle();
   await act(async () => [...page!.container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent?.includes("Закрыта"))!.click());await waitForPage(page);
-  expect(page.container.querySelector('[role="alert"]')?.textContent).toBe("Закрыть или переоткрыть задачу может только её автор.");
+  expect(page.container.querySelector('[role="alert"]')?.textContent).toBe("У вас нет прав на этот переход. Обратитесь к автору задачи.");
 });
 it("a status menu near the right edge opens leftwards instead of widening the page", async () => {
   const task = makeTask({ status: "open", allowed_statuses: ["open", "in_progress"], capabilities: ["change_task_status"] });

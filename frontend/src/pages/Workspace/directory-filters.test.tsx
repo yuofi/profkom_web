@@ -275,19 +275,50 @@ it("keeps the query and allows retry when a search fails without falling back to
   expect(page.container.textContent).toContain("Фёдоров");
 });
 
-it("the address list is read, not saved, and offers a copy (PE-20)", async () => {
-  mock = installMockTransport("chair", { delay: 0 });
+async function button(label: string) {
+  const action = Array.from(page!.container.querySelectorAll("button")).find(b => b.textContent?.startsWith(label))!;
+  await act(async () => action.click());
+  await settle();
+}
+
+it("exports only matches, on demand, in a normal member session", async () => {
+  mock = installMockTransport("organizer", { delay: 0 });
   const writeText = vi.fn(async () => {});
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-  page = await mountWorkspace(<DirectoryPage />, { role: "chair" });
-  await settle(); await settle();
-  const button = (label: string) => Array.from(page!.container.querySelectorAll("button")).find((b) => b.textContent === label)!;
-  await act(async () => button("Получить список адресов").click()); await settle();
-  const exportBox = page.container.querySelector("textarea")!.closest("details")!;
-  expect(exportBox.textContent).toContain("Список адресов готов.");
-  expect(exportBox.textContent).not.toContain("Изменения сохранены");
-  expect(exportBox.querySelector("form")).toBeNull();
-  await act(async () => button("Скопировать").click()); await settle();
-  expect(writeText).toHaveBeenCalledWith(page.container.querySelector("textarea")!.value);
-  expect(exportBox.textContent).toContain("Адреса скопированы.");
+  page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
+  await waitForPage(page);
+  const id = mock.state.people[0].user_id;
+  const email = `member${id}@example.com`;
+  await change(page.container.querySelector<HTMLInputElement>('input[type="search"]')!, email);
+  await waitForPage(page);
+  await button("Экспорт контактов · 1");
+  expect(mock.adapter.history.post.some(r => r.url === "/contacts/export")).toBe(false);
+  await button("Скопировать");
+  expect(JSON.parse(mock.adapter.history.post.at(-1)!.data)).toEqual({ user_ids: [id], fields: ["email"], format: "copy" });
+  expect(writeText).toHaveBeenCalledWith(email);
+  expect(page.container.textContent).toContain("Скопировано 1 из 1");
+  expect(page.container.textContent).not.toContain(email);
+  await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Закрыть экспорт"]')!.click());
+  expect(page.container.querySelector("dialog")).toBeNull();
+});
+
+it("filters gender through the request body and respects manual selection and Excel columns", async () => {
+  mock = installMockTransport("organizer", { delay: 0 });
+  page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
+  await waitForPage(page);
+  await change(select(page.container, "Пол"), "unspecified");
+  await waitForPage(page);
+  expect(JSON.parse(mock.adapter.history.post.at(-1)!.data)).toEqual({ in_profcom: true, gender: "unspecified" });
+  await button("Экспорт контактов");
+  const rows = [...page.container.querySelectorAll<HTMLInputElement>('dialog details input[type="checkbox"]')];
+  expect(rows.length).toBeGreaterThan(1);
+  await act(async () => rows[0].click());
+  await button("Excel");
+  const fields = page.container.querySelectorAll<HTMLInputElement>('dialog [aria-label="Поля выгрузки"] input');
+  await act(async () => fields[2].click());
+  const sheet = vi.spyOn(directoryApi, "exportContacts").mockRejectedValue(new Error("offline"));
+  await button("Скачать XLSX");
+  expect(sheet.mock.calls[0][0]).toHaveLength(rows.length - 1);
+  expect(sheet.mock.calls[0][1]).toEqual(["name", "group_number", "email", "tg", "vk"]);
+  expect(page.container.querySelector("dialog [role=alert]")).not.toBeNull();
 });

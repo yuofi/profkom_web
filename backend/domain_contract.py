@@ -1,6 +1,7 @@
 """Public response schemas for the API 1.3 domain extensions."""
 
 from typing import Literal
+from contact_rules import Gender
 from pydantic import BaseModel, Field
 from journal_contract import JournalDocument
 
@@ -96,6 +97,7 @@ class RegistrationFields(BaseModel):
     name: str
     patronymic: str | None
     no_patronymic: bool = False
+    gender: Gender = "unspecified"
     group_number: str
     phone: str
     email: str

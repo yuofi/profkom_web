@@ -332,6 +332,7 @@ export interface ParticipantCategoryBatch {
   items: ParticipantCategory[];
 }
 export interface RegistrationFields {
+  gender?: import("./types").Gender;
   surname: string;
   name: string;
   patronymic: string | null;
@@ -1046,7 +1047,17 @@ export interface Dashboard {
   pending_registration_count: number;
 }
 export type ParticipationRole = "member" | "master" | "deputy_master" | "block_hr" | "event_leader" | "event_deputy" | "subevent_leader" | "subevent_deputy" | "organizer" | "subevent_hr";
+export interface TeamShortcut {
+  team_id: string;
+  kind: "block" | "event" | "subevent";
+  subevent_id?: string;
+  title?: string;
+  queues: TaskQueueRef[];
+  kkr: boolean;
+  tasks: boolean;
+}
 export interface Participation {
+  shortcuts?: TeamShortcut[];
   blocks: { block_id: string; name: string; roles: ParticipationRole[] }[];
   events: { event_id: string; title: string; season_id: string; roles: ParticipationRole[] }[];
 }

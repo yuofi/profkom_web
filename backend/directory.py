@@ -210,9 +210,16 @@ def _matches_contact(contact, terms, phone):
     return all(term in searchable for term in terms)
 
 
+def visible_contacts(session):
+    from database import ContactInfoORM
+    from service_account import visible
+    return (session.query(ContactInfoORM).join(ContactInfoORM.user)
+            .filter(visible(), UserORM.account_state == "active", UserORM.banned.is_(False)))
+
+
 def contacts(
     q=None, group_number=None, blocks=None, in_profcom=None, budget=None,
-    user_id=None, *, summary=False,
+    user_id=None, *, summary=False, gender=None,
 ):
     """Apply one visibility policy to the directory, profile, and explicit email export.
 
@@ -223,7 +230,6 @@ def contacts(
     from block_lifecycle import archived_identities
     from database import BlockORM, ContactInfoORM, _contact_orm_to_dc
     from domain_models import BlockMetaORM
-    from service_account import visible
 
     search = _normalized((q or "").strip())
     terms = [word.removeprefix("@") for word in search.split()]
@@ -240,10 +246,8 @@ def contacts(
                 return []
 
         query = (
-            s.query(ContactInfoORM)
-            .join(ContactInfoORM.user)
+            visible_contacts(s)
             .options(contains_eager(ContactInfoORM.user).load_only(UserORM.user_id, UserORM.photo_url))
-            .filter(visible(), UserORM.account_state == "active", UserORM.banned.is_(False))
             .order_by(ContactInfoORM.user_id)
         )
         if user_id is not None:
@@ -252,6 +256,8 @@ def contacts(
             query = query.filter(ContactInfoORM.group_number == str(group_number))
         if in_profcom is not None:
             query = query.filter(ContactInfoORM.in_profcom == in_profcom)
+        if gender is not None:
+            query = query.filter(ContactInfoORM.gender == gender)
         if budget is not None:
             query = query.filter(ContactInfoORM.budget == budget)
         if summary:
@@ -284,6 +290,8 @@ def contacts(
 
 
 def register_routes(router):
+    from contact_export import register_routes as register_export
+    register_export(router)
     from category_projection import register_routes as register_categories
     register_categories(router)
 

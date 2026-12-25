@@ -540,6 +540,23 @@ def can_close(session,task,uid,facts=None):
     return bool(queue and queue.owner_user_id==uid)
 
 
+def _team_can_close(session, task, uid, facts):
+    """Team leadership permits closing only. A single-ticket grant is insufficient."""
+    import access
+    from support import is_support_queue
+    from task_queues import can_read, task_queue
+
+    if task.scope_kind not in {"block", "subevent"}:
+        return False
+    if not access.allowed(uid, "task.close_team", task.scope_kind, task.scope_id,
+                          state=task_state(session, task), rel=facts.relations(uid) if facts else None):
+        return False
+    queue = task_queue(session, task)
+    return bool(queue and not queue.deleted_at and queue.key not in {"KKR", "WEBSUPPORT"}
+                and (queue.scope_kind, queue.scope_id) == (task.scope_kind, task.scope_id)
+                and not is_support_queue(session, queue) and can_read(session, queue, uid))
+
+
 def can_change_status(session,task,uid,status,facts=None):
     facts=_facts_for(facts,task)
     if facts.control() if facts else is_control_task(session,task.task_id):return False
@@ -551,7 +568,9 @@ def can_change_status(session,task,uid,status,facts=None):
     if "cancelled" in {status,current} and task_state(session,task)=="closed":
         return False
     if status in TERMINAL_STATUSES or current in TERMINAL_STATUSES:
-        return facts.value(("close",uid),lambda:can_close(session,task,uid,facts)) if facts else can_close(session,task,uid)
+        privileged = facts.value(("close", uid), lambda: can_close(session, task, uid, facts)) if facts else can_close(session, task, uid)
+        return privileged or (status == "closed" and current not in TERMINAL_STATUSES
+                              and _team_can_close(session, task, uid, facts))
     return status in STATUSES
 
 
@@ -661,7 +680,7 @@ def change_status(task_id,uid,expected_revision,status,*,text="",links=None,file
         backlog = meta.task_type == BACKLOG
         if backlog and (has_result or status not in BACKLOG_STATUSES):
             raise InvalidInput("Backlogs do not track work or accept work results", "backlog_work_fields")
-        if not can_change_status(session,task,uid,status):raise Forbidden("Only the task author may close or reopen this task","task_close_author_only")
+        if not can_change_status(session,task,uid,status):raise Forbidden("This status transition is not permitted","task_close_author_only")
         if season_supplied:
             if status != "closed":
                 raise InvalidInput("A status command may select a season only while closing a block task", "task_season_scope")

@@ -186,6 +186,7 @@ class ContactInfoORM(Base):
     tg = Column(String, nullable=False)
     email = Column(String, nullable=False, unique=True, index=True)
     budget = Column(Boolean, nullable=False)
+    gender = Column(String, nullable=False, default="unspecified", server_default="unspecified")
     in_profcom = Column(Boolean, nullable=False)
 
     user = relationship("UserORM", back_populates="contact")
@@ -1124,15 +1125,6 @@ def _xlsx_criteria(raw: str) -> str:
 
 
 def generate_summary_xlsx(summary: SeasonSummaryDC, contributions: list[CalculatedContributionDC]) -> bytes:
-    import zipfile, io, xml.sax.saxutils
-
-    def _col_letter(idx: int) -> str:
-        res = ""
-        while idx > 0:
-            idx, rem = divmod(idx - 1, 26)
-            res = chr(ord("A") + rem) + res
-        return res
-
     summary_headers = ["Место", "Участник", "Группа", "Категория", "Блоки", "Мастер", "Статус", "Кол-во задач", "Итоговый ККР", "Прошлое место", "Решения", "Прошлые решения"]
     source_columns = {}
     for row in summary.rows:
@@ -1197,7 +1189,19 @@ def generate_summary_xlsx(summary: SeasonSummaryDC, contributions: list[Calculat
             assigned_at,deadline_at,completed_at or '',_xlsx_criteria(criteria),c.score if c.score is not None else '',
         ])
 
-    sheets = {"Сводная": summary_rows, "Начисления": contrib_rows}
+    return generate_xlsx({"Сводная": summary_rows, "Начисления": contrib_rows})
+
+
+def generate_xlsx(sheets: dict[str, list], *, widths=None) -> bytes:
+    """Trusted sheet titles. All strings are inline text, never formulas."""
+    import zipfile, io, xml.sax.saxutils
+
+    def _col_letter(idx: int) -> str:
+        res = ""
+        while idx > 0:
+            idx, rem = divmod(idx - 1, 26)
+            res = chr(ord("A") + rem) + res
+        return res
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         content_types = [
@@ -1227,7 +1231,13 @@ def generate_summary_xlsx(summary: SeasonSummaryDC, contributions: list[Calculat
         z.writestr("xl/workbook.xml", "".join(wb))
 
         for i, (name, rows) in enumerate(sheets.items(), start=1):
-            s = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>']
+            s = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">']
+            if widths:
+                s.append("<cols>")
+                for index, width in enumerate(widths, start=1):
+                    s.append(f'<col min="{index}" max="{index}" width="{width}" customWidth="1"/>')
+                s.append("</cols>")
+            s.append("<sheetData>")
             for r_idx, row in enumerate(rows, start=1):
                 s.append(f'<row r="{r_idx}">')
                 for c_idx, val in enumerate(row, start=1):
@@ -1755,6 +1765,17 @@ def _migrate_sqlite_contact_info_fio_to_components() -> None:
 _migrate_sqlite_contact_info_fio_to_components()
 
 
+def _ensure_sqlite_contact_gender() -> None:
+    with engine.begin() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        names = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(contact_info)")}
+        if names and "gender" not in names:
+            conn.exec_driver_sql("ALTER TABLE contact_info ADD COLUMN gender VARCHAR NOT NULL DEFAULT 'unspecified'")
+
+
+_ensure_sqlite_contact_gender()
+
+
 def _ensure_sqlite_unique_contact_email() -> None:
     """
     Ensure email is unique in `contact_info`.
@@ -1856,6 +1877,7 @@ def _contact_orm_to_dc(c: ContactInfoORM) -> ContactInfoDC:
         tg=c.tg,
         email=c.email,
         budget=c.budget,
+        gender=c.gender,
         in_profcom=c.in_profcom,
         photo_url=c.user.photo_url if c.user else None,
     )
@@ -3298,6 +3320,7 @@ class Database:
                 tg=contact.tg,
                 email=contact.email,
                 budget=contact.budget,
+                gender=contact.gender,
                 in_profcom=contact.in_profcom,
             )
             session.add(c)

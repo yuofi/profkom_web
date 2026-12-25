@@ -103,6 +103,7 @@ class RegisterIn(PatronymicChoice):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     phone: str = Field(..., min_length=1, max_length=40)
     vk: str = Field(..., min_length=1, max_length=300)
+    gender: contact_rules.Gender = "unspecified"
     funding: contact_rules.Funding
     residence: str = Field(..., min_length=1, max_length=500)
     email: EmailStr
@@ -174,6 +175,7 @@ class ContactInfoOut(ContactInfoIn):
 
 
 class MeOut(ContactInfoOut):
+    gender: contact_rules.Gender
     kkr_name: str
     kkr_score: Optional[int] = None
     banned: bool
@@ -295,6 +297,7 @@ class ProfileUpdate(BaseModel):
     tg: Optional[str] = None
     email: Optional[EmailStr] = None
     budget: Optional[bool] = None
+    gender: contact_rules.Gender | None = None
 
     @field_validator("email", mode="wrap")
     @classmethod
@@ -331,6 +334,7 @@ class ContactFilter(BaseModel):
     blocks: Optional[str] = None
     in_profcom: Optional[bool] = None
     budget: Optional[bool] = None
+    gender: contact_rules.Gender | None = None
 
 
 class PresignedUrlRequest(BaseModel):
@@ -1402,7 +1406,24 @@ class ParticipationEventOut(BaseModel):
     roles: list[str]
 
 
+class TeamQueueOut(BaseModel):
+    queue_id: str
+    key: str
+    name: str
+
+
+class TeamShortcutOut(BaseModel):
+    team_id: str
+    kind: str
+    subevent_id: str | None = None
+    title: str | None = None
+    queues: list[TeamQueueOut]
+    kkr: bool
+    tasks: bool
+
+
 class ParticipationOut(BaseModel):
+    shortcuts: list[TeamShortcutOut] = []
     blocks: list[ParticipationBlockOut]
     events: list[ParticipationEventOut]
 
@@ -1439,6 +1460,7 @@ def _register_account(payload: RegisterIn, issue):
         tg=payload.tg,
         email=str(payload.email),
         budget=payload.funding == "budget",
+        gender=payload.gender,
         in_profcom=False,
     )
     user_model = User(
@@ -1786,6 +1808,7 @@ def update_profile(
         vk=payload.vk, tg=payload.tg,
         email=str(payload.email) if payload.email is not None else None,
         budget=payload.budget,
+        gender=payload.gender,
 
     )
     if payload.participation_periods is not None:
@@ -3930,10 +3953,10 @@ def list_report_history(
 
 # ── Dashboard & Calendar ──
 
-@router.get("/participation", response_model=ParticipationOut)
+@router.get("/participation", response_model=ParticipationOut, response_model_exclude_unset=True)
 def get_participation(cur: User = Depends(get_current_user)):
     from workspace import participation
-    return ParticipationOut(**participation(cur.user_id))
+    return ParticipationOut(**participation(cur.user_id, shortcuts=True))
 
 
 @router.get("/dashboard", response_model=DashboardOut)

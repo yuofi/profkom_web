@@ -17,11 +17,14 @@ import {
   targetRoute,
   getEventRoute,
   getBlockRoute,
+  getBlockKkrRoute,
+  getTaskQueueRoute,
+  eventRoutes,
 } from "../../utils/routes";
 import { displayDate } from "../../utils/dates";
 import { moscowDay, normalizeMonth } from "../../utils/calendar";
 import { useNotificationCommands } from "../../utils/hooks/useWorkspace";
-import type { CalendarItem, ParticipationRole } from "../../utils/api/contract";
+import type { CalendarItem, ParticipationRole, TeamShortcut } from "../../utils/api/contract";
 import s from "../../components/Workspace/Workspace.module.css";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
 import { membershipApi } from "../../utils/api/membership.api";
@@ -68,6 +71,26 @@ interface PersonalTeam {
   detail?: string;
   logo?: string;
   kind: "block" | "event";
+  shortcuts?: TeamShortcut[];
+}
+
+function TeamActions({ shortcut, team }: { shortcut: TeamShortcut; team: string }) {
+  const { queues, team_id, subevent_id, title, kind } = shortcut;
+  const routes = eventRoutes({ event_id: team_id, subevent_id });
+  const label = title ?? team;
+  return (
+    <div className={d.quick} role="group" aria-label={label}>
+      {title && <Link className={d.subteam} to={routes.overview}>{title}</Link>}
+      {queues.length === 1 && <Link to={getTaskQueueRoute(queues[0])} aria-label={`Очередь · ${label}`}>Очередь</Link>}
+      {queues.length > 1 && <details>
+        <summary>Очереди · {queues.length}</summary>
+        {queues.map(queue => <Link key={queue.queue_id} to={getTaskQueueRoute(queue)}>{queue.name} · {queue.key}</Link>)}
+      </details>}
+      {shortcut.tasks && !queues.length && <Link to={routes.tasks}>Задачи мероприятия</Link>}
+      {shortcut.kkr && <Link to={kind === "block" ? getBlockKkrRoute(team_id) : routes.kkr}
+        aria-label={`ККР · ${label}`}>ККР</Link>}
+    </div>
+  );
 }
 function PersonalTeamRow({ team }: { team: PersonalTeam }) {
   const curated = team.roles.includes("block_hr");
@@ -94,6 +117,7 @@ function PersonalTeamRow({ team }: { team: PersonalTeam }) {
         <DashboardArrow small className={d.teamArrow} />
       </div>
       {team.detail && <small className={d.teamDetail}>{team.detail}</small>}
+      {team.shortcuts?.map(shortcut => <TeamActions key={shortcut.subevent_id ?? team.id} shortcut={shortcut} team={team.title} />)}
     </li>
   );
 }
@@ -152,6 +176,7 @@ export function DashboardPage() {
     a.name.localeCompare(b.name, "ru")
   );
   const events = query.data?.events ?? [];
+  const shortcuts = query.data?.shortcuts;
   const shown = day.error ? undefined : day.data;
   const agenda = visibleCalendarItems(shown?.agenda);
   const workEntry = ["create_volunteer_merit", "create_head_merit", "create_chair_merit"].some(capability => can(session, capability) || !!session?.assignments?.some(assignment => can(assignment, capability)));
@@ -172,7 +197,23 @@ export function DashboardPage() {
         {shown && <Card className={`${d.panel} ${d.todayPanel}`}><DashboardHeading title="Сегодня" to={`/calendar?view=day&date=${shown.today}`} linkLabel="Весь календарь" /><div className={d.calendar} role="region" aria-label="Сегодняшний день">{agenda.length ? <CalendarTimeGrid days={[shown.today]} items={agenda} seasonTitle={seasonTitle} today={shown.today} compact /> : <p className={d.todayEmpty}>Сегодня событий нет · <Link to={`/calendar?view=day&date=${shown.today}`}>открыть календарь</Link></p>}</div></Card>}
         {!!shown?.approvals.length && <Card id="workspace-decisions" className={`${d.panel} ${d.decisions}`}><DashboardHeading title="Требует решения" /><ul className={d.approvals}>{shown.approvals.map(item => <li key={`${item.kind}-${item.to}`}><Link to={item.to}><span>{item.title}</span><span className={d.count}>{item.count}</span><DashboardArrow small /></Link></li>)}</ul></Card>}
         <section className={d.myTeams} data-site-tour-anchor="my-teams"><h2 className={s.visuallyHidden}>Мои команды</h2>
-          <QueryState loading={query.isLoading || seasons.isLoading} error={query.error ?? seasons.error} retry={() => { void query.refetch();void seasons.refetch(); }}>{query.data && <div className={d.teamColumns}><PersonalTeams title="Мои блоки" teams={blocks.map(block => ({ id: block.block_id, title: block.name, to: getBlockRoute(block.block_id), roles: blockParticipationRoles(block.roles), kind: "block", logo: blockLogo(block.name) }))} empty="Вы пока не участвуете в блоках." /><PersonalTeams title="Мои мероприятия" teams={events.map(event => ({ id: event.event_id, title: event.title, to: `${getEventRoute(event.event_id)}#${eventSubeventsAnchor}`, roles: event.roles, detail: seasonTitle(event.season_id), kind: "event", logo: eventLogo(event.title) }))} empty="Вы пока не участвуете в мероприятиях незакрытых сезонов." /></div>}</QueryState>
+          <QueryState loading={query.isLoading || seasons.isLoading} error={query.error ?? seasons.error}
+            retry={() => { void query.refetch(); void seasons.refetch(); }}>
+            {query.data && <div className={d.teamColumns}>
+              <PersonalTeams title="Мои блоки" empty="Вы пока не участвуете в блоках." teams={blocks.map(block => ({
+                id: block.block_id, title: block.name, to: getBlockRoute(block.block_id), kind: "block",
+                roles: blockParticipationRoles(block.roles), logo: blockLogo(block.name),
+                shortcuts: shortcuts?.filter(link => link.kind === "block" && link.team_id === block.block_id),
+              }))} />
+              <PersonalTeams title="Мои мероприятия" empty="Вы пока не участвуете в мероприятиях незакрытых сезонов."
+                teams={events.map(event => ({
+                  id: event.event_id, title: event.title, kind: "event", logo: eventLogo(event.title),
+                  to: `${getEventRoute(event.event_id)}#${eventSubeventsAnchor}`, roles: event.roles,
+                  detail: seasonTitle(event.season_id),
+                  shortcuts: shortcuts?.filter(link => link.kind !== "block" && link.team_id === event.event_id),
+                }))} />
+            </div>}
+          </QueryState>
         </section>
       </div>
     </div>

@@ -11,7 +11,12 @@ and collaboration rules. Legacy routes follow the same permission model. See als
 outcomes or historical activity. Every current reader may move between the first
 three states. The current readable author closes, cancels and reopens tasks. If the author is
 missing, inactive or no longer has access, the queue owner is the audited fallback.
-The service account can also close, cancel and reopen ordinary tasks. Cancelling
+The service account can also close, cancel and reopen ordinary tasks.
+For an ordinary block or subevent queue, `task.close_team` lets the current master,
+responsible lead or their deputy move a working status to `closed` if they can
+read the queue. A ticket grant alone is insufficient. Support, control work and
+closed seasons are excluded. This does not confer cancellation or reopening.
+Cancelling
 or returning from cancellation is blocked in closed seasons. Managed KKR control
 tasks cannot be manually changed.
 Cancelled tasks are excluded from accounting and season-close checks. Previously

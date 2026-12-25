@@ -128,6 +128,29 @@ def _can_read(session, queue, uid):
     return (queue.scope_kind=="queue" or facts.can_view_scope(queue.scope_kind,queue.scope_id)) and not queue.is_private
 
 
+def team_queues(session, uid, scopes):
+    """Readable non-service queues for just the actor's personal teams."""
+    from sqlalchemy import tuple_
+    if not scopes:
+        return {}
+    queues = session.query(TaskQueueORM).filter(
+        TaskQueueORM.deleted_at.is_(None),
+        TaskQueueORM.key.notin_(("KKR", "WEBSUPPORT")),
+        tuple_(TaskQueueORM.scope_kind, TaskQueueORM.scope_id).in_(list(scopes)),
+    ).order_by(TaskQueueORM.name, TaskQueueORM.key).all()
+    facts = ReaderFacts(session, uid)
+    if queues and reusable(session):
+        grants = {row.queue_id: row for row in session.query(TaskQueueMemberORM).filter_by(user_id=uid)}
+        for queue in queues:
+            prime_get(session, TaskQueueMemberORM, (queue.queue_id, uid), grants.get(queue.queue_id))
+    result = {}
+    for queue in queues:
+        if not facts.support_queue(queue) and _can_read_with(facts, session, queue, uid):
+            result.setdefault((queue.scope_kind, queue.scope_id), []).append(
+                dict(queue_id=queue.queue_id, key=queue.key, name=queue.name))
+    return result
+
+
 def task_queue(session, task):
     from tracker import _rows
     rows=_rows(session,TaskTrackerORM,task_id=task.task_id)

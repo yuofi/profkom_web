@@ -115,6 +115,7 @@ POLICY = {
     "task.create": TACHKI | {HR_MASTER,HR_TRACKER_READER,BLOCK_HR,SUBEVENT_HR,EVENT_TEAM} | AREA_TEAM,
     "task.assign_others": TACHKI | AREA_LEADS | {BLOCK_HR,SUBEVENT_HR},
     # A direct invitation shares one task. Parent event roles do not carry it.
+    "task.close_team": ByState({"*": BLOCK_LEADS | SUB_LEADS, "closed": frozenset()}),
     "task.invite_assignee": ByState({"*": BLOCK_LEADS | SUB_LEADS, "closed": frozenset()}),
     "kkr.formula.edit": TACHKI | {HR_MASTER},
     "task.edit": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY} | AREA_LEADS, "closed": CLOSED_SEASON}),  # public task editing

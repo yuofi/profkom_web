@@ -2,7 +2,9 @@ import { EntityPicker } from "../../components/Workspace/EntityPicker";
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { ContactExport } from "./ContactExport";
+import { genderOptions } from "../../utils/contactFields";
+import { useQuery } from "@tanstack/react-query";
 import {
   Page,
   Card,
@@ -10,7 +12,6 @@ import {
   RouteLink,
   Empty,
   Glyph,
-  ErrorState,
 } from "../../components/Workspace/WorkspaceUI";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { ContactDialog } from "../../components/Workspace/ContactDialog";
@@ -98,14 +99,11 @@ export function DirectoryPage() {
   const blockCards = (!blockDirectory.error || canRetainData(blockDirectory.error) ? blockDirectory.data : undefined) ?? [];
   const leadership = useQuery({ queryKey: ["leadership"], queryFn: sessionApi.leadership });
   const leaders = !leadership.error || canRetainData(leadership.error) ? leadership.data : undefined;
-  const { active: filtering, query: matches, search, setSearch, funding, setFunding } =
+  const { active: filtering, query: matches, search, setSearch, funding, setFunding, gender, setGender } =
     useDirectorySearch(query.isSuccess);
   const [block, setBlock] = useState("");
   const [category, setCategory] = useState("");
   const [course, setCourse] = useState("");
-  const emailExport = useMutation({ mutationFn: directoryApi.emails, gcTime: 0 });
-  const emails = emailExport.data?.emails.join("; ") ?? "";
-  const [copied, setCopied] = useState("");
   const [selected, setSelected] = useState<{ id: number; mode: "manage" } | null>(null);
   // A phone shows each contact as a list row with a smaller avatar (D-08).
   const narrow = useNarrowScreen();
@@ -200,7 +198,7 @@ export function DirectoryPage() {
           onToggle={(e) => setFiltersOpen(e.currentTarget.open)}
         >
           <summary>
-            Фильтры{[block, category, funding, course].filter(Boolean).length > 0 && ` · ${[block, category, funding, course].filter(Boolean).length}`}
+            Фильтры{[block, category, funding, course, gender].filter(Boolean).length > 0 && ` · ${[block, category, funding, course, gender].filter(Boolean).length}`}
           </summary>
           <div className={s.filters}>
             <EntityPicker label="Блок" value={block} onChange={setBlock} placeholder="Все блоки" options={[{ value: "", label: "Все блоки" }, ...blocks.map(name => ({ value: name, label: name, block: { name } }))]} />
@@ -221,6 +219,13 @@ export function DirectoryPage() {
                 <option value="">Все формы</option>
                 <option value="budget">Бюджет</option>
                 <option value="contract">Контракт</option>
+              </select>
+            </label>
+            <label className={s.field}>
+              Пол
+              <select value={gender} onChange={(e) => setGender(e.target.value as typeof gender)}>
+                <option value="">Все</option>
+                {genderOptions.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>
             </label>
             <label className={s.field}>
@@ -250,50 +255,9 @@ export function DirectoryPage() {
             </button>
           </p>
         )}
-        <details className={s.details}>
-          <summary>Почтовая выгрузка</summary>
-          {/* Reading the list saves nothing: a plain button, then the list and its copy (PE-20). */}
-          <button
-            type="button"
-            className={s.button}
-            disabled={emailExport.isPending}
-            onClick={() => { setCopied(""); emailExport.mutate(); }}
-          >
-            {emailExport.isPending ? "Собираем адреса…" : "Получить список адресов"}
-          </button>
-          {emailExport.error && <ErrorState error={emailExport.error} />}
-          {emailExport.isSuccess && (
-            <p className={s.muted} role="status">
-              {emails ? "Список адресов готов." : "Адресов для выгрузки нет."}
-            </p>
-          )}
-          {emails && (
-            <>
-              <label className={s.field}>
-                Адреса для копирования
-                <textarea
-                  readOnly
-                  value={emails}
-                  rows={3}
-                  onFocus={(e) => e.target.select()}
-                />
-              </label>
-              <div className={s.row}>
-                <button
-                  type="button"
-                  className={s.button}
-                  onClick={async () => {
-                    try { await navigator.clipboard.writeText(emails); setCopied("Адреса скопированы."); }
-                    catch { setCopied("Не удалось скопировать. Выделите адреса и скопируйте вручную."); }
-                  }}
-                >
-                  Скопировать
-                </button>
-                {copied && <span className={s.muted} role="status">{copied}</span>}
-              </div>
-            </>
-          )}
-        </details>
+        {filtered && !query.error && !(filtering && (matches.isFetching || matches.error))
+          && !(category && (categoriesPending || categoryFailed)) && !(block && (blockDirectory.isPending || blockDirectory.error)) &&
+          <ContactExport key={filtered.map(person => person.user_id).join(",")} people={filtered} />}
         <QueryState
           loading={query.isLoading || (filtering && matches.isLoading)}
           error={query.error || (filtering && matches.error)}

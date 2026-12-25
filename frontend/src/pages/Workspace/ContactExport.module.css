@@ -1,0 +1,32 @@
+.body { display: grid; gap: 16px; border: 0; min-width: 0; padding: 0; margin: 20px 0 0; }
+.body > * { min-width: 0; }
+.body input[type="checkbox"], .body input[type="radio"] {
+  flex: none; width: 17px; height: 17px; min-height: 0; margin: 0; accent-color: var(--primary);
+}
+.people { border-radius: 12px; background: var(--surface-container); padding: 0 14px; }
+.people summary { cursor: pointer; font-size: 15px; padding: 14px 0; }
+.people summary span { color: var(--primary); float: right; }
+.search { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.search input, .body textarea {
+  flex: 1 1 12em; border: 1px solid var(--outline-variant); color: inherit; background: transparent;
+  font: inherit; padding: 10px 12px; min-width: 0; border-radius: 10px;
+}
+.list { max-height: min(212px, 30dvh); overflow: auto; padding: 0 6px 6px 0; }
+.body label { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 10px 0; font-size: 14px; overflow-wrap: anywhere; }
+.list label + label { border-top: 1px solid color-mix(in srgb, var(--outline-variant) 40%, transparent); }
+.list small { color: var(--on-surface-variant); margin-left: auto; }
+.switcher { display: grid; grid-template-columns: 1fr 1fr; border-radius: 12px; padding: 4px; background: var(--surface-container-high); }
+.switcher button { font: inherit; border: 0; border-radius: 9px; color: var(--on-surface-variant); background: transparent; padding: 10px; cursor: pointer; }
+.switcher [aria-pressed="true"] { color: var(--primary); background: var(--surface-container-low); font-weight: 600; }
+.columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.columns label { padding: 12px; border: 1px solid var(--outline-variant); border-radius: 10px; }
+.columns label:has(:checked) { color: var(--primary); border-color: var(--primary); background: color-mix(in srgb, var(--primary) 6%, transparent); }
+.body > button { justify-self: end; }
+.body > button:disabled { cursor: not-allowed; }
+.people > small { color: var(--on-surface-variant); }
+@media (max-width: 540px) {
+  .columns { grid-template-columns: 1fr 1fr; }
+  .columns label { gap: 6px; padding: 12px 7px; }
+  .body > button { width: 100%; }
+  .people summary span { float: none; display: block; margin-top: 5px; }
+}

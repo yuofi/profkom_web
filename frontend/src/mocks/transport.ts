@@ -608,6 +608,15 @@ export function installMockTransport(
   const ownStartEditable = (task: Task) => state.session.account_state === "active"
     && task.created_by?.user_id === state.session.user_id && task.task_type !== "backlog"
     && !["KKR", "WEBSUPPORT"].includes(task.queue?.key ?? "") && readsTask(task);
+  const canCloseTeamTask = (task: Task) => {
+    // Delegating closure does not delegate cancellation or reopening.
+    const teamQueue = state.queues.find(q => q.queue_id === task.queue?.queue_id);
+    return teamQueue && teamQueue.scope?.kind === task.scope.kind && teamQueue.scope.id === task.scope.id
+      && !teamQueue.deleted_at && !["KKR", "WEBSUPPORT"].includes(teamQueue.key)
+      && readsQueue(teamQueue) && state.seasons.find(s => s.season_id === task.season_id)?.state !== "closed"
+      && (task.scope.kind === "block" && state.blocks.some(b => b.block_id === task.scope.id && leadsTeam(b.master))
+        || task.scope.kind === "subevent" && state.subevents.some(s => s.subevent_id === task.scope.id && s.leaders.some(leadsTeam)));
+  };
   const visibleTask = (task: Task): Task => {
     hydrateTask(task);const result = clone(task);
     const parentId = task.parent_task_id ?? task.parent_task?.task_id, parent = state.tasks.find(item => item.task_id === parentId && readsTask(item));
@@ -620,9 +629,9 @@ export function installMockTransport(
       const outward = link.source === task.task_id, other = state.tasks.find(item => item.task_id === (outward ? link.target : link.source));
       return other && readsTask(other) ? [{ link_id: link.link_id, kind: outward ? link.kind : inverse[link.kind], task: taskRef(other) }] : [];
     });
-    // As the server: only the author (or the owner of an authorless queue) closes and reopens.
     const closer = (task.created_by?.user_id ?? state.queues.find(queue => queue.queue_id === task.queue?.queue_id)?.owner?.user_id) === state.session.user_id;
     result.allowed_statuses ??= !result.capabilities.includes("change_task_status") ? [] : closer ? ["open", "in_progress", "completed", "closed", "cancelled"] : ["closed","cancelled"].includes(publicStatus(task.status)) ? [] : ["open", "in_progress", "completed"];
+    if (result.allowed_statuses.includes("open") && !result.allowed_statuses.includes("closed") && canCloseTeamTask(task)) result.allowed_statuses.push("closed");
     if (task.task_type === "backlog") result.allowed_statuses = result.allowed_statuses.filter(status => status !== "in_progress" && status !== "completed");
     if (movable(task)) result.capabilities.push("move_task");
     if (ownStartEditable(task)) result.capabilities.push("edit_own_task_start");
@@ -692,7 +701,8 @@ export function installMockTransport(
     if (mismatch(data, task)) return conflict();
     const current = publicStatus(task.status), next = publicStatus(data.status as AssignmentStatus|TaskPublicStatus);
     const author=task.created_by?.user_id;const owner=state.queues.find(q=>q.queue_id===task.queue?.queue_id)?.owner?.user_id;
-    if ([current,next].some(status => status === "closed" || status === "cancelled") && state.session.user_id!==(author??owner)) return denied();
+    const closing = next === "closed" && current !== "closed" && current !== "cancelled" && canCloseTeamTask(task);
+    if (!closing && [current,next].some(status => status === "closed" || status === "cancelled") && state.session.user_id!==(author??owner)) return denied();
     if (task.task_type === "backlog" && ["in_progress", "completed"].includes(next)) return denied();
     if (next === "closed" && task.task_type !== "backlog" && task.scope.kind === "block" && !task.season_id) {
       const error = initialSeasonError(task, data.season_id);if (error) return error;
@@ -830,7 +840,7 @@ export function installMockTransport(
       if (method === "patch") Object.assign(state.profile, data);
       return [200, clone(state.profile)];
     }
-    if (path === "/contacts" || path === "/contacts/filter") {
+    if (path === "/contacts" || path === "/contacts/filter" || path === "/contacts/export") {
       const byId = path === "/contacts" && url.searchParams.has("user_id");
       const normalize = (text: string) => text.toLowerCase().replaceAll("ё", "е");
       const terms = normalize(String(data?.q ?? "")).split(/\s+/).filter(Boolean);
@@ -847,11 +857,20 @@ export function installMockTransport(
           photo_url: p.user_id === state.session.user_id ? state.profile.photo_url : "/avatars/default.svg",
         }))
         .filter((p) => {
+          if (data?.gender && data.gender !== (p.user_id === state.session.user_id ? p.gender ?? "unspecified" : "unspecified")) return false;
           if (data?.budget !== undefined && data.budget !== p.budget) return false;
           if (data?.in_profcom !== undefined && data.in_profcom !== p.in_profcom) return false;
           const fields = normalize([p.surname, p.name, p.patronymic, p.group_number, p.email, p.phone, p.tg, p.vk].join(" "));
           return terms.every(term => fields.includes(term.replace(/^@/, "")));
         });
+      if (path === "/contacts/export") {
+        const ids = data.user_ids as number[];
+        const selected = ids.map(id => rows.find(p => p.user_id === id && p.in_profcom));
+        if (selected.some(person => !person)) return fail(409, "contact_selection_changed", "Обновите список");
+        if (data.format === "xlsx") return fail(503, "demo_only", "Скачивание доступно с подключённым сервером");
+        const column = (data.fields as string[])[0];
+        return [200, { values: selected.map(p => column === "name" ? p!.kkr_name : p![column as keyof typeof state.profile]).filter(Boolean) }];
+      }
       return [200, byId ? rows : rows.map(({ user_id, surname, name, patronymic, group_number, blocks, in_profcom, photo_url }) =>
         ({ user_id, surname, name, patronymic, group_number, blocks, in_profcom, photo_url }))];
     }
@@ -3013,7 +3032,23 @@ export function installMockTransport(
         },
       ];
     }
-    if (path === "/participation") return [200, participantTeams(state.session.user_id, { includeBlockHr: true })];
+    if (path === "/participation") {
+      const uid = state.session.user_id;
+      const teams = participantTeams(uid, { includeBlockHr: true });
+      const links = (kind: string, id: string) => state.queues.filter(q => !q.deleted_at && !["KKR", "WEBSUPPORT"].includes(q.key)
+        && q.scope?.kind === kind && q.scope.id === id && readsQueue(q)).map(({ queue_id, key, name }) => ({ queue_id, key, name }));
+      const shortcuts = [
+        ...teams.blocks.map(b => ({ team_id: b.block_id, kind: "block", queues: links("block", b.block_id), tasks: false,
+          kkr: state.blocks.find(item => item.block_id === b.block_id)?.capabilities.includes("view_block_kkr") || b.roles.includes("block_hr") })),
+        ...teams.events.filter(e => e.roles.some(r => r === "event_leader" || r === "event_deputy"))
+          .map(e => ({ team_id: e.event_id, kind: "event", queues: links("event", e.event_id), tasks: true, kkr: true })),
+        ...state.subevents.filter(s => teams.events.some(e => e.event_id === s.event_id)
+          && (s.leaders.some(leadsTeam) || s.organizer_user_ids.includes(uid) || s.hr?.user_id === uid))
+          .map(s => ({ team_id: s.event_id, kind: "subevent", subevent_id: s.subevent_id, title: s.title,
+            queues: links("subevent", s.subevent_id), tasks: false, kkr: s.capabilities.includes("view_event_kkr") })),
+      ].filter(s => s.queues.length || s.kkr || s.tasks);
+      return [200, { ...teams, shortcuts }];
+    }
     if (path === "/dashboard")
       return [
         200,

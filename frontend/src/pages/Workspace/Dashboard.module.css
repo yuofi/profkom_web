@@ -90,3 +90,20 @@
 /* The decorative arrow closes the team row after the role (EV-28). */
 .teamRow > .teamArrow { pointer-events: none; }
 .todayEmpty { margin: 0; font-size: 13px; line-height: 1.6; color: var(--on-surface-variant); }
+
+.quick { display: flex; flex-wrap: wrap; align-items: start; gap: 5px 8px; padding: 6px 0 0 34px; }
+.quick > * { min-width: 0; max-width: 100%; }
+.quick a, .quick summary {
+  display: block; cursor: pointer; border-radius: 8px; font-size: 12px; font-weight: 500;
+  color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent);
+  padding: 5px 10px; text-decoration: none; line-height: 1.5; overflow-wrap: anywhere;
+}
+.quick a:hover, .quick summary:hover { background: color-mix(in srgb, var(--primary) 16%, transparent); }
+.quick a:focus-visible, .quick summary:focus-visible { outline: 2px solid var(--primary); }
+.quick .subteam { flex-basis: 100%; background: none; color: var(--on-surface-variant); padding: 0; }
+.quick summary { display: list-item; }
+.quick details[open] { flex-basis: 100%; }
+.quick details a { margin-top: 4px; background: var(--surface-container-high); }
+@media (max-width: 768px) {
+  .quick a, .quick summary { padding: 9px 10px; }
+}

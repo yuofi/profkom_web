@@ -21,6 +21,7 @@ class ContactInfo:
     budget: bool = False       # Бюджет (True) / платка (False)
     in_profcom: bool = False   # Состоит ли в профкоме
     photo_url: Optional[str] = None
+    gender: str = "unspecified"
 
 
 @dataclass

@@ -97,6 +97,7 @@ def test_legacy_migration_and_explicit_mapping_are_repeatable(tmp_path):
             capture_output=True,
         )
     with sqlite3.connect(path) as c:
+        assert c.execute("SELECT gender FROM contact_info WHERE user_id=1").fetchone() == ("unspecified",)
         assert counts == {
             t: c.execute("SELECT COUNT(*) FROM " + t).fetchone()[0] for t in counts
         }

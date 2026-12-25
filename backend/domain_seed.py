@@ -34,6 +34,7 @@ def ensure_application(s, uid, funding=DERIVED, persist=True):
         name=c.name,
         patronymic=c.patronymic or None,
         no_patronymic=False,
+        gender=c.gender,
         group_number=c.group_number,
         phone=c.phone,
         email=c.email,

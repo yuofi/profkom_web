@@ -51,3 +51,31 @@ def test_participation_event_roles_and_removal(client, test_event_hierarchy, sup
         session.get(SeasonORM, hierarchy["season_id"]).state = "closed"
         session.commit()
     assert client.get("/api/participation", headers=hierarchy["head_org"].headers).json()["events"] == []
+
+
+def test_personal_shortcuts_only_readable_queues_and_kkr(client, work, superuser):
+    from test_tracker_queues import make_queue
+    private = make_queue(client, work, key="SECRET", private=True, owner=superuser)
+    other = make_queue(client, work, key="SECOND")
+    base = work["task"]["queue"]
+    for role in ["member", "master"]:
+        body = client.get("/api/participation", headers=work[role].headers).json()
+        link, = body["shortcuts"]
+        assert link["team_id"] == work["block"]["block_id"]
+        assert link["kkr"] == (role == "master")
+        assert {q["key"] for q in link["queues"]} == {base["key"], other["key"]}
+        assert private["key"] not in str(body)
+    public = client.get(f"/api/participants/{work['master'].user_id}/participation", headers=work["member"].headers)
+    assert public.status_code == 200 and "shortcuts" not in public.json()
+
+
+def test_personal_shortcuts_resolve_actual_subevent(client, test_event_hierarchy):
+    team = test_event_hierarchy
+    def links(person):
+        return client.get("/api/participation", headers=team[person].headers).json()["shortcuts"]
+    sub, = links("sub_lead")
+    assert sub["team_id"] == team["event_id"] and sub["subevent_id"] == team["subevent_id"]
+    assert sub["kkr"] and not sub["tasks"]
+    assert all(not link["kkr"] for link in links("sub_org"))
+    event, = links("head_org")
+    assert event["kind"] == "event" and event["kkr"] and event["tasks"]

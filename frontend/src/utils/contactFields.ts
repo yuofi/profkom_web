@@ -34,7 +34,11 @@ export function patronymicDecision(data: { patronymic: string | null; no_patrony
   if (data.no_patronymic && data.patronymic) ctx.addIssue({ code: "custom", path: ["patronymic"], message: "Уберите отчество или снимите галочку «У меня нет отчества»" });
   if (!data.no_patronymic && !data.patronymic) ctx.addIssue({ code: "custom", path: ["patronymic"], message: "Укажите отчество или отметьте «У меня нет отчества»" });
 }
+export const genderLabels = { unspecified: "Не указано", female: "Женский", male: "Мужской" } as const;
+export const genderOptions = Object.entries(genderLabels).map(([value, label]) => ({ value, label }));
+export const genderField = z.enum(["unspecified", "female", "male"]);
 export const registrationFieldsSchema = z.object({
+  gender: genderField.optional(),
   surname: z.string().trim().min(1).max(100), name: z.string().trim().min(1).max(100),
   patronymic: patronymicField.pipe(z.string().max(100)).transform(value => value || null),
   no_patronymic: z.boolean().default(false),

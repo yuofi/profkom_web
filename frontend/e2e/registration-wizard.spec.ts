@@ -30,6 +30,8 @@ test("registration C validates each step, keeps the draft and saves only once", 
   await forward.click();
   await expect(page.locator('[name="patronymic"]')).toBeFocused();
   await expect(page.getByText("Шаг 1 из 3")).toBeVisible();
+  await expect(page.locator('[name="gender"]')).toHaveValue("unspecified");
+  await page.locator('[name="gender"]').selectOption("female");
   await page.locator('[name="patronymic"]').fill("Тестовна");
   await page.getByRole("checkbox",{name:"У меня нет отчества",exact:true}).check();
   await expect(page.locator('[name="patronymic"]')).toBeDisabled();
@@ -41,6 +43,7 @@ test("registration C validates each step, keeps the draft and saves only once", 
   await page.locator('[name="residence"]').fill("Москва, общежитие");
   await page.getByRole("button",{name:"Назад",exact:true}).click();
   await expect(page.locator('[name="surname"]')).toHaveValue("Петрова");
+  await expect(page.locator('[name="gender"]')).toHaveValue("female");
   await expect(page.getByRole("checkbox",{name:"У меня нет отчества",exact:true})).toBeChecked();
   await forward.click();
   await expect(page.locator('[name="residence"]')).toHaveValue("Москва, общежитие");
@@ -57,6 +60,6 @@ test("registration C validates each step, keeps the draft and saves only once", 
   await expect(page.getByText("Изменения сохранены",{exact:true})).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0].expected_revision).toBe(1);
-  expect(writes[0].fields).toMatchObject({surname:"Петрова",patronymic:null,no_patronymic:true,group_number:"321",funding:"budget",residence:"Москва, общежитие"});
+  expect(writes[0].fields).toMatchObject({surname:"Петрова",patronymic:null,no_patronymic:true,gender:"female",group_number:"321",funding:"budget",residence:"Москва, общежитие"});
   expect(errors).toEqual([]);expect(external).toEqual([]);
 });

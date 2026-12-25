@@ -278,6 +278,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('POST', '/api/blocks/{block_name}/enter'),
     ('POST', '/api/blocks/{block_name}/exit'),
     ('POST', '/api/contacts/archive'),
+    ('POST', '/api/contacts/export'),
     ('POST', '/api/contacts/filter'),
     ('POST', '/api/events'),
     ('POST', '/api/events/{event_id}/copy'),

@@ -30,7 +30,11 @@ it("requires the applicant to fill patronymic or actively check its absence", as
   await open();
   expect((field(page!.container, "no_patronymic") as HTMLInputElement).checked).toBe(false);
   expect((field(page!.container, "patronymic") as HTMLInputElement).required).toBe(true);
-  expect(page!.container.textContent).toContain("Все поля обязательны");
+  const gender = field(page!.container, "gender") as HTMLSelectElement;
+  expect(gender.value).toBe("unspecified");
+  expect([...gender.options].map(option => option.text)).toEqual(["Не указано", "Женский", "Мужской"]);
+  await change(field(page!.container, "gender"), "female");
+  expect(page!.container.textContent).toContain("кроме пола");
   await submit(page!.container.querySelector("form")!);
   await waitForPage(page!);
   expect(adapter!.history.patch).toHaveLength(0);
@@ -44,6 +48,7 @@ it("requires the applicant to fill patronymic or actively check its absence", as
   const sent = JSON.parse(adapter!.history.patch[0].data);
   expect(sent.fields.patronymic).toBeNull();
   expect(sent.fields.no_patronymic).toBe(true);
+  expect(sent.fields.gender).toBe("female");
 });
 
 it("unchecking absence restores the required empty patronymic field", async () => {

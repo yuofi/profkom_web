@@ -1,9 +1,11 @@
 import type { FormerContact, ArchivedAccount, AvatarPreset } from "./contract";
-import type { ContactInfoOut, ContactSummary } from "./types";
-import { idPath, allPages as page, request } from "./request";
+import { api } from "./index";
+import type { ContactInfoOut, ContactSummary, Gender } from "./types";
+import { normalizeApiError, idPath, allPages as page, request } from "./request";
+export type ContactColumn = "name" | "group_number" | "blocks" | "email" | "tg" | "vk";
 export const directoryApi = {
   contacts: () => request<ContactSummary[]>("get", "/contacts"),
-  search: (filters: { q?: string; budget?: boolean }, signal?: AbortSignal) =>
+  search: (filters: { q?: string; budget?: boolean; gender?: Gender }, signal?: AbortSignal) =>
     request<ContactSummary[]>("post", "/contacts/filter", { ...filters, in_profcom: true }, undefined, signal),
   /** Only the full profile requests contact details. Hidden participants return []. */
   contact: (userId: number) => request<ContactInfoOut[]>("get", "/contacts", undefined, { user_id: userId, in_profcom: true }),
@@ -14,7 +16,13 @@ export const directoryApi = {
       `/contacts/archive${id ? `/${idPath(id)}` : ""}`,
       data,
     ),
-  emails: () => request<{ emails: string[] }>("get", "/contacts/emails"),
+  copyColumn: (user_ids: number[], field: ContactColumn, signal: AbortSignal) =>
+    request<{ values: string[] }>("post", "/contacts/export", { user_ids, fields: [field], format: "copy" }, undefined, signal),
+  exportContacts: async (user_ids: number[], fields: ContactColumn[], signal: AbortSignal) => {
+    try {
+      return (await api.post<Blob>("/contacts/export", { user_ids, fields, format: "xlsx" }, { responseType: "blob", signal })).data;
+    } catch (error) { throw normalizeApiError(error); }
+  },
   avatars: () => request<{ items: AvatarPreset[] }>("get", "/avatars"),
   avatar: (data: { preset_id: string } | { file_id: string }) =>
     request<ContactInfoOut>("put", "/profile/me/avatar", data),

@@ -69,6 +69,7 @@ ME_FIELDS = {
     "vk": str,
     "tg": str,
     "budget": bool,
+    "gender": str,
     "in_profcom": bool,
     "photo_url": str,
     "banned": bool,

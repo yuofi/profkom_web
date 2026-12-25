@@ -14,7 +14,9 @@ export interface RefreshResponse {
 }
 
 // То, что отправляется при регистрации пользователя
+export type Gender = "unspecified" | "female" | "male";
 export interface UserIn {
+  gender?: Gender;
   name: string;
   surname: string;
   patronymic: string;
@@ -72,6 +74,7 @@ export interface ContactInfoIn {
 
 
 export interface ContactInfoOut extends ContactInfoIn {
+  gender?: Gender;
   /** Legacy only; absent in safe API responses. */
   kkr_score?: number;
   user_id: number;
@@ -93,6 +96,7 @@ export interface MeOut extends ContactInfoOut  {
 
 
 export interface ProfileUpdate {
+  gender?: Gender;
   participation_periods?: { from_year: number; to_year: number }[];
   surname?: string;
   name?: string;
@@ -112,6 +116,7 @@ export interface ProfileUpdate {
 }
 
 export interface ContactFilter {
+  gender?: Gender;
   group_number?: number;
   blocks?: string;
   in_profcom?: boolean;

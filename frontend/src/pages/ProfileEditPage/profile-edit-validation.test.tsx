@@ -46,6 +46,8 @@ it("profile edit offers saving only after a change and refuses blank names, bad 
 
 it("profile edit sends trimmed names and the chosen funding (PE-03)", async () => {
   await open();
+  expect(field(page!.container, "gender").value).toBe("unspecified");
+  await change(field(page!.container, "gender"), "female");
   await change(field(page!.container, "name"), "  Анна  ");
   await change(field(page!.container, "budget"), "Контракт");
   await submit(page!.container.querySelector("form")!);await waitForPage(page!);
@@ -53,6 +55,7 @@ it("profile edit sends trimmed names and the chosen funding (PE-03)", async () =
   const sent = JSON.parse(adapter!.history.patch[0].data).profile;
   expect(sent.name).toBe("Анна");
   expect(sent.budget).toBe(false);
+  expect(sent.gender).toBe("female");
 });
 
 it("the password card comes last and leaves Администрирование to the menu (PE-25)", async () => {

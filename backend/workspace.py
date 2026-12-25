@@ -37,7 +37,7 @@ def own_event(uid, event_id):
     )
 
 
-def participation(uid):
+def participation(uid, *, shortcuts=False):
     """Actual personal teams, independent of global management permissions.
 
     The home page needs names and the actor's roles, never the full team rosters.
@@ -54,6 +54,7 @@ def participation(uid):
     )
     blocks = []
     events = []
+    scopes = {}
     with db._session() as session:
         from block_lifecycle import archived_identities
         archived = archived_identities(session)
@@ -63,7 +64,9 @@ def participation(uid):
             roles = [name for relation, name in block_roles if relation in relations
                      and (relation != access.BLOCK_MEMBER or access.BLOCK_MASTER not in relations)]
             if roles:
-                blocks.append(dict(block_id=block_id_for(block.name), name=block.name, roles=roles))
+                block_id = block_id_for(block.name)
+                blocks.append(dict(block_id=block_id, name=block.name, roles=roles))
+                scopes["block", block.name] = dict(team_id=block_id)
         children = {}
         for subevent in session.query(SubeventORM):
             children.setdefault(subevent.event_id, []).append(subevent)
@@ -78,8 +81,13 @@ def participation(uid):
                 roles.append("event_leader")
             if access.EVENT_DEPUTY in relations:
                 roles.append("event_deputy")
-            for subevent in children.get(event.event_id, []):
+            if roles:
+                scopes["event", event.event_id] = dict(team_id=event.event_id)
+            for subevent in sorted(children.get(event.event_id, []), key=lambda sub: sub.title.casefold()):
                 sub_relations = access.scope_relations(uid, "subevent", subevent.subevent_id)
+                if sub_relations & (access.SUB_LEADS | {access.ORGANIZER, access.SUBEVENT_HR}):
+                    scopes["subevent", subevent.subevent_id] = dict(team_id=event.event_id,
+                        subevent_id=subevent.subevent_id, title=subevent.title)
                 if access.SUB_LEADER in sub_relations:
                     sub_relations = sub_relations - {access.ORGANIZER}
                 for relation, name in (
@@ -92,7 +100,19 @@ def participation(uid):
                         roles.append(name)
             if roles:
                 events.append(dict(event_id=event.event_id, title=event.title, season_id=event.season_id, roles=roles))
-    return dict(blocks=blocks, events=events)
+        result = dict(blocks=blocks, events=events)
+        if shortcuts and scopes:
+            from task_queues import team_queues
+            queues = team_queues(session, uid, scopes)
+            links = []
+            for (kind, key), data in scopes.items():
+                visible = queues.get((kind, key), [])
+                kkr = access.allowed(uid, f"{kind}.kkr.view", kind, key)
+                tasks = kind == "event" and access.allowed(uid, "task.view", kind, key)
+                if visible or kkr or tasks:
+                    links.append(dict(**data, kind=kind, queues=visible, kkr=kkr, tasks=tasks))
+            result["shortcuts"] = links
+        return result
 
 
 def meeting_read(uid, m):

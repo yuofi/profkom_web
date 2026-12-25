@@ -61,6 +61,30 @@ it("links personal events to their subevents and personal blocks to their overvi
   expect(page.container.querySelector('[aria-label="Мои блоки"] a')?.getAttribute("href")).toBe("/blocks/block-info");
 });
 
+it("opens only the returned queues and the actual subevent KKR", async () => {
+  mock = installMockTransport("organizer", { delay: 0 });
+  vi.spyOn(workspaceApi, "home").mockResolvedValue(empty);
+  vi.spyOn(workspaceApi, "participation").mockResolvedValue({
+    blocks: [{ block_id: "design", name: "Дизайн", roles: ["member"] }],
+    events: [{ event_id: "new-year", title: "Новый год", roles: ["subevent_deputy"], season_id: "autumn" }],
+    shortcuts: [
+      { team_id: "design", kind: "block", kkr: false, tasks: false, queues: [
+        { key: "DS", queue_id: "one", name: "Дизайн" }, { key: "ART", queue_id: "two", name: "Афиши" }] },
+      { team_id: "new-year", kind: "subevent", subevent_id: "loto", title: "Лото", tasks: false, kkr: true,
+        queues: [{ key: "LOTO", queue_id: "three", name: "Лото" }] },
+    ],
+  });
+  page = await mountWorkspace(<DashboardPage />, { role: "organizer" });
+  await waitForPage(page);
+  const scope = page.container.querySelector('[aria-label="Мои блоки"]')!;
+  expect(scope.querySelector("summary")?.textContent).toContain("Очереди · 2");
+  expect(scope.querySelector('a[href="/tasks/DS"]')).not.toBeNull();
+  expect(scope.querySelector('a[href="/tasks/ART"]')).not.toBeNull();
+  expect(scope.querySelector('a[href$="/kkr"]')).toBeNull();
+  const links = [...page.container.querySelectorAll('[aria-label="Мои мероприятия"] a')].map(a => a.getAttribute("href"));
+  expect(links).toEqual(["/events/new-year#subevents", "/subevents/loto", "/tasks/LOTO", "/subevents/loto/kkr"]);
+});
+
 it("orders curated blocks before membership across pages and shows both roles on a single row", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
   vi.spyOn(workspaceApi, "home").mockResolvedValue(empty);
@@ -76,7 +100,7 @@ it("orders curated blocks before membership across pages and shows both roles on
   page = await mountWorkspace(<DashboardPage />, { role: "organizer" });
   await waitForPage(page);
   const card = page.container.querySelector('section[aria-label="Мои блоки"]')!;
-  const blockIds = () => [...card.querySelectorAll("li a")].map(link => decodeURIComponent(link.getAttribute("href")!.split("/").pop()!));
+  const blockIds = () => [...card.querySelectorAll("li > div:first-child > a")].map(link => decodeURIComponent(link.getAttribute("href")!.split("/").pop()!));
   expect(blockIds()).toEqual(["Дизайн", "Закупки", "Афиша", "Билеты", "Видео", "Клуб", "Музыка", "Пресса"]);
   const rows = card.querySelectorAll("li");
   expect(rows[0].querySelector("small")?.textContent).toBe("Участник блока");
