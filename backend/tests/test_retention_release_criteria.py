@@ -90,8 +90,11 @@ def test_twenty_one_identities_reports_namesakes_and_anonymous_bonus_survive_cor
             "owner_kind": "event", "owner_id": event["event_id"], "kind": kind,
             "title": kind, "content": body, "file_ids": []}))
         if kind == "final":
+            versions_url = f"/api/reports/{report['report_id']}/versions"
             ok(client.post(f"/api/reports/{report['report_id']}/publish", headers=work["master"].headers,
                 json={"expected_revision": report["revision"]}))
+            publication, = ok(client.get(versions_url, headers=superuser.headers))["items"]
+            assert publication["published_by"]["user_id"] == work["master"].user_id
     material = ok(client.post("/api/materials", headers=superuser.headers,
         json={"kind": "general", "title": "Independent text", "description": "", "content": {"format": "markdown", "body": body}}))
     frozen = close(client, work, superuser)
@@ -107,13 +110,17 @@ def test_twenty_one_identities_reports_namesakes_and_anonymous_bonus_survive_cor
     assert purge("2023-01-01T00:00:00+00:00", False)["purged_count"] == 2
     assert purge("2023-01-01T00:00:00+00:00", False)["purged_count"] == 0
     assert frozen_numbers() == numbers_before
+    assert ok(client.get(versions_url, headers=superuser.headers))["items"] == [publication]
     with db._session() as session:
         master_pid = session.get(AccountArchiveORM, 2).anonymous_participant_id
         member_pid = session.get(AccountArchiveORM, 3).anonymous_participant_id
         assert [(row.report_id, row.content_json, row.draft_content_json) for row in session.query(ReportORM)] == reports_before
         assert [(row.id, row.content_json) for row in session.query(ReportVersionORM)] == versions_before
         assert session.get(MaterialORM, material["material_id"]).draft_body == material_before
-        assert session.query(FormerContactORM).filter(FormerContactORM.source_user_id.is_(None)).count() == 2
+        # Namesakes retain separate addressable profiles even when accounting is anonymous.
+        cards = session.query(FormerContactORM).all()
+        assert len(cards) == 2 and {c.source_user_id for c in cards} == {2, 3}
+        assert all(set(json.loads(c.fields_json)) == {"surname", "name", "patronymic", "tg", "vk"} for c in cards)
         assert session.query(ContactInfoORM).filter(ContactInfoORM.user_id.in_([2, 3])).count() == 0
         for version in session.query(SummaryVersionORM).filter_by(season_id=sid):
             rows = json.loads(version.summary_json)["rows"]
@@ -352,7 +359,9 @@ def test_purge_reminder_author(client, work, superuser, make_user, sent, other):
     author = work["master"].user_id if other else person.user_id
     timestamp = "2024-06-05T09:00:00+00:00"
     with db._session() as session:
-        session.add(TaskReminderScheduleORM(
+        # The task fixture already schedules an automatic reminder. Simulate a
+        # legacy manual schedule for that same task, retaining its primary key.
+        session.merge(TaskReminderScheduleORM(
             task_id=task_id, actor_user_id=author, revision=2, days_before=2,
             due_at=None if sent else timestamp, retry_at=None if sent else timestamp,
             sent_at=timestamp if sent else None,

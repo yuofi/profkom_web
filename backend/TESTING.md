@@ -16,8 +16,14 @@ Pytest collects only `tests/`. Conftest sets a temporary SQLite path before
 importing the app and isolates cases. Migration tests use separate synthetic
 old databases. VK and S3 are mocked.
 
+For `tests/test_nginx_delivery.py`, use an nginx binary supporting
+`add_header_inherit` and set `NGINX_BIN` to its absolute path. CI installs
+nginx 1.31.8 in a separate environment. Without a binary on PATH or in
+`NGINX_BIN` the local delivery tests are skipped.
+
 | Change | Addressed by |
 | --- | --- |
+| Account archive, restore, former profiles and three-year cleanup | [Profile and attachments](tests/test_former_profiles.py), [legacy cards](tests/test_former_contact_migration.py), [retention](tests/test_retention_release_criteria.py), [PGAS documents](tests/test_pgas_pilot.py) |
 | Routes, error envelopes and role permissions | [API inventory](tests/test_api_contract.py), [error contract](tests/test_error_contract.py), [access matrix](tests/test_access_matrix.py) |
 | Browser login, origin, session context, revocation and VK identity | [Browser sessions](tests/test_browser_sessions.py), [VK authentication](tests/test_auth_vk.py), [service account](tests/test_service_account.py) |
 | Queue and task access, public workflow, revisions and relations | [Queues and moves](tests/test_tracker_queues.py), [subtasks and links](tests/test_tracker_stage2.py), [reader policy](tests/test_tracker_reader_policy.py), [scope and status transitions](tests/test_tracker_iteration.py) |

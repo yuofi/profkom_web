@@ -88,3 +88,30 @@ it("the zoomable profile avatar, its zoom window and close button are named in R
   expect(close.getAttribute("aria-label")).toBe("Закрыть изображение");expect(document.activeElement).toBe(close);
   await act(async () => close.click());expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();expect(document.activeElement).toBe(avatar);
 });
+it("keeps an archived author's photo, links and awards on the original route without active profile controls", async () => {
+  vi.spyOn(directoryApi, "contact").mockResolvedValue([]);
+  const former = vi.spyOn(directoryApi, "formerProfile").mockResolvedValue({
+    user_id: 82, surname: "Тестовый", name: "Участник", patronymic: null,
+    vk: "example82", tg: "@former82", avatar_url: "/avatars/leaf.svg",
+    achievements: [{ title: "За помощь", description: "Подготовка встречи", icon: "groups", issued_at: "2023-01-02T00:00:00Z" }],
+  });
+  page = await mountWorkspace(<Routes><Route path="/contacts/:id" element={<MemberProfilePage />} /></Routes>, { path: "/contacts/82" });
+  await waitForPage(page);
+  expect(former).toHaveBeenCalledExactlyOnceWith(82);
+  const el = page.container;
+  expect(el.querySelector("h1")?.textContent).toBe("Тестовый Участник");
+  expect(el.textContent).toContain("Бывший участник");
+  expect(el.querySelector('img[alt="Фото: Тестовый Участник"]')?.getAttribute("src")).toContain("leaf.svg");
+  expect(el.querySelector('a[href="https://t.me/former82"]')).toBeTruthy();
+  expect(el.querySelector('a[href="https://vk.com/example82"]')).toBeTruthy();
+  expect(el.querySelector("article")?.textContent).toContain("За помощь");
+  expect(el.querySelector('a[href^="tel:"], a[href^="mailto:"]')).toBeNull();
+  expect(el.textContent).not.toMatch(/Выдать награду|История участия|Управление своим профилем/);
+});
+it("does not fetch an archive card when access to the directory is denied", async () => {
+  vi.spyOn(directoryApi, "contact").mockRejectedValue(new Error("Недоступно"));
+  const former = vi.spyOn(directoryApi, "formerProfile");
+  page = await mountWorkspace(<Routes><Route path="/contacts/:id" element={<MemberProfilePage />} /></Routes>, { path: "/contacts/82" });
+  await waitForPage(page);
+  expect(former).not.toHaveBeenCalled();
+});

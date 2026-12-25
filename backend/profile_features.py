@@ -511,6 +511,17 @@ def retire_avatar(session, file):
 
 def anonymize(session, person, old_participant_id, new_participant_id):
     """Precise retention callback: keep role/award/use facts and numeric snapshots."""
+    from database import AuditLogORM
+    grants = session.query(AchievementGrantORM).filter_by(user_id=person)
+    # Revocation has a second copy of the private reason in its audit payload.
+    for row in session.query(AuditLogORM).filter(
+            AuditLogORM.target_kind == "achievement_grant",
+            AuditLogORM.target_id.in_(grants.with_entities(AchievementGrantORM.grant_id))):
+        for field in ("old_values_json", "new_values_json"):
+            data = json.loads(getattr(row, field) or "{}")
+            if isinstance(data, dict) and ("note" in data or "reason" in data):
+                setattr(row, field, dump({k: v for k, v in data.items() if k not in {"note", "reason"}}))
+    grants.update({"note": "", "revoke_reason": None}, synchronize_session=False)
     for cls in (ProfileEditorVersionORM, NotificationPreferenceORM, NotificationDeliveryEventORM):
         session.query(cls).filter_by(user_id=person).delete(synchronize_session=False)
     for cls, fields in ((AchievementDefinitionORM, ("created_by_user_id",)),

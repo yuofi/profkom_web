@@ -10,6 +10,7 @@ from database import db, UserORM, FileRecordORM, _note_user
 from read_context import orm_get
 from domain_models import ProfileMetadataORM, FormerContactORM, MigrationORM
 from auth import get_current_user
+from former_profiles import FORMER_STATES, FormerProfile, profile as former_profile, public_fields
 from models import User
 from api_contract import Page
 from validation import Command
@@ -66,6 +67,7 @@ class FormerPatch(Former):
 
 
 class FormerOut(FormerFields):
+    profile_user_id: int | None = None
     contact_id: str
     revision: int
     capabilities: list[str]
@@ -314,28 +316,41 @@ def register_routes(router):
             )
         )
 
-    @router.get("/contacts/archive", response_model=Page[FormerOut])
+    @router.get("/profiles/{user_id}/former", response_model=FormerProfile)
+    def read_former_profile(user_id: int, cur: User = Depends(get_current_user)):
+        with db._session() as s:
+            result = former_profile(s, user_id)
+            if result is None:
+                fail(404, "Profile is unavailable")
+            return result
+
+    @router.get("/contacts/archive", response_model=Page[FormerOut], response_model_exclude_unset=True)
     def former(q: str | None = None, cur: User = Depends(get_current_user)):
         with db._session() as s:
-            rows = s.query(FormerContactORM).order_by(FormerContactORM.created_at).all()
-            # A restored account is current again: its kept snapshot card stays for editors and
-            # a later archive, but the list of former participants does not show it (PE-11).
-            sources = {c.source_user_id for c in rows if c.source_user_id is not None}
-            returned = {uid for (uid,) in s.query(UserORM.user_id).filter(
-                UserORM.user_id.in_(sources), UserORM.account_state == "active")} if sources else set()
+            # A restored account must disappear from this list immediately.
+            rows = s.query(FormerContactORM).outerjoin(
+                UserORM, UserORM.user_id == FormerContactORM.source_user_id
+            ).filter(
+                FormerContactORM.source_user_id.is_(None)
+                | (UserORM.account_state.in_(FORMER_STATES) & UserORM.is_service.is_(False))
+            ).order_by(FormerContactORM.created_at).all()
             editor = access.allowed(cur.user_id, "former_contact.edit")
-            cards = [
-                dict(contact_id=c.contact_id, revision=c.revision, capabilities=["edit_former_contact"] if editor else [], **json.loads(c.fields_json))
-                for c in rows if c.source_user_id not in returned
-            ]
-            return Page(
-                items=[
-                    c
-                    for c in cards
-                    if not q
-                    or q.casefold() in " ".join(str(v) for v in c.values()).casefold()
-                ]
-            )
+            cards = []
+            for card in rows:
+                raw = json.loads(card.fields_json)
+                fields = public_fields(raw)
+                if card.source_user_id is None:
+                    # Independent directory records have no associated account.
+                    fields["participation_periods"] = raw.get("participation_periods", [])
+                    if editor:
+                        fields.update(phone=raw.get("phone", ""), email=raw.get("email", ""))
+                if q and q.casefold() not in " ".join(str(v) for v in fields.values()).casefold():
+                    continue
+                cards.append(FormerOut(
+                    contact_id=card.contact_id, revision=card.revision, profile_user_id=card.source_user_id,
+                    capabilities=["edit_former_contact"] if editor else [], **fields,
+                ))
+            return Page(items=cards)
 
     def save(payload, uid, cid=None):
         if not access.allowed(uid, "former_contact.edit"):
@@ -344,6 +359,10 @@ def register_routes(router):
             c = s.get(FormerContactORM, cid) if cid else None
             if cid and not c:
                 fail(404, "Former contact not found")
+            if c and c.source_user_id is not None:
+                owner = s.get(UserORM, c.source_user_id)
+                if not owner or owner.is_service or owner.account_state not in FORMER_STATES:
+                    fail(404, "Former contact not found")
             if c:
                 version(c, payload.expected_revision)
             old = json.loads(c.fields_json) if c else {}
@@ -353,6 +372,10 @@ def register_routes(router):
             else:
                 c.revision += 1
             fields = payload.model_dump(exclude={"expected_revision"})
+            if c.source_user_id is not None:
+                if payload.phone or payload.email or payload.participation_periods:
+                    fail(422, "A former profile only accepts names, Telegram and VK")
+                old, fields = public_fields(old), public_fields(fields)
             c.fields_json = json.dumps(fields, ensure_ascii=False)
             c.updated_at = now()
             audit(
@@ -365,13 +388,13 @@ def register_routes(router):
                 fields,
             )
             s.commit()
-            return dict(contact_id=c.contact_id, revision=c.revision, capabilities=["edit_former_contact"], **fields)
+            return dict(contact_id=c.contact_id, revision=c.revision, profile_user_id=c.source_user_id, capabilities=["edit_former_contact"], **fields)
 
     @router.post("/contacts/archive", response_model=FormerOut)
     def create(payload: Former, cur: User = Depends(get_current_user)):
         return save(payload, cur.user_id)
 
-    @router.patch("/contacts/archive/{contact_id}", response_model=FormerOut)
+    @router.patch("/contacts/archive/{contact_id}", response_model=FormerOut, response_model_exclude_unset=True)
     def patch(contact_id: str, payload: FormerPatch, cur: User = Depends(get_current_user)):
         return save(payload, cur.user_id, contact_id)
 

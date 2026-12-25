@@ -102,6 +102,7 @@ export const ERROR_TEXTS: Record<string, string> = {
   task_access_approval_required: "Сначала запросите доступ к задаче у автора или владельца очереди.",
   contact_selection_changed: "Состав справочника изменился. Обновите страницу и выберите контакты заново.",
   task_close_author_only: "У вас нет прав на этот переход. Обратитесь к автору задачи.",
+  kkr_date_reason_required: "Укажите причину изменения дат задачи.",
   task_not_closed: "Перед заполнением ККР нужно закрыть задачу.",
   task_cancelled: "Задача отменена и исключена из ККР.",
   backlog_has_no_assignees: "Исполнителей можно назначать на задачи, а не на бэклог.",

@@ -63,7 +63,7 @@ it("an unclosed task's refusal shows the server reason and keeps the entered KKR
   await mountAccounting(inputs({ workflow_status: "submitted" }));
   const update = vi.spyOn(tasksApi, "updateAssessment").mockRejectedValue(new ApiError("Close the task before filling accounting", 409, "task_not_closed"));
   const form = field(page!.container, "hours").closest("form")!;await change(field(form, "hours"), "3");await change(field(form, "evaluation"), "1");await change(field(form, "reason"), "Работа принята");await submit(form);await waitForPage(page!);
-  expect(update).toHaveBeenCalledTimes(1);expect(form.textContent).toContain("Перед заполнением ККР автор должен закрыть задачу.");
+  expect(update).toHaveBeenCalledTimes(1);expect(form.textContent).toContain("Перед заполнением ККР нужно закрыть задачу.");
   expect([field(form, "hours").value, field(form, "evaluation").value, field(form, "reason").value]).toEqual(["3", "1", "Работа принята"]);
 });
 it("excludes only unfinished accounting with its private revision and mandatory reason", async () => {

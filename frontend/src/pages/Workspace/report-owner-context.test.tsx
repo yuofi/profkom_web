@@ -25,6 +25,7 @@ const text = () => page!.container.textContent ?? "";
 it("a report names its owner, links back to it and lists the owner's other reports (EV-06)", async () => {
   mock = installMockTransport("chair", { delay: 0 });const report = mock.state.reports[0], sub = mock.state.subevents.find(item => item.subevent_id === report.owner_id)!;
   await open(`/reports/${report.report_id}`);
+  expect(link(`/contacts/${mock.state.user.user_id}`)?.textContent).toBe(mock.state.user.display_name);
   expect(link(`/subevents/${sub.subevent_id}`)?.textContent).toBe(sub.title);
   expect([...page!.container.querySelectorAll("a")].find(item => item.textContent === "Все отчёты")?.getAttribute("href")).toBe(`/reports?owner_kind=subevent&owner_id=${sub.subevent_id}`);
   await page!.cleanup();

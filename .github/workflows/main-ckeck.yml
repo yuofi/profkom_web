@@ -23,6 +23,15 @@ jobs:
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
+      - name: Install nginx with add_header_inherit for delivery tests
+        run: |
+          prefix="$RUNNER_TEMP/nginx"
+          "$CONDA/bin/conda" create --yes --prefix "$prefix" --override-channels -c conda-forge 'nginx=1.31.8'
+          nginx="$prefix/sbin/nginx"
+          if [ ! -x "$nginx" ]; then nginx="$prefix/bin/nginx"; fi
+          "$nginx" -V
+          echo "NGINX_BIN=$nginx" >> "$GITHUB_ENV"
+
       - name: Collection without an explicit path stays inside tests/
         working-directory: ./backend
         run: |

@@ -298,6 +298,11 @@ def test_cleanup_object_queue_retries_without_repeating_database_purge(
     member = make_user(
         photo_url="https://global.s3.cloud.ru/test-bucket/avatars/own.png"
     )
+    # Only a superseded photo belongs to the deletion queue.
+    from domain_models import ProfileMetadataORM
+    with db._session() as s:
+        s.merge(ProfileMetadataORM(user_id=member.user_id, preset_id="star"))
+        s.commit()
     archive(member.user_id, "Leave", superuser.user_id)
     with db._session() as s:
         s.get(AccountArchiveORM, member.user_id).archived_at = (
@@ -319,6 +324,8 @@ def test_cleanup_object_queue_retries_without_repeating_database_purge(
     keys = []
     monkeypatch.setattr(s3_client, "delete_object", lambda **kw: keys.append(kw["Key"]))
     assert delete_pending_objects() == 1 and keys == ["avatars/own.png"]
+    profile = client.get(f"/api/profiles/{member.user_id}/former", headers=superuser.headers)
+    assert profile.json()["avatar_url"] == "/avatars/star.svg"
     assert delete_pending_objects() == 0
 
 

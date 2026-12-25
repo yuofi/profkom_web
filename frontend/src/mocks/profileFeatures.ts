@@ -67,6 +67,15 @@ export function profileFeatureMock(state: Fixtures, taskHistory?: () => Map<stri
       if (method === "put") { if (data.expected_revision !== preferenceRevision) return fail(409, "revision_conflict");Object.assign(preferences, copy(data.preferences));preferenceRevision++; }
       return [200, preferenceSettings()];
     }
+    if (parts[0] === "profiles" && parts[2] === "former") {
+      const uid = Number(parts[1]);
+      const card = state.former.find(c => c.profile_user_id === uid);
+      if (!card || !state.archived.some(a => a.user_id === uid)) return fail(404, "not_found");
+      const { surname, name, patronymic, tg, vk } = card;
+      const achievements = grants.filter(g => g.user.user_id === uid && !g.revoked_at)
+        .map(({ achievement: { title, description, icon }, issued_at }) => ({ title, description, icon, issued_at }));
+      return [200, { user_id: uid, surname, name, patronymic: patronymic ?? null, tg, vk, avatar_url: "/avatars/default.svg", achievements }];
+    }
     if (parts[0] === "profiles" && parts[2] === "activity") {
       const person = Number(parts[1]);
       return [200, { items: state.blocks.flatMap(block => [

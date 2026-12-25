@@ -217,6 +217,53 @@ def test_rehearsal(client, setup_event, pgas_admin, root, publish):
     assert client.get(paths["sub"] + "/file", headers=ah).status_code == 404
 
 
+def test_published_document_outlives_member_and_uploader(client, setup_event, pgas_admin, root, superuser):
+    from account_cleanup import purge
+    from pgas_pilot_models import PilotDocument
+    from profile_features_models import NotificationDeliveryEventORM
+    from test_retention_release_criteria import archive
+
+    w, (_, rh) = setup_event, root
+    ah = pgas_admin.headers
+    with db._session() as s:
+        s.get(EventORM, w["event"]["event_id"]).title = "День математика 2026"
+        s.commit()
+    path = start(client, pgas_admin, w["season"]["season_id"])["sub"]
+
+    def doc():
+        return ok(client.get(path, headers=rh))
+
+    def change(action, headers, **values):
+        ok(client.post(path, headers=headers,
+                       json=dict(action=action, revision=doc()["revision"], **values)))
+
+    for p in doc()["people"]:
+        change("role", rh, person=p["id"], role=0)
+    change("approve", rh)
+    change("details", ah, details=dict(title="Лекции", day="2026-12-06", attendance=500))
+    change("sign", ah)
+    data = b"synthetic signed copy"
+    ok(client.put(path + "/file", params=dict(revision=doc()["revision"], publish=True),
+                  headers={**ah, "X-File-Name": "copy.pdf"}, content=data))
+    original = doc()
+    assert original["status"] == "published"
+    assert any(p.get("uid") == w["organizer"].user_id for p in original["people"])
+    with db._session() as s:
+        stored = s.get(PilotDocument, original["id"]).data
+        keys = s.query(NotificationORM.event_key).filter(NotificationORM.event_key.like("pilot:%"))
+        assert keys.count() > 0
+        assert not s.query(NotificationDeliveryEventORM).filter(NotificationDeliveryEventORM.event_key.in_(keys)).count()
+
+    for person in (w["organizer"], pgas_admin):
+        archive(client, superuser, person)
+    assert purge("2023-01-01T00:00:00+00:00", False)["purged_count"] == 2
+    with db._session() as s:
+        assert s.get(PilotDocument, original["id"]).data == stored
+    assert client.get(path + "/file", headers=rh).content == data
+    assert client.get(path + "/file", headers=w["outsider"].headers).status_code == 403
+    assert client.get(path + "/file", headers=ah).status_code in (401, 403)
+
+
 def test_block(client, work, pgas_admin, root):
     uid, rh = root
     ah = pgas_admin.headers

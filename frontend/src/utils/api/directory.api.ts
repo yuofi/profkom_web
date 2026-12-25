@@ -1,4 +1,4 @@
-import type { FormerContact, ArchivedAccount, AvatarPreset } from "./contract";
+import type { FormerProfile, FormerContact, ArchivedAccount, AvatarPreset } from "./contract";
 import { api } from "./index";
 import type { ContactInfoOut, ContactSummary, Gender } from "./types";
 import { normalizeApiError, idPath, allPages as page, request } from "./request";
@@ -9,8 +9,16 @@ export const directoryApi = {
     request<ContactSummary[]>("post", "/contacts/filter", { ...filters, in_profcom: true }, undefined, signal),
   /** Only the full profile requests contact details. Hidden participants return []. */
   contact: (userId: number) => request<ContactInfoOut[]>("get", "/contacts", undefined, { user_id: userId, in_profcom: true }),
+  formerProfile: async (userId: number) => {
+    try {
+      return await request<FormerProfile>("get", `/profiles/${userId}/former`);
+    } catch (error) {
+      if (normalizeApiError(error).status === 404) return null;
+      throw error;
+    }
+  },
   former: () => page<FormerContact>("/contacts/archive"),
-  saveFormer: (data: Omit<FormerContact, "contact_id" | "revision" | "capabilities"> & { expected_revision?: number }, id?: string) =>
+  saveFormer: (data: Omit<FormerContact, "contact_id" | "profile_user_id" | "revision" | "capabilities"> & { expected_revision?: number }, id?: string) =>
     request<FormerContact>(
       id ? "patch" : "post",
       `/contacts/archive${id ? `/${idPath(id)}` : ""}`,

@@ -17,6 +17,7 @@ import bot_link
 import contact_rules
 import access
 from registration_fields import PatronymicChoice
+from former_profiles import FORMER_STATES
 
 
 class Fields(PatronymicChoice):
@@ -331,7 +332,11 @@ def register_routes(router):
 
         from service_account import visible
         with db._session() as s:
-            rows = s.query(RegistrationORM).filter(visible(RegistrationORM.user_id))
+            # Applications contain the original private contact fields. Hide
+            # them for the whole archive period, including from reviewers.
+            rows = (s.query(RegistrationORM)
+                    .join(UserORM, UserORM.user_id == RegistrationORM.user_id)
+                    .filter(visible(), UserORM.account_state.not_in(FORMER_STATES)))
             if status:
                 rows = rows.filter(RegistrationORM.status == status)
             rows = rows.all()
@@ -350,8 +355,8 @@ def register_routes(router):
         if not access.allowed(cur.user_id, "registration.review"):
             fail(403, "Registration review required")
         with db._session() as s:
-            from service_account import refused
-            if refused(s, user_id):
+            applicant = s.get(UserORM, user_id)
+            if not applicant or applicant.is_service or applicant.account_state in FORMER_STATES:
                 fail(404, "Registration not found")
             r = ensure_application(s, user_id)
             version(r, payload.expected_revision)

@@ -78,7 +78,7 @@ it("a global administrator without personal assignments gets honest empty states
 
 it("uses one menu profile entry and leaves resource sections at the bottom", () => {
   expect(SECTIONS.some((section) => section.to === "/profile")).toBe(false);
-  expect(SECTIONS.slice(-3).map((section) => section.to)).toEqual(["/blocks", "/materials", "/pgas"]);
+  expect(SECTIONS.slice(-4).map((section) => section.to)).toEqual(["/blocks", "/materials", "/pgas-test", "/pgas"]);
   expect(sectionOf("/profile/edit").label).toBe("Мой профиль");
 });
 
