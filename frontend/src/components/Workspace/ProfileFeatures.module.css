@@ -66,3 +66,8 @@
 /* The template editor above the list: its title and a normal «Закрыть» beside it. */
 .templateEditor { display:grid;gap:14px;padding:16px;border:1px solid color-mix(in srgb,var(--outline-variant) 45%,transparent);border-radius:12px;background:var(--surface-container-low); }
 .templateEditorHeader { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }.templateEditorHeader h3 { margin:0;font-size:16px;font-weight:500; }
+
+@media (max-width: 520px) {
+  :global(body:has([data-site-tour-active])) .preferences table { min-width: 0; font-size: 13px; }
+  :global(body:has([data-site-tour-active])) .preferences :is(th, td) { padding: 10px 5px; }
+}

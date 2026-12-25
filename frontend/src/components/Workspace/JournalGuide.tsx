@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { flushSync } from "react-dom";
 import type { MaterialText } from "../../utils/api/contract";
 import type { JournalBlock, JournalCover, JournalRender } from "../../utils/api/journal";
+import { KKR_GUIDE_MATERIAL_ID } from "./siteTourLaunch";
+import { demoGuideImages, isDemoMode } from "../../utils/demoData";
 import { apiUrl } from "../../utils/api";
 import { MarkdownContent } from "./MarkdownContent";
 import { guidePrefix } from "./guideEmbedPolicy";
@@ -19,8 +21,9 @@ function Body({ body, context }: { body: string; context: ReaderContext }) {
 
 function ProtectedImage({ data, eager = false }: { data: ImageData; eager?: boolean }) {
   const [failed, setFailed] = useState(false);
+  const demoSrc = isDemoMode ? demoGuideImages.get(data.file_id) : undefined;
   return failed ? <span className={s.imageFailure} role="img" aria-label={data.alt}>Изображение недоступно. {data.alt}</span>
-    : <img src={apiUrl(`/api/files/${encodeURIComponent(data.file_id)}/content`)} alt={data.alt} width={data.width} height={data.height} loading={eager ? "eager" : "lazy"} decoding="async" onError={() => setFailed(true)} />;
+    : <img src={demoSrc ?? apiUrl(`/api/files/${encodeURIComponent(data.file_id)}/content`)} alt={data.alt} width={data.width} height={data.height} loading={eager ? "eager" : "lazy"} decoding="async" onError={() => setFailed(true)} />;
 }
 
 function ImageDialog({ data, close }: { data: ImageData; close: () => void }) {
@@ -91,10 +94,10 @@ function Block({ block, context }: { block: JournalBlock; context: ReaderContext
   }
 }
 
-export interface JournalGuideProps { content: MaterialText; materialId: string; title: string; description?: string; showToc?: boolean }
+export interface JournalGuideProps { headerAction?: ReactNode; content: MaterialText; materialId: string; title: string; description?: string; showToc?: boolean }
 
 /** A small finite reader: selection, disclosure and zoom change local UI only. */
-export function JournalGuide({ content, materialId, title, description, showToc = true }: JournalGuideProps) {
+export function JournalGuide({ headerAction, content, materialId, title, description, showToc = true }: JournalGuideProps) {
   const render = useMemo(() => checkedJournalRender(content), [content]);
   const [printing, setPrinting] = useState(false);
   useEffect(() => {
@@ -106,16 +109,19 @@ export function JournalGuide({ content, materialId, title, description, showToc 
   const anchors = useMemo(() => Object.fromEntries(render?.document?.sections.map(section => [section.id, `${prefix}-${section.id}`]) ?? []), [render, prefix]);
   if (!render?.document) return <article className={`${s.journal} ${s.unavailable}`}><h1>{title}</h1><p role="alert">Оформление гайда не прошло проверку. Редактору нужно проверить черновик и опубликовать его заново.</p>{description && <p>{description}</p>}</article>;
   const { document } = render, context: ReaderContext = { prefix, anchors, files: render.file_ids, render, printing };
-  return <article className={s.journal} aria-labelledby={`${prefix}:title`} data-journal-guide>
+  const illustrated = !!headerAction || (isDemoMode && materialId === KKR_GUIDE_MATERIAL_ID);
+  return <article className={s.journal} aria-labelledby={`${prefix}:title`} data-journal-guide data-interactive={illustrated ? "" : undefined}>
     <div className={s.masthead}><span className={s.mark} aria-hidden="true">П</span><span>Профком · База знаний</span></div>
     <header className={`${s.hero} ${document.cover ? "" : s.noCover}`}>
-      <div>{document.eyebrow && <p className={s.eyebrow}>{document.eyebrow}</p>}<h1 id={`${prefix}:title`}>{title}</h1>{document.intro ? <div className={s.intro}><Body body={document.intro} context={context} /></div> : description ? <p className={s.intro}>{description}</p> : null}</div>
+      <div>{document.eyebrow && <p className={s.eyebrow}>{document.eyebrow}</p>}<h1 id={`${prefix}:title`}>{title}</h1>{document.intro ? <div className={s.intro}><Body body={document.intro} context={context} /></div> : description ? <p className={s.intro}>{description}</p> : null}{headerAction && !printing && <div className={s.launch}>{headerAction}</div>}</div>
       {document.cover?.kind === "poster" && <div className={`${s.poster} ${s[`poster-${document.cover.tone}`]}`}><span>{document.cover.eyebrow}</span><strong>{document.cover.title}</strong><small>{document.cover.caption}</small></div>}
       {document.cover?.kind === "image" && <div className={s.coverImage}><ImageFigure data={document.cover} eager printing={printing} /></div>}
     </header>
-    {showToc && <nav className={s.toc} aria-label="Содержание материала"><ol>{document.sections.map((section, index) => <li key={section.id}><a href={`#${anchors[section.id]}`} onClick={() => { window.document.getElementById(anchors[section.id])?.focus({ preventScroll: true }); }}><span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>{section.title}</a></li>)}</ol></nav>}
+    {showToc && <nav id={`${prefix}:toc`} tabIndex={-1} className={s.toc} aria-label="Содержание материала"><ol>{document.sections.map((section, index) => <li key={section.id}><a href={`#${anchors[section.id]}`} onClick={() => { window.document.getElementById(anchors[section.id])?.focus({ preventScroll: true }); }}><span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>{section.title}</a></li>)}</ol></nav>}
     {document.sections.map((section, index) => <section key={section.id} className={s.chapter} aria-labelledby={anchors[section.id]} data-journal-section={section.id}>
-      <header><p className={s.chapterIndex}><span aria-hidden="true">{String(index + 1).padStart(2, "0")}{section.label && " / "}</span>{section.label}</p><h2 id={anchors[section.id]} tabIndex={-1}>{section.title}</h2></header>
+      <header><p className={s.chapterIndex}><span aria-hidden="true">{String(index + 1).padStart(2, "0")}{section.label && " / "}</span>{section.label}</p><h2 id={anchors[section.id]} tabIndex={-1}>{section.title}</h2>
+        {showToc && illustrated && !printing && <a className={s.contentsLink} href={`#${prefix}:toc`}>К содержанию ↑</a>}
+      </header>
       <div className={s.chapterBody}>{section.blocks.map(block => <Block key={block.id} block={block} context={context} />)}</div>
     </section>)}
   </article>;

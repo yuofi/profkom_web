@@ -1,3 +1,4 @@
+import { practiceMode } from "../../utils/demoData";
 import { TaskPlanningFields } from "./TrackerTaskPlanning";
 import { planningDraft, planningPayload, checklistPayload, type ChecklistDraft } from "./trackerStage2Drafts";
 import { ChecklistDraftFields } from "./TrackerTaskChecklist";
@@ -98,6 +99,33 @@ function TaskCreationEditor({ queues, initialQueueId, seasons, parentTask, fallb
   const [assignees, setAssignees] = useState<string[]>([]), [watchers, setWatchers] = useState<string[]>([]), [parentId, setParentId] = useState(parentTask?.task_id ?? "");
   const [planning,setPlanning] = useState(() => planningDraft()), [checklist,setChecklist] = useState<ChecklistDraft[]>([]);
   const [files, setFiles] = useState<FileRef[]>([]), [uploading, setUploading] = useState(false), [saving, setSaving] = useState(false), [attempted, setAttempted] = useState(false);
+  useEffect(()=>{
+    if (!practiceMode) return;
+    function example(event:Event){
+      const what=(event as CustomEvent).detail;
+      const date=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+      if(what==="tracker-brief"){
+        setTitle(v=>v||"Подготовить памятку для гостей встречи");
+        setBody(v=>v||"Собери на одной странице программу, схему прохода и контакты организатора. Приложи PDF в комментарии.");
+        setChecklist(v=>v.length?v:[{key:"agenda",text:"Добавить программу и схему прохода",checked:false},{key:"pdf",text:"Проверить контакты и сохранить PDF",checked:false}]);
+      }
+      if(what==="tracker-person")setAssignees(v=>v.length?v:["105"]);
+      if(what==="short"){
+        setTitle(v=>v||(initialQueueId==="queue-tasks"?"Согласовать темы лекций":"Собрать новости факультета"));
+        setBody(v=>v||"Пришлите в комментарии список тем и контакты участников.");
+        setDeadline(v=>v||date); setDeadlineAllDay(true);
+        setAssignees(v=>v.length?v:["105"]);
+      }
+      if(what==="brief"){
+        setTitle(v=>v||"Подготовить афишу Дня математика");
+        setBody(v=>v||"Сверстайте афишу для поста ВКонтакте. Укажите время и место лекций.\n\nПриложите PNG и ссылку на исходник в комментарии.");
+        setChecklist(v=>v.length?v:[{key:"copy",text:"Сверить программу лекций",checked:false},{key:"art",text:"Подготовить макет",checked:false}]);
+      }
+      if(what==="deadline"){setDeadline(date);setDeadlineAllDay(true);setDeadlineError("");}
+      if(what==="people"){setAssignees(["103","105","104"]);setWatchers([])}
+    }
+    window.addEventListener("kkr-example",example);return ()=>window.removeEventListener("kkr-example",example)
+  },[initialQueueId]);
   const images = useTaskImageUploads(undefined, body);
   const allFiles = [...files, ...images.files];
   const backlog = planning.task_type === "backlog";

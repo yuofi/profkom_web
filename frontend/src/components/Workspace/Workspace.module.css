@@ -1432,3 +1432,19 @@ span.cardIcon {
 .supportScreenshot { display: block; width: fit-content; max-width: 100%; }
 .supportScreenshot > img { display: block; max-width: 100%; max-height: 540px; object-fit: contain; border-radius: 8px; }
 .supportTrace { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; }
+
+/* Keep the artwork behind the controls, including the clipped BrandedHeader layer. */
+[data-winter] .header:not(:has(> .header)) {
+  background:
+    linear-gradient(90deg, #f1e7e1 0%, #f5e9dd 48%, #f5e9dd00 75%),
+    url("/winter/evening.svg") right bottom / min(55%, 620px) auto no-repeat,
+    linear-gradient(#bfd0e3, #fcd4b2);
+}
+@media (max-width: 760px) {
+  [data-winter] .header:not(:has(> .header)) {
+    background:
+      linear-gradient(90deg, #f1e7e1 10%, #f5e9dddc 44%, #f5e9dd55 88%),
+      url("/winter/evening.svg") right bottom / min(92%, 380px) auto no-repeat,
+      linear-gradient(#e7e1df, #fcd4b2);
+  }
+}

@@ -14,6 +14,7 @@ class RegistrationORM(Base):
     rejection_reason = Column(Text, nullable=True)
     revision = Column(Integer, nullable=False, default=1)
     history_json = Column(Text, nullable=False, default="[]")
+    site_tour_pending = Column(Boolean, nullable=False, default=False, server_default="0")
 
 
 class ParticipationORM(Base):

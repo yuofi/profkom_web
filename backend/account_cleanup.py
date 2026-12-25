@@ -94,8 +94,13 @@ def _retention_policy():
     from task_chat import RETENTION_TABLES, anonymize as anonymize_chat
     from task_reminders import TaskReminderScheduleORM, anonymize as anonymize_reminders
     external = set(RETENTION_TABLES) | DOCUMENT_TABLES | {TaskReminderScheduleORM.__tablename__}
-    known.update(external)
     callbacks = [anonymize_chat, anonymize_reminders]
+    from database import ACHIEVEMENT_PILOT
+    if ACHIEVEMENT_PILOT:
+        from achievement_pilot import anonymize
+        external.add("achievement_pilot")
+        callbacks.append(anonymize)
+    known.update(external)
     for models_name, service_name in CALLBACKS:
         if importlib.util.find_spec(models_name) is None:
             continue

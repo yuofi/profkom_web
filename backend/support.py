@@ -341,12 +341,15 @@ def _accepts_reports(session, config=None):
     return bool(meta and not meta.archived_at and queue)
 
 
-def _auto_assign_report_task(session, task, meta):
+def _auto_assign_report_task(session, task, meta, *, suggestion=False):
     from database import _user_to_ref_dc
     from task_roster import add_initial_assignee
     from tracker_collaboration import add_mention_comment
 
     uid = settings.SUPPORT_DEFAULT_ASSIGNEE_USER_ID
+    if suggestion:
+        block = session.get(BlockORM, access.IT_BLOCK)
+        uid = block.master_user_id if block else None
     if uid is None or not is_staff(session, uid):
         return
     user = session.get(UserORM, uid)
@@ -396,7 +399,9 @@ def _task_for_report(session, report):
     report.task_id, report.state = task_id, "linked"
     report.attempts += 1
     session.flush()
-    _auto_assign_report_task(session, task, meta)
+    from database import ACHIEVEMENT_PILOT
+    suggestion = ACHIEVEMENT_PILOT and report.kind == "feature" and report.title.startswith("[Ачивка] ")
+    _auto_assign_report_task(session, task, meta, suggestion=suggestion)
 
 
 def _outbox_due(session):

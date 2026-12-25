@@ -218,6 +218,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('GET', '/api/seasons/{season_id}/summary/versions'),
     ('GET', '/api/seasons/{season_id}/summary/versions/{version}'),
     ('GET', '/api/session'),
+    ('POST', '/api/session/site-tour/acknowledge'),
     ('GET', '/api/subevents/{subevent_id}'),
     ('GET', '/api/subevents/{subevent_id}/kkr'),
     ('GET', '/api/subevents/{subevent_id}/meeting'),
@@ -344,6 +345,14 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('POST', '/api/bot-link/code'),
     ('POST', '/api/bot/v1/links/confirm'),
 )
+
+from database import ACHIEVEMENT_PILOT
+if ACHIEVEMENT_PILOT:
+    API_ROUTES += (
+        ("GET", "/api/profiles/{user_id}/collection"),
+        ("POST", "/api/profile/me/collection"),
+        ("POST", "/api/profile/me/collection/ideas"),
+    )
 
 # Служебные маршруты, которые FastAPI монтирует сам (единственное законное
 # исключение из правила «всё висит под /api»).

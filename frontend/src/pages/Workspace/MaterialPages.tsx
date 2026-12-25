@@ -1,3 +1,5 @@
+import { ReadGuide } from "../../components/Workspace/Collection";
+import { pilot } from "../../utils/api/collection.api";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -17,7 +19,8 @@ import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
 import { GUIDES_SECTION_LABEL } from "../../components/Workspace/sections";
-import { canUseSiteTour, PARTICIPANT_GUIDE_MATERIAL_ID, requestSiteTour } from "../../components/Workspace/siteTourLaunch";
+import { isDemoMode } from "../../utils/demoData";
+import { kkrPracticeRoles, TRACKER_GUIDE_MATERIAL_ID, requestTrackerPractice, KKR_GUIDE_MATERIAL_ID, requestKkrPractice, canUseSiteTour, PARTICIPANT_GUIDE_MATERIAL_ID, requestSiteTour } from "../../components/Workspace/siteTourLaunch";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { canRetainData, normalizeApiError } from "../../utils/api/request";
 import type { Material } from "../../utils/api/contract";
@@ -188,6 +191,14 @@ export function MaterialPage() {
   const manageable = !!m && (can(m, "edit_material") || can(m, "publish_material") || can(m, "edit_audience") || can(m, "delete_material") || m.owner_block_id === null && can(session, "manage_material_editors"));
   const missing = !!query.error && !m && [403, 404].includes(normalizeApiError(query.error).status);
   const journal = m?.published_content?.format === "journal-v1";
+  const launch = m?.published_content && (m.material_id === TRACKER_GUIDE_MATERIAL_ID
+    ? requestTrackerPractice
+    : m.material_id === KKR_GUIDE_MATERIAL_ID && kkrPracticeRoles(session).length > 0
+    ? requestKkrPractice
+    : m.material_id === PARTICIPANT_GUIDE_MATERIAL_ID && canUseSiteTour(session) ? requestSiteTour : undefined);
+  const tourButton = launch && <button type="button" className={`${s.button} ${s.primary}`} onClick={launch}>
+    <Glyph name="school" />Запустить интерактивный гайд
+  </button>;
   const Reading = journal ? "div" : Card;
   // A refusal or a lost right ends the edit mode; a later recovery opens read-only.
   const drop = editing && (!!query.error && !canRetainData(query.error) || !!m && !manageable);
@@ -200,16 +211,15 @@ export function MaterialPage() {
       : <BrandedHeader className={u.header}><div><SectionHomeLink to="/materials" label={GUIDES_SECTION_LABEL} /><div className={u.titleRow}><h1 className={s.title}>{m?.title ?? (missing ? "Материал недоступен" : "Материал")}</h1>{manageable && <button type="button" className={u.pencil} aria-label="Редактировать материал" title="Редактировать материал" onClick={() => setEditing(true)}><Glyph name="edit" /></button>}</div>{m?.description && <p className={s.description}>{m.description}</p>}{manageable && m && <p className={s.description}>{m.published_content ? m.published_at ? `Опубликовано ${displayDate(m.published_at)}` : "Опубликовано" : "Не опубликовано"}{m.draft_content ? " · есть неопубликованный черновик" : ""}</p>}</div></BrandedHeader>}
     {missing ? <div role="alert"><Empty>Материал не найден или доступ к нему закрыт.</Empty></div> : <QueryState loading={query.isLoading} error={query.error} keepDataOnError={!!m} retry={() => { void query.refetch(); }}>
       {m && <>
-        {canUseSiteTour(session) && m.material_id === PARTICIPANT_GUIDE_MATERIAL_ID && m.published_content && (
-          <div className={s.row}>
-            <button type="button" className={`${s.button} ${s.primary}`} onClick={requestSiteTour}>Интерактивный гайд</button>
-          </div>
-        )}
+        {!journal && tourButton}
         <Reading className={u.reading}>
           {m.placeholder && m.community_url && <a className={s.linkButton} href={m.community_url} target="_blank" rel="noopener noreferrer">Сообщество блока</a>}
-          {m.published_content ? <Suspense fallback={loading}><MaterialContent content={m.published_content} materialId={m.material_id} title={m.title} description={m.description} /></Suspense> : <Empty>Материал ещё готовится. Опубликованный текст появится здесь.</Empty>}
+          {m.published_content ? <Suspense fallback={loading}><MaterialContent headerAction={tourButton} content={m.published_content} materialId={m.material_id} title={m.title} description={m.description} /></Suspense> : <Empty>Материал ещё готовится. Опубликованный текст появится здесь.</Empty>}
           {m.original_link && <a className={s.linkButton} href={m.original_link} target="_blank" rel="noopener noreferrer">Открыть оригинал</a>}
         </Reading>
+        {pilot && session && !session.service_account && m.published_content && !m.owner_block_id &&
+          (m.kind === "guide" || (isDemoMode && [PARTICIPANT_GUIDE_MATERIAL_ID, KKR_GUIDE_MATERIAL_ID, TRACKER_GUIDE_MATERIAL_ID].includes(m.material_id))) &&
+          <ReadGuide key={m.material_id} id={session.user_id} material={m.material_id} title={m.title}/>}
         {m.audience && <div className={u.audience}><MaterialAudience material={m} /></div>}
       </>}
     </QueryState>}

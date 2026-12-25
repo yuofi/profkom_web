@@ -9,7 +9,7 @@ export default defineConfig({
   // Only public browser settings. Vite's local proxy reads its URL on the server.
   envPrefix: [
     "VITE_ENVIRONMENT", "VITE_APP_ID", "VITE_REDIRECT_URL", "VITE_RELEASE_SHA",
-    "VITE_DEMO_MODE", "VITE_DEMO_ROLE",
+    "VITE_DEMO_MODE", "VITE_DEMO_ROLE", "VITE_ACHIEVEMENT_PILOT", "VITE_WINTER_THEME",
   ],
   plugins: [
     react(), svgr(), smallTeamLogos(), preloadFonts(), visualizer({ open: false }), precompress(),
@@ -33,6 +33,7 @@ export default defineConfig({
   build: {
     cssMinify: "lightningcss",
     rollupOptions: {
+      input: ["index.html", "training.html"],
       output: {
         // By path, so that react-dom/client and the router stay in the stable vendor chunk
         // instead of the app chunk that changes with every deploy (PF-11). Form, schema and

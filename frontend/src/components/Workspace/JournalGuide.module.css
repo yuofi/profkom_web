@@ -100,3 +100,34 @@
   .before { background: transparent; }
   .journal { --journal-line: #bbb; --journal-muted: #444; --journal-heading: #111; --journal-fact: #111; --journal-step: #111; --on-background: #111; --on-surface: #111; --surface: white; --surface-container: white; --surface-container-low: white; --outline-variant: #aaa; background: white; color: black; border: 0; padding: 0; container-type: normal; font-size: 11pt; }.masthead { color: #444; }.poster { transform: none; print-color-adjust: exact; }.hero { grid-template-columns: 1.5fr .8fr; }.journal h1 { font-size: 30pt; }.chapter { grid-template-columns: 150px 1fr; break-inside: auto; }.chapter h2 { font-size: 20pt; }.chapterBody > * { break-inside: avoid; }.tabs, .zoomHint, .dialog { display: none !important; }.printLabel { display: block; margin-bottom: 8px !important; font-size: 12pt; }.examplePanel { display: block !important; margin-top: 16px; }.switcher, .after, .facts > section, .note { background: transparent; }.note { --note: #555; --note-heading: #111; }.examplePanel strong, .journal a { color: inherit; }.imageButton { border: 0; }.disclosure::details-content { display: block; }.figure { break-inside: avoid; }
 }
+
+.launch { margin-top: 20px; }
+.launch button { max-width: 100%; white-space: normal; font-size: 15px; font-weight: 600; }
+.journal[data-interactive] .intro { max-width: 65ch; margin-top: 14px !important; }
+.journal[data-interactive] .hero { padding: 26px 0 24px; }
+.journal[data-interactive] .toc ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(224px,100%), 1fr)); gap: 0 16px; }
+.journal[data-interactive] .toc a { font-size: 15px; line-height: 1.35; padding: 6px 0; }
+.journal[data-interactive] .toc a span { color: var(--journal-heading); }
+.journal[data-interactive] .chapter h2 { font-size: clamp(22px, 2.8cqi, 28px); }
+.journal[data-interactive] .figure { width: fit-content; max-width: 100%; }
+.journal[data-interactive] .imageButton { width: fit-content; max-width: 100%; }
+.journal[data-interactive] .imageButton img { width: auto; max-width: 100%; max-height: 520px; object-fit: contain; }
+.journal[data-interactive] .zoomHint { position: static; display: block; padding: 5px 10px; text-align: right; color: var(--primary); background: var(--surface-container); font-size: 12px; }
+.journal[data-interactive] figcaption { font-size: 14px; }
+@container (max-width: 540px) {
+  .journal[data-interactive] .launch button { width: 100%; padding-inline: 8px; }
+  .journal[data-interactive] .toc a { min-height: 42px; }
+}
+
+.journal[data-interactive] .screenshot figcaption { display: none; }
+.journal[data-interactive] .toc { scroll-margin-top: 24px; }
+.journal .contentsLink { display: inline-block; padding-block: 12px; color: var(--journal-muted); font-size: 13px; }
+@media screen {
+  @container (min-width: 651px) {
+    .journal[data-interactive] .chapter > header { position: sticky; top: 24px; align-self: start; }
+  }
+  @container (max-width: 650px) {
+    .journal[data-interactive] .chapter > header { position: relative; }
+    .journal .contentsLink { position: absolute; top: -12px; right: 0; }
+  }
+}

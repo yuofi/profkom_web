@@ -399,6 +399,8 @@ def register_routes(router):
                     c.in_profcom = True
                     c.kkr_name = f"{fields.name} {fields.surname}"
                     u.group_number = fields.group_number
+                    if u.account_state == "pending":
+                        r.site_tour_pending = True
                     u.account_state = "active"
                     if (
                         not s.query(ParticipationORM)

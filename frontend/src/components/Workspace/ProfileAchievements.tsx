@@ -32,7 +32,7 @@ export function FormerAchievements({ achievements }: Pick<FormerProfile, "achiev
     </div> : <Empty>Нет выданных наград.</Empty>}
   </Card>;
 }
-export function ProfileAchievements({ userId }: { userId: number }) {
+export function ProfileAchievements({ userId, inCollection = false }: { userId: number; inCollection?: boolean }) {
   const query = useQuery({ queryKey: ["profileAchievements", userId], queryFn: () => profileFeaturesApi.achievements(userId) });
   const catalogue = useQuery({ queryKey: ["achievements", userId], queryFn: () => profileFeaturesApi.catalogue(userId) });
   // A cheap flag decides the expander; the full features context loads once it is opened (PF-15).
@@ -45,7 +45,8 @@ export function ProfileAchievements({ userId }: { userId: number }) {
   const managesAwards = (!flags.error || canRetainData(flags.error)) && flags.data?.has_award_scopes === true;
   const active = data?.items.filter(grant => !grant.revoked_at) ?? [];
   const available = awards?.items.filter(award => !award.archived && award.capabilities.includes("grant_achievement")) ?? [];
-  return <Card title="Достижения">
+  if (inCollection && data && !data.items.length && !available.length && !managesAwards) return null;
+  return <Card title={inCollection ? "Награды от команд" : "Достижения"}>
     <QueryState loading={query.isLoading} error={query.error} keepDataOnError={!!data}>
       {data && <>
         {!!active.length && <ul className={s.awardShelf} aria-label="Награды">{active.map(grant => <li key={grant.grant_id}><UnsavedChangesScope><AwardBadge grant={grant} /></UnsavedChangesScope></li>)}</ul>}

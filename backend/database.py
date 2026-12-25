@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict, season_closed
 import atexit
+import os
 import json
 import logging
 import asyncio
@@ -796,6 +797,15 @@ import bot_models
 import service_account_models
 import pgas_pilot_models
 
+ACHIEVEMENT_PILOT = os.getenv("ACHIEVEMENT_PILOT") == "1"
+if ACHIEVEMENT_PILOT:
+    from sqlalchemy import JSON
+
+    class AchievementPilotORM(Base):
+        __tablename__ = "achievement_pilot"
+        user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True)
+        data = Column(JSON, nullable=False)
+
 Base.metadata.create_all(bind=engine)
 support_models.upgrade_tasks(engine)
 service_account_models.upgrade(engine)
@@ -998,6 +1008,18 @@ def _ensure_sqlite_event_closure_columns() -> None:
 
 
 _ensure_sqlite_event_closure_columns()
+
+
+def _ensure_sqlite_site_tour_column() -> None:
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as conn:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(registration_applications)")}
+            if "site_tour_pending" not in columns:
+                conn.exec_driver_sql("ALTER TABLE registration_applications ADD COLUMN site_tour_pending BOOLEAN NOT NULL DEFAULT 0")
+
+
+_ensure_sqlite_site_tour_column()
 
 
 class SeasonNotReadyError(Conflict):
