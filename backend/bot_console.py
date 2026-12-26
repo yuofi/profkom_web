@@ -162,7 +162,7 @@ class CommandIn(BaseModel):
         kind = info.data.get("kind")
         return value if kind is None else ARGS[kind].model_validate(value).model_dump()
 
-    request_key = field_validator("idempotency_key")(request_keys.validate_key)
+    request_key = request_keys.validate_key
 
 
 class CommandOut(BaseModel):

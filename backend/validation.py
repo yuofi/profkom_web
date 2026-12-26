@@ -8,7 +8,9 @@ from pydantic import BaseModel, ConfigDict, field_validator, ValidationInfo
 from participation import dt
 
 
-def password_value(value: str) -> str:
+# Registration and password change each declare one of these fields.
+@field_validator("password", "new_password", check_fields=False)
+def password_validator(value: str) -> str:
     if not value or not value.strip():
         raise ValueError("Password cannot be empty")
     if len(value) > 4096:

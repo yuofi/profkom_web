@@ -12,7 +12,7 @@ import request_keys
 from registration_fields import PatronymicChoice
 from api_contract import Page, cursor_page, install_errors, legacy
 from errors import InvalidInput, NotFound
-from validation import Command, password_value
+from validation import Command, password_validator
 from datetime import datetime, timezone
 from typing import List, Optional, Union, Literal
 
@@ -122,7 +122,7 @@ class RegisterIn(PatronymicChoice):
     def normalize_contact(cls, value, info):
         return contact_rules.telegram(value) if info.field_name == "tg" else contact_rules.vk(value)
 
-    validate_password = field_validator("password")(password_value)
+    validate_password = password_validator
 
 
 class UserOut(BaseModel):
@@ -261,7 +261,7 @@ class ChangePasswordIn(BaseModel):
     old_password: Optional[str] = None
     new_password: str
 
-    validate_new_password = field_validator("new_password")(password_value)
+    validate_new_password = password_validator
 
 
 class VKLoginIn(BaseModel):
@@ -688,7 +688,7 @@ class TaskCreateIn(Command):
     # GL-07: a UUID; a repeat with the same key returns the first task, other data is 409.
     idempotency_key: Optional[str] = None
 
-    request_key = field_validator("idempotency_key")(request_keys.validate_key)
+    request_key = request_keys.validate_key
 
 
 class TaskRosterIn(Command):
@@ -1214,7 +1214,7 @@ class CommentCreateIn(CommentIn):
     # GL-07: a UUID; a repeat with the same key returns the first comment, other data is 409.
     idempotency_key: Optional[str] = None
 
-    request_key = field_validator("idempotency_key")(request_keys.validate_key)
+    request_key = request_keys.validate_key
 
 
 class CommentChecklistIn(Command):

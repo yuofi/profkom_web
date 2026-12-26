@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import Depends
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, insert, literal, or_, select, update
 from sqlalchemy.orm import joinedload
 
@@ -51,7 +51,7 @@ class BroadcastIn(BaseModel):
     # GL-07, as POST /tasks: a UUID; a repeat returns the first broadcast, other text is 409.
     idempotency_key: str | None = None
 
-    request_key = field_validator("idempotency_key")(request_keys.validate_key)
+    request_key = request_keys.validate_key
 
 
 class SendingPause(BaseModel):
