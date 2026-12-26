@@ -21,7 +21,7 @@ const registry = () =>
     seasons: [{ id: "one", title: "Осень" }],
     documents: [],
     settings: { revision: 0, signers: [] },
-    options: [{ key: "test-it", section: "Блоки", title: "ИТ", name: "ИТ", kind: "project2" }],
+    options: [{ key: "term", section: "Блоки", title: "БДНС", name: "БДНС", kind: "project1" }],
   });
 it("only starts a test collection for the selected scope from the administrator page", async () => {
   registry();
@@ -34,11 +34,14 @@ it("only starts a test collection for the selected scope from the administrator 
   const find = (text: string) =>
     [...page!.container.querySelectorAll("button")].find((x) => x.textContent?.includes(text))!;
   await act(async () => find("Начать сбор").click());
-  expect(page.container.textContent).toContain("только root");
+  expect(page.container.textContent).toContain("Тестовый сбор");
   await act(async () => page!.container.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
-  await act(async () => find("Начать сбор · 1").click());
+  await act(async () => find("Проверить состав").click());
+  expect(start).not.toHaveBeenCalled();
+  expect(page.container.textContent).toContain("только root");
+  await act(async () => find("Начать тестовый сбор").click());
   await waitForPage(page);
-  expect(start).toHaveBeenCalledWith("one", ["test-it"]);
+  expect(start).toHaveBeenCalledWith("one", ["term"]);
 });
 it("does not request review data for an administrator without service privileges", async () => {
   const get = registry();
@@ -176,32 +179,57 @@ it("keeps formats independent for two events with the same title", async () => {
   const title = "Фестиваль";
   const options = ["first", "second"].flatMap((event_id) =>
     (["combined", "main", "sub", "project2"] as const).map((kind) => ({
-      key: kind + ":" + event_id, event_id, section: title, name: title, title, kind,
+      key: kind + ":" + event_id,
+      event_id,
+      section: title,
+      name: title,
+      title,
+      kind,
     })),
   );
   registry().mockResolvedValue({
-    seasons: [{ id: "one", title: "Осень" }], documents: [],
-    settings: { revision: 0, signers: [] }, options,
+    seasons: [{ id: "one", title: "Осень" }],
+    documents: [],
+    settings: { revision: 0, signers: [] },
+    options,
   });
   const start = vi.spyOn(pilotApi, "start").mockResolvedValue({ batch: "test" });
   page = await mountWorkspace(<PgasPage />, {
-    path: "/pgas", session: { ...createFixtures("organizer").session, pgas_admin: true },
+    path: "/pgas",
+    session: { ...createFixtures("organizer").session, pgas_admin: true },
   });
   await waitForPage(page);
   const find = (text: string) =>
     [...page!.container.querySelectorAll("button")].find((x) => x.textContent?.includes(text))!;
   await act(async () => find("Начать сбор").click());
-  for (const box of page.container.querySelectorAll<HTMLInputElement>("input[type=checkbox]"))
-    await act(async () => box.click());
-  const selects = page.container.querySelectorAll<HTMLSelectElement>("select[aria-label^=Формат]");
-  for (const [i, value] of ["combined", "split"].entries()) {
-    await act(async () => {
-      selects[i].value = value;
-      selects[i].dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    if (!i) expect(find("Начать сбор · 1").disabled).toBe(true);
-  }
-  await act(async () => find("Начать сбор · 4").click());
+  const groups = () => [...page!.container.querySelectorAll('[role="group"][aria-label^="Формат"]')];
+  const format = (index: number, title: string) =>
+    [...groups()[index].querySelectorAll("button")].find((b) => b.textContent?.includes(title))!;
+  expect(groups()).toHaveLength(2);
+  expect(find("Проверить состав").disabled).toBe(true);
+  await act(async () => format(0, "Один документ").click());
+  expect(find("Проверить состав").disabled).toBe(true);
+  await act(async () => format(1, "Комплект").click());
+  expect(page.container.textContent).toContain("Всего документов · 4");
+  await act(async () => find("Проверить состав").click());
+  expect(page.container.textContent).toContain("Состав сбора");
+  expect(start).not.toHaveBeenCalled();
+  await act(async () => find("Назад").click());
+  expect(format(0, "Один документ").getAttribute("aria-pressed")).toBe("true");
+  expect(format(1, "Комплект").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => find("Пропустить").click());
+  expect(page.container.textContent).toContain("Всего документов · 3");
+  await act(async () => format(0, "Комплект").click());
+  expect(page.container.textContent).toContain("Всего документов · 6");
+  await act(async () => format(0, "Один документ").click());
+  await act(async () => find("Проверить состав").click());
+  await act(async () => find("Начать тестовый сбор").click());
   await waitForPage(page);
-  expect(start).toHaveBeenCalledWith("one", ["combined:first", "main:second", "sub:second", "project2:second"]);
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(start).toHaveBeenCalledWith("one", [
+    "combined:first",
+    "main:second",
+    "sub:second",
+    "project2:second",
+  ]);
 });

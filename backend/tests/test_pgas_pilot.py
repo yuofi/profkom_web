@@ -490,3 +490,54 @@ def test_combined_and_split_are_exclusive(client, setup_event, pgas_admin, root)
     docs = ok(client.get(URL, headers=ah))["documents"]
     block = next(d for d in docs if d["kind"] == "project2")
     assert ok(client.get(URL + "/" + block["id"], headers=rh))["meta"]["event"] == single["title"]
+
+
+def test_mixed_formats_create_exact_reviewed_documents(client, setup_event, pgas_admin, root):
+    """One season, two identically named events and one semester list."""
+    from models import Block
+
+    w = setup_event
+    season = w["season"]["season_id"]
+    split_id = w["event"]["event_id"]
+    event = db.create_event(season, w["event"]["title"], "")
+    db.set_event_leaders(event.event_id, [w["head"].user_id], event.revision)
+    for title in ("Квиз", "Ярмарка"):
+        child = db.create_subevent(event.event_id, title, "")
+        db.set_subevent_organizers(child.subevent_id, [w["organizer"].user_id], child.revision)
+    for name in ("IT", "ИнфоБлок"):
+        db.create_block(Block(name=name, master="", master_user_id=w["head"].user_id))
+
+    admin = pgas_admin.headers
+    root_id, reviewer = root
+    registry = ok(client.get(URL, headers=admin, params={"season": season}))
+    keys = [o["key"] for o in registry["options"]
+            if not o.get("event_id") or
+            (o["event_id"] == split_id and o["kind"] != "combined") or
+            (o["event_id"] == event.event_id and o["kind"] == "combined")]
+    assert len(keys) == 5
+    ok(client.post(URL, headers=admin, json={"season": season, "keys": keys}))
+    docs = ok(client.get(URL, headers=admin))["documents"]
+    assert sorted(d["key"] for d in docs) == sorted(keys)
+    assert {d["kind"] for d in docs} == {"combined", "main", "sub", "project2", "support"}
+    with db._session() as s:
+        notices = s.query(NotificationORM).filter_by(kind="pgas_pilot.review").all()
+        assert [n.user_id for n in notices] == [root_id] * 4
+    for d in docs:
+        path = URL + "/" + d["id"]
+        doc = ok(client.get(path, headers=admin))
+        if d["kind"] == "combined":
+            assert doc["subevents"] == ["Квиз", "Ярмарка"]
+            assert [p["uid"] for p in doc["people"]].count(w["organizer"].user_id) == 1
+        details = dict(title=doc["title"], day="2026-12-01", attendance=100, start="2026-12-01",
+                       end="2026-12-05", event=event.title, semester="autumn", year=2026)
+        ok(client.post(path, headers=admin, json=dict(action="details", details=details, revision=doc["revision"])))
+        for action in ("approve", "sign"):
+            revision = ok(client.get(path, headers=admin))["revision"]
+            headers = reviewer if action == "approve" and d["kind"] != "main" else admin
+            ok(client.post(path, headers=headers, json=dict(action=action, revision=revision)))
+        response = client.get(path + "/docx", headers=admin)
+        assert response.status_code == 200
+        word = Document(BytesIO(response.content))
+        text = " ".join(p.text for p in word.paragraphs)
+        assert "ККР" not in text
+        assert ("Квиз, Ярмарка" in text) == (d["kind"] == "combined")

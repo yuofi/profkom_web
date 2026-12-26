@@ -7,7 +7,8 @@ import { useSession } from "../../utils/session";
 import { pilotPath } from "../../utils/routes";
 import { pilotApi } from "../../utils/api/pgasPilot.api";
 
-import type { PilotRow, PilotSigners, PilotRegistry } from "../../utils/api/types";
+import type { PilotRow, PilotSigners } from "../../utils/api/types";
+import { PilotStart } from "./PilotStart";
 import { PilotEditor } from "./PilotEditor";
 import s from "./Pilot.module.css";
 import w from "../../components/Workspace/Workspace.module.css";
@@ -38,7 +39,8 @@ function Registry({ review }: { review: boolean }) {
   const reg = useQuery({
     queryKey: ["pgas-pilot", "registry", season],
     queryFn: () => pilotApi.registry(season),
-    refetchInterval: 30000,
+    refetchInterval: modal === "start" ? false : 30000,
+    refetchOnWindowFocus: modal !== "start",
   });
   const run = useMutation({
     mutationFn: async (fn: () => Promise<unknown>) => fn(),
@@ -188,7 +190,10 @@ function Registry({ review }: { review: boolean }) {
                         : "Здесь пока нет документов"}
                 </h3>
                 {tab === "collection" && !current.length && (
-                  <p>Выберите блоки и мероприятия. Запросы на проверку получит только root.</p>
+                  <p>
+                    Нажмите «Начать сбор», выберите формат для каждого мероприятия и проверьте список
+                    документов.
+                  </p>
                 )}
               </div>
             )}
@@ -272,22 +277,23 @@ function Registry({ review }: { review: boolean }) {
           </Dialog>
         )}
         {modal === "start" && (
-          <Dialog close={close} title="Собрать документы" error={run.error}>
-            <Start
-              data={data}
-              season={season || data.seasons[0]?.id || ""}
-              change={setSeason}
-              busy={run.isPending}
-              submit={(sid, keys) =>
-                run.mutate(async () => {
-                  await pilotApi.start(sid, keys);
-                  navigate(pilotPath(false));
-                  setFilter("");
-                  setSearch("");
-                })
-              }
-            />
-          </Dialog>
+          <PilotStart
+            key={season || data.seasons[0]?.id}
+            close={close}
+            error={run.error}
+            data={data}
+            season={season || data.seasons[0]?.id || ""}
+            change={setSeason}
+            busy={run.isPending}
+            submit={(sid, keys) =>
+              run.mutate(async () => {
+                await pilotApi.start(sid, keys);
+                navigate(pilotPath(false));
+                setFilter("");
+                setSearch("");
+              })
+            }
+          />
         )}
         {modal === "signers" && (
           <Dialog close={close} title="Подписи ПГАС" error={run.error}>
@@ -418,129 +424,6 @@ function SignedUpload({
   );
 }
 
-function Start({
-  data,
-  season,
-  change,
-  busy,
-  submit,
-}: {
-  data: PilotRegistry;
-  season: string;
-  change: (id: string) => void;
-  busy: boolean;
-  submit: (id: string, keys: string[]) => void;
-}) {
-  const [selected, pick] = useState<string[]>([]);
-  const semester = data.options.filter((o) => !o.event_id);
-  const events = data.options.filter((o) => o.kind === "combined");
-  const [formats, choose] = useState<Record<string, string>>({});
-  const keysForEvents = data.options.filter((o) => {
-    if (!o.event_id) return false;
-    const format = formats[o.event_id];
-    return o.kind === "combined" ? format === "combined" : format === "split";
-  }).map((o) => o.key);
-  const documents = [...selected, ...keysForEvents];
-  const incomplete = events.some((o) => formats[o.event_id!] === "");
-  return (
-    <div className={s.stack}>
-      <p>Тестовый сбор. Проверку получит только root. Список главоргов вы утверждаете сами.</p>
-      <label>
-        Сезон ККР
-        <select
-          value={season}
-          onChange={(e) => {
-            pick([]);
-            choose({});
-            change(e.target.value);
-          }}
-        >
-          {data.seasons.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.title}
-            </option>
-          ))}
-        </select>
-      </label>
-      {!data.options.length && <p>В этом сезоне нет команд с подходящими шаблонами.</p>}
-      {events.map((event) => {
-        const id = event.event_id!;
-        const format = formats[id] ?? "skip";
-        const options = data.options.filter((o) => o.event_id === id);
-        const blocks = options.filter((o) => o.kind === "project2");
-        const parts = event.subevents ?? [];
-        return (
-          <section key={id} className={s.stack}>
-            <div className={s.between}>
-              <label className={s.option}>
-                <input type="checkbox" checked={format !== "skip"}
-                  onChange={(e) => choose({ ...formats, [id]: e.target.checked ? "" : "skip" })} />
-                <b>{event.title}</b>
-              </label>
-              {format !== "skip" && (
-                <select aria-label={"Формат · " + event.title} value={format}
-                  onChange={(e) => choose({ ...formats, [id]: e.target.value })}>
-                  <option value="">Выбери формат</option>
-                  <option value="combined">Один документ</option>
-                  <option value="split">Комплект документов</option>
-                </select>
-              )}
-            </div>
-            {format === "combined" && <p>Один список для всех участников мероприятия без повторов.</p>}
-            {format === "split" && (
-              <details>
-                <summary>На главоргов — 1 · На подмероприятия — {parts.length} · На блоки — {blocks.length}</summary>
-                {parts.length > 0 && <p>{parts.join(" · ")}</p>}
-                {blocks.length > 0 && <p>ККР за полугодие · {blocks.map((b) => b.title).join(" · ")}</p>}
-              </details>
-            )}
-          </section>
-        );
-      })}
-      {[...new Set(semester.map((o) => o.section))].map((section) => {
-        const options = semester.filter((o) => o.section === section),
-          keys = options.map((o) => o.key),
-          all = keys.every((k) => selected.includes(k));
-        return (
-          <section key={section}>
-            <div className={s.between}>
-              <h3>{section} за полугодие</h3>
-              <button
-                className={s.link}
-                onClick={() => pick([...selected.filter((k) => !keys.includes(k)), ...(all ? [] : keys)])}
-              >
-                {all ? "Снять выбор" : "Выбрать все"}
-              </button>
-            </div>
-            {options.map((o) => (
-              <label className={s.option} key={o.key}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(o.key)}
-                  onChange={(e) =>
-                    pick(e.target.checked ? [...selected, o.key] : selected.filter((k) => k !== o.key))
-                  }
-                />
-                {o.title}
-                <small>{forms[o.kind]}</small>
-              </label>
-            ))}
-          </section>
-        );
-      })}
-      <div className={s.sticky}>
-        <span>На проверку отводится 48 часов</span>
-        <button
-          disabled={busy || incomplete || !documents.length}
-          className={s.primary}
-          onClick={() => submit(season, documents)}
-        >
-          {busy ? "Собираем…" : "Начать сбор · " + documents.length}
-        </button>
-      </div>
-    </div>
-  );
-}
 function Signatures({
   settings,
   busy,
