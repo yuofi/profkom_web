@@ -1,3 +1,4 @@
+import { useContacts } from "../../utils/hooks/workspaceQueries";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -8,7 +9,6 @@ import { BOT_LINK_ANCHOR } from "../../components/Workspace/botLink";
 import { number } from "../../components/Workspace/formValues";
 import { botConsoleApi, botConsoleKeys } from "../../utils/api/botConsole.api";
 import type { BotCommand, BotCommandInput, BotConsoleStatus, BotLogError } from "../../utils/api/contract";
-import { directoryApi } from "../../utils/api/directory.api";
 import { ERROR_TEXTS, userMessage } from "../../utils/api/messages";
 import { ApiError, canRetainData, normalizeApiError } from "../../utils/api/request";
 import { requestKey, type RequestKey } from "../../utils/clientId";
@@ -454,7 +454,7 @@ const fullName = (p: { surname: string; name: string }) => `${p.surname} ${p.nam
 function Maintainers({ manages }: { manages: boolean }) {
   const client = useQueryClient();
   const maintainers = useQuery({ queryKey: botConsoleKeys.maintainers, queryFn: botConsoleApi.maintainers });
-  const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts, enabled: manages });
+  const people = useContacts({ enabled: manages });
   const current = new Set(maintainers.data?.items.map((person) => person.user_id));
   const choices = people.data
     ?.filter((person) => !current.has(person.user_id))

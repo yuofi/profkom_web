@@ -9,7 +9,7 @@ import { capitalizeFirst, moscowDay, occursOnDay } from "../../utils/calendar";
 import { toneStyle, type Tone } from "../../components/Workspace/sections";
 import { eventPeriod } from "./eventDates";
 import { calendarDayLayout, coversWholeDay, dayStart, type TimedCalendarItem } from "./calendarLayout";
-import { useNarrowScreen } from "./useNarrowScreen";
+import { useNarrowScreen } from "../../utils/hooks/useNarrowScreen";
 import { TaskStatusBadge } from "./TaskStatusBadge";
 import c from "./calendar.module.css";
 

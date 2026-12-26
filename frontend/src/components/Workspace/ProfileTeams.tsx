@@ -1,9 +1,9 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ParticipationRole } from "../../utils/api/contract";
 import { publicParticipationApi } from "../../utils/api/publicParticipation.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { getBlockRoute, getEventRoute } from "../../utils/routes";
 import { canRetainData } from "../../utils/api/request";
 import { Card, Empty, QueryState } from "./WorkspaceUI";
@@ -32,7 +32,7 @@ function TeamList({ items, label }: { items: Team[]; label: string }) {
 }
 export function ProfileTeams({ userId }: { userId: number }) {
   const query = useQuery({ queryKey: ["participantParticipation", userId], queryFn: () => publicParticipationApi.get(userId) });
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const seasons = useSeasons();
   const data = !query.error || canRetainData(query.error) ? query.data : undefined;
   const eventSeasons = [...new Set(data?.events.map(event => event.season_id) ?? [])];
   return <Card title="Текущие команды">

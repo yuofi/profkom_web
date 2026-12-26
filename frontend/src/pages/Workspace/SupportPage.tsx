@@ -1,7 +1,7 @@
+import { useWorkspaceBlocks } from "../../utils/hooks/workspaceQueries";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { supportApi } from "../../utils/api/support.api";
-import { membershipApi } from "../../utils/api/membership.api";
 import { canRetainData } from "../../utils/api/request";
 import { getTaskQueueRoute, getTaskRoute } from "../../utils/routes";
 import { usePeopleOptions, useWorkspaceActions } from "../../utils/hooks/useWorkspace";
@@ -15,7 +15,7 @@ import s from "../../components/Workspace/Workspace.module.css";
 export function SupportPage() {
   const context = useQuery({ queryKey: ["supportContext"], queryFn: supportApi.context });
   const current = !context.error || canRetainData(context.error) ? context.data : undefined;
-  const blocks = useQuery({ queryKey: ["workspaceBlocks"], queryFn: membershipApi.blocks, enabled: !!current?.can_configure });
+  const blocks = useWorkspaceBlocks({ enabled: !!current?.can_configure });
   const people = usePeopleOptions({ includeNonMembers: true, enabled: !!current?.can_manage_staff }), { perform, refresh } = useWorkspaceActions();
   const reports = useQuery({ queryKey: ["supportReports"], queryFn: supportApi.reports, enabled: !!current?.can_triage, refetchInterval: 30000 });
   const visibleReports = !reports.error || canRetainData(reports.error) ? reports.data : undefined;

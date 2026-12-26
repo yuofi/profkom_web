@@ -1,7 +1,7 @@
+import { useWorkspaceBlocks } from "../../utils/hooks/workspaceQueries";
 import { useEffect, useState, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { membershipApi } from '../../utils/api/membership.api';
 import { kkrApi, type AccountingStatistic, type KkrControl } from '../../utils/api/kkr.api';
 import type { SeasonSummary } from '../../utils/api/contract';
 import { getTaskRoute } from '../../utils/routes';
@@ -119,7 +119,7 @@ export function SeasonKkrHistory() {
   const applyCount=()=>{const value=Number(countText);if(countText.trim()&&Number.isInteger(value)&&value>=1&&value<=24)setCount(value);else setCountText(String(count));};
   // One read per season count; name, course and current block filter the loaded rows (PB-29).
   const query=useQuery({queryKey:['kkr-history',count],queryFn:()=>kkrApi.history({count}),staleTime:60_000});
-  const currentBlocks=useQuery({queryKey:['workspaceBlocks'],queryFn:membershipApi.blocks});
+  const currentBlocks=useWorkspaceBlocks();
   const blocks=currentBlocks.data??[];
   const rows=useMemo(()=>{
     const selected=block?currentBlocks.data?.find(item=>item.block_id===block):undefined;
