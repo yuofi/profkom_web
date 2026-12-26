@@ -1,25 +1,10 @@
 """Avatar migration without auth imports, I/O or remote image retrieval."""
 
 import json
-from urllib.parse import urlsplit
+from avatar_policy import is_vk_photo
 from database import db, UserORM
 from domain_models import ProfileMetadataORM, MigrationORM
 from domain_seed import now
-
-
-def is_vk_photo(url):
-    host = (urlsplit(url or "").hostname or "").lower()
-    return any(
-        host == h or host.endswith("." + h)
-        for h in (
-            "vk.com",
-            "vk.ru",
-            "vkuserphoto.ru",
-            "userapi.com",
-            "vk-cdn.net",
-            "vkuser.net",
-        )
-    )
 
 
 def migrate_avatars():

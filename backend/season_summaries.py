@@ -1,7 +1,7 @@
 """Immutable approved summaries and atomic scoring corrections."""
 
 from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict
-import json, copy, uuid, math
+import json, uuid, math
 from collections import defaultdict
 from contextvars import ContextVar
 from dataclasses import asdict

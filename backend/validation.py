@@ -8,6 +8,14 @@ from pydantic import BaseModel, ConfigDict, field_validator, ValidationInfo
 from participation import dt
 
 
+def password_value(value: str) -> str:
+    if not value or not value.strip():
+        raise ValueError("Password cannot be empty")
+    if len(value) > 4096:
+        raise ValueError("Password too long")
+    return value
+
+
 def timestamp(value):
     return dt(value).isoformat()
 

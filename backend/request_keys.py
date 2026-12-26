@@ -18,6 +18,16 @@ def canonical_key(value):
         return None
 
 
+def validate_key(value):
+    """Normalize an optional command key, preserving the field validation error."""
+    if value is None:
+        return None
+    key = canonical_key(value)
+    if key is None:
+        raise ValueError("A UUID idempotency key is required")
+    return key
+
+
 def digest(payload, *context) -> str:
     excluded = {"idempotency_key"}
     # An omitted/disabled additive intent keeps the pre-feature task digest exactly,
