@@ -37,7 +37,6 @@
 .descriptionFiles { padding: 12px 14px; border-radius: 10px; background: var(--surface-container-low); border: 1px solid var(--surface-variant); min-width: 0; }
 .descriptionFiles button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .related { border-top: 1px solid var(--surface-variant); padding-top: 20px; display: grid; gap: 10px; }
-.relatedRow { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; font-size: 13px; color: var(--on-surface); opacity: .66; }
 .sidebar { min-width: 0; border-left: 1px solid var(--surface-variant); padding: 24px 0 22px 24px; position: static; align-self: start; }
 .parameters > summary { font-size: 19px; font-weight: 600; list-style: none; cursor: pointer; padding: 0 0 16px; }
 .parameters > summary::-webkit-details-marker { display: none; }
@@ -62,9 +61,6 @@
 .rosterPerson > .removePerson { margin-inline-start: auto; } /* One column of removal buttons whatever the name length. */
 .parametersEdit { position: absolute; top: -7px; right: 0; color: var(--primary); }
 .people { display: grid; justify-items: start; gap: 6px; }
-.personChip { display: inline-flex; max-width: 100%; align-items: center; gap: 6px; min-height: 29px; padding: 5px 9px; border: 1px solid var(--surface-variant); border-radius: 18px; background: var(--surface-container); color: var(--on-surface); font-size: 12px; text-decoration: none; box-sizing: border-box; overflow-wrap: anywhere; }
-.personChip span { flex: 0 0 auto; font-size: 16px; }
-.personChip:hover { color: var(--primary); border-color: var(--primary); }
 .unavailable { display: block; margin: 5px 0 0 9px; color: var(--accent-peach); font-size: 11px; }
 .queueText { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-width: 0; overflow-wrap: anywhere; }
 .accountingNotice { margin: 16px 0 0; padding: 10px 14px; border-left: 3px solid var(--accent-peach); background: var(--surface-container-low); font-size: 13px; line-height: 1.5; }
@@ -130,14 +126,8 @@
 .history { list-style: none; padding: 0; margin: 0; }
 .history li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding: 0 0 23px; position: relative; }
 .history li:not(:last-child)::before { content: ""; position: absolute; left: 13px; top: 28px; width: 1px; bottom: 0; background: var(--surface-variant); }
-.historyMarker { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid var(--surface-variant); border-radius: 50%; background: var(--surface-container-low); color: var(--primary); }
-.historyMarker span { font-size: 15px; }
 .history li p { margin: 3px 0 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .history time { font-size: 12px; opacity: .5; }
-.accountingHint { font-size: 12px; line-height: 1.6; opacity: .65; margin: 9px 0 0; }
-.accountingBody { display: grid; gap: 16px; padding-top: 20px; }
-.accountingPerson { padding: 16px; border: 1px solid var(--surface-variant); border-radius: 12px; }
-.accountingPerson h3 { margin-top: 0; font-size: 15px; }
 .dialog { width: min(850px, calc(100vw - 28px)); max-height: calc(100dvh - 32px); box-sizing: border-box; padding: 24px; border: 1px solid var(--outline-variant); border-radius: 16px; background: var(--surface-container-low); color: var(--on-surface); overflow: auto; }
 .dialog::backdrop { background: rgb(0 0 0 / .65); }
 /* A modal inside a card stays centred: the tag beats `.card > * { margin-block: 0 }` (PE-07). */
@@ -154,7 +144,7 @@ dialog.dialog { margin: auto; }
 @media(min-width: 901px) and (max-width: 1100px) { .parameters dl > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }.parameters .chipPair > dt { padding-top: 0; } }
 @media(max-width: 900px) { .workspace { grid-template-columns: minmax(0, 1fr); }.sidebar { order: -1; position: static; border-left: 0; border-bottom: 1px solid var(--surface-variant); padding: 18px 0; }.parameters > summary { font-size: 16px; padding-bottom: 0; }.parameters > summary::after { content: "⌄"; margin-left: 10px; }.parameters[open] > summary { padding-bottom: 18px; }.parameters > .groups { margin-top: 2px; }.main { padding-right: 0; padding-top: 21px; }.metadata { gap: 7px 12px; }
   .summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-bottom: 14px; }.summaryDeadline { font-size: 13px; }.summaryDeadline > span:first-child { opacity: .58; margin-right: 6px; }.summaryPeople { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 100%; min-width: 0; }.summaryMore { padding: 4px 8px; font-size: 12px; } }
-@media(max-width: 520px) { .titleRow { gap: 8px; }.headerTools { gap: 0; }.headerTools .deferred button,.iconButton { width: 31px; height: 33px; }.breadcrumbs { font-size: 12px; gap: 6px; }.metadata { font-size: 11px; }.sidebar .personChip { font-size: 11px; }.tabs { gap: 17px; }.tabs button { font-size: 13px; }.sort { width: 100%; margin: 0 0 10px; justify-content: flex-end; }.activityHeader { justify-content: flex-start; }.sectionHeading h2 { font-size: 17px; }.dialog { padding: 17px; }.dialogHeader h2 { font-size: 20px; }.commentActions { margin-block: -.5px; }.submission { padding: 12px; }.personChip { max-width: 100%; } }
+@media(max-width: 520px) { .titleRow { gap: 8px; }.headerTools { gap: 0; }.headerTools .deferred button,.iconButton { width: 31px; height: 33px; }.breadcrumbs { font-size: 12px; gap: 6px; }.metadata { font-size: 11px; }.tabs { gap: 17px; }.tabs button { font-size: 13px; }.sort { width: 100%; margin: 0 0 10px; justify-content: flex-end; }.activityHeader { justify-content: flex-start; }.sectionHeading h2 { font-size: 17px; }.dialog { padding: 17px; }.dialogHeader h2 { font-size: 20px; }.commentActions { margin-block: -.5px; }.submission { padding: 12px; } }
 
 .deadlineEdit { display: block; margin-top: 7px; padding: 0; border: 0; background: transparent; color: var(--primary); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }.deadlineEdit:hover { text-decoration: underline; }.deadlineEdit:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; }
 
@@ -170,8 +160,6 @@ dialog.dialog { margin: auto; }
 .diffRemoved { color: var(--accent-rose); background: color-mix(in srgb, var(--accent-rose) 9%, transparent); }
 .diffAdded { color: var(--accent-mint, var(--primary)); background: color-mix(in srgb, var(--primary) 7%, transparent); }
 .diffContext { opacity: .55; }
-
-.parentValue { display: grid; gap: 6px; justify-items: end; min-width: 0; text-align: right; }.parentValue > a { color: var(--primary); text-decoration: none; overflow-wrap: anywhere; }.parentValue > a:hover { text-decoration: underline; }.parentField { display: grid; gap: 8px; font-size: 14px; }.parentField input,.parentField select { width: 100%; box-sizing: border-box; min-width: 0; }
 
 .rosterPerson { display: flex; justify-self: stretch; justify-content: flex-start; gap: 5px; align-items: center; flex-wrap: wrap; min-width: 0; }.rosterPerson > :first-child { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 31px); }.removePerson { border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--on-surface); width: 25px; height: 25px; font-size: 19px; cursor: pointer; flex: 0 0 auto; }.removePerson:hover:not(:disabled) { border-color: var(--surface-variant); color: var(--primary); }.removePerson:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }.removePerson:disabled { opacity: .4; cursor: progress; }
 

@@ -91,14 +91,6 @@ span.icon {
   color: var(--tone, var(--primary));
 }
 /* The dot separates the number for screen readers and in plain text only. */
-.hiddenText {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 .content {
   min-width: 0;
   padding: 56px 0 60px;
