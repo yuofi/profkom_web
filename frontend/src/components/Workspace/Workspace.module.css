@@ -1437,6 +1437,7 @@ span.cardIcon {
 [data-winter] .header:not(:has(> .header)) {
   background:
     linear-gradient(90deg, #f1e7e1 0%, #f5e9dd 48%, #f5e9dd00 75%),
+    url("/winter/flurries.svg") right bottom / 216px 240px repeat,
     url("/winter/evening.svg") right bottom / min(55%, 620px) auto no-repeat,
     linear-gradient(#bfd0e3, #fcd4b2);
 }
@@ -1444,7 +1445,19 @@ span.cardIcon {
   [data-winter] .header:not(:has(> .header)) {
     background:
       linear-gradient(90deg, #f1e7e1 10%, #f5e9dddc 44%, #f5e9dd55 88%),
+      url("/winter/flurries.svg") right bottom / 216px 240px repeat,
       url("/winter/evening.svg") right bottom / min(92%, 380px) auto no-repeat,
       linear-gradient(#e7e1df, #fcd4b2);
   }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-winter] .header:not(:has(> .header)) {
+    animation: winterHeaderSnow 6.5s linear infinite;
+  }
+}
+@keyframes winterHeaderSnow {
+  from { background-position: center, right bottom, right bottom, center; }
+  50% { background-position: center, right 10px bottom -120px, right bottom, center; }
+  to { background-position: center, right 0 bottom -240px, right bottom, center; }
 }

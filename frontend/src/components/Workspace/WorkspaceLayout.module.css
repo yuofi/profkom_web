@@ -435,3 +435,57 @@ span.icon {
 @media(max-width:960px) {
   .shell[data-winter] .brand::before { width: 32px; top: calc(50% - 34px); }
 }
+
+/* Mid-depth snow behind content, a faster layer only along the gutters. */
+.shell[data-winter] { isolation: isolate; }
+.shell[data-winter]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: url("/winter/flurries.svg") repeat;
+  opacity: .43;
+}
+.shell[data-winter]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  max-width: 1460px;
+  margin-inline: auto;
+  z-index: 3;
+  pointer-events: none;
+  background: url("/winter/flurries.svg") repeat;
+  mask-image: linear-gradient(to right, #000, transparent 26px, transparent 260px,
+    #000 280px, transparent 300px, transparent calc(100% - 26px), #000),
+    linear-gradient(#000, transparent 74px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shell[data-winter]::before { animation: snowfall 8s linear infinite; }
+  .shell[data-winter]::after { animation: snowfall 5.4s linear infinite; animation-delay: -2s; }
+}
+@keyframes snowfall {
+  0% { background-position: 0 0; }
+  45% { background-position: 13px 108px; }
+  100% { background-position: 0 240px; }
+}
+@media (max-width: 960px) {
+  .shell[data-winter]::after {
+    mask-image: linear-gradient(to right, #000, transparent 16px, transparent calc(100% - 16px), #000),
+      linear-gradient(#000, transparent 35px);
+  }
+  .shell[data-winter] .mobile summary { position: relative; }
+  .shell[data-winter] .mobile summary::before {
+    content: "";
+    position: absolute;
+    top: -8px;
+    left: 7px;
+    width: min(78px, 74%);
+    height: 10px;
+    background: url("/winter/snowRidge.svg") left bottom / contain no-repeat;
+    pointer-events: none;
+  }
+}
+@media print {
+  .shell[data-winter]::before, .shell[data-winter]::after { display: none; }
+}

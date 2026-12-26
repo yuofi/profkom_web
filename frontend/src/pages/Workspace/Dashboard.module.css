@@ -107,3 +107,27 @@
 @media (max-width: 768px) {
   .quick a, .quick summary { padding: 9px 10px; }
 }
+
+[data-winter] .taskPanels > .panel:last-child,
+[data-winter] .teamColumns > .panel:last-child { position: relative; }
+[data-winter] .taskPanels > .panel:last-child::before,
+[data-winter] .teamColumns > .panel:last-child::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background: url("/winter/snowRidge.svg") center / contain no-repeat;
+  width: 122px;
+  aspect-ratio: 157 / 19;
+  bottom: calc(100% - 3px);
+  left: 8%;
+}
+[data-winter] .teamColumns > .panel:last-child::before {
+  width: 80px;
+  left: auto;
+  right: 20px;
+  transform: scaleX(-1);
+}
+@media (max-width: 760px) {
+  [data-winter] .taskPanels > .panel:last-child::before { width: 94px; left: auto; right: 16px; }
+  [data-winter] .teamColumns > .panel:last-child::before { width: 66px; left: 22px; right: auto; }
+}
