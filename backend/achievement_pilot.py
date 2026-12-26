@@ -10,9 +10,10 @@ from pydantic import Field, ConfigDict
 import materials
 import support
 from auth import get_current_user
-from database import (db, AssignmentORM, TaskORM, TaskTrackerORM, SeasonORM,
+from database import (db, AssignmentORM, TaskORM, TaskTrackerORM, SeasonORM, UserORM,
                       AchievementPilotORM)
 from domain_models import MaterialORM, ParticipationORM
+from former_profiles import FORMER_STATES, card_for
 from models import User
 from profile_features import profile_target, activity
 from registration import fail, now
@@ -162,7 +163,14 @@ def collection(s, user, self_view, action=None):
 
 
 def anonymize(s, uid, old_pid, new_pid):
-    s.query(AchievementPilotORM).filter_by(user_id=uid).delete(synchronize_session=False)
+    row = s.get(AchievementPilotORM, uid)
+    if row is None:
+        return
+    if card_for(s, uid) is None:
+        s.delete(row)
+        return
+    # Keep visibility and the owner's ordering, never the reading or hunt history.
+    row.data = {key: row.data[key] for key in ("earned", "order", "hidden") if key in row.data}
 
 
 def register_routes(router):
@@ -177,6 +185,11 @@ def register_routes(router):
     @router.get("/profiles/{user_id}/collection")
     def view(user_id: int, cur: User = Depends(get_current_user)):
         with db._session() as s:
+            user = s.get(UserORM, user_id)
+            if user and user.account_state in FORMER_STATES:
+                if user.is_service or card_for(s, user_id) is None:
+                    fail(404, "Profile is unavailable")
+                return collection(s, user, self_view=False)
             return collection(s, profile_target(s, user_id), user_id == cur.user_id)
 
     @router.post("/profile/me/collection")

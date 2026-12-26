@@ -12,18 +12,19 @@ import { CollectionView } from "./CollectionView";
 import { collectionOf, reorderBadges, suggestIdea, keyFor, update, visit } from "../../utils/api/collection.api";
 import w from "./Workspace.module.css";
 
-export function CollectionCard({ id, full = false }: { id:number; full?:boolean }) {
+export function CollectionCard({ id, full = false, former = false }: { id:number; full?:boolean; former?:boolean }) {
   const { session } = useSession();
   const client = useQueryClient();
   const navigate = useNavigate();
-  const own = session?.user_id === id;
+  const own = !former && session?.user_id === id;
   const {pathname} = useLocation();
   const query = useQuery({
-    queryKey: own ? keyFor(id) : ["publicCollection", id],
+    queryKey: own ? keyFor(id) : [former ? "formerCollection" : "publicCollection", id],
     queryFn: own ? visit : () => collectionOf(id),
     retry:false,
   });
-  return <Card><QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>
+  if (former && query.isSuccess && !query.data.visible.length) return null;
+  return <Card title={former ? "Ачивки" : undefined}><QueryState loading={query.isLoading} error={query.error} retry={()=>void query.refetch()}>
     {!query.error && query.data && <CollectionView key={id} data={query.data} own={own} full={full}
       openPage={()=>navigate(pathname+"?view=achievements")}
       save={async (kind,key)=>{ client.setQueryData(keyFor(id), await update(kind,key)); }}

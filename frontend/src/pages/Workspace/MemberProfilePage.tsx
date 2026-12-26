@@ -66,6 +66,7 @@ export function MemberProfilePage() {
             </div>
           </div>
         </Card>
+        {pilot && <CollectionCard id={former.user_id} former full />}
         <FormerAchievements achievements={former.achievements} />
       </> : <Empty>Профиль участника недоступен в текущем справочнике.</Empty>}
       {person && <>{!pilot && <ProfileAchievements userId={person.user_id} />}<ProfileActivity userId={person.user_id} hideCurrent /></>}

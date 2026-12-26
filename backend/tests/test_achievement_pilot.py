@@ -47,6 +47,48 @@ def test_clock_and_finds(client, make_user):
 
 
 @pilot
+def test_former_collection_survives_cleanup_without_hidden_badges_or_progress(client, make_user, superuser):
+    from account_cleanup import purge
+    from achievement_pilot import SITES
+    from database import AchievementPilotORM
+    from domain_models import FormerContactORM
+    from test_retention_release_criteria import archive
+
+    person, reader = make_user(), make_user()
+    uid = person.user_id
+    view = f"/api/profiles/{uid}/collection"
+    ok(act(client, person, "tour"))
+    for site in SITES:
+        ok(act(client, person, "find", site))
+    ok(act(client, person, "hide", "duck"))
+    ok(act(client, person, "pin", "start"))
+    public = ok(client.get(view, headers=reader.headers))
+    assert set(public) == {"earned", "visible"}
+    assert public["visible"] == ["start", "hunter"]
+    assert set(public["earned"]) == {"start", "hunter"}
+    archive(client, superuser, person)
+
+    def check():
+        assert client.get(view).status_code == 401
+        assert act(client, person, "show", "duck").status_code in (401, 403)
+        assert ok(client.get(view, headers=reader.headers)) == public
+        assert ok(client.get(view, headers=superuser.headers)) == public
+
+    check()
+    end = "2023-01-01T00:00:00+00:00"
+    assert purge(end, False)["purged_count"] == 1
+    assert purge(end, False)["purged_count"] == 0
+    check()
+    with db._session() as s:
+        data = s.get(AchievementPilotORM, uid).data
+        assert set(data) == {"earned", "order", "hidden"}
+        assert data["hidden"] == ["duck"]
+        s.query(FormerContactORM).filter_by(source_user_id=uid).delete()
+        s.commit()
+    assert client.get(view, headers=reader.headers).status_code == 404
+
+
+@pilot
 def test_reorder_only_own_visible_awards(client, make_user):
     from achievement_pilot import SITES
 
