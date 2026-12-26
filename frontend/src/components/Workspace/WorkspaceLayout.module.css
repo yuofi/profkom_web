@@ -433,7 +433,7 @@ span.icon {
 .shell[data-winter] .profile a { border-top: 1px solid var(--surface-variant); }
 .shell[data-winter] .mobile .nav::after { height: 44px; }
 @media (min-width: 961px) {
-  .sidebar:has(.profile select) {
+  .sidebar:has(.profile [data-winter-preference]) {
     /* Leave room for the hat and the focus outline inside the scroll area. */
     top: 4px;
     margin: -20px -10px -8px;
@@ -446,7 +446,7 @@ span.icon {
 }
 @media (max-width: 960px) {
   .shell[data-winter] .brand::before { width: 32px; top: calc(50% - 34px); }
-  .mobile .nav:has(select) {
+  .mobile .nav:has([data-winter-preference]) {
     /* Keep floating feedback buttons below the open menu, including short phones. */
     z-index: 45;
     box-sizing: border-box;
@@ -454,7 +454,7 @@ span.icon {
     overflow-y: auto;
   }
   @media (max-width: 360px) {
-    .mobile .nav:has(select) { max-height: calc(100dvh - 176px); }
+    .mobile .nav:has([data-winter-preference]) { max-height: calc(100dvh - 176px); }
   }
   .shell[data-winter] .mobile summary { position: relative; }
   .shell[data-winter] .mobile summary::before {

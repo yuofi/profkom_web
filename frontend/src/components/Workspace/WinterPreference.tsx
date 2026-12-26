@@ -77,22 +77,34 @@ export function useWinterMode(): "static" | "snow" | undefined {
   return choice === "off" ? undefined : choice === "reduced" ? "static" : choice;
 }
 
+const modes = [
+  { value: "off", label: "Выкл.", title: "Отключить зимнее оформление",
+    icon: "M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0ZM6 6l12 12" },
+  { value: "static", label: "Декор", title: "Показать украшения без снегопада",
+    icon: "m12 2-6 8h3l-5 7h16l-5-7h3zM12 17v4" },
+  { value: "snow", label: "Снег", title: "Показать украшения и снегопад в шапке",
+    icon: "M12 2v20M4 7l16 10M4 17 20 7M9 4l3 3 3-3M9 20l3-3 3 3M4 11l4-1-1-4M17 18l-1-4 4-1M4 13l4 1-1 4M17 6l-1 4 4 1" },
+] as const;
+
 export function WinterPreference() {
   const choice = useChoice();
   const reduced = choice === "reduced";
+  const selected = reduced ? "snow" : choice;
   const hint = useId();
   if (!enabled()) return null;
   return (
-    <div className={s.setting}>
-      <label>
-        <span>Зимнее оформление</span>
-        <select value={reduced ? "snow" : choice} onChange={event => choose(parse(event.currentTarget.value))}
-          aria-describedby={reduced ? hint : undefined}>
-          <option value="off">Без украшений</option>
-          <option value="static">Статичное</option>
-          <option value="snow">Со снегом</option>
-        </select>
-      </label>
+    <div className={s.setting} data-winter-preference="">
+      <div className={s.title} aria-hidden="true">Зимнее оформление</div>
+      <div className={s.group} role="group" aria-label="Зимнее оформление">
+        {modes.map(({ value, label, title, icon }) => (
+          <button type="button" key={value} title={title} aria-pressed={selected === value}
+            aria-describedby={reduced && value === "snow" ? hint : undefined} onClick={() => choose(value)}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7"><path d={icon} /></svg>
+            {label}
+          </button>
+        ))}
+      </div>
       {reduced && <small id={hint}>Снег не движется по настройкам системы.</small>}
     </div>
   );

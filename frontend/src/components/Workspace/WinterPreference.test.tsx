@@ -2,7 +2,8 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
-import { change, mountWorkspace } from "../../test/workspace";
+import { within } from "@testing-library/dom";
+import { mountWorkspace } from "../../test/workspace";
 import { WorkspaceLayout, WorkspaceSkeleton } from "./WorkspaceLayout";
 
 const key = "profkom:winter-mode";
@@ -26,23 +27,37 @@ afterEach(async () => {
 async function open() {
   page = await mountWorkspace(<WorkspaceLayout><p>Страница</p></WorkspaceLayout>);
   const side = page.container.querySelector("aside")!;
+  side.querySelector("details")!.open = true;
   return {
     shell: side.parentElement!,
-    desktop: side.querySelector<HTMLSelectElement>(":scope > div select")!,
-    mobile: side.querySelector<HTMLSelectElement>("details select")!,
+    desktop: side.querySelector<HTMLElement>(':scope > div [role="group"][aria-label="Зимнее оформление"]')!,
+    mobile: side.querySelector<HTMLElement>('details [role="group"][aria-label="Зимнее оформление"]')!,
   };
+}
+
+function selected(group: HTMLElement) {
+  return within(group).getByRole("button", { pressed: true }).textContent;
+}
+
+async function press(group: HTMLElement, name: string) {
+  await act(async () => within(group).getByRole("button", { name }).click());
 }
 
 it("starts static, shares the selection across menus and restores it while loading", async () => {
   localStorage.setItem(key, "unknown");
   const { desktop, mobile, shell } = await open();
   expect(shell.dataset.winter).toBe("static");
-  expect(desktop.value).toBe("static");
-  await change(mobile, "off");
-  expect(desktop.value).toBe("off");
+  for (const group of [desktop, mobile]) {
+    const buttons = within(group).getAllByRole("button");
+    expect(buttons.map(b => b.textContent)).toEqual(["Выкл.", "Декор", "Снег"]);
+    expect(buttons.every(b => b.title && b.hasAttribute("aria-pressed"))).toBe(true);
+    expect(selected(group)).toBe("Декор");
+  }
+  await press(mobile, "Выкл.");
+  expect(selected(desktop)).toBe("Выкл.");
   expect(shell.hasAttribute("data-winter")).toBe(false);
-  await change(desktop, "snow");
-  expect(mobile.value).toBe("snow");
+  await press(desktop, "Снег");
+  expect(selected(mobile)).toBe("Снег");
   expect(localStorage.getItem(key)).toBe("snow");
   await page!.cleanup();
   page = await mountWorkspace(<WorkspaceSkeleton />);
@@ -59,15 +74,16 @@ it("respects reduced motion without forgetting the selected option", async () =>
   vi.stubGlobal("matchMedia", () => media);
   localStorage.setItem(key, "snow");
   const { desktop, shell } = await open();
-  expect(desktop.value).toBe("snow");
+  expect(selected(desktop)).toBe("Снег");
   expect(shell.dataset.winter).toBe("static");
-  expect(desktop.getAttribute("aria-describedby")).toBeTruthy();
+  const snow = within(desktop).getByRole("button", { name: "Снег" });
+  expect(document.getElementById(snow.getAttribute("aria-describedby")!)?.textContent).toContain("настройкам системы");
   await act(async () => {
     media.matches = false;
     media.dispatchEvent(new Event("change"));
   });
   expect(shell.dataset.winter).toBe("snow");
-  expect(desktop.hasAttribute("aria-describedby")).toBe(false);
+  expect(snow.hasAttribute("aria-describedby")).toBe(false);
 });
 
 it("keeps the setting usable without storage", async () => {
@@ -75,10 +91,10 @@ it("keeps the setting usable without storage", async () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(fail);
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(fail);
   const { desktop, mobile, shell } = await open();
-  await change(desktop, "off");
+  await press(desktop, "Выкл.");
   expect(shell.hasAttribute("data-winter")).toBe(false);
-  expect(mobile.value).toBe("off");
-  await change(mobile, "static");
+  expect(selected(mobile)).toBe("Выкл.");
+  await press(mobile, "Декор");
   expect(shell.dataset.winter).toBe("static");
 });
 

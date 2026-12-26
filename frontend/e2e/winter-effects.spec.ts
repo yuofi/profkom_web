@@ -16,20 +16,27 @@ test("winter effects are opt-in, limited to a visible header and respect reduced
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/blocks");
   const menu = page.locator("aside summary");
-  const choice = page.getByRole("combobox", { name: "Зимнее оформление" });
+  const choice = page.getByRole("group", { name: "Зимнее оформление" });
+  const mode = (name: string) => choice.getByRole("button", { name, exact: true });
   const snow = () => page.evaluate(() => document.getAnimations()
     .filter(a => a instanceof CSSAnimation && /snow/i.test(a.animationName))
     .map(a => (a.effect as KeyframeEffect).getKeyframes().some(k => k.transform)));
   if (isMobile) await menu.click();
-  await expect(choice).toHaveValue("static");
+  await expect(mode("Декор")).toHaveAttribute("aria-pressed", "true");
+  await expect(choice.getByRole("button")).toHaveCount(3);
   await choice.scrollIntoViewIfNeeded();
   await expect(choice).toBeInViewport({ ratio: 0.99 });
   expect(await choice.evaluate(el => {
-    const r = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(r.right - 12, r.bottom - 8));
+    const buttons = Array.from(el.querySelectorAll("button"));
+    return buttons.every(button => {
+      const r = button.getBoundingClientRect();
+      return r.top === buttons[0].getBoundingClientRect().top &&
+        button.contains(document.elementFromPoint(r.right - 12, r.bottom - 8));
+    });
   })).toBe(true);
   expect(await snow()).toEqual([]);
-  await choice.selectOption("snow");
+  await mode("Снег").click();
+  await expect(mode("Снег")).toHaveAttribute("aria-pressed", "true");
   if (isMobile) await menu.click();
   await expect.poll(snow).toEqual([true]);
   await page.reload();
@@ -42,7 +49,10 @@ test("winter effects are opt-in, limited to a visible header and respect reduced
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect.poll(snow).toEqual([]);
   if (isMobile) await menu.click();
-  await choice.selectOption("off");
+  await mode("Выкл.").click();
   await expect(page.locator("[data-winter]")).toHaveCount(0);
+  await mode("Декор").click();
+  await expect(page.locator("[data-winter]")).toHaveCount(1);
+  await expect(mode("Декор")).toHaveAttribute("aria-pressed", "true");
   expect(external).toEqual([]);
 });
