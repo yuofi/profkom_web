@@ -4,15 +4,6 @@ export interface TokenPair {
   token_type?: string;
 }
 
-export interface RefreshRequest {
-  refresh_token: string;
-}
-
-export interface RefreshResponse {
-    access_token: string;
-    refresh_token: string;
-}
-
 // То, что отправляется при регистрации пользователя
 export type Gender = "unspecified" | "female" | "male";
 export interface UserIn {
@@ -95,55 +86,9 @@ export interface MeOut extends ContactInfoOut  {
 }
 
 
-export interface ProfileUpdate {
+export interface ProfileUpdate extends Partial<ContactInfoIn> {
   gender?: Gender;
-  participation_periods?: { from_year: number; to_year: number }[];
-  surname?: string;
-  name?: string;
-  patronymic?: string;
-  kkr_name?: string;
-  group_number?: string;
-  location?: string;
-  blocks?: string;
-  phone?: string;
-  vk?: string;
-  tg?: string;
-  email?: string;
-  budget?: boolean;
-  in_profcom?: boolean;
-  photo_url?: string;
   events_roles?: string;
-}
-
-export interface ContactFilter {
-  gender?: Gender;
-  group_number?: number;
-  blocks?: string;
-  in_profcom?: boolean;
-  budget?: boolean;
-}
-
-export interface BlockOut {
-  name: string;
-  master: string;
-  hr: string;
-  cnt_of_human: number;
-  arr_of_human: number[];
-}
-
-export interface BlockIn {
-  name: string;
-  master: string;
-  hr?: string;
-  cnt_of_human?: number;
-  arr_of_human?: number[];
-}
-
-export interface BlockUpdate {
-  master?: string;
-  hr?: string;
-  cnt_of_human?: number;
-  arr_of_human?: number[];
 }
 
 export interface PgasEntryIn {
