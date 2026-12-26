@@ -1,4 +1,4 @@
-import { useId, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 import { isDemoMode } from "../../utils/demoData";
 import s from "./WinterPreference.module.css";
 
@@ -6,7 +6,9 @@ const key = "profkom:winter-mode";
 const motionQuery = "(prefers-reduced-motion: reduce)";
 type Mode = "off" | "static" | "snow";
 const enabled = () => isDemoMode || import.meta.env.VITE_WINTER_THEME === "true";
-const parse = (value: string | null): Mode => value === "off" || value === "snow" ? value : "static";
+const defaultMode: Mode = "snow";
+const parse = (value: string | null): Mode =>
+  value === "off" || value === "static" || value === "snow" ? value : defaultMode;
 
 // The header, both menus and the shell share one subscription and one storage read.
 const listeners = new Set<() => void>();
@@ -18,7 +20,7 @@ function read(): Mode {
   if (!enabled()) return "off";
   if (current) return current;
   try { current = temporary ?? parse(window.localStorage.getItem(key)); }
-  catch { current = "static"; }
+  catch { current = defaultMode; }
   return current;
 }
 
@@ -77,12 +79,32 @@ export function useWinterMode(): "static" | "snow" | undefined {
   return choice === "off" ? undefined : choice === "reduced" ? "static" : choice;
 }
 
+/** A single viewport-sized layer, independent of the current route and its header. */
+export function PageSnow() {
+  const choice = useChoice();
+  const layer = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const node = layer.current;
+    if (choice !== "snow" || !node) return;
+    const sync = () => node.toggleAttribute("data-running", !document.hidden);
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      node.removeAttribute("data-running");
+    };
+  }, [choice]);
+
+  if (choice !== "snow" && choice !== "reduced") return null;
+  return <span ref={layer} aria-hidden="true" className={s.snow} data-page-snow="" />;
+}
+
 const modes = [
   { value: "off", label: "Выкл.", title: "Отключить зимнее оформление",
     icon: "M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0ZM6 6l12 12" },
   { value: "static", label: "Декор", title: "Показать украшения без снегопада",
     icon: "m12 2-6 8h3l-5 7h16l-5-7h3zM12 17v4" },
-  { value: "snow", label: "Снег", title: "Показать украшения и снегопад в шапке",
+  { value: "snow", label: "Снег", title: "Показать украшения и снегопад на всей странице",
     icon: "M12 2v20M4 7l16 10M4 17 20 7M9 4l3 3 3-3M9 20l3-3 3 3M4 11l4-1-1-4M17 18l-1-4 4-1M4 13l4 1-1 4M17 6l-1 4 4 1" },
 ] as const;
 
@@ -105,7 +127,7 @@ export function WinterPreference() {
           </button>
         ))}
       </div>
-      {reduced && <small id={hint}>Снег не движется по настройкам системы.</small>}
+      {reduced && <small id={hint} role="status">Снежинки неподвижны по настройкам системы. Чтобы они двигались, отключите уменьшение движения.</small>}
     </div>
   );
 }

@@ -43,30 +43,57 @@ async function press(group: HTMLElement, name: string) {
   await act(async () => within(group).getByRole("button", { name }).click());
 }
 
-it("starts static, shares the selection across menus and restores it while loading", async () => {
-  localStorage.setItem(key, "unknown");
+it("defaults to snow, shares explicit choices across menus and restores them while loading", async () => {
   const { desktop, mobile, shell } = await open();
-  expect(shell.dataset.winter).toBe("static");
+  expect(shell.dataset.winter).toBe("snow");
+  expect(localStorage.getItem(key)).toBeNull();
   for (const group of [desktop, mobile]) {
     const buttons = within(group).getAllByRole("button");
     expect(buttons.map(b => b.textContent)).toEqual(["Выкл.", "Декор", "Снег"]);
     expect(buttons.every(b => b.title && b.hasAttribute("aria-pressed"))).toBe(true);
-    expect(selected(group)).toBe("Декор");
+    expect(selected(group)).toBe("Снег");
   }
   await press(mobile, "Выкл.");
   expect(selected(desktop)).toBe("Выкл.");
   expect(shell.hasAttribute("data-winter")).toBe(false);
-  await press(desktop, "Снег");
-  expect(selected(mobile)).toBe("Снег");
-  expect(localStorage.getItem(key)).toBe("snow");
+  await press(desktop, "Декор");
+  expect(selected(mobile)).toBe("Декор");
+  expect(localStorage.getItem(key)).toBe("static");
   await page!.cleanup();
   page = await mountWorkspace(<WorkspaceSkeleton />);
-  expect(page.container.querySelector("[data-winter]")?.getAttribute("data-winter")).toBe("snow");
+  expect(page.container.querySelector("[data-winter]")?.getAttribute("data-winter")).toBe("static");
   await act(async () => {
     localStorage.removeItem(key);
     window.dispatchEvent(new StorageEvent("storage", { key }));
   });
-  expect(page.container.querySelector("[data-winter]")?.getAttribute("data-winter")).toBe("static");
+  expect(page.container.querySelector("[data-winter]")?.getAttribute("data-winter")).toBe("snow");
+});
+
+it.each([
+  ["off", "Выкл."], ["static", "Декор"], ["snow", "Снег"], ["unknown", "Снег"],
+])("loads a stored mode of %s without overwriting it", async (stored, label) => {
+  localStorage.setItem(key, stored);
+  const { desktop, shell } = await open();
+  expect(selected(desktop)).toBe(label);
+  expect(!!shell.querySelector("[data-page-snow]")).toBe(label === "Снег");
+  expect(localStorage.getItem(key)).toBe(stored);
+});
+
+it("stops the page layer in hidden tabs and removes it when leaving snow mode", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const { desktop, shell } = await open();
+  const layer = shell.querySelector("[data-page-snow]")!;
+  expect(layer.hasAttribute("data-running")).toBe(true);
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(layer.hasAttribute("data-running")).toBe(false);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(layer.hasAttribute("data-running")).toBe(true);
+  await press(desktop, "Декор");
+  expect(shell.querySelector("[data-page-snow]")).toBeNull();
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(layer.hasAttribute("data-running")).toBe(false);
 });
 
 it("respects reduced motion without forgetting the selected option", async () => {
@@ -77,6 +104,8 @@ it("respects reduced motion without forgetting the selected option", async () =>
   expect(selected(desktop)).toBe("Снег");
   expect(shell.dataset.winter).toBe("static");
   const snow = within(desktop).getByRole("button", { name: "Снег" });
+  const layer = shell.querySelector("[data-page-snow]")!;
+  expect(layer.hasAttribute("data-running")).toBe(false);
   expect(document.getElementById(snow.getAttribute("aria-describedby")!)?.textContent).toContain("настройкам системы");
   await act(async () => {
     media.matches = false;
@@ -91,6 +120,7 @@ it("keeps the setting usable without storage", async () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(fail);
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(fail);
   const { desktop, mobile, shell } = await open();
+  expect(selected(desktop)).toBe("Снег");
   await press(desktop, "Выкл.");
   expect(shell.hasAttribute("data-winter")).toBe(false);
   expect(selected(mobile)).toBe("Выкл.");

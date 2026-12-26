@@ -10,7 +10,7 @@ import { personName } from "../../utils/personName";
 import { can, isWorkingSession, useSession } from "../../utils/session";
 import { supportApi } from "../../utils/api/support.api";
 import { canRetainData } from "../../utils/api/request";
-import { useWinterMode, WinterPreference } from "./WinterPreference";
+import { PageSnow, useWinterMode, WinterPreference } from "./WinterPreference";
 import { KkrPractice } from "./KkrPractice";
 import { PageErrorBoundary } from "./PageErrorBoundary";
 import { NotificationBell } from "./NotificationBell";
@@ -148,6 +148,7 @@ export function WorkspaceLayout({ children }: { children?: ReactNode } = {}) {
   );
   return (
     <div className={s.shell} data-winter={winter} style={{ "--section": `var(--accent-${section.tone})` } as CSSProperties}>
+      <PageSnow />
       <NavigationProgress />
       <KkrPractice />
       <aside ref={registerSideMenu ?? undefined} className={s.sidebar}>

@@ -9,17 +9,20 @@ export function HeaderSnow() {
 
   useEffect(() => {
     const layer = ref.current;
-    if (!enabled || !layer?.parentElement || typeof IntersectionObserver === "undefined") return;
-    let visible = false;
+    if (!enabled || !layer?.parentElement) return;
+    // Start on the same frame as the page snow. Waiting for the first
+    // intersection callback can interleave the two 12 fps animations.
+    let visible = true;
     const sync = () => layer.toggleAttribute("data-running", visible && !document.hidden);
-    const observer = new IntersectionObserver(entries => {
+    sync();
+    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
       visible = entries[entries.length - 1].isIntersecting;
       sync();
     });
-    observer.observe(layer.parentElement);
+    observer?.observe(layer.parentElement);
     document.addEventListener("visibilitychange", sync);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       document.removeEventListener("visibilitychange", sync);
     };
   }, [enabled]);

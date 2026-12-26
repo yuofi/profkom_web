@@ -1451,8 +1451,7 @@ span.cardIcon {
   }
 }
 
-/* Move a single 240px repeat behind the controls. Both the noise and the
-   illustration stay still; the viewport has no animated background. */
+/* The header illustration covers the page snow. Move only its own texture. */
 .headerSnow { display: none; }
 @media screen and (prefers-reduced-motion: no-preference) {
   [data-winter="snow"] .header:has(> .headerSnow) {

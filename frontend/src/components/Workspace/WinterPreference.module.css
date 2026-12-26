@@ -1,3 +1,38 @@
+.snow { display: none; }
+
+/* Clip the moving texture to the viewport, including the horizontal drift.
+   The wrapper stays behind the UI without changing the stacking of menus. */
+@media screen {
+  .snow {
+    display: block;
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: -1;
+  }
+  .snow::before {
+    content: "";
+    position: absolute;
+    inset: -240px -6px 0;
+    background: url("/winter/flurries.svg") repeat;
+    opacity: .46;
+  }
+}
+
+@media (forced-colors: active) {
+  .snow { display: none; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Travel one tile per cycle. Each half takes 48 steps in four seconds. */
+  .snow[data-running]::before { animation: pageSnow 8s steps(48) infinite; }
+}
+@keyframes pageSnow {
+  from { transform: translate3d(-6px, 0, 0); }
+  50% { transform: translate3d(6px, 120px, 0); }
+  to { transform: translate3d(-6px, 240px, 0); }
+}
+
 .setting {
   margin: 7px 3px 4px;
   min-width: 0;
