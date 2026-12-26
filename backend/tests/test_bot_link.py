@@ -399,17 +399,28 @@ def test_a_new_vk_replaces_the_old_one(client, enabled, make_user):
     assert link(client, other, 100)["user_id"] == other.user_id  # the old VK is free
 
 
-def test_messages_allowed_null_keeps_the_known_value_and_means_allowed_for_a_new_link(client, enabled, make_user):
+@pytest.fixture
+def event_time():
+    """Equal event offsets must stay equal even across a wall-clock second."""
+    base = datetime.now(timezone.utc)
+
+    def stamp(minutes=0):
+        return bot_api.stamp(base + timedelta(minutes=minutes))
+
+    return stamp
+
+
+def test_messages_allowed_null_keeps_the_known_value_and_means_allowed_for_a_new_link(client, enabled, make_user, event_time):
     user = make_user()
-    assert link(client, user, 100, messages=None, when=at(-5))["state"] == "ok"
+    assert link(client, user, 100, messages=None, when=event_time(-5))["state"] == "ok"
     assert row(user.user_id)["messages_allowed"] is True
-    report(client, vk_events=[ev(100, "message_deny", at(-4))])
-    again = link(client, user, 100, messages=None, token="ok", when=at(-3))
-    assert again["state"] == "messages_denied" and row(user.user_id)["messages_at"] == at(-4)
+    report(client, vk_events=[ev(100, "message_deny", event_time(-4))])
+    again = link(client, user, 100, messages=None, token="ok", when=event_time(-3))
+    assert again["state"] == "messages_denied" and row(user.user_id)["messages_at"] == event_time(-4)
     # The same VK again: a confirmation older than the stored values does not win.
-    assert link(client, user, 100, messages=True, token="missing", when=at(-6))["state"] == "messages_denied"
+    assert link(client, user, 100, messages=True, token="missing", when=event_time(-6))["state"] == "messages_denied"
     assert row(user.user_id)["token_status"] == "ok"
-    assert link(client, user, 100, messages=True, token="ok", when=at(-1))["state"] == "ok"
+    assert link(client, user, 100, messages=True, token="ok", when=event_time(-1))["state"] == "ok"
 
 
 def test_failed_confirmations_are_limited_per_vk_and_in_all(client, enabled, make_user, monkeypatch):
@@ -447,31 +458,31 @@ def test_failed_confirmations_are_limited_per_vk_and_in_all(client, enabled, mak
 
 # ───────────────────────────── events in the report ─────────────────────────────
 
-def test_events_apply_to_a_linked_vk_in_the_order_of_their_time(client, enabled, make_user):
+def test_events_apply_to_a_linked_vk_in_the_order_of_their_time(client, enabled, make_user, event_time):
     user = make_user()
-    link(client, user, 100, when=at(-10))
-    report(client, vk_events=[ev(100, "message_deny", at(-9))])
-    assert state(user.user_id) == "messages_denied" and row(user.user_id)["messages_at"] == at(-9)
-    report(client, vk_events=[ev(100, "message_allow", at(-9.5))])  # older than the stored value
+    link(client, user, 100, when=event_time(-10))
+    report(client, vk_events=[ev(100, "message_deny", event_time(-9))])
+    assert state(user.user_id) == "messages_denied" and row(user.user_id)["messages_at"] == event_time(-9)
+    report(client, vk_events=[ev(100, "message_allow", event_time(-9.5))])  # older than the stored value
     assert state(user.user_id) == "messages_denied"
-    report(client, vk_events=[ev(100, "message_allow", at(-8)), ev(100, "message_deny", at(-8))])  # the last of equal times
+    report(client, vk_events=[ev(100, "message_allow", event_time(-8)), ev(100, "message_deny", event_time(-8))])  # the last of equal times
     assert state(user.user_id) == "messages_denied"
-    report(client, vk_events=[ev(100, "message_deny", at(-7)), ev(100, "message_allow", at(-7))])
+    report(client, vk_events=[ev(100, "message_deny", event_time(-7)), ev(100, "message_allow", event_time(-7))])
     assert state(user.user_id) == "ok"
-    report(client, tokens=[tk(100, "missing", at(-6))])
+    report(client, tokens=[tk(100, "missing", event_time(-6))])
     assert state(user.user_id) == "token_missing"
-    report(client, tokens=[tk(100, "invalid", at(-6))])  # not before the stored time: applies
+    report(client, tokens=[tk(100, "invalid", event_time(-6))])  # not before the stored time: applies
     assert state(user.user_id) == "token_invalid"
-    report(client, tokens=[tk(100, "unknown", at(-5))])
+    report(client, tokens=[tk(100, "unknown", event_time(-5))])
     assert state(user.user_id) == "ok"
-    report(client, vk_events=[ev(100, "message_deny", at(-4))], tokens=[tk(100, "missing", at(-4))])
+    report(client, vk_events=[ev(100, "message_deny", event_time(-4))], tokens=[tk(100, "missing", event_time(-4))])
     assert state(user.user_id) == "messages_denied"
-    report(client, vk_events=[ev(100, "message_allow", at(-3))])
+    report(client, vk_events=[ev(100, "message_allow", event_time(-3))])
     assert state(user.user_id) == "token_missing"
-    report(client, tokens=[tk(100, "ok", at(-2))], vk_events=[ev(100, "message_typing", at(-1))])
+    report(client, tokens=[tk(100, "ok", event_time(-2))], vk_events=[ev(100, "message_typing", event_time(-1))])
     stored = row(user.user_id)
-    assert (state(user.user_id), stored["messages_at"], stored["token_status"], stored["token_at"]) == ("ok", at(-3), "ok", at(-2))
-    report(client, tokens=[tk(100, "revoked", at())])  # an unknown status is skipped
+    assert (state(user.user_id), stored["messages_at"], stored["token_status"], stored["token_at"]) == ("ok", event_time(-3), "ok", event_time(-2))
+    report(client, tokens=[tk(100, "revoked", event_time())])  # an unknown status is skipped
     assert row(user.user_id)["token_status"] == "ok"
 
 
