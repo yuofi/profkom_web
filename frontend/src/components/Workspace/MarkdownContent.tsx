@@ -150,7 +150,6 @@ const components: Components = {
     ) : className === "language-chip" && !sectionAnchors ? (
       <ContactChip
         initialContent={String(children).replace(/\n$/, "")}
-        mode="view"
       />
     ) : className === "language-chip" && sectionAnchors ? <code>{String(children)}</code> : className?.startsWith("language-") ? (
       <Suspense fallback={<code className={className}>{String(children)}</code>}><MarkdownCode className={className} source={String(children)} /></Suspense>

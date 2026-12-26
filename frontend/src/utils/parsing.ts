@@ -1,23 +1,18 @@
-import { type ContactInfo } from "../components/ContactChip/ContactChip";
-
-export const stringifyContent = (info: ContactInfo): string => {
-  return [
-    `Фамилия: ${info.surname}`,
-    `Имя: ${info.name}`,
-    `Отчество: ${info.patronymic}`,
-    `ККР: ${info.kkr_name}`,
-    `Группа: ${info.group}`,
-    `Место жительства: ${info.residence}`,
-    `Блоки: ${info.blocks}`,
-    `Телефон: ${info.phone}`,
-    `ВК: ${info.vk}`,
-    `ТГ: ${info.tg}`,
-    `Почта: ${info.email}`,
-    `Форма обучения: ${info.education}`,
-    `Фото: ${info.photo_url || ''}`,
-  ].join('\n');
-};
-
+interface ContactInfo {
+  surname: string;
+  name: string;
+  patronymic: string;
+  kkr_name: string;
+  group: string;
+  residence: string;
+  blocks: string;
+  phone: string;
+  vk: string;
+  tg: string;
+  email: string;
+  education: string;
+  photo_url: string;
+}
 
 export const parseContent = (content: string): ContactInfo => {
   const lines = content.split('\n');
@@ -67,22 +62,6 @@ export const parseContent = (content: string): ContactInfo => {
   });
 
   return info;
-};
-
-export const extractContactsFromMarkdown = (mdText: string): ContactInfo[] => {
-  // Ищем всё, что находится между ```chip и ```
-  // \s*(\r?\n)? позволяет корректно обрабатывать разные переносы строк и пробелы после ```chip
-  const regex = /```chip\s*(\r?\n)?([\s\S]*?)```/g;
-  const contacts: ContactInfo[] = [];
-  let match;
-
-  while ((match = regex.exec(mdText)) !== null) {
-    const rawContent = match[2]; // Текст внутри чипа (группа 2)
-    const parsedInfo = parseContent(rawContent);
-    contacts.push(parsedInfo);
-  }
-
-  return contacts;
 };
 
 export const parseProfileUrl = (input: string, prefix: string): string => {
