@@ -1,3 +1,4 @@
+import { isFeedbackQueue, isReservedQueue } from "../utils/feedbackQueues";
 /** Development/test transport. Synthetic state is discarded on reload; no KKR calculations. */
 import { guideCollection } from "./guideCollection";
 import { publicStatus } from "../pages/Workspace/trackerStatus";
@@ -10,7 +11,7 @@ import { broadcastMock } from "./broadcasts";
 import { botConsoleMock } from "./botConsole";
 import { meritJournalMock } from "./meritJournal";
 import { blockLifecycleMock } from "./blockLifecycle";
-import { registrationFieldsSchema } from "../utils/contactFields";
+import { normalizeTelegram, normalizeVk, registrationFieldsSchema } from "../utils/contactFields";
 import { criteriaFactors, criteriaKeys } from "../utils/kkrCriteria";
 import type { BlockKkr, BlockKkrPerson } from "../utils/api/kkr.api";
 import {
@@ -444,7 +445,7 @@ export function installMockTransport(
   /** The queue's team, its event season and the creation rule of POST /tasks (owner 2026-11-08, В8). */
   const queuePlace = (queue: TaskQueue): Pick<TaskQueue, "scope_title" | "season" | "task_creation"> => {
     const states = new Set(state.seasons.map(season => season.state)), creation = (reason: TaskQueueCreation["reason"]): TaskQueueCreation => ({ available: reason === null, reason });
-    const service = queue.key === "KKR" || queue.key === "WEBSUPPORT", scope = queue.scope;
+    const service = isReservedQueue(queue.key), scope = queue.scope;
     const place = (scope_title: string | null, season: TaskQueue["season"], reason: TaskQueueCreation["reason"]) => ({ scope_title, season, task_creation: service ? null : creation(reason) });
     if (!scope) return place(null, null, states.has("planned") || states.has("open") ? null : "no_season");
     if (scope.kind === "chair") return place("Работа председателя", null, states.has("open") ? null : "no_open_season");
@@ -575,13 +576,13 @@ export function installMockTransport(
       if (task.queue?.key !== "KKR") {
         if (assignee) task.capabilities.push("remove_self_task_assignee");
         const editor = publicTaskWritable(task) && task.capabilities.includes("edit_task");
-        if (!assignmentOnly && (editor || participant && season?.state !== "closed" && (queue?.key !== "WEBSUPPORT" || queueAccess))) {
+        if (!assignmentOnly && (editor || participant && season?.state !== "closed" && (!isFeedbackQueue(queue?.key) || queueAccess))) {
           task.capabilities.push("add_task_watcher", "remove_task_watcher");
           if (task.assignees?.length) task.capabilities.push("remove_task_assignee");
           if (task.status !== "cancelled") task.capabilities.push("assign_task_participants");
         }
       }
-      const supportTask = task.queue?.key === "WEBSUPPORT";
+      const supportTask = isFeedbackQueue(task.queue?.key);
       if (task.queue?.key !== "KKR" && season?.state !== "closed" && (!supportTask || queueAccess && assignee)) {
         task.capabilities.push("add_task_links");
         if (!supportTask && queue && !queue.deleted_at && readsQueue(queue) && queuePlace(queue).task_creation?.available
@@ -608,7 +609,7 @@ export function installMockTransport(
       .filter(key => key.startsWith(prefix)).map(key => Number(key.slice(prefix.length)));
     return prefix + (Math.max(0, ...used) + 1);
   };
-  const movable = (task: Task) => !!task.queue && !["KKR","WEBSUPPORT"].includes(task.queue.key)
+  const movable = (task: Task) => !!task.queue && !isReservedQueue(task.queue.key)
     && state.seasons.find(season => season.season_id === task.season_id)?.state !== "closed"
     && (task.capabilities.includes("edit_task") || task.created_by?.user_id === state.session.user_id);
   const moveTargets = (task: Task) => state.queues.filter(queue => queue.queue_id !== task.queue?.queue_id &&
@@ -619,12 +620,12 @@ export function installMockTransport(
     [task, other].some(item => publicTaskWritable(item) && item.capabilities.includes("edit_task"));
   const ownStartEditable = (task: Task) => state.session.account_state === "active"
     && task.created_by?.user_id === state.session.user_id && task.task_type !== "backlog"
-    && !["KKR", "WEBSUPPORT"].includes(task.queue?.key ?? "") && readsTask(task);
+    && !isReservedQueue(task.queue?.key ?? "") && readsTask(task);
   const canCloseTeamTask = (task: Task) => {
     // Delegating closure does not delegate cancellation or reopening.
     const teamQueue = state.queues.find(q => q.queue_id === task.queue?.queue_id);
     return teamQueue && teamQueue.scope?.kind === task.scope.kind && teamQueue.scope.id === task.scope.id
-      && !teamQueue.deleted_at && !["KKR", "WEBSUPPORT"].includes(teamQueue.key)
+      && !teamQueue.deleted_at && !isReservedQueue(teamQueue.key)
       && readsQueue(teamQueue) && state.seasons.find(s => s.season_id === task.season_id)?.state !== "closed"
       && (task.scope.kind === "block" && state.blocks.some(b => b.block_id === task.scope.id && leadsTeam(b.master))
         || task.scope.kind === "subevent" && state.subevents.some(s => s.subevent_id === task.scope.id && s.leaders.some(leadsTeam)));
@@ -885,7 +886,15 @@ export function installMockTransport(
         if (selected.some(person => !person)) return fail(409, "contact_selection_changed", "Обновите список");
         if (data.format === "xlsx") return fail(503, "demo_only", "Скачивание доступно с подключённым сервером");
         const column = (data.fields as string[])[0];
-        return [200, { values: selected.map(p => column === "name" ? p!.kkr_name : p![column as keyof typeof state.profile]).filter(Boolean) }];
+        return [200, { values: selected.map(p => {
+          if (column === "name") return p!.kkr_name;
+          if (column === "tg" && p!.tg) return "@" + normalizeTelegram(p!.tg).replace(/^@/, "");
+          if (column === "vk" && p!.vk) {
+            const handle = normalizeVk(p!.vk).replace("https://vk.ru/", "");
+            return "@" + (/^\d+$/.test(handle) ? "id" : "") + handle;
+          }
+          return p![column as keyof typeof state.profile];
+        }).filter(Boolean) }];
       }
       return [200, byId ? rows : rows.map(({ user_id, surname, name, patronymic, group_number, blocks, in_profcom, photo_url }) =>
         ({ user_id, surname, name, patronymic, group_number, blocks, in_profcom, photo_url }))];
@@ -1324,7 +1333,7 @@ export function installMockTransport(
           && state.events.find((e) => e.event_id === x.event_id)?.report_series_id === parentSeries))
           return fail(422, "invalid_input", "Invalid report_series_id for subevent: must be child series of parent event");
         const key = typeof data.queue_key === "string" && data.queue_key ? data.queue_key : `Q${sequence + 1}`;
-        if (["KKR","WEBSUPPORT"].includes(key) || state.queues.some(queue => queue.key === key)) return fail(409, "queue_key_conflict", "Ключ уже используется");
+        if (isReservedQueue(key) || state.queues.some(queue => queue.key === key)) return fail(409, "queue_key_conflict", "Ключ уже используется");
         const responsible = state.people.find(person => person.user_id === data.responsible_user_id);
         if (data.responsible_user_id && !responsible) return fail(422, "inactive_user", "Выберите действующего участника");
         const sub: Subevent = {
@@ -1464,7 +1473,7 @@ export function installMockTransport(
         if (!queueCreateScopes().some(item => item.kind === scope.kind && item.id === scope.id)) return denied();
         if (!/^[A-Z][A-Z0-9]{0,31}$/.test(String(data.key))) return fail(422, "validation_error", "Проверьте ключ очереди");
         if (data.key === "KKR") return fail(409, "control_queue_conflict", "Ключ KKR зарезервирован");
-        if (data.key === "WEBSUPPORT" || state.queues.some(q => q.key === data.key)) return fail(409, "queue_key_conflict", "Ключ очереди уже занят");
+        if (isFeedbackQueue(data.key) || state.queues.some(q => q.key === data.key)) return fail(409, "queue_key_conflict", "Ключ очереди уже занят");
         const owner = data.owner_user_id === undefined ? state.user : state.people.find(p => p.user_id === Number(data.owner_user_id));
         if (!owner || owner.user_id !== state.session.user_id) return denied();
         const queue: TaskQueue = { queue_id: id("queue"), name: String(data.name), key: String(data.key), scope: data.scope ? clone(data.scope) as TaskQueue["scope"] : null, owner: clone(owner), is_private: !!data.is_private, revision: 1, created_at: mockNow, access: "granted", can_request_access: false, access_request_status: null, capabilities: ["create_task", ...(owner.user_id === state.session.user_id ? ["manage_queue", "view_queue_requests"] : [])] };
@@ -1626,7 +1635,7 @@ export function installMockTransport(
         if (mismatch(initialLink, linked)) return conflict();
         const { kind } = initialLink;
         if (!["related", "blocks", "blocked_by", "epic", "epic_member"].includes(kind)) return fail(422, "invalid_input", "Неизвестный тип связи");
-        const supportReference = kind === "related" && state.queues.some(queue => queue.key === "WEBSUPPORT"
+        const supportReference = kind === "related" && state.queues.some(queue => isFeedbackQueue(queue.key)
           && [linked.queue?.queue_id, selectedQueue?.queue_id].includes(queue.queue_id) && readsQueue(queue));
         if (linked.season_id !== task.season_id && !supportReference) return fail(422, "invalid_input", "Связанные задачи должны быть в одном сезоне");
         let source = linked, target = task;
@@ -1703,7 +1712,7 @@ export function installMockTransport(
       const taskQueue = state.queues.find(queue => queue.queue_id === task.queue?.queue_id);
       const managesAccess = task.created_by?.user_id === state.session.user_id || taskQueue?.owner?.user_id === state.session.user_id;
       const mayInviteAssignee = () => {
-        if (taskQueue?.key === "WEBSUPPORT" || taskQueue?.key === "KKR") return false;
+        if (isReservedQueue(taskQueue?.key)) return false;
         if (managesAccess) return true;
         if (!taskQueue || taskQueue.deleted_at || !readsQueue(taskQueue)
           || state.seasons.some(season => season.season_id === task.season_id && season.state === "closed")) return false;
@@ -1866,9 +1875,9 @@ export function installMockTransport(
           task.revision++;other.revision++;rememberLink(task, other, false);rememberLink(other, task, false);
         };
         if (replacing && data.kind === null) { removePrevious();return [200, visibleTask(task)]; }
-        const supportQueue = state.queues.find(queue => queue.key === "WEBSUPPORT" && [task.queue?.queue_id, other.queue?.queue_id].includes(queue.queue_id));
+        const supportQueue = state.queues.find(queue => isFeedbackQueue(queue.key) && [task.queue?.queue_id, other.queue?.queue_id].includes(queue.queue_id));
         const supportReference = data.kind === "related" && supportQueue && readsQueue(supportQueue);
-        if (other.queue?.key === "WEBSUPPORT" && !editor && !previousChild && !supportReference) return denied();
+        if (isFeedbackQueue(other.queue?.key) && !editor && !previousChild && !supportReference) return denied();
         if (other.task_id === task.task_id || other.season_id !== task.season_id && !supportReference) return fail(422, "invalid_input", "Недопустимая связь задач");
         if (other.season_id !== task.season_id && state.seasons.find(season => season.season_id === other.season_id)?.state === "closed"
             && !(publicTaskWritable(other) && other.capabilities.includes("edit_task"))) return denied();
@@ -3073,7 +3082,7 @@ export function installMockTransport(
     if (path === "/participation") {
       const uid = state.session.user_id;
       const teams = participantTeams(uid, { includeBlockHr: true });
-      const links = (kind: string, id: string) => state.queues.filter(q => !q.deleted_at && !["KKR", "WEBSUPPORT"].includes(q.key)
+      const links = (kind: string, id: string) => state.queues.filter(q => !q.deleted_at && !isReservedQueue(q.key)
         && q.scope?.kind === kind && q.scope.id === id && readsQueue(q)).map(({ queue_id, key, name }) => ({ queue_id, key, name }));
       const shortcuts = [
         ...teams.blocks.map(b => ({ team_id: b.block_id, kind: "block", queues: links("block", b.block_id), tasks: false,

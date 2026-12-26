@@ -336,6 +336,7 @@ def run_auth(api: Api, rep: Report, args) -> Optional[str]:
         "phone": "+79990000000",
         "vk": "https://vk.com/id1",
         "funding": "budget",
+        "gender": "male",
         "residence": "Проверка",
     }
 

@@ -7,7 +7,7 @@ import { profileFeaturesApi, type AvatarSelection, type ProfileEditorData } from
 import { ProfileAvatarDraft } from "../../components/Workspace/ProfileAvatarDraft";
 import { FormTextField } from "../../components/Form/FormTextFiled";
 import { FormSelectField } from "../../components/Form/FormSelectField";
-import { genderOptions, fundingLabels, personName } from "../../utils/contactFields";
+import { genderChoices, genderField, fundingLabels, personName } from "../../utils/contactFields";
 import { useForm } from "../../components/Form/Form";
 import { FormikProvider } from "formik";
 import { Button } from "../../components/Button/Button";
@@ -73,7 +73,7 @@ export const ProfileEditPage = () => {
       name: user?.name || "",
       patronymic: user?.patronymic || "",
       group_number: user?.group_number ? String(user.group_number) : "",
-      gender: user?.gender ?? "unspecified",
+      gender: user?.gender === "unspecified" ? "" : user?.gender ?? "",
       budget: user?.budget ? "Бюджет" : "Контракт",
       location: user?.location || "",
       phone: user?.phone || "",
@@ -97,7 +97,7 @@ export const ProfileEditPage = () => {
         vk: clean.vk,
         tg: clean.tg,
         email: clean.email,
-        gender: clean.gender,
+        gender: genderField.parse(clean.gender),
         budget: values.budget === "Бюджет",
       };
       await updateMutation.mutateAsync(updateData);
@@ -113,7 +113,7 @@ export const ProfileEditPage = () => {
       const contact = saved.contact;
       profileFormik.resetForm({ values: {
         surname: contact.surname || "", name: contact.name || "", patronymic: contact.patronymic || "",
-        gender: contact.gender ?? "unspecified",
+        gender: contact.gender === "unspecified" ? "" : contact.gender ?? "",
         group_number: contact.group_number ? String(contact.group_number) : "", budget: contact.budget ? "Бюджет" : "Контракт",
         location: contact.location || "", phone: contact.phone || "", tg: contact.tg || "", email: contact.email || "",
         vk: contact.vk || "", photo_url: contact.photo_url || "",
@@ -130,7 +130,7 @@ export const ProfileEditPage = () => {
         name: user.name || "",
         patronymic: user.patronymic || "",
         group_number: user.group_number ? String(user.group_number) : "",
-        gender: user.gender ?? "unspecified",
+        gender: user.gender === "unspecified" ? "" : user.gender ?? "",
         budget: user.budget ? "Бюджет" : "Контракт",
         location: user.location || "",
         phone: user.phone || "",
@@ -239,7 +239,7 @@ export const ProfileEditPage = () => {
                     <FormTextField name="surname" label="Фамилия" color="on-surface" />
                     <FormTextField name="name" label="Имя" color="on-surface" />
                     <FormTextField name="patronymic" label="Отчество" color="on-surface" />
-                    <FormSelectField name="gender" label="Пол (необязательно)" options={genderOptions} />
+                    <FormSelectField name="gender" label="Пол" required options={genderChoices} />
                     <small className={s.muted}>Участники смогут найти вас по этому фильтру в контактах.</small>
                   </div>
                 </Card>

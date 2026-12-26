@@ -8,7 +8,7 @@ import { text, type Values } from "./formValues";
 import a from "./RegistrationForm.module.css";
 import { can } from "../../utils/session";
 import s from "./Workspace.module.css";
-import { genderOptions, fundingLabels, registrationFieldsSchema, registrationLabels } from "../../utils/contactFields";
+import { genderChoices, fundingLabels, registrationFieldsSchema, registrationLabels } from "../../utils/contactFields";
 import { ApiError } from "../../utils/api/request";
 const steps = [
   { title: "Личные данные", fields: ["surname", "name", "patronymic", "no_patronymic", "gender"] },
@@ -17,7 +17,7 @@ const steps = [
 ] as const;
 const parsedFields = (v: Values) => registrationFieldsSchema.safeParse({
   ...Object.fromEntries(Object.keys(registrationLabels).map(k => [k, text(v, k)])),
-  gender: text(v, "gender") || "unspecified",
+  gender: text(v, "gender"),
   no_patronymic: text(v, "no_patronymic") === "true", funding: text(v, "funding"),
 });
 export function RegistrationForm({
@@ -42,8 +42,8 @@ export function RegistrationForm({
           onChangeValues: values => text(values, "no_patronymic") === "true" ? { ...values, patronymic: "" } : values },
       ];
     }),
-    { name: "gender", label: "Пол (необязательно)", type: "select", options: genderOptions, omitEmptyOption: true,
-      value: application.fields.gender ?? "unspecified", hint: "Участники смогут найти вас по этому фильтру в контактах." },
+    { name: "gender", label: "Пол", type: "select", options: genderChoices, required: true,
+      value: application.fields.gender === "unspecified" ? "" : application.fields.gender ?? "", hint: "Участники смогут найти вас по этому фильтру в контактах." },
     {
       name: "funding",
       label: "Основа обучения",
@@ -66,7 +66,7 @@ export function RegistrationForm({
         fields={fields}
         requiredIndicator="none"
         steps={steps}
-        stepHint={<p className={a.hint}><span aria-hidden="true">i</span><span><strong>Все поля обязательны, кроме пола.</strong> Если отчества нет, отметьте это отдельной галочкой.</span></p>}
+        stepHint={<p className={a.hint}><span aria-hidden="true">i</span><span><strong>Все поля обязательны.</strong> Если отчества нет, отметьте это отдельной галочкой.</span></p>}
         validateValues={values => {
           const result = parsedFields(values);
           return result.success ? {} : Object.fromEntries(result.error.issues.map(issue => [String(issue.path[0]), issue.message]));

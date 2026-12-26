@@ -104,6 +104,7 @@ class Settings(BaseSettings):
 
     # Optional initial assignee for new WEBSUPPORT tickets; must be current support staff.
     SUPPORT_DEFAULT_ASSIGNEE_USER_ID: PositiveInt | None = None
+    ACHIEVEMENT_IDEAS_ASSIGNEE_USER_ID: PositiveInt | None = None
 
     @field_validator("ROOT_LOGIN")
     @classmethod

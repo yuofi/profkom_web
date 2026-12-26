@@ -1,3 +1,4 @@
+import { isReservedQueue } from "../../utils/feedbackQueues";
 import { TrackerHomeLink } from "../../components/Workspace/TrackerHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { useEffect, useState, type MouseEvent, type KeyboardEvent } from "react";
@@ -119,7 +120,7 @@ function Owner({ user }: { user: UserRef }) {
   return <div className={s.owner}><small>Владелец очереди</small><UserChip user={user} /></div>;
 }
 /** A Latin capital first, then capitals or digits (owner 2026-11-08, В9); the server checks the same and the reserved keys. */
-const QUEUE_KEY = /^[A-Z][A-Z0-9]{0,31}$/, RESERVED_QUEUE_KEYS = ["KKR", "WEBSUPPORT"];
+const QUEUE_KEY = /^[A-Z][A-Z0-9]{0,31}$/;
 function QueueCreateForm({ catalog }: { catalog: TaskQueueCatalog }) {
   const { perform } = useWorkspaceActions();const navigate = useNavigate();
   const scopes = catalog.create_scopes ?? [];
@@ -131,7 +132,7 @@ function QueueCreateForm({ catalog }: { catalog: TaskQueueCatalog }) {
   ]} submitLabel="Создать очередь" resetOnSuccess allowExitSave={false} onSubmit={async values => {
     const key = text(values, "key").trim().toUpperCase();
     if (!QUEUE_KEY.test(key)) throw Error("Ключ начинается с латинской буквы и содержит только латинские буквы A–Z и цифры, не более\u00a032 символов");
-    if (RESERVED_QUEUE_KEYS.includes(key)) throw Error(`Ключ ${key} зарезервирован для служебной очереди. Выберите другой ключ`);
+    if (isReservedQueue(key)) throw Error(`Ключ ${key} зарезервирован для служебной очереди. Выберите другой ключ`);
     const chosen = text(values, "scope");const scope = scopes.find(item => JSON.stringify([item.kind, item.id]) === chosen);
     if (!scope) throw Error("Выберите команду, которой вы руководите");
     const result = await perform(() => taskQueuesApi.create({ name: text(values, "name").trim(), key, scope, is_private: text(values, "visibility") === "private" }));navigate(getTaskQueueRoute(result));
@@ -180,6 +181,6 @@ function QueueAccessScreen({ error, refresh }: { error: ReturnType<typeof normal
   const queue = details && typeof details === "object" ? details as Record<string, unknown> : {};
   const id = typeof queue.queue_id === "string" ? queue.queue_id : null;
   const pending = error.fields.access_request_status === "pending";
-  const name = typeof queue.name === "string" ? queue.name : "Очередь недоступна", service = queue.key === "KKR" || queue.key === "WEBSUPPORT";
-  return <section className={s.page}><TrackerHomeLink /><nav className={s.breadcrumbs} aria-label="Навигация очереди"><Link to={getTaskQueuesRoute()}>Очереди</Link><span aria-hidden="true">›</span><span>{name}</span></nav><div className={s.warning}><LockIcon /><h1>Нет доступа к очереди</h1><p>{name}{typeof queue.key === "string" ? ` · ${queue.key}` : ""}</p>{service ? <p>{queue.key === "KKR" ? "Это служебная очередь контроля ККР: доступ к ней выдаётся по должности и не запрашивается." : <>Это очередь поддержки сайта. Свои обращения смотрите в разделе <Link to="/support">Мои обращения</Link>.</>}</p> : <p>Задачи этой очереди скрыты. Доступ подтверждает её владелец.</p>}{service ? null : pending ? <><p role="status">Ваш запрос ожидает решения владельца.</p>{id && typeof error.fields.access_request_id === "string" && typeof error.fields.access_request_revision === "number" && <ActionForm fields={[]} submitLabel="Отменить запрос" allowExitSave={false} onSubmit={async () => { await perform(() => taskQueuesApi.cancelAccess(id,String(error.fields.access_request_id),Number(error.fields.access_request_revision)));await refresh(); }} />}</> : id && error.fields.can_request_access === true ? <ActionForm fields={[{ name: "message", label: "Сообщение владельцу", type: "textarea" }]} submitLabel="Запросить доступ" allowExitSave={false} successMessage="Запрос отправлен владельцу очереди" onSubmit={async values => { await perform(() => taskQueuesApi.requestAccess(id, text(values, "message")));await refresh(); }} /> : <p>Запрос доступа сейчас недоступен.</p>}<button type="button" className={w.button} onClick={() => void refresh()}>Проверить доступ</button></div></section>;
+  const name = typeof queue.name === "string" ? queue.name : "Очередь недоступна", service = isReservedQueue(queue.key);
+  return <section className={s.page}><TrackerHomeLink /><nav className={s.breadcrumbs} aria-label="Навигация очереди"><Link to={getTaskQueuesRoute()}>Очереди</Link><span aria-hidden="true">›</span><span>{name}</span></nav><div className={s.warning}><LockIcon /><h1>Нет доступа к очереди</h1><p>{name}{typeof queue.key === "string" ? ` · ${queue.key}` : ""}</p>{service ? <p>{queue.key === "KKR" ? "Это служебная очередь контроля ККР: доступ к ней выдаётся по должности и не запрашивается." : <>{queue.key === "ACHIEVEMENTS" ? "Это очередь предложений ачивок." : "Это очередь поддержки сайта."} Свои обращения смотрите в разделе <Link to="/support">Мои обращения</Link>.</>}</p> : <p>Задачи этой очереди скрыты. Доступ подтверждает её владелец.</p>}{service ? null : pending ? <><p role="status">Ваш запрос ожидает решения владельца.</p>{id && typeof error.fields.access_request_id === "string" && typeof error.fields.access_request_revision === "number" && <ActionForm fields={[]} submitLabel="Отменить запрос" allowExitSave={false} onSubmit={async () => { await perform(() => taskQueuesApi.cancelAccess(id,String(error.fields.access_request_id),Number(error.fields.access_request_revision)));await refresh(); }} />}</> : id && error.fields.can_request_access === true ? <ActionForm fields={[{ name: "message", label: "Сообщение владельцу", type: "textarea" }]} submitLabel="Запросить доступ" allowExitSave={false} successMessage="Запрос отправлен владельцу очереди" onSubmit={async values => { await perform(() => taskQueuesApi.requestAccess(id, text(values, "message")));await refresh(); }} /> : <p>Запрос доступа сейчас недоступен.</p>}<button type="button" className={w.button} onClick={() => void refresh()}>Проверить доступ</button></div></section>;
 }

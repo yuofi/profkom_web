@@ -148,15 +148,38 @@ def test_work(client, work):
 
 
 @pilot
-def test_idea(client, work, superuser, configured):
+def test_idea(client, work, superuser, configured, monkeypatch):
+    import support
+    from test_service_account import service_id
+
     service_account.sync()
-    ok(client.put("/api/support/settings", headers=superuser.headers,
-                  json=dict(block_id=work["block"]["block_id"], expected_revision=1)))
+    master, staff, author = work["master"], work["member"], work["outside"]
+    config = ok(client.put("/api/support/settings", headers=superuser.headers,
+                           json=dict(block_id=work["block"]["block_id"], expected_revision=1)))
+    ok(client.put("/api/support/staff", headers=master.headers,
+                  json=dict(expected_revision=config["revision"], user_ids=[staff.user_id])))
+    monkeypatch.setattr(support.settings, "SUPPORT_DEFAULT_ASSIGNEE_USER_ID", master.user_id)
+    monkeypatch.setattr(support.settings, "ACHIEVEMENT_IDEAS_ASSIGNEE_USER_ID", staff.user_id)
+    support.provision_ideas_queue(service_id())
     data = dict(title="Звезда", body="Предложение", token=str(uuid.uuid4()))
-    receipt = ok(client.post(url + "/ideas", headers=work["outside"].headers, json=data))
-    assert receipt["task_key"].startswith("WEBSUPPORT-")
+    receipt = ok(client.post(url + "/ideas", headers=author.headers, json=data))
+    assert receipt["task_key"] == "ACHIEVEMENTS-1" and receipt["kind"] == "achievement"
+    assert ok(client.post(url + "/ideas", headers=author.headers, json=data)) == receipt
     with db._session() as s:
-        assert s.query(AssignmentORM).filter_by(task_id=receipt["task_id"]).one().assignee_user_id == work["master"].user_id
+        assert s.query(AssignmentORM).filter_by(task_id=receipt["task_id"]).one().assignee_user_id == staff.user_id
+
+    # A user-entered prefix cannot divert an ordinary support request, even with the same body.
+    payload = dict(title="[Ачивка] Звезда", body=data["body"], kind="feature", idempotency_key=data["token"])
+    assert client.post("/api/feedback", headers=author.headers, json=payload).status_code == 409
+    payload["idempotency_key"] = str(uuid.uuid4())
+    ordinary = ok(client.post("/api/feedback", headers=author.headers, json=payload))
+    assert ordinary["task_key"] == "WEBSUPPORT-1"
+    with db._session() as s:
+        assert s.query(AssignmentORM).filter_by(task_id=ordinary["task_id"]).one().assignee_user_id == master.user_id
+    reports = ok(client.get("/api/support/reports", headers=staff.headers))
+    assert [row["task_key"] for row in reports["items"]] == ["WEBSUPPORT-1"]
+    mine = ok(client.get("/api/feedback/mine", headers=author.headers))
+    assert {row["task_key"] for row in mine["items"]} == {"WEBSUPPORT-1", "ACHIEVEMENTS-1"}
 
 
 @pilot

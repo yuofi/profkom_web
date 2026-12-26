@@ -1,3 +1,4 @@
+import { isFeedbackQueue, isReservedQueue } from "../../utils/feedbackQueues";
 import { practiceMode } from "../../utils/demoData";
 import { TaskClassificationMenu } from "./TaskClassificationMenu";
 import { TaskChatDelivery } from "./TaskChatAnnouncement";
@@ -125,7 +126,7 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
   return <>
     <BrandedHeader className={s.header}>
       <TrackerHomeLink className={s.brandLabel} />
-      <nav className={s.breadcrumbs} aria-label="Путь задачи">{task.queue?.readable === false ? task.queue.key === "WEBSUPPORT" ? <Link to="/support">Мои обращения</Link> : <span>{task.queue.name}</span> : <Link to={task.queue ? getTaskQueueRoute(task.queue) : getTaskQueuesRoute()}>{task.queue?.name ?? "Очереди"}</Link>}<span aria-hidden="true">›</span>{task.parent_task && <><Link to={getTaskRoute(task.parent_task.task_id)}>{task.parent_task.title}</Link><span aria-hidden="true">›</span></>}<span aria-current="page">{task.task_key ?? "Задача"}</span></nav>
+      <nav className={s.breadcrumbs} aria-label="Путь задачи">{task.queue?.readable === false ? isFeedbackQueue(task.queue.key) ? <Link to="/support">Мои обращения</Link> : <span>{task.queue.name}</span> : <Link to={task.queue ? getTaskQueueRoute(task.queue) : getTaskQueuesRoute()}>{task.queue?.name ?? "Очереди"}</Link>}<span aria-hidden="true">›</span>{task.parent_task && <><Link to={getTaskRoute(task.parent_task.task_id)}>{task.parent_task.title}</Link><span aria-hidden="true">›</span></>}<span aria-current="page">{task.task_key ?? "Задача"}</span></nav>
       <div className={s.titleRow}><h1 className={w.title}>{task.title}</h1><div className={s.headerTools}>
         <button type="button" className={s.iconButton} aria-label="Скопировать ссылку на задачу" title="Скопировать ссылку" onClick={async () => {
           const link = new URL(getTaskRoute(task), window.location.origin).href;
@@ -147,7 +148,7 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
           <div className={s.sectionHeading}><div className={s.headingTitle}><h2>Описание</h2><span role="status" className={s.savingNote}>{checklistPending.length ? "Сохраняем отметку…" : ""}</span></div>{descriptionEditable && <button type="button" className={s.subtleButton} disabled={!!checklistPending.length} onClick={() => setEditor("description")}><Glyph name="edit" />Редактировать</button>}</div>
           {task.description.body ? <TaskMarkdownWithImages body={task.description.body} files={task.attachments ?? []} onChecklistToggle={can(task,"toggle_task_checklist") ? (offset, checked) => { void toggleDescription(offset, checked); } : undefined} checklistDisabled={editor === "description"} checklistPending={checklistPending} /> : <p className={w.muted}>Описание пока не добавлено.</p>}
           {checklistError && <p role="alert" className={w.error}>{checklistError} <button type="button" className={s.subtleButton} onClick={() => { void refresh(); }}>Обновить описание</button></p>}
-          {task.queue?.key === "WEBSUPPORT" && <SupportReportDetails taskId={task.task_id} />}
+          {isFeedbackQueue(task.queue?.key) && <SupportReportDetails taskId={task.task_id} />}
           <div className={s.inlineActions}>{can(task, "attach_task_file") && <button type="button" className={s.subtleButton} onClick={() => setEditor("files")}><Glyph name="attach_file" />Прикрепить файлы</button>}
             {(can(task, "add_task_links") || can(task, "manage_task_links") || can(task, "edit_task")) && <button type="button" className={s.subtleButton} onClick={() => setLinking(true)}><Glyph name="add" />Связь с задачей</button>}</div>
           {descriptionFiles.length > 0 && <div className={s.descriptionFiles}><Attachments files={descriptionFiles} /></div>}
@@ -160,7 +161,7 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
         {hasAccounting && <TaskAccountingSection task={task} onOpen={()=>setKkrOpen(true)} />}
         <TaskMentionApprovals task={task} />
         <TaskActivity task={task} />
-        {task.queue?.key === "WEBSUPPORT" && <SupportTaskPanel task={task} />}
+        {isFeedbackQueue(task.queue?.key) && <SupportTaskPanel task={task} />}
       </div>
       <aside className={s.sidebar} aria-label="Параметры задачи">
         {!backlog && !parametersOpen && <TaskSummary task={task} now={now} onClosed={()=>setKkrOpen(true)} onShowPeople={() => { focusParameters.current = true;setParametersOpen(true); }} />}
@@ -174,7 +175,7 @@ function TaskContent({ task, assignmentId, accountingRequested=false, back }: { 
             </dl>
           </ParameterGroup>
           <ParameterGroup title="Где"><dl>
-            <div><dt>Очередь</dt><dd>{task.queue?.readable === false ? <span className={s.queueText}>{task.queue.name}{task.queue.key === "WEBSUPPORT" && <Link to="/support">Мои обращения</Link>}</span> : task.queue ? <Link to={getTaskQueueRoute(task.queue)}>{task.queue.name}</Link> : <Link to={getTaskQueuesRoute()}>Открыть очереди</Link>}</dd></div>
+            <div><dt>Очередь</dt><dd>{task.queue?.readable === false ? <span className={s.queueText}>{task.queue.name}{isFeedbackQueue(task.queue.key) && <Link to="/support">Мои обращения</Link>}</span> : task.queue ? <Link to={getTaskQueueRoute(task.queue)}>{task.queue.name}</Link> : <Link to={getTaskQueuesRoute()}>Открыть очереди</Link>}</dd></div>
             {task.scope.kind !== "queue" && <div className={s.chipPair}><dt>Команда</dt><dd><TeamChip scope={task.scope} title={task.scope_title} avatarUrl={task.scope_avatar_url} /></dd></div>}
             <TaskSeasonParameter task={task} />
           </dl></ParameterGroup>
@@ -408,7 +409,7 @@ function CommentComposer({ task, comment, onSaved, editorRef }: { task: Task; co
     <MarkdownEditor ref={editorRef} value={body} onChange={changeBody} label={comment ? "Редактирование комментария" : "Новый комментарий"} name="body" rows={7} context="comment" autoLists="ordered" variant="comment" draft={false} placeholder="Добавьте комментарий…" mentionUsers={mentionedUsers} disabled={saving || uploading} describedBy={hint}
       onImageFiles={(input, insert) => images.add(input, 100 - allFiles.length - pending.length, insert)}
       renderPreview={() => body.trim() ? <TaskMarkdownWithImages body={body} mentionUsers={mentionedUsers} files={allFiles} pending={pending} /> : <p className={w.muted}>Здесь появится отформатированный текст.</p>}
-      footer={<><button ref={attachmentButton} type="button" className={s.commentAttachment} disabled={uploading||saving} onClick={()=>setFilesOpen(!filesOpen)} aria-label="Прикрепить файлы к комментарию" aria-haspopup="dialog" aria-expanded={filesOpen}><Glyph name="attach_file"/><span>Прикрепить файлы{files.length?` · ${files.length}`:""}</span></button><TaskMentionPicker taskId={task.task_id} value={mentions} readersOnly={task.queue?.key==="WEBSUPPORT"||task.queue?.key==="KKR"} onChange={ids=>setDraft(draft=>keepCommentMentions(draft,ids))} onMentionUser={user=>setDraft(draft=>addCommentMention(draft,user))} /></>}/>
+      footer={<><button ref={attachmentButton} type="button" className={s.commentAttachment} disabled={uploading||saving} onClick={()=>setFilesOpen(!filesOpen)} aria-label="Прикрепить файлы к комментарию" aria-haspopup="dialog" aria-expanded={filesOpen}><Glyph name="attach_file"/><span>Прикрепить файлы{files.length?` · ${files.length}`:""}</span></button><TaskMentionPicker taskId={task.task_id} value={mentions} readersOnly={isReservedQueue(task.queue?.key)} onChange={ids=>setDraft(draft=>keepCommentMentions(draft,ids))} onMentionUser={user=>setDraft(draft=>addCommentMention(draft,user))} /></>}/>
     <p className={s.commentImageHint} data-tracker-author-selected={task.created_by?.user_id && mentions.includes(task.created_by.user_id) || undefined} id={hint}>Вставьте картинку из буфера или перетащите её в поле.</p>
     <TaskInlineImageStatus images={images} onRemove={removeFile} />
     {allFiles.length>0&&<section className={s.commentDraftFiles} aria-label="Файлы в черновике комментария"><Attachments files={allFiles}/><div className={w.row}>{allFiles.map(file=><button type="button" key={file.file_id} className={s.subtleButton} disabled={uploading||saving} aria-label={`Убрать файл из комментария: ${file.name}`} onClick={()=>removeFile(file.file_id)}>× {file.name}</button>)}</div></section>}

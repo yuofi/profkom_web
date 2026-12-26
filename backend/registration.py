@@ -29,7 +29,7 @@ class Fields(PatronymicChoice):
     email: EmailStr
     tg: str = Field(min_length=1, max_length=200)
     vk: str = Field(min_length=1, max_length=300)
-    gender: contact_rules.Gender = "unspecified"
+    gender: contact_rules.GenderChoice
     funding: contact_rules.Funding
     residence: str = Field(min_length=1, max_length=500)
 

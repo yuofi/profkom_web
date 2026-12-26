@@ -138,7 +138,7 @@ export function CollectionView({data, own, full, openPage, save, reorder, sugges
           finally { setBusy(false); }
         }}>
           <h2>Предложить ачивку</h2>
-          <p className={s.dim}>Идею рассмотрит мастер IT. Статус можно посмотреть в «Моих обращениях».</p>
+          <p className={s.dim}>Идея попадёт в очередь «Предложения ачивок». Статус можно посмотреть в «Моих обращениях».</p>
           <label>Название<input name="title" placeholder="Например, «Душа команды»" required maxLength={100}/></label>
           <label>За что её выдавать?<textarea name="body" required rows={4} maxLength={2000}/></label>
           {error && <p role="alert">{error}</p>}

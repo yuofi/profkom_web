@@ -75,7 +75,7 @@ def _register(live, approve):
     account = dict(
         email=f"check-live-{ident}@example.com", password=f"Cl-{ident}-Pw!", surname="Проверка",
         name="Участник", patronymic="", no_patronymic=True, group_number=301, tg=f"cl_{ident}", phone="+79990000000",
-        vk="https://vk.com/id123", funding="budget", residence="Тест",
+        vk="https://vk.com/id123", funding="budget", residence="Тест", gender="male",
     )
     status, tokens = _call(live.url, "POST", "/api/auth/register", account)
     assert status == 201, tokens

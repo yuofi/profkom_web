@@ -36,7 +36,7 @@ export const SignInValidationSchema = z.object({
 });
 
 export const ProfileValidationSchema = z.object({
-  gender: genderField.optional(),
+  gender: z.enum(["", ...genderField.options]).refine((value): boolean => value !== "", "Выберите пол"),
   // The server refuses a blank surname or name too (PE-03).
   surname: z.string().trim().min(1, "Укажите фамилию"),
   name: z.string().trim().min(1, "Укажите имя"),

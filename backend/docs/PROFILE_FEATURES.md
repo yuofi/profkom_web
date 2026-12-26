@@ -138,6 +138,16 @@ discovery and browser time zone are user-reported. No privileges or points depen
 GET /profiles/{user_id}/collection applies the directory ACL. Others receive only
 visible earned badges. The shelf shows the first ten. The full view also keeps
 the separate manual grants, history and management. POST /profile/me/collection/ideas
-uses normal rate-limited support tickets with the [Ачивка] prefix and a UUID retry
-key. Configure WEBSUPPORT for IT and the service account in the local fixture for
-automatic assignment. A disconnected queue retains pending reports.
+uses the rate-limited feedback outbox and a UUID retry key. Only this endpoint
+sets the stored kind `achievement`. The [Ачивка] prefix is a display label.
+Public /feedback still accepts only bug and feature. Each channel retries only
+when its own queue is connected. Existing tickets and their addresses stay put.
+
+Provision the private IT queue once with `support.provision_ideas_queue(service_id)`
+using the active service account. It records a separate binding in support_config
+(2 for ACHIEVEMENTS, 1 for WEBSUPPORT) and refuses an occupied key or alias.
+Both queues retain the support staff access checks. Set
+`ACHIEVEMENT_IDEAS_ASSIGNEE_USER_ID` to an active member of that staff for ideas.
+`SUPPORT_DEFAULT_ASSIGNEE_USER_ID` only handles website reports. Both assignments
+require an active service account. The personal list includes both queues, while
+the staff /support/reports list covers website feedback only.

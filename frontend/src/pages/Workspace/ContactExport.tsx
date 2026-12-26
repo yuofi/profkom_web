@@ -74,7 +74,7 @@ function ExportDialog({ people, close }: { people: ContactSummary[]; close: () =
         const { values } = await directoryApi.copyColumn(ids, column, signal);
         if (signal.aborted) return;
         if (!values.length) { setNotice("У выбранных людей это поле пустое."); return; }
-        const text = values.join(column === "email" ? "; " : "\n");
+        const text = values.join(column === "tg" || column === "vk" ? " " : "; ");
         try {
           await navigator.clipboard.writeText(text);
           setNotice(`Скопировано ${values.length} из ${ids.length}.` + (values.length < ids.length ? " Пустые значения пропущены." : ""));

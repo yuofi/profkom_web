@@ -180,7 +180,8 @@ def register_routes(router):
             profile_target(s, cur.user_id)
         report = support.FeedbackIn(kind="feature", title="[Ачивка] " + payload.title,
                                     body=payload.body, idempotency_key=str(payload.token))
-        return support.create_feedback(cur.user_id, report, request.client.host if request.client else "unknown")
+        return support.create_feedback(cur.user_id, report, request.client.host if request.client else "unknown",
+                                       achievement_idea=True)
 
     @router.get("/profiles/{user_id}/collection")
     def view(user_id: int, cur: User = Depends(get_current_user)):

@@ -3,7 +3,7 @@ import { createFixtures } from "../src/mocks/fixtures";
 
 test("registration C validates each step, keeps the draft and saves only once", async ({ page, baseURL, external }, info) => {
   const f = createFixtures("pending");
-  f.registration.fields = { ...f.registration.fields, surname:"Петрова", name:"Анна", patronymic:null, no_patronymic:false, group_number:"", funding:null, residence:"", phone:"", email:"anna@example.com", tg:"", vk:"" };
+  f.registration.fields = { ...f.registration.fields, surname:"Петрова", name:"Анна", patronymic:null, no_patronymic:false, gender:"unspecified", group_number:"", funding:null, residence:"", phone:"", email:"anna@example.com", tg:"", vk:"" };
   const writes: Record<string, unknown>[] = [], errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.context().addCookies([{ name:"access_token",value:"synthetic-registration-preview",url:baseURL! }]);
@@ -30,7 +30,7 @@ test("registration C validates each step, keeps the draft and saves only once", 
   await forward.click();
   await expect(page.locator('[name="patronymic"]')).toBeFocused();
   await expect(page.getByText("Шаг 1 из 3")).toBeVisible();
-  await expect(page.locator('[name="gender"]')).toHaveValue("unspecified");
+  await expect(page.locator('[name="gender"]')).toHaveValue("");
   await page.locator('[name="gender"]').selectOption("female");
   await page.locator('[name="patronymic"]').fill("Тестовна");
   await page.getByRole("checkbox",{name:"У меня нет отчества",exact:true}).check();
@@ -62,4 +62,46 @@ test("registration C validates each step, keeps the draft and saves only once", 
   expect(writes[0].expected_revision).toBe(1);
   expect(writes[0].fields).toMatchObject({surname:"Петрова",patronymic:null,no_patronymic:true,gender:"female",group_number:"321",funding:"budget",residence:"Москва, общежитие"});
   expect(errors).toEqual([]);expect(external).toEqual([]);
+});
+
+test("an existing member completes the missing field once on the requested page", async ({ page, external }, info) => {
+  const account = createFixtures("organizer");
+  account.profile.gender = "unspecified";
+  const updates: unknown[] = [];
+  const empty = { items: [], next_cursor: null };
+  await page.route(/\/api\//, async route => {
+    const path = new URL(route.request().url()).pathname.replace(/^\/api/, "");
+    if (path === "/profile/me/editor" && route.request().method() === "PATCH") {
+      const { profile } = route.request().postDataJSON();
+      updates.push(profile);
+      account.profile.gender = profile.gender;
+    }
+    const responses: Record<string, unknown> = {
+      "/session": { ...account.session, site_tour_pending: false },
+      "/profile/me": account.profile,
+      "/profile/me/editor": { contact: account.profile, revision: 1 + updates.length, fingerprint: "a".repeat(64) },
+      "/contacts": [], "/blocks": [], "/notifications/unread-count": { count: 0 },
+      "/leadership": { chair: null, deputies: [], revision: 1, capabilities: [] },
+    };
+    return route.fulfill({ json: responses[path] ?? empty });
+  });
+  await page.goto("/contacts");
+  const prompt = page.getByRole("dialog", { name: "Дополните профиль" });
+  await expect(prompt).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(prompt).toBeVisible();
+  const next = prompt.getByRole("button", { name: "Продолжить" });
+  await expect(next).toBeDisabled();
+  await prompt.getByLabel("Женский", { exact: true }).check();
+  await expect(next).toBeEnabled();
+  expect(await prompt.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({path:info.outputPath("complete-profile.png"), animations:"disabled"});
+  await next.click();
+  await expect(prompt).toBeHidden();
+  await expect(page).toHaveURL(/\/contacts$/);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Контактная информация", exact: true })).toBeVisible();
+  await expect(prompt).toBeHidden();
+  expect(updates).toEqual([{ gender: "female" }]);
+  expect(external).toEqual([]);
 });

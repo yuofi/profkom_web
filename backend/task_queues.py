@@ -84,9 +84,9 @@ class ReaderFacts:
         return self.value("active", lambda: active(self.session, self.uid))
 
     def support_queue(self, queue):
-        from support import support_queue_id
-        target = self.calculation.value("support.queue_id", lambda: support_queue_id(self.session))
-        return bool(target and queue and queue.queue_id == target)
+        from support import support_queue_ids
+        targets = self.calculation.value("support.queue_ids", lambda: support_queue_ids(self.session))
+        return bool(queue and queue.queue_id in targets)
 
     def staff(self):
         from support import is_staff
@@ -954,7 +954,7 @@ def _validate_owner(session,uid,kind,sid):
 def validate_new_key(key, used):
     if not re.fullmatch(QUEUE_KEY,key):raise InvalidInput('Queue key must start with an uppercase ASCII letter followed by uppercase ASCII letters or digits')
     if key=='KKR':raise Conflict('Queue key KKR is reserved for accounting control','control_queue_conflict')
-    if key=='WEBSUPPORT' or key in used:raise Conflict('Queue key already exists or is reserved','queue_key_conflict')
+    if key in ('WEBSUPPORT', 'ACHIEVEMENTS') or key in used:raise Conflict('Queue key already exists or is reserved','queue_key_conflict')
 
 
 def create(uid,name,key,scope=None,owner_user_id=None,is_private=False):

@@ -589,3 +589,70 @@ def test_anonymous_tickets_are_signed_as_such_and_the_startup_names_older_ones(c
     contacts = ok(req(client, master, "get", "/contacts"))
     contacts = contacts["items"] if isinstance(contacts, dict) else contacts
     assert all(person.get("user_id") != uid for person in contacts)
+
+
+def test_ideas_queue_is_explicit_private_and_independent_of_support_retries(client, superuser, make_user, work, monkeypatch):
+    import support
+    from errors import Forbidden
+    from task_queues import readable_tasks
+
+    author, master = work["outside"], work["master"]
+    reviewer, other, service = make_user(), make_user(), make_user()
+    with db._session() as session:
+        session.get(UserORM, service.user_id).is_service = True
+        session.commit()
+    with pytest.raises(Forbidden):
+        support.provision_ideas_queue(master.user_id)
+    config = ok(req(client, superuser, "put", "/support/settings",
+                    dict(block_id=work["block"]["block_id"], expected_revision=1)))
+    staff = ok(req(client, master, "put", "/support/staff",
+                   dict(expected_revision=config["revision"], user_ids=[reviewer.user_id])))
+    monkeypatch.setattr(support.settings, "SUPPORT_DEFAULT_ASSIGNEE_USER_ID", master.user_id)
+    monkeypatch.setattr(support.settings, "ACHIEVEMENT_IDEAS_ASSIGNEE_USER_ID", reviewer.user_id)
+
+    def idea():
+        payload = support.FeedbackIn(kind="feature", title="[Ачивка] Идея", body="Текст", idempotency_key=str(uuid.uuid4()))
+        return support.create_feedback(author.user_id, payload, "localhost", achievement_idea=True)
+
+    pending = idea()
+    assert pending["state"] == "pending" and pending["task_key"] is None
+    ok(req(client, author, "patch", "/feedback/" + pending["report_id"],
+           dict(title="Без префикса", expected_revision=pending["revision"])))
+    support.retry_pending()
+    assert not ok(req(client, master, "get", "/support/reports"))["items"]
+    assert ok(report(client, other)[0])["task_key"] == "WEBSUPPORT-1"
+    qid = support.provision_ideas_queue(service.user_id)
+    assert support.provision_ideas_queue(service.user_id) == qid != config["queue_id"]
+    assert ok(req(client, reviewer, "get", "/support/context"))["ideas_queue_id"] == qid
+    assert ok(req(client, author, "get", "/support/context"))["ideas_queue_id"] is None
+    support.retry_pending()
+    support.retry_pending()
+    item, = ok(req(client, author, "get", "/feedback/mine"))["items"]
+    assert item["task_key"] == "ACHIEVEMENTS-1"
+    task_path = "/tasks/" + item["task_key"]
+    task = ok(req(client, author, "get", task_path))
+    assert task["title"] == "Без префикса" and not task["queue"]["readable"]
+    assert {"move_task", "manage_task_access", "assign_task_participants"}.isdisjoint(task["capabilities"])
+    assert [row["user_id"] for row in task["assignees"]] == [reviewer.user_id]
+    assert req(client, other, "get", task_path).status_code == 404
+    assert req(client, author, "get", "/task-queues/ACHIEVEMENTS").status_code == 403
+    queue = ok(req(client, reviewer, "get", "/task-queues/ACHIEVEMENTS"))
+    assert queue["name"] == "Предложения ачивок" and queue["is_private"]
+    assert "create_task" not in queue["capabilities"]
+    with db._session() as session:
+        row = session.get(TaskORM, item["task_id"])
+        assert readable_tasks(session, [row], other.user_id) == []
+        assert readable_tasks(session, [row], author.user_id) == [row]
+        assert readable_tasks(session, [row], reviewer.user_id) == [row]
+        comment = session.query(CommentORM).filter_by(task_id=item["task_id"]).one()
+        assert comment.author_user_id == service.user_id
+        body = json.loads(comment.content_json)["body"]
+        assert f"/contacts/{reviewer.user_id}" in body and "предложение ачивки" in body
+        assert session.query(NotificationORM).filter_by(kind="task_mention", user_id=reviewer.user_id).count() == 1
+
+    ok(req(client, master, "put", "/support/staff", dict(expected_revision=staff["revision"], user_ids=[])))
+    assert req(client, reviewer, "get", task_path).status_code == 404
+    second = idea()
+    assert second["task_key"] == "ACHIEVEMENTS-2"
+    assert not ok(req(client, master, "get", "/tasks/" + second["task_id"]))["assignees"]
+    assert ok(report(client, other)[0])["task_key"] == "WEBSUPPORT-2"

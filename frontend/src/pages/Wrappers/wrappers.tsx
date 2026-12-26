@@ -9,6 +9,7 @@ import s from "./wrappers.module.css";
 
 // Pending, rejected, temporary-password and overdue-bot screens are rare: their forms are not part of
 // every member's first download (PF-11).
+const CompleteGender = lazy(() => import("./CompleteGender"));
 const AccountStatePage = lazy(() => import("../Workspace/SessionPages").then(m => ({ default: m.AccountStatePage })));
 const PasswordChangePage = lazy(() => import("../Workspace/SessionPages").then(m => ({ default: m.PasswordChangePage })));
 const BotLinkRequiredPage = lazy(() => import("../Workspace/SessionPages").then(m => ({ default: m.BotLinkRequiredPage })));
@@ -43,5 +44,11 @@ export const ProtectedRoute = () => {
   // after it arrives, while other pages can fetch alongside the profile.
   if (!user && (pathname === "/profile" || pathname.startsWith("/profile/")))
     return profileError ? <ErrorState error={profileError} retry={refresh} /> : <Loading />;
-  return <>{error ? <SessionOffline retry={refresh} /> : null}<Outlet /></>;
+  const needsGender = !session.service_account && user?.user_id === session.user_id && user.gender === "unspecified";
+  return <>
+    {error ? <SessionOffline retry={refresh} /> : null}
+    <Outlet />
+    {needsGender && pathname !== "/profile/edit" &&
+      <Suspense fallback={null}><CompleteGender key={session.user_id} /></Suspense>}
+  </>;
 };

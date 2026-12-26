@@ -36,9 +36,10 @@ export function patronymicDecision(data: { patronymic: string | null; no_patrony
 }
 export const genderLabels = { unspecified: "Не указано", female: "Женский", male: "Мужской" } as const;
 export const genderOptions = Object.entries(genderLabels).map(([value, label]) => ({ value, label }));
-export const genderField = z.enum(["unspecified", "female", "male"]);
+export const genderChoices = genderOptions.filter(option => option.value !== "unspecified");
+export const genderField = z.enum(["female", "male"], "Выберите пол");
 export const registrationFieldsSchema = z.object({
-  gender: genderField.optional(),
+  gender: genderField,
   surname: z.string().trim().min(1).max(100), name: z.string().trim().min(1).max(100),
   patronymic: patronymicField.pipe(z.string().max(100)).transform(value => value || null),
   no_patronymic: z.boolean().default(false),
@@ -63,7 +64,7 @@ export function missingFields(fields: RegistrationApplication["fields"]) {
   const parsed = registrationFieldsSchema.safeParse(fields);
   if (parsed.success) return [];
   const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
-  return Object.entries({ ...registrationLabels, funding: "Основа обучения" })
+  return Object.entries({ ...registrationLabels, gender: "Пол", funding: "Основа обучения" })
     .filter(([name]) => failed.has(name))
     .map(([, label]) => label);
 }

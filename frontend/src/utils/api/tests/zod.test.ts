@@ -63,6 +63,7 @@ describe("SignUpValidationSchema groupNumber", () => {
 
 describe("ProfileValidationSchema group_number", () => {
   const baseProfile = {
+    gender: "male",
     surname: "Иванов",
     name: "Иван",
     patronymic: "Иванович",

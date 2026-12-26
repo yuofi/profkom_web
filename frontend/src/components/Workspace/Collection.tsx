@@ -32,8 +32,7 @@ export function CollectionCard({ id, full = false, former = false }: { id:number
       suggest={async (title, body, token)=>{
         const result = await suggestIdea(title,body,token);
         void client.invalidateQueries({queryKey:["feedbackMine"]});
-        void client.invalidateQueries({queryKey:["supportReports"]});
-        return result.task_key ? "Обращение "+result.task_key+" создано." : "Обращение сохранено и ожидает подключения очереди.";
+        return result.task_key ? "Создана задача "+result.task_key+"." : "Идея сохранена. Задача появится после подключения очереди.";
       }}
       support={()=>navigate("/support")}/>}
   </QueryState></Card>;

@@ -16,7 +16,7 @@ export interface RefreshResponse {
 // То, что отправляется при регистрации пользователя
 export type Gender = "unspecified" | "female" | "male";
 export interface UserIn {
-  gender?: Gender;
+  gender: Exclude<Gender, "unspecified">;
   name: string;
   surname: string;
   patronymic: string;
@@ -96,7 +96,7 @@ export interface MeOut extends ContactInfoOut  {
 
 
 export interface ProfileUpdate {
-  gender?: Gender;
+  gender?: Exclude<Gender, "unspecified">;
   participation_periods?: { from_year: number; to_year: number }[];
   surname?: string;
   name?: string;

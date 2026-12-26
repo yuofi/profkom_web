@@ -16,7 +16,7 @@ async function advance() { await submit(page!.container.querySelector("form")!);
 async function click(label: string) { await act(async () => [...page!.container.querySelectorAll("button")].find(b => b.textContent === label)!.click()); await waitForPage(page!); }
 async function open() {
   const fixture = createFixtures("pending");
-  fixture.registration.fields = { ...fixture.registration.fields, phone: "+79990000000", tg: "@student_test",
+  fixture.registration.fields = { ...fixture.registration.fields, gender: "unspecified", phone: "+79990000000", tg: "@student_test",
     vk: "id123", residence: "Москва", no_patronymic: false, patronymic: null };
   adapter = new MockAdapter(api);
   adapter.onPatch("/registrations/me").reply(config => {
@@ -31,10 +31,11 @@ it("requires the applicant to fill patronymic or actively check its absence", as
   expect((field(page!.container, "no_patronymic") as HTMLInputElement).checked).toBe(false);
   expect((field(page!.container, "patronymic") as HTMLInputElement).required).toBe(true);
   const gender = field(page!.container, "gender") as HTMLSelectElement;
-  expect(gender.value).toBe("unspecified");
-  expect([...gender.options].map(option => option.text)).toEqual(["Не указано", "Женский", "Мужской"]);
+  expect(gender.value).toBe("");
+  expect(gender.required).toBe(true);
+  expect([...gender.options].map(option => option.text)).toEqual(["Выберите…", "Женский", "Мужской"]);
   await change(field(page!.container, "gender"), "female");
-  expect(page!.container.textContent).toContain("кроме пола");
+  expect(page!.container.textContent).toContain("Все поля обязательны.");
   await submit(page!.container.querySelector("form")!);
   await waitForPage(page!);
   expect(adapter!.history.patch).toHaveLength(0);
@@ -66,7 +67,7 @@ it.each([
   ["Иванович", false, true], ["Иванович", true, false],
 ])("keeps client validation aligned for patronymic %s and absence %s", (patronymic, no_patronymic, valid) => {
   const fields = createFixtures("pending").registration.fields;
-  const result = registrationFieldsSchema.safeParse({ ...fields, phone: "+79990000000", tg: "@student_test",
+  const result = registrationFieldsSchema.safeParse({ ...fields, gender: "female", phone: "+79990000000", tg: "@student_test",
     vk: "id123", residence: "Москва", patronymic, no_patronymic });
   expect(result.success).toBe(valid);
 });
@@ -74,6 +75,10 @@ it.each([
 it("keeps one draft through back navigation and does not save intermediate steps", async () => {
   await open(); await change(field(page!.container, "surname"), "Проверочная");
   await change(field(page!.container, "no_patronymic"), "true");
+  await advance();
+  expect(page!.container.textContent).toContain("Шаг 1 из 3");
+  expect(field(page!.container, "gender").getAttribute("aria-invalid")).toBe("true");
+  await change(field(page!.container, "gender"), "male");
   await advance(); expect(page!.container.textContent).toContain("Шаг 2 из 3");
   await change(field(page!.container, "residence"), "Новый город");
   await click("Назад"); expect(field(page!.container, "surname").value).toBe("Проверочная");
@@ -87,6 +92,7 @@ it("keeps one draft through back navigation and does not save intermediate steps
 it("returns to an earlier field when the server rejects it on the final save", async () => {
   await open(); adapter!.onPatch("/registrations/me").reply(422, { detail: [{ loc: ["body", "fields", "surname"], msg: "Проверьте фамилию", type: "value_error" }] });
   await change(field(page!.container, "no_patronymic"), "true");
+  await change(field(page!.container, "gender"), "female");
   await advance(); await advance(); await advance();
   expect(adapter!.history.patch).toHaveLength(1);
   expect(page!.container.textContent).toContain("Шаг 1 из 3");

@@ -103,7 +103,7 @@ class RegisterIn(PatronymicChoice):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     phone: str = Field(..., min_length=1, max_length=40)
     vk: str = Field(..., min_length=1, max_length=300)
-    gender: contact_rules.Gender = "unspecified"
+    gender: contact_rules.GenderChoice
     funding: contact_rules.Funding
     residence: str = Field(..., min_length=1, max_length=500)
     email: EmailStr
@@ -297,7 +297,14 @@ class ProfileUpdate(BaseModel):
     tg: Optional[str] = None
     email: Optional[EmailStr] = None
     budget: Optional[bool] = None
-    gender: contact_rules.Gender | None = None
+    gender: contact_rules.GenderChoice | None = None
+
+    @field_validator("gender")
+    @classmethod
+    def require_gender_if_present(cls, value):
+        if value is None:
+            raise ValueError("Укажите пол")
+        return value
 
     @field_validator("email", mode="wrap")
     @classmethod

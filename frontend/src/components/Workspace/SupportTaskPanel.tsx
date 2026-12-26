@@ -73,7 +73,7 @@ export function SupportTaskPanel({ task }: { task: Task }) {
   const current = useSupportTask(taskId);
   const { perform, refresh } = useWorkspaceActions();
   if (!current?.can_triage) return null;
-  return <Card title="Поддержка сайта">
+  return <Card title={current.kind === "achievement" ? "Предложения ачивок" : "Поддержка сайта"}>
     <p className={s.muted}>Внутренние заметки видят сотрудники поддержки. Ответ пользователю напишите обычным комментарием.</p>
     <ActionForm fields={[{ name: "deadline", label: "Дедлайн поддержки, МСК — необязательно", type: "datetime-local", value: task.deadline_at ? moscowInput(task.deadline_at) : "" }]} revision={task.revision} record={`task:${taskId}`} onConflict={refresh} submitLabel="Сохранить срок" onSubmit={async (values, revision) => perform(() => supportApi.deadline(taskId, text(values, "deadline") ? toUtc(text(values, "deadline")) : null, revision!))} />
     <section><h3>Внутренние заметки</h3>{current.notes.map(note => <article key={note.note_id}><time dateTime={note.created_at}>{displayDate(note.created_at)}</time><MarkdownContent body={note.body} /></article>)}

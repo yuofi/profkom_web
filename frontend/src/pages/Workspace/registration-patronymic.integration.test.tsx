@@ -9,7 +9,7 @@ import { liveLogin, livePassword } from "../../test/liveApi";
 it("keeps the explicit patronymic decision across real registration, edits and approval", async () => {
   const account = { email: `patronymic-${crypto.randomUUID()}@example.com`, password: livePassword,
     surname: "Тестовая", name: "Участница", patronymic: "", group_number: 301,
-    tg: "@profkom_test", phone: "+79990000000", vk: "id123", funding: "budget" as const, residence: "Тест" };
+    tg: "@profkom_test", phone: "+79990000000", vk: "id123", gender: "male" as const, funding: "budget" as const, residence: "Тест" };
   await expect(authApi.register(account)).rejects.toMatchObject({ response: { status: 422 } });
   const registered = await authApi.register({ ...account, no_patronymic: true });
   expect(registered.status).toBe(201);

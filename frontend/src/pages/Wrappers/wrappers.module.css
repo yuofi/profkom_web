@@ -37,3 +37,30 @@
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
+
+.completion {
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 32px));
+  margin: auto;
+  padding: clamp(18px, 5vw, 28px);
+  border: 1px solid var(--outline-variant);
+  border-radius: 20px;
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+  box-shadow: var(--elevation-3);
+}
+.completion::backdrop { background: rgb(0 0 0 / 60%); }
+.completion form { display: grid; gap: 16px; }
+.completion h2, .completion p { margin: 0; }
+.completion p { line-height: 1.5; color: var(--on-surface-variant); }
+.completion p[role="alert"] { color: var(--error); }
+.completion fieldset, .completion footer { display: flex; flex-wrap: wrap; gap: 10px; }
+.completion fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.completion legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.completion label {
+  flex: 1; display: flex; align-items: center; gap: 8px;
+  padding: 12px; border: 1px solid var(--outline-variant); border-radius: 12px; cursor: pointer;
+}
+.completion label:has(:checked) { border-color: var(--primary); }
+.completion input { accent-color: var(--primary); }
+.completion footer { justify-content: space-between; }

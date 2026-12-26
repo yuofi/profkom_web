@@ -6,6 +6,7 @@ from typing import Literal
 
 # The study basis is chosen by the applicant; nothing is assumed for them (A-ROL-19)
 Gender = Literal["unspecified", "female", "male"]
+GenderChoice = Literal["female", "male"]
 Funding = Literal["budget", "contract"]
 
 TELEGRAM = re.compile(r"@?[A-Za-z0-9_]{5,32}\Z")
