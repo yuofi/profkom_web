@@ -1,0 +1,37 @@
+.setting {
+  --tone: var(--accent-sky);
+  margin: 10px 12px 0;
+  min-width: 0;
+  color: color-mix(in srgb, var(--on-surface) 75%, transparent);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.setting label {
+  display: grid;
+  gap: 5px;
+}
+
+.setting select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 40%, transparent);
+  border-radius: 12px;
+  background: var(--surface-container);
+  color: var(--on-surface);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.setting select:hover { border-color: var(--tone); }
+.setting select:focus-visible { outline: 2px solid var(--tone); outline-offset: 2px; }
+.setting small { display: block; margin-top: 6px; font-size: 12px; }
+
+@media (max-width: 960px) {
+  .setting { margin-block: 4px 12px; }
+  .setting select { min-height: 44px; font-size: 16px; }
+}

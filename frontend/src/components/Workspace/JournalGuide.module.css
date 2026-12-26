@@ -21,7 +21,8 @@
 .toc { padding-bottom: 22px; border-bottom: 1px solid var(--journal-line); }
 .toc ol { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 0; padding: 0; list-style: none; }
 .toc a { display: flex; align-items: center; gap: 9px; min-height: 38px; color: inherit; font-size: 13px; text-decoration: none; }
-.toc a:hover { text-decoration: underline; }.toc a > span { color: var(--journal-muted); font-size: 11px; }
+.toc a:hover { text-decoration: underline; }
+.toc a > span { flex: none; white-space: nowrap; color: var(--journal-muted); font-size: 11px; }
 .chapter { display: grid; grid-template-columns: minmax(150px, .32fr) minmax(0, 1fr); gap: 30px; padding: 38px 0; border-bottom: 1px solid var(--journal-line); }
 .chapter:last-child { padding-bottom: 4px; border-bottom: 0; }
 .chapterIndex { color: var(--journal-muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 10px !important; }

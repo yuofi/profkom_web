@@ -432,47 +432,29 @@ span.icon {
 .shell[data-winter] .profile { border: 0; padding: 0; }
 .shell[data-winter] .profile a { border-top: 1px solid var(--surface-variant); }
 .shell[data-winter] .mobile .nav::after { height: 44px; }
-@media(max-width:960px) {
-  .shell[data-winter] .brand::before { width: 32px; top: calc(50% - 34px); }
-}
-
-/* Mid-depth snow behind content, a faster layer only along the gutters. */
-.shell[data-winter] { isolation: isolate; }
-.shell[data-winter]::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: -1;
-  background: url("/winter/flurries.svg") repeat;
-  opacity: .43;
-}
-.shell[data-winter]::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  max-width: 1460px;
-  margin-inline: auto;
-  z-index: 3;
-  pointer-events: none;
-  background: url("/winter/flurries.svg") repeat;
-  mask-image: linear-gradient(to right, #000, transparent 26px, transparent 260px,
-    #000 280px, transparent 300px, transparent calc(100% - 26px), #000),
-    linear-gradient(#000, transparent 74px);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .shell[data-winter]::before { animation: snowfall 8s linear infinite; }
-  .shell[data-winter]::after { animation: snowfall 5.4s linear infinite; animation-delay: -2s; }
-}
-@keyframes snowfall {
-  0% { background-position: 0 0; }
-  45% { background-position: 13px 108px; }
-  100% { background-position: 0 240px; }
+@media (min-width: 961px) {
+  .sidebar:has(.profile select) {
+    /* Leave room for the hat and the focus outline inside the scroll area. */
+    top: 4px;
+    margin: -20px -10px -8px;
+    padding: 20px 10px 8px;
+    max-height: calc(100dvh - 12px);
+    box-sizing: border-box;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
 }
 @media (max-width: 960px) {
-  .shell[data-winter]::after {
-    mask-image: linear-gradient(to right, #000, transparent 16px, transparent calc(100% - 16px), #000),
-      linear-gradient(#000, transparent 35px);
+  .shell[data-winter] .brand::before { width: 32px; top: calc(50% - 34px); }
+  .mobile .nav:has(select) {
+    /* Keep floating feedback buttons below the open menu, including short phones. */
+    z-index: 45;
+    box-sizing: border-box;
+    max-height: calc(100dvh - 134px);
+    overflow-y: auto;
+  }
+  @media (max-width: 360px) {
+    .mobile .nav:has(select) { max-height: calc(100dvh - 176px); }
   }
   .shell[data-winter] .mobile summary { position: relative; }
   .shell[data-winter] .mobile summary::before {
@@ -485,7 +467,4 @@ span.icon {
     background: url("/winter/snowRidge.svg") left bottom / contain no-repeat;
     pointer-events: none;
   }
-}
-@media print {
-  .shell[data-winter]::before, .shell[data-winter]::after { display: none; }
 }
