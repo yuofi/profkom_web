@@ -168,8 +168,10 @@ export interface PgasEntryOut {
   revision?: number;
 }
 
-export type PilotKind = "project1" | "project2" | "main" | "sub" | "support" | "reps";
+export type PilotKind = "combined" | "project1" | "project2" | "main" | "sub" | "support" | "reps";
 export interface PilotChoice {
+  event_id?: string;
+  subevents?: string[];
   key: string;
   kind: PilotKind;
   section: string;

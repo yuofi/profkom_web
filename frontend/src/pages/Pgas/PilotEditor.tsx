@@ -18,12 +18,12 @@ function labels(d: PilotDoc) {
   ];
 }
 const quota = (n: number) => Math.ceil((2 * n) / 5);
-const project = (d: PilotDoc) => d.kind === "sub" || d.kind.startsWith("project");
+const project = (d: PilotDoc) => d.kind === "sub" || d.kind === "combined" || d.kind.startsWith("project");
 function issue(d: PilotDoc) {
   const n = d.people.length;
   if (!n) return "Добавьте участника.";
   if (d.kind === "reps" && n === 1) return "Добавьте профоргов групп.";
-  if (d.kind === "main" && n > 3) return "Можно выбрать до трёх главоргов.";
+  if ((d.kind === "main" || d.kind === "combined") && d.people.filter((p) => p.role === 0).length > 3) return "Можно выбрать до трёх главоргов.";
   if (d.kind === "sub" && d.people.filter((p) => p.role === 0).length !== Math.min(n, 3))
     return "Выберите главоргов · " + Math.min(n, 3) + " чел.";
   if (project(d) && d.people.filter((p) => p.role === 1).length > quota(n))
@@ -93,7 +93,7 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
       title={overview ? d.name : d.title}
       description={
         review
-          ? (master ? "Мастер блока" : "Ответственный за подмероприятие") + " · " + d.season
+          ? (master ? "Мастер блока" : d.kind === "combined" ? "Главорг мероприятия" : "Ответственный за подмероприятие") + " · " + d.season
           : d.section + " · " + forms[d.kind] + " · " + d.season
       }
       actions={
@@ -114,7 +114,7 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
         </div>
         {overview ? (
           <section className={s.stack}>
-            <h2>{master ? "Управление блоком" : "Управление подмероприятием"}</h2>
+            <h2>{master ? "Управление блоком" : d.kind === "combined" ? "Управление мероприятием" : "Управление подмероприятием"}</h2>
             <div className={s.panel}>
               <button className={s.doc} onClick={() => setQuery({})}>
                 <Glyph name="fact_check" />
@@ -193,7 +193,7 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
                     <button
                       className={s.primary}
                       disabled={busy}
-                      onClick={() => run.mutate(() => pilotApi.download(d, "docx"))}
+                      onClick={() => run.mutate(() => pilotApi.download(d.kind === "project2" ? { ...d, title: d.title + " — " + d.meta.event } : d, "docx"))}
                     >
                       Скачать DOCX
                     </button>
@@ -514,8 +514,8 @@ function Add({ d, busy, change }: EditorProps) {
 function Details({ d, busy, change }: EditorProps) {
   const fields: Record<string, string> = {
     event: "Мероприятие",
-    start: "Начало подготовки",
-    end: "Окончание подготовки",
+    start: d.kind === "combined" ? "Начало мероприятия" : "Начало подготовки",
+    end: d.kind === "combined" ? "Окончание мероприятия" : "Окончание подготовки",
     annual: "Заявлений за год",
     term: "Заявлений за семестр",
     year: "Начало учебного года",
@@ -543,16 +543,17 @@ function Details({ d, busy, change }: EditorProps) {
       </label>
       {!group(d.kind) && (
         <div className={s.grid}>
-          <label>
+          {d.kind !== "combined" && <label>
             Дата проведения
             <input name="day" type="date" defaultValue={d.day} required />
-          </label>
+          </label>}
           <label>
             Число участников
             <input type="number" min="1" name="attendance" defaultValue={d.attendance || ""} required />
           </label>
         </div>
       )}
+      {!!d.subevents?.length && <p>В составе мероприятия · {d.subevents.join(" · ")}</p>}
       {Object.entries(d.meta).map(([key, v]) =>
         key === "semester" ? (
           <label key={key}>
@@ -577,7 +578,7 @@ function Details({ d, busy, change }: EditorProps) {
           </label>
         ),
       )}
-      {d.kind === "project2" && (
+      {(d.kind === "project2" || d.kind === "combined") && (
         <>
           <h3>Дни участия</h3>
           {d.people.map((p) => (
@@ -608,7 +609,7 @@ function Preview({ d }: { d: PilotDoc }) {
             {members.map((p, i) => (
               <p key={p.id}>
                 {i + 1}. {p.name} · {p.course ? p.course + " курс · " : ""}гр. {p.group}
-                {d.kind === "project2" ? " · дней участия — " + p.days : ""}
+                {(d.kind === "project2" || d.kind === "combined") ? " · дней участия — " + p.days : ""}
               </p>
             ))}
           </section>

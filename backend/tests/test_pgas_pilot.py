@@ -27,7 +27,7 @@ def start(client, admin, season):
         client.post(
             URL,
             headers=admin.headers,
-            json={"season": season, "keys": [o["key"] for o in registry["options"]]},
+            json={"season": season, "keys": [o["key"] for o in registry["options"] if o["kind"] != "combined"]},
         )
     )
     return {
@@ -264,7 +264,15 @@ def test_published_document_outlives_member_and_uploader(client, setup_event, pg
     assert client.get(path + "/file", headers=ah).status_code in (401, 403)
 
 
+def add_event(work):
+    with db._session() as s:
+        s.add(EventORM(event_id="festival", title="Фестиваль", report_series_id="series",
+                       season_id=work["season"]["season_id"]))
+        s.commit()
+
+
 def test_block(client, work, pgas_admin, root):
+    add_event(work)
     uid, rh = root
     ah = pgas_admin.headers
     assess(client, work["task"], work["master"])
@@ -294,6 +302,7 @@ def test_block(client, work, pgas_admin, root):
 
 
 def test_no_root(client, work, pgas_admin):
+    add_event(work)
     sid = work["season"]["season_id"]
     reg = ok(client.get(URL, headers=pgas_admin.headers, params={"season": sid}))
     assert (
@@ -411,6 +420,7 @@ def test_quota_on_removal():
 def test_registry_recognizes_block_aliases(client, work, pgas_admin):
     from models import Block
 
+    add_event(work)
     expected = {"Zachёt": "project1", "Видеолаба": "project2", "КГ": "project2"}
     for name in expected:
         db.create_block(Block(name=name, master=""))
@@ -439,3 +449,44 @@ def test_quota_respects_available_places_and_template():
 
     assert [p["role"] for p in rank(people(), "sub")] == [0, 0, 0, 1]
     assert [p["role"] for p in rank(people(), "support")] == [0, 2, 2, 2]
+
+
+def test_combined_and_split_are_exclusive(client, setup_event, pgas_admin, root):
+    from models import Block
+
+    db.create_block(Block(name="Видеолаба", master=""))
+    sid = setup_event["season"]["season_id"]
+    ah = pgas_admin.headers
+    uid, rh = root
+    options = ok(client.get(URL, headers=ah, params={"season": sid}))["options"]
+    single = next(o for o in options if o["kind"] == "combined")
+    split = [o["key"] for o in options if o["kind"] != "combined"]
+    assert {o["kind"] for o in options} == {"combined", "main", "sub", "project2"}
+
+    def submit(keys):
+        return client.post(URL, headers=ah, json={"season": sid, "keys": keys})
+
+    assert submit(split + [single["key"]]).status_code == 409
+    assert submit(split[:-1]).status_code == 409
+    ok(submit([single["key"]]))
+    docs = ok(client.get(URL, headers=ah))["documents"]
+    assert [d["kind"] for d in docs] == ["combined"]
+    path = URL + "/" + docs[0]["id"]
+    d = ok(client.get(path, headers=rh))
+    members = [p["uid"] for p in d["people"]]
+    assert len(members) == len(set(members))
+    for role in ("head", "lead", "organizer"):
+        assert setup_event[role].user_id in members
+        assert client.get(path, headers=setup_event[role].headers).status_code == 403
+    with db._session() as s:
+        assert [n.user_id for n in s.query(NotificationORM).filter_by(kind="pgas_pilot.review")] == [uid]
+    details = dict(title="Фестиваль", start="2026-03-08", end="2026-03-09",
+                   attendance=100, days={d["people"][0]["id"]: 2})
+    ok(client.post(path, headers=ah, json=dict(action="details", details=details, revision=d["revision"])))
+    edited = ok(client.get(path, headers=rh))
+    assert edited["people"][0]["days"] == 2
+    assert "08.03.2026" in edited["description"]
+    ok(submit(split))
+    docs = ok(client.get(URL, headers=ah))["documents"]
+    block = next(d for d in docs if d["kind"] == "project2")
+    assert ok(client.get(URL + "/" + block["id"], headers=rh))["meta"]["event"] == single["title"]

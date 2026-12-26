@@ -171,3 +171,37 @@ it("confirms unpublishing a single file and returns to signing without discardin
   expect(container.textContent).toContain("Загрузить подписанный документ");
   expect(container.querySelector('a[href="/pgas/collection?tab=signing"]')).toBeTruthy();
 });
+
+it("keeps formats independent for two events with the same title", async () => {
+  const title = "Фестиваль";
+  const options = ["first", "second"].flatMap((event_id) =>
+    (["combined", "main", "sub", "project2"] as const).map((kind) => ({
+      key: kind + ":" + event_id, event_id, section: title, name: title, title, kind,
+    })),
+  );
+  registry().mockResolvedValue({
+    seasons: [{ id: "one", title: "Осень" }], documents: [],
+    settings: { revision: 0, signers: [] }, options,
+  });
+  const start = vi.spyOn(pilotApi, "start").mockResolvedValue({ batch: "test" });
+  page = await mountWorkspace(<PgasPage />, {
+    path: "/pgas", session: { ...createFixtures("organizer").session, pgas_admin: true },
+  });
+  await waitForPage(page);
+  const find = (text: string) =>
+    [...page!.container.querySelectorAll("button")].find((x) => x.textContent?.includes(text))!;
+  await act(async () => find("Начать сбор").click());
+  for (const box of page.container.querySelectorAll<HTMLInputElement>("input[type=checkbox]"))
+    await act(async () => box.click());
+  const selects = page.container.querySelectorAll<HTMLSelectElement>("select[aria-label^=Формат]");
+  for (const [i, value] of ["combined", "split"].entries()) {
+    await act(async () => {
+      selects[i].value = value;
+      selects[i].dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    if (!i) expect(find("Начать сбор · 1").disabled).toBe(true);
+  }
+  await act(async () => find("Начать сбор · 4").click());
+  await waitForPage(page);
+  expect(start).toHaveBeenCalledWith("one", ["combined:first", "main:second", "sub:second", "project2:second"]);
+});

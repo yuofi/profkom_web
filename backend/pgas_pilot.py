@@ -20,6 +20,7 @@ from pgas_collection import (
     PROJECTS,
     check,
     choices,
+    check_formats,
     directory,
     snapshot,
     order,
@@ -142,6 +143,8 @@ def notice(s, doc, d, review=True):
     if not target or not (target.is_service or target.pgas_admin):
         return
     title = ("Проверьте список" if review else "Список согласован") + " · " + d["title"]
+    if d["kind"] == "project2" and d.get("event_id"):
+        title += " · " + d["section"]
     # Local bell only, never enqueue delivery to external channels.
     s.add(
         NotificationORM(
@@ -186,14 +189,14 @@ def validate(d):
     check(people, "Добавьте участника")
     if k == "reps":
         check(len(people) > 1, "Добавьте профоргов групп")
-    if k == "main":
-        check(len(people) <= 3, "Можно выбрать до трёх главоргов")
+    if k in ("main", "combined"):
+        check(sum(p["role"] == 0 for p in people) <= 3, "Можно выбрать до трёх главоргов")
     if k == "sub":
         check(
             sum(p["role"] == 0 for p in people) == min(3, len(people)),
             "Проверьте число главоргов",
         )
-    if k in PROJECTS | {"sub"}:
+    if k in PROJECTS | {"sub", "combined"}:
         check(
             sum(p["role"] == 1 for p in people) <= limit(len(people)),
             "Превышен лимит организаторов",
@@ -203,14 +206,17 @@ def validate(d):
 def set_details(d, f):
     check(f, "Заполните реквизиты")
     k = d["kind"]
-    if k not in GROUPS:
+    if k not in GROUPS and k != "combined":
         check(f.day and f.attendance, "Укажите дату и число участников")
         d.update(day=f.day.isoformat(), attendance=f.attendance)
     else:
         values = f.model_dump(mode="json")
         meta = {key: values[key] for key in d["meta"]}
         check(None not in meta.values(), "Заполните реквизиты")
-        if k == "project2":
+        if k == "combined":
+            check(f.attendance, "Укажите число участников")
+            d.update(day=meta["start"], attendance=f.attendance)
+        if k in ("project2", "combined"):
             duration = (f.end - f.start).days + 1
             check(duration >= 1, "Проверьте период подготовки")
             for p in d["people"]:
@@ -226,7 +232,7 @@ def spec(d):
         check(d.get("day") and d["attendance"], "Заполните дату и число участников")
     check(
         None not in d["meta"].values()
-        and (d["kind"] != "project2" or all(d["meta"].values())),
+        and (d["kind"] not in ("project2", "combined") or all(d["meta"].values())),
         "Заполните реквизиты документа",
     )
     return d
@@ -286,7 +292,7 @@ def roster(d, a, cur, s):
         return f"Профорг · {a.name}, {a.course} курс, группа {a.group}"
     check(p and (k != "reps" or p.get("course")), "Участник недоступен")
     if a.action == "role":
-        check(k in PROJECTS | {"sub"} and a.role is not None)
+        check(k in PROJECTS | {"sub", "combined"} and a.role is not None)
         labels = [
             "Руководитель" if k in PROJECTS else "Главорг",
             "Организатор",
@@ -303,7 +309,7 @@ def roster(d, a, cur, s):
     rows.remove(p)
     d["removed"].append(p)
     text = "Исключён из документа · " + p["name"]
-    if k in PROJECTS | {"sub"}:
+    if k in PROJECTS | {"sub", "combined"}:
         for x in sorted([x for x in rows if x["role"] == 1], key=order)[
             limit(len(rows)) :
         ]:
@@ -448,6 +454,7 @@ def register_routes(router):
                 "Состав сбора изменился",
                 409,
             )
+            check_formats(available.values(), set(body.keys))
             root = (
                 root_id(s)
                 if any(available[key]["kind"] != "main" for key in body.keys)

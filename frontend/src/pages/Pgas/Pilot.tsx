@@ -68,7 +68,7 @@ function Registry({ review }: { review: boolean }) {
       if (review)
         return key === "mine"
           ? d.status === "published"
-          : (key === "blocks" ? group(d.kind) : d.kind === "sub") &&
+          : (key === "blocks" ? group(d.kind) : d.kind === "sub" || d.kind === "combined") &&
               ["review", "approved"].includes(d.status);
       return key === "collection" ? ["review", "approved"].includes(d.status) : d.status === key;
     });
@@ -432,6 +432,16 @@ function Start({
   submit: (id: string, keys: string[]) => void;
 }) {
   const [selected, pick] = useState<string[]>([]);
+  const semester = data.options.filter((o) => !o.event_id);
+  const events = data.options.filter((o) => o.kind === "combined");
+  const [formats, choose] = useState<Record<string, string>>({});
+  const keysForEvents = data.options.filter((o) => {
+    if (!o.event_id) return false;
+    const format = formats[o.event_id];
+    return o.kind === "combined" ? format === "combined" : format === "split";
+  }).map((o) => o.key);
+  const documents = [...selected, ...keysForEvents];
+  const incomplete = events.some((o) => formats[o.event_id!] === "");
   return (
     <div className={s.stack}>
       <p>Тестовый сбор. Проверку получит только root. Список главоргов вы утверждаете сами.</p>
@@ -441,6 +451,7 @@ function Start({
           value={season}
           onChange={(e) => {
             pick([]);
+            choose({});
             change(e.target.value);
           }}
         >
@@ -452,14 +463,48 @@ function Start({
         </select>
       </label>
       {!data.options.length && <p>В этом сезоне нет команд с подходящими шаблонами.</p>}
-      {[...new Set(data.options.map((o) => o.section))].map((section) => {
-        const options = data.options.filter((o) => o.section === section),
+      {events.map((event) => {
+        const id = event.event_id!;
+        const format = formats[id] ?? "skip";
+        const options = data.options.filter((o) => o.event_id === id);
+        const blocks = options.filter((o) => o.kind === "project2");
+        const parts = event.subevents ?? [];
+        return (
+          <section key={id} className={s.stack}>
+            <div className={s.between}>
+              <label className={s.option}>
+                <input type="checkbox" checked={format !== "skip"}
+                  onChange={(e) => choose({ ...formats, [id]: e.target.checked ? "" : "skip" })} />
+                <b>{event.title}</b>
+              </label>
+              {format !== "skip" && (
+                <select aria-label={"Формат · " + event.title} value={format}
+                  onChange={(e) => choose({ ...formats, [id]: e.target.value })}>
+                  <option value="">Выбери формат</option>
+                  <option value="combined">Один документ</option>
+                  <option value="split">Комплект документов</option>
+                </select>
+              )}
+            </div>
+            {format === "combined" && <p>Один список для всех участников мероприятия без повторов.</p>}
+            {format === "split" && (
+              <details>
+                <summary>На главоргов — 1 · На подмероприятия — {parts.length} · На блоки — {blocks.length}</summary>
+                {parts.length > 0 && <p>{parts.join(" · ")}</p>}
+                {blocks.length > 0 && <p>ККР за полугодие · {blocks.map((b) => b.title).join(" · ")}</p>}
+              </details>
+            )}
+          </section>
+        );
+      })}
+      {[...new Set(semester.map((o) => o.section))].map((section) => {
+        const options = semester.filter((o) => o.section === section),
           keys = options.map((o) => o.key),
           all = keys.every((k) => selected.includes(k));
         return (
           <section key={section}>
             <div className={s.between}>
-              <h3>{section}</h3>
+              <h3>{section} за полугодие</h3>
               <button
                 className={s.link}
                 onClick={() => pick([...selected.filter((k) => !keys.includes(k)), ...(all ? [] : keys)])}
@@ -486,11 +531,11 @@ function Start({
       <div className={s.sticky}>
         <span>На проверку отводится 48 часов</span>
         <button
-          disabled={busy || !selected.length}
+          disabled={busy || incomplete || !documents.length}
           className={s.primary}
-          onClick={() => submit(season, selected)}
+          onClick={() => submit(season, documents)}
         >
-          {busy ? "Собираем…" : "Начать сбор · " + selected.length}
+          {busy ? "Собираем…" : "Начать сбор · " + documents.length}
         </button>
       </div>
     </div>

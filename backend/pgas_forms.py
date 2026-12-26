@@ -61,6 +61,24 @@ def wording(s):
             + sy
             + ":"
         )
+    if k == "combined":
+        start = date.fromisoformat(m["start"])
+        end = date.fromisoformat(m["end"])
+        count = int(s["attendance"])
+        if end < start or count < 1:
+            raise ValueError("Проверьте период и число участников мероприятия")
+        period = f"{start:%d.%m.%Y}"
+        if end != start:
+            period += f" – {end:%d.%m.%Y}"
+        text = (
+            phrase
+            + f"принимали участие в организации мероприятия «{title}» {period} "
+            + f"({day_count((end - start).days + 1)}), в котором приняло участие {count} человек."
+        )
+        parts = [name.strip() for name in s.get("subevents", []) if name.strip()]
+        if parts:
+            text += " В состав мероприятия входили: " + ", ".join(parts) + "."
+        return text
     day = date.fromisoformat(s["day"]).strftime("%d.%m.%Y")
     count = int(s["attendance"])
     assert count > 0
@@ -70,7 +88,9 @@ def wording(s):
         phrase += (
             f"принимали участие в организации мероприятия «{title}» {day} (1 день)"
         )
-        if k == "sub":
+        if k == "sub" and s.get("event_id"):
+            phrase += f' в рамках мероприятия «{s["section"]}»'
+        elif k == "sub":
             parent = {
                 "День математика": "Дня математика",
                 "Посвят": "Посвящения",
@@ -137,6 +157,7 @@ def fill(spec):
         "support": (5, [], 9),
         "reps": (3, [5, 7], 10),
         "main": (5, [], 9),
+        "combined": (3, [5, 7, 9], 11),
         "sub": (5, [6, 8, 10], 13),
     }[k]
     replace(p[body], wording(spec))
