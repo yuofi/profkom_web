@@ -14,10 +14,19 @@ from leadership_bonuses import role_holders
 from membership import meta_for
 from service_account import visible
 
+INSTAGRAM_BLOCKS = ("инстаграм", "instagram", "инстаграмблок")
 BLOCKS = {
-    "project1": "бднс зачет zachеt zachet матьпомощь матпомощь профорги профоргиблок",
-    "project2": "фото фотоблок декораторы дизайн техники склад видео видеолаба сценаристы закупки спонсоры p2b блокит ит it блокit itблок итблок креативнаягруппа кг",
-    "support": "инстаграм instagram инфоблок инстаграмблок",
+    "project1": "бднс зачет zachеt zachet матьпомощь матпомощь профорги профоргиблок".split(),
+    "project2": "фото фотоблок декораторы дизайн техники склад видео видеолаба сценаристы закупки спонсоры p2b блокит ит it блокit itблок итблок креативнаягруппа кг".split(),
+    "support": (*INSTAGRAM_BLOCKS, "инфоблок"),
+}
+BLOCK_DOCUMENT_TITLES = {
+    **dict.fromkeys(INSTAGRAM_BLOCKS, "Ведения социальных сетей"),
+    "видеолаба": "Видео",
+    "матпомощь": "Материальная помощь",
+    "кг": "Креативная группа",
+    "it": "ИТ",
+    "p2b": "Спонсоры",
 }
 PROJECTS = {"project1", "project2"}
 GROUPS = PROJECTS | {"support", "reps"}
@@ -51,7 +60,7 @@ def choices(s, season):
             continue
         name = normalized(b.name)
         for kind, names in BLOCKS.items():
-            if name not in names.split():
+            if name not in names:
                 continue
             option = dict(
                 key=kind + ":" + meta.block_id,
@@ -59,7 +68,7 @@ def choices(s, season):
                 kind=kind,
                 section="Блоки",
                 name=b.name,
-                title="Спонсоры" if name == "p2b" else b.name,
+                title=BLOCK_DOCUMENT_TITLES.get(name, b.name),
             )
             if kind == "project2":
                 event_blocks.append(option)
@@ -239,6 +248,8 @@ def snapshot(s, option, season, root, users):
         year=year if autumn else year - 1,
         team="",
     )
+    if k == "support" and normalized(option["name"]) in INSTAGRAM_BLOCKS:
+        meta.update(team="pk.cmc.msu", posts=40)
     if k == "project1":
         meta = dict(annual=None, term=None)
     if k == "project2":

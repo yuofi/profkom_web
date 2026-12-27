@@ -54,6 +54,14 @@ def wording(s):
                 + "."
             )
         group = m.get("team", "").strip()
+        if "posts" in m:
+            semester = "осеннего" if autumn else "весеннего"
+            return (
+                "Студенческая комиссия профкома факультета ВМК подтверждает, что данные студенты "
+                f"действительно работали в блоке {title} в рамках группы «{group}» "
+                f"в течение {semester} семестра {year}-{year + 1} года. "
+                + post_count(m["posts"])
+            )
         return (
             block
             + (f" в рамках группы «{group}»" if group else "")
@@ -104,6 +112,13 @@ def wording(s):
         + f", в котором приняло участие {count} человек"
         + (":" if k == "main" else ".")
     )
+
+
+def post_count(n):
+    if n % 10 == 1 and n % 100 != 11:
+        return f"Был опубликован {n} пост"
+    noun = "поста" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else "постов"
+    return f"Было опубликовано {n} {noun}"
 
 
 def day_count(n):

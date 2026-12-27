@@ -469,16 +469,83 @@ def test_quota_on_removal():
     assert d["people"][2]["role"] == 2
 
 
-def test_registry_recognizes_block_aliases(client, work, pgas_admin):
+def test_registry_recognizes_block_aliases(client, setup_event, pgas_admin):
     from models import Block
 
-    add_event(work)
-    expected = {"Zachёt": "project1", "Видеолаба": "project2", "КГ": "project2"}
+    expected = {
+        "Zachёt": ("project1", "Zachёt"),
+        "Мат Помощь": ("project1", "Материальная помощь"),
+        "Видеолаба": ("project2", "Видео"),
+        "КГ": ("project2", "Креативная группа"),
+        "IT": ("project2", "ИТ"),
+        "P2B": ("project2", "Спонсоры"),
+        "Инстаграм": ("support", "Ведения социальных сетей"),
+        "Instagram": ("support", "Ведения социальных сетей"),
+        "ИнфоБлок": ("support", "ИнфоБлок"),
+    }
     for name in expected:
         db.create_block(Block(name=name, master=""))
     registry = ok(client.get(URL, headers=pgas_admin.headers))
-    actual = {o["name"]: o["kind"] for o in registry["options"]}
+    actual = {o["name"]: (o["kind"], o["title"]) for o in registry["options"]}
     assert expected.items() <= actual.items()
+
+
+def test_block_print_title_is_frozen_at_collection(client, setup_event, pgas_admin, root, monkeypatch):
+    from models import Block
+    from pgas_collection import BLOCK_DOCUMENT_TITLES
+
+    w = setup_event
+    db.create_block(Block(name="IT", master="", master_user_id=w["head"].user_id))
+    season = w["season"]["season_id"]
+    with monkeypatch.context() as old:
+        old.delitem(BLOCK_DOCUMENT_TITLES, "it")
+        previous = start(client, pgas_admin, season)["project2"]
+    current = start(client, pgas_admin, season)["project2"]
+    for path, title in ((previous, "IT"), (current, "ИТ")):
+        doc = ok(client.get(path, headers=w["head"].headers))
+        assert doc["name"] == "IT" and doc["title"] == title
+        assert f"в блоке «{title}»" in doc["description"]
+        assert any(f"в блоке «{title}»" in p.text for p in fill(doc).paragraphs)
+
+
+def test_instagram_post_count_in_preview_and_docx(client, setup_event, pgas_admin, root):
+    from models import Block
+    from pgas_forms import wording
+
+    w = setup_event
+    db.create_block(Block(name="Инстаграм", master="", master_user_id=w["head"].user_id))
+    path = start(client, pgas_admin, w["season"]["season_id"])["support"]
+    admin = pgas_admin.headers
+
+    def read():
+        return ok(client.get(path, headers=admin))
+
+    def change(action, headers=admin, **fields):
+        return client.post(path, headers=headers,
+                           json=dict(action=action, revision=read()["revision"], **fields))
+
+    doc = read()
+    assert doc["meta"]["team"] == "pk.cmc.msu" and doc["meta"]["posts"] == 40
+    assert "осеннего семестра" in doc["description"]
+    old = dict(doc, title="Инстаграм", meta=dict(semester="spring", year=2025, team=""))
+    assert "в блоке «Инстаграм»" in wording(old) and "постов" not in wording(old)
+    fields = dict(title=doc["title"], semester="spring", year=2025, team="pk.cmc.msu")
+    assert change("details", details=dict(fields, posts=-1)).status_code == 422
+    ok(change("details", details=dict(fields, posts=40)))
+    expected = (
+        "Студенческая комиссия профкома факультета ВМК подтверждает, что данные студенты "
+        "действительно работали в блоке Ведения социальных сетей в рамках группы «pk.cmc.msu» "
+        "в течение весеннего семестра 2025-2026 года. Было опубликовано 40 постов"
+    )
+    assert read()["description"] == expected
+    assert expected in [p.text for p in fill(read()).paragraphs]
+    ok(change("approve", w["head"].headers))
+    ok(change("details", details=dict(fields, posts=42)))
+    ok(change("sign"))
+    result = client.get(path + "/docx", headers=admin)
+    assert result.status_code == 200
+    word = Document(BytesIO(result.content))
+    assert expected.replace("40 постов", "42 поста") in [p.text for p in word.paragraphs]
 
 
 @pytest.mark.parametrize("kind", ["project1", "project2", "sub"])

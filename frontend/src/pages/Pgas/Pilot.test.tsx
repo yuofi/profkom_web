@@ -252,6 +252,31 @@ function enter(input: HTMLInputElement, text: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+it("lets the PGAS admin change the Instagram post count in document details", async () => {
+  const doc: PilotDoc = {
+    ...pendingRow, id: "social", kind: "support", name: "Инстаграм", title: "Ведения социальных сетей",
+    directory: [], people: [], removed: [], history: [], signers: [], description: null,
+    meta: { semester: "spring", year: 2025, team: "pk.cmc.msu", posts: 40 },
+  };
+  vi.spyOn(pilotApi, "detail").mockResolvedValue(doc);
+  const change = vi.spyOn(pilotApi, "change").mockResolvedValue();
+  page = await mountWorkspace(<PilotEditor id={doc.id} review={false} />, {
+    session: { ...createFixtures("organizer").session, pgas_admin: true },
+  });
+  await waitForPage(page);
+  const c = page.container;
+  await act(async () => [...c.querySelectorAll("button")].find(b => b.textContent?.includes("Реквизиты"))!.click());
+  const posts = c.querySelector<HTMLInputElement>('dialog input[name="posts"]')!;
+  expect(posts.value).toBe("40");
+  expect(posts.labels?.[0].textContent).toContain("Опубликовано постов");
+  await act(async () => enter(posts, "42"));
+  await act(async () => c.querySelector<HTMLButtonElement>("dialog form button")!.click());
+  expect(change).toHaveBeenCalledWith(doc, {
+    action: "details",
+    details: { title: doc.title, semester: "spring", year: "2025", team: "pk.cmc.msu", posts: "42", days: {} },
+  });
+});
+
 it("confirms all pending team lists in one batch even when search hides a document", async () => {
   const sub = { ...pendingRow, id: "talks", title: "Лекции", name: "Лекции", kind: "sub" as const };
   registry().mockResolvedValue({

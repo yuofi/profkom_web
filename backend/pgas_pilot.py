@@ -72,6 +72,7 @@ class Details(Input):
     attendance: int | None = Field(default=None, ge=1)
     annual: int | None = Field(default=None, ge=0)
     term: int | None = Field(default=None, ge=0)
+    posts: int | None = Field(default=None, ge=0)
     event: Text | None = None
     start: date | None = None
     end: date | None = None
@@ -269,6 +270,9 @@ def set_details(d, f):
         values = f.model_dump(mode="json")
         meta = {key: values[key] for key in d["meta"]}
         check(None not in meta.values(), "Заполните реквизиты")
+        if "posts" in meta:
+            meta["team"] = meta["team"].strip()
+            check(meta["team"], "Укажите название группы")
         if k == "combined":
             check(f.attendance, "Укажите число участников")
             d.update(day=meta["start"], attendance=f.attendance)

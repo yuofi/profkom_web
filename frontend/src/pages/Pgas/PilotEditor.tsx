@@ -525,6 +525,7 @@ function Details({ d, busy, change }: EditorProps) {
     end: d.kind === "combined" ? "Окончание мероприятия" : "Окончание подготовки",
     annual: "Заявлений за год",
     term: "Заявлений за семестр",
+    posts: "Опубликовано постов",
     year: "Начало учебного года",
     team: "Название группы",
   };
@@ -579,7 +580,7 @@ function Details({ d, busy, change }: EditorProps) {
                 ["event", "team"].includes(key) ? "text" : ["start", "end"].includes(key) ? "date" : "number"
               }
               min={key === "year" ? 1900 : 0}
-              required={key !== "team"}
+              required={key !== "team" || "posts" in d.meta}
               defaultValue={v ?? ""}
             />
           </label>
