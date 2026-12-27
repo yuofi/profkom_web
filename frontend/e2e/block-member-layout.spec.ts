@@ -1,6 +1,41 @@
+import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { createFixtures } from "../src/mocks/fixtures";
 import type { Block } from "../src/utils/api/contract";
+
+async function expectReadableActions(warning: Locator) {
+  const actions = await warning.evaluate((alert) => {
+    // Composite the transparent buttons on the actual warning background.
+    const pixel = document.createElement("canvas").getContext("2d")!;
+    function luminance(...layers: string[]) {
+      pixel.clearRect(0, 0, 1, 1);
+      for (const color of layers) {
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = Array.from(pixel.getImageData(0, 0, 1, 1).data, (channel) => {
+        const c = channel / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    const surface = getComputedStyle(alert).backgroundColor;
+    return Array.from(alert.querySelectorAll("button"), (button) => {
+      const style = getComputedStyle(button);
+      const background = luminance(surface, style.backgroundColor);
+      const text = luminance(surface, style.backgroundColor, style.color);
+      const ratio = (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+      return { label: button.textContent, ratio };
+    });
+  });
+  expect(actions).toHaveLength(2);
+  for (const { label, ratio } of actions) {
+    expect
+      .soft(ratio, `Contrast for «${label}» is ${ratio.toFixed(2)}:1`)
+      .toBeGreaterThanOrEqual(4.5);
+  }
+}
 
 test("block member actions stay legible with or without removal", async ({
   page,
@@ -72,7 +107,13 @@ test("block member actions stay legible with or without removal", async ({
       const warning = row.getByRole("alert");
       await expect(warning).toContainText(longName.display_name);
       await expect(warning.getByRole("button", { name: "Да, исключить" })).toBeFocused();
-      await page.screenshot({ path: info.outputPath(`confirm-${width}.png`), fullPage: true });
+      await page.mouse.move(0, 0);
+      await page.screenshot({
+        path: info.outputPath(`confirm-${width}.png`),
+        fullPage: true,
+        animations: "disabled",
+      });
+      await expectReadableActions(warning);
       if (isMobile) {
         const name = (await row.getByRole("link").boundingBox())!;
         const question = (await warning.boundingBox())!;

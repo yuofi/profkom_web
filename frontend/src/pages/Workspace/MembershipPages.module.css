@@ -279,6 +279,10 @@
 .note.note {
   font-size: 13px;
 }
+.memberActions [role="alert"] button {
+  color: inherit;
+  border-color: currentColor;
+}
 @media (max-width: 768px) {
   .leadership {
     grid-template-columns: minmax(0, 1fr);
@@ -314,10 +318,6 @@
   }
   .memberActions:has([role="alert"]) {
     flex: 1 1 100%;
-  }
-  .memberActions [role="alert"] button {
-    color: inherit;
-    border-color: currentColor;
   }
 }
 @media (max-width: 360px) {
