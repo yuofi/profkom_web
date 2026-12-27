@@ -143,7 +143,7 @@ class HrAssignment(Revision):
 
 
 def assign_hr(identifier, actor, payload):
-    if not access.allowed(actor, "subevent.hr.assign"):
+    if not access.allowed(actor, "subevent.hr.assign", "subevent", identifier):
         raise HTTPException(403, "Only the chair, deputies and HR master can assign subevent HR")
     from registration import version
     with db._session() as session:

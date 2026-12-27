@@ -6,12 +6,41 @@ import { installMockTransport } from "../../mocks/transport";
 import { mountWorkspace, waitForPage, change, field, submit } from "../../test/workspace";
 import { richText } from "../../utils/api/contract";
 import { eventsApi } from "../../utils/api/events.api";
+import { reportsApi } from "../../utils/api/reports.api";
+import { ReportsPage } from "./ReportPages";
 import { outsideParentPeriod } from "./eventDates";
 import { occursOnDay, monthDays, validMonth } from "../../utils/calendar";
 import { EventsListPage, EventPage, SubeventCreatePage, SubeventEditPage, SubeventPage } from "./EventPages";
 import { CalendarPage, DashboardPage } from "./WorkspacePages";
 let page: Awaited<ReturnType<typeof mountWorkspace>> | undefined, mock: ReturnType<typeof installMockTransport> | undefined;
 afterEach(async () => { await page?.cleanup();page=undefined;mock?.restore();mock=undefined;vi.restoreAllMocks();vi.useRealTimers(); });
+
+it("keeps tasks readable and hides settings and season corrections after closure", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const event = mock.state.events[0];
+  event.is_closed = true;
+  event.capabilities = ["event_read_only", "view_tasks", "reopen_event"];
+  page = await mountWorkspace(<Routes><Route path="/events/:id" element={<EventPage />} /></Routes>,
+    { path: `/events/${event.event_id}` });
+  await waitForPage(page);
+  const c = page.container;
+  expect(c.textContent).toContain("Открыть мероприятие");
+  expect(c.querySelector('[aria-label="Вкладки мероприятия"]')?.textContent).toContain("Задачи");
+  expect(c.textContent).not.toContain("Настройки");
+  expect(c.querySelector('[aria-label="Изменить сезон мероприятия"]')).toBeNull();
+});
+
+it("offers only a final report for a closed event", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const event = mock.state.events[0];
+  event.capabilities = ["create_report", "event_read_only"];
+  vi.spyOn(reportsApi, "list").mockResolvedValue({ items: [], next_cursor: null });
+  page = await mountWorkspace(<ReportsPage />, { path: `/reports?owner_kind=event&owner_id=${event.event_id}` });
+  await waitForPage(page);
+  expect(page.container.textContent).toContain("Финальный отчёт");
+  expect(page.container.textContent).toContain("Создать черновик");
+  expect(page.container.querySelector('[name="kind"]')).toBeNull();
+});
 
 it("uses exact Moscow half-open intervals and an inclusive final all-day date", () => {
   expect(occursOnDay({ starts_at:"2026-10-30T18:00:00Z",ends_at:"2026-11-02T21:00:00Z" },"2026-11-02")).toBe(true);

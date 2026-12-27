@@ -31,7 +31,7 @@ export function TaskSeasonParameter({ task }: { task: Task }) {
     queryFn: seasonsApi.list,
     refetchOnMount: false,
   });
-  const correctionAllowed = can(session, "correct_season");
+  const correctionAllowed = can(session, "correct_season") && !can(task, "event_read_only");
   const carryForward =
     !correctionAllowed && task.scope.kind === "block" && can(task, "carry_task_forward");
   const canMove = correctionAllowed || carryForward;

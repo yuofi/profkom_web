@@ -33,7 +33,9 @@ def _season_for_destination(session, task, queue, binding):
     return bool(season), season.season_id if season else None
 
 
-def _validate_destination(session, task, queue, binding):
+def _validate_destination(session, task, queue, binding, uid):
+    from access import require_event_write
+    require_event_write(uid, queue.scope_kind, queue.scope_id)
     from task_seasons import validate_linked_season, validate_season_dates
     available, season_id = _season_for_destination(session,task,queue,binding)
     if not available:
@@ -62,7 +64,7 @@ def destinations(task_id, uid):
         result = []
         for queue in queues:
             try:
-                season_id = _validate_destination(session,task,queue,bindings[queue.queue_id])
+                season_id = _validate_destination(session,task,queue,bindings[queue.queue_id],uid)
             except DomainError:
                 continue
             season = session.get(SeasonORM,season_id) if season_id else None
@@ -88,7 +90,7 @@ def move(task_id, uid, queue_id, expected_revision):
         if source.queue_id == target.queue_id:
             return db.get_task(task_id,uid)
 
-        season_id = _validate_destination(session,task,target,queue_bindings(session,[target])[target.queue_id])
+        season_id = _validate_destination(session,task,target,queue_bindings(session,[target])[target.queue_id],uid)
         previous_season = task.season_id
         previous_scope = (task.scope_kind,task.scope_id)
         meta = metadata(session,task)

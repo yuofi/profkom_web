@@ -176,6 +176,13 @@ it("uses the common public status and permits every other target without reading
   expect(taskStatus(task)).toBe("completed");expect(taskTransitions(task)).toHaveLength(3);expect(taskTransitions(task)).not.toContain("completed");expect(taskTransitions(task)).toContain("open");
   expect(taskTransitions({ ...task, status: "closed" })).toContain("open");expect(taskTransitions({ ...task, capabilities: [] })).toEqual([]);
 });
+it("offers HR just closure and explains why a closed event task cannot be reopened", async () => {
+  const task = makeTask({ status: "in_progress", allowed_statuses: ["closed"],
+    capabilities: ["event_read_only", "change_task_status", "edit_assessment_inputs"] });
+  expect(taskTransitions(task)).toEqual(["closed"]);
+  page = await mountWorkspace(<TaskStatusMenu task={{ ...task, status: "closed", allowed_statuses: [] }} />);
+  expect(page.container.querySelector('[role="img"]')?.getAttribute("title")).toContain("Мероприятие закрыто");
+});
 it("offers only the server's allowed transitions and shows a locked status without a menu", async () => {
   const reader = makeTask({ status: "in_progress", allowed_statuses: ["open", "in_progress", "completed"], capabilities: ["change_task_status"] });
   expect(taskTransitions(reader)).toEqual(["open", "completed"]);

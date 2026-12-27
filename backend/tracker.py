@@ -298,6 +298,8 @@ def can_work(session,task,uid,facts=None):
     facts=_facts_for(facts,task)
     user=session.get(UserORM,uid)
     meta = metadata(session,task)
+    from access import event_locked
+    if event_locked(uid, task.scope_kind, task.scope_id):return False
     return bool(meta.task_type != BACKLOG and meta.status!="cancelled" and user and not user.banned and user.account_state=="active" and
         (facts.readable(uid) if facts else db.can_read_task(uid,task,session)) and
         any(a.assignee_user_id==uid for a in participants(session,task.task_id)))
@@ -474,7 +476,17 @@ def enrich_task(session,task,result,uid,facts=None):
         for assignment in result.assignments:
             assignment.capabilities=[cap for cap in assignment.capabilities if cap not in {"view_assessment_inputs","edit_assessment_inputs"}]
     from tracker_stage2 import enrich
-    return enrich(session,task,result,uid,facts)
+    result = enrich(session,task,result,uid,facts)
+    from access import event_locked
+    if event_locked(uid, task.scope_kind, task.scope_id):
+        # A favourite is personal, and changes no shared task data.
+        result.capabilities = [c for c in result.capabilities if c in {
+            "view_assessment_inputs", "edit_assessment_inputs", "toggle_task_favorite", "view_unresolved_assignments"
+        }]
+        result.capabilities.append("event_read_only")
+        if "closed" in result.allowed_statuses:
+            result.capabilities.append("change_task_status")
+    return result
 
 
 def _project_assignments(session,task,meta,assignments,uid,facts=None):
@@ -534,6 +546,7 @@ def can_edit_public(session,task,uid,facts=None):
 
 def _can_edit_public(session,task,uid,facts):
     import access
+    if access.event_locked(uid, task.scope_kind, task.scope_id):return False
     if facts.control() if facts else is_control_task(session,task.task_id):return False
     if not (facts.readable(uid) if facts else db.can_read_task(uid,task,session)):return False
     from task_queues import task_queue,can_read
@@ -601,9 +614,10 @@ def is_assignee_with_roster_access(session,task,uid,facts=None):
 
 
 def can_comment(session,task,uid):
-    """Who may comment: every current reader (closed seasons and control epics too). The same
-    circle ticks comment checklists and deletes comments (owner 2026-11-08, V4/V5)."""
-    return bool(task and db.can_read_task(uid,task,session))
+    """Readers can comment unless the event itself has been closed."""
+    from access import event_locked
+    return bool(task and db.can_read_task(uid,task,session)
+                and not event_locked(uid, task.scope_kind, task.scope_id))
 
 
 def can_edit_comment(session,comment,uid):
@@ -643,6 +657,7 @@ def _team_can_close(session, task, uid, facts):
 
 
 def can_change_status(session,task,uid,status,facts=None):
+    import access
     facts=_facts_for(facts,task)
     if facts.control() if facts else is_control_task(session,task.task_id):return False
     if not (facts.readable(uid) if facts else db.can_read_task(uid,task,session)):return False
@@ -650,6 +665,9 @@ def can_change_status(session,task,uid,status,facts=None):
     if meta.task_type == BACKLOG and status not in BACKLOG_STATUSES:
         return False
     current=public_status(meta.status)
+    if access.event_locked(uid, task.scope_kind, task.scope_id):
+        return (status == "closed" and current not in TERMINAL_STATUSES
+                and access.HR_MASTER in access.relations(uid))
     if "cancelled" in {status,current} and task_state(session,task)=="closed":
         return False
     if status in TERMINAL_STATUSES or current in TERMINAL_STATUSES:
@@ -728,9 +746,12 @@ def public_changes(session,event,uid):
     return changes
 
 
-def visible_task(session,task_id,uid):
+def visible_task(session,task_id,uid, *, write=False):
     task=session.get(TaskORM,task_id)
     if not task or not db.can_read_task(uid,task,session):raise NotFound("Task not found")
+    if write:
+        from access import require_event_write
+        require_event_write(uid, task.scope_kind, task.scope_id)
     return task
 
 
@@ -773,7 +794,7 @@ def history(task_id,uid):
 def patch_files(task_id,uid,expected_revision,file_ids,*,increment_revision=True,build_response=True):
     from file_access import check_attachments
     with db._session() as session:
-        task=visible_task(session,task_id,uid);state=task_state(session,task)
+        task=visible_task(session,task_id,uid, write=True);state=task_state(session,task)
         db.require_task_right(uid,"task.edit",task,state,"Forbidden: cannot attach task files","Forbidden: cannot edit closed task files")
         if task.revision!=expected_revision:raise revision_conflict()
         check_attachments(session,file_ids,"task",task_id,uid)
@@ -837,6 +858,10 @@ def change_status(
     with db.atomic():
       with db._session() as session:
         task=visible_task(session,task_id,uid);meta=metadata(session,task)
+        # A closure by HR must not also submit work, add a comment or rebind the season.
+        from access import event_locked, require_event_write
+        if has_result or message or season_supplied:
+            require_event_write(uid, task.scope_kind, task.scope_id)
         if task.revision!=expected_revision:raise revision_conflict()
         if is_control_task(session,task_id):raise Conflict("Control epic status is managed automatically","control_epic_managed")
         backlog = meta.task_type == BACKLOG
@@ -891,7 +916,9 @@ def change_status(
             if {old,status} & TERMINAL_STATUSES and uid!=task.created_by_user_id:
                 from service_account import is_service_id
                 if not is_service_id(uid):
-                    if can_close(session, task, uid):
+                    if event_locked(uid, task.scope_kind, task.scope_id):
+                        description = "Задача закрыта мастером HR"
+                    elif can_close(session, task, uid):
                         description += " владельцем очереди: автор недоступен"
                     else:
                         description = "Задача закрыта руководителем команды"
@@ -941,7 +968,7 @@ def private_review(assignment_id,uid,expected_revision,status,*,evaluation=None,
             row = session.get(AssignmentORM, assignment_id)
             if not row:
                 raise NotFound("Assignment not found")
-            task = visible_task(session, row.task_id, uid)
+            task = visible_task(session, row.task_id, uid, write=True)
             state = task_state(session, task)
             db.require_task_right(
                 uid,
@@ -1060,6 +1087,8 @@ def legacy_command(assignment_id,uid,expected_revision,status,*,required_source_
         if not row:raise NotFound("Assignment not found")
         task=session.get(TaskORM,row.task_id)
         if not task or not db.can_read_task(uid,task,session):raise NotFound("Assignment not found")  # GL-24
+        from access import require_event_write
+        require_event_write(uid, task.scope_kind, task.scope_id)
         if row.assignee_user_id!=uid:raise Forbidden("Forbidden: own assignment required")
         if row.assignment_id not in {r.assignment_id for r in participants(session,row.task_id)}:raise Conflict("Assignment is no longer current")
         if task_state(session,task)=="closed":raise season_closed()

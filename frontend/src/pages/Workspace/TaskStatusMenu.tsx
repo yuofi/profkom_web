@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TaskPublicStatus, Task } from "../../utils/api/contract";
 import { tasksApi } from "../../utils/api/tasks.api";
+import { can } from "../../utils/session";
 import { userMessage } from "../../utils/api/messages";
 import { Glyph } from "../../components/Workspace/WorkspaceUI";
 import { toneStyle } from "../../components/Workspace/sections";
@@ -53,8 +54,9 @@ export function TaskStatusMenu({
   const run = useTaskCommand(task);
   const state = taskStatus(task),
     transitions = taskTransitions(task);
-  const lockedHint =
-    task.queue?.key === "KKR"
+  const lockedHint = can(task, "event_read_only")
+    ? "Мероприятие закрыто. Изменить статус задачи нельзя."
+    : task.queue?.key === "KKR"
       ? "Статус контрольного эпика меняется автоматически."
       : state === "closed"
         ? "Переоткрыть задачу может только её автор."

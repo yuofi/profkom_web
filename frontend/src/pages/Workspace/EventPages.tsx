@@ -923,7 +923,7 @@ export function EventPage() {
                   {seasons.data?.items.find((season) => season.season_id === event.season_id)
                     ?.title ?? "Сезон"}
                 </Badge>
-                {can(session, "correct_season") && (
+                {can(session, "correct_season") && !can(event, "event_read_only") && (
                   <button
                     type="button"
                     className={e.iconButton}
@@ -1089,6 +1089,7 @@ export function SubeventPage() {
                 <SectionHomeLink to="/events" label="Мероприятия" />
                 <EventBreadcrumbs item={sub} current="overview" />
                 <h1 className={s.title}>{sub.title}</h1>
+                {can(sub, "event_read_only") && <Badge>Мероприятие закрыто</Badge>}
                 <p className={e.period}>{eventPeriod(sub)}</p>
                 <EventTabs item={sub} current="overview" />
                 {actions.length > 0 && (

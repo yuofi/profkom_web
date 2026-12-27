@@ -1340,7 +1340,7 @@ function TaskComments({
             onReply={mayComment ? reply : undefined}
           />
         ))}
-        {!comments.length && <Empty>Пока нет комментариев. Здесь можно обсудить задачу.</Empty>}
+        {!comments.length && <Empty>Пока нет комментариев.{mayComment && " Здесь можно обсудить задачу."}</Empty>}
       </QueryState>
     </div>
   );

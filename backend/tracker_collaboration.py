@@ -190,7 +190,8 @@ def _projection(session,row,uid):
     target=_user_to_ref_dc(session.get(UserORM,row.target_user_id));requester=_user_to_ref_dc(session.get(UserORM,row.requested_by_user_id))
     task=session.get(TaskORM,row.task_id)
     caps=[]
-    if task and is_manager(session,task,uid):
+    from access import event_locked
+    if task and is_manager(session,task,uid) and not event_locked(uid, task.scope_kind, task.scope_id):
         if row.status=="pending":
             from tracker import is_control_task
             caps=["reject_task_mention"] if is_control_task(session,row.task_id) else ["approve_task_mention","reject_task_mention"]
@@ -255,6 +256,8 @@ def sync_comment_mentions(comment_id,actor_uid,user_ids):
 def add_mention_comment(session,task,actor_uid,body,mention_user_ids):
     """Use ordinary comment/mention notifications for explicit bulk reminders."""
     from tracker import now
+    from access import require_event_write
+    require_event_write(actor_uid, task.scope_kind, task.scope_id)
     if not body.strip():raise InvalidInput("Comment text is required")
     if not db.can_read_task(actor_uid,task,session):raise NotFound("Task not found")
     comment=CommentORM(comment_id="comment-"+str(uuid.uuid4()),task_id=task.task_id,author_user_id=actor_uid,
@@ -279,7 +282,7 @@ def decide(task_id,request_id,uid,expected_revision,approve):
     from tracker import visible_task,now,activity
     with db.atomic():
       with db._session() as session:
-        task=visible_task(session,task_id,uid)
+        task=visible_task(session,task_id,uid, write=True)
         _require_manager(session,task,uid,"Only task author or queue owner can approve mentions")
         row=session.get(TaskMentionRequestORM,request_id)
         if not row or row.task_id!=task_id:raise NotFound("Task access request not found")
@@ -301,7 +304,7 @@ def revoke(task_id,target_uid,uid):
     from tracker import visible_task,now,activity
     with db.atomic():
       with db._session() as session:
-        task=visible_task(session,task_id,uid)
+        task=visible_task(session,task_id,uid, write=True)
         _require_manager(session,task,uid,"Only task author or queue owner can revoke access")
         row=session.get(TaskAccessGrantORM,(task_id,target_uid))
         if not row or not row.active:raise NotFound("Task grant not found")
@@ -418,7 +421,7 @@ def toggle_description_checklist(task_id,uid,expected_revision,body=None,offset=
     from markdown_checklist import checklist_marker_offsets,checklist_marker_utf16_offsets
     with db.atomic():
       with db._session() as session:
-        task=visible_task(session,task_id,uid)
+        task=visible_task(session,task_id,uid, write=True)
         if task.revision!=expected_revision:raise revision_conflict()
         if is_control_task(session,task_id):raise Forbidden('Control epic content is managed automatically')
         content=json.loads(task.description_json or '{}');before=content.get('body','')

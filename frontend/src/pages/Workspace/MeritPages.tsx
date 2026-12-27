@@ -1514,7 +1514,7 @@ export function SeasonCorrectionForm() {
         seasonsApi.merits(),
       ]);
       return [
-        ...events.items.map((e) => ({
+        ...events.items.filter((e) => !can(e, "event_read_only")).map((e) => ({
           kind: "event" as const,
           id: e.event_id,
           title: e.title,

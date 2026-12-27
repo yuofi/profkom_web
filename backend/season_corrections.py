@@ -96,6 +96,8 @@ def correct(kind, id, revision, target_id, reason, uid):
             merits = []
             reports = []
             if kind == "event":
+                from access import require_event_write
+                require_event_write(uid, "event", id)
                 obj = s.get(EventORM, id)
                 if not obj:
                     raise NotFound("Event not found")

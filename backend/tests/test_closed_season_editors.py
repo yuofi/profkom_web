@@ -259,9 +259,7 @@ def test_closed_season_reassignment_follows_the_circle(client, closed, role):
         assert response.status_code == 403 and response.json()["detail"]["message"] == CLOSED_REASSIGN, response.text
 
 
-def test_closed_season_merit_of_a_closed_event_follows_the_season_circle(client, work, superuser, make_user, hr_roles):
-    """A closed main event stops its heads; in a closed season the circle edits the merit
-    anyway and adds new head and subevent volunteer merits there, the capability with it."""
+def test_closed_event_stays_read_only_after_season_close(client, work, superuser, make_user, hr_roles):
     sid, head = work["season"]["season_id"], make_user()
     event = client.post("/api/events", headers=superuser.headers, json={"season_id": sid, "title": "Посвят", "description": ""})
     assert event.status_code == 200, event.text
@@ -289,25 +287,19 @@ def test_closed_season_merit_of_a_closed_event_follows_the_season_circle(client,
         session.commit()
     accept(client, work)
     close(client, work, superuser)
-    for actor, status in [(superuser, 409), (hr_roles["master"], 409), (hr_roles["deputy"], 403), (head, 403)]:
+    for actor in (superuser, hr_roles["master"], hr_roles["deputy"], head):
         response = client.patch(f"/api/merits/{merit.json()['merit_id']}", headers=actor.headers,
-                                json={"expected_revision": BAD, "reason": "probe"})
-        assert response.status_code == status, (actor.user_id, response.text)
-    targets = [("head_merit", {"event_id": event_id}, "event", event_id, "create_head_merit"),
-               ("subevent_volunteer", {"scope": {"kind": "subevent", "id": sub_id}}, "subevent", sub_id, "create_volunteer_merit")]
-    for actor, editor in [(superuser, True), (hr_roles["master"], True), (hr_roles["deputy"], False), (head, False)]:
-        for source, target, kind, scope_id, cap in targets:
-            before = merits()
-            # A closed season takes recipients from its participant snapshot: the member.
+                                json={"expected_revision": merit.json()["revision"], "reason": "probe"})
+        assert response.status_code == 403
+        before = merits()
+        for source, target, kind, scope_id, cap in [
+            ("head_merit", {"event_id": event_id}, "event", event_id, "create_head_merit"),
+            ("subevent_volunteer", {"scope": {"kind": "subevent", "id": sub_id}}, "subevent", sub_id, "create_volunteer_merit"),
+        ]:
             response = new_merit(client, actor, sid, source, work["member"].user_id, **target)
-            if editor:
-                assert response.status_code == 200, (actor.user_id, source, response.text)
-            else:
-                assert response.status_code == 403, (actor.user_id, source, response.text)
-                assert response.json()["detail"]["message"] == CLOSED_CREATE, response.text
-                assert merits() == before
-            # A role assignment's merit capability there follows the same command.
-            assert (cap in access.assignment_caps(actor.user_id, kind, scope_id)) is editor, (actor.user_id, source)
+            assert response.status_code == 403, response.text
+            assert cap not in access.assignment_caps(actor.user_id, kind, scope_id)
+        assert merits() == before
 
 
 # ── GL-09 (owner 2026-10-31): the HR deputy is an ordinary deputy of the HR block, yet makes

@@ -602,10 +602,59 @@ def roles_for(action, state=None):
     return rule
 
 
+@memoized("access.closed_event", copy_result=False)
+def closed_event_scope(kind, scope_id):
+    """Manual event closure is independent of season state and calendar dates."""
+    from event_workspace import event_closed
+    from event_workspace_models import EventWorkspaceMetaORM
+    event_id = scope_id
+    if kind == "subevent":
+        facts = _subevent_facts()
+        event_id = facts[0].get(scope_id, (None,))[0] if facts is not None else _subevent_event_id(scope_id)
+    with db._session() as session:
+        closed = _facts("closed_events", lambda: frozenset(
+            row[0] for row in session.query(EventWorkspaceMetaORM.owner_id)
+            .filter_by(owner_kind="event", is_closed=True)
+        ))
+        if closed is not None:
+            return event_id in closed
+        return bool(event_id and event_closed(session, event_id))
+
+
+def event_locked(uid, kind, scope_id):
+    return (kind in ("event", "subevent") and closed_event_scope(kind, scope_id)
+            and SERVICE_ACCOUNT not in relations(uid))
+
+
+def require_event_write(uid, kind, scope_id):
+    if event_locked(uid, kind, scope_id):
+        from errors import Forbidden
+        raise Forbidden("Мероприятие закрыто. Это действие недоступно.")
+
+
+# Existing reports keep their editors. Creation checks the report kind separately.
+EVENT_KKR_WRITES = {"task.inputs.edit", "task.dates.edit", "task.completion.edit"}
+EVENT_WRITES = {
+    "event.edit", "event.create_subevent", "event.manage_leaders",
+    "event.manage_leader_deputies", "event.meeting.edit", "scope.chat.manage", "task.chat_announce",
+    "subevent.hr.assign", "subevent.edit", "subevent.manage_leaders",
+    "subevent.manage_leader_deputies", "subevent.manage_organizers", "subevent.meeting.edit",
+    "task.create", "task.assign_others", "task.close_team", "task.invite_assignee",
+    "task.edit", "task.review", "task.add_assignment", "task.deadline.extend",
+    *EVENT_KKR_WRITES,
+    "queue.create", "queue.delete", "merit.create.head", "merit.create.subevent_volunteer",
+    "merit.manage.head_merit", "merit.manage.subevent_volunteer",
+}
+
+
 def allowed(uid, action, kind=None, scope_id=None, *, state=None, rel=None):
     """Whether `uid` may perform `action` on the object; `rel` reuses computed relations."""
     rel = relations(uid, kind, scope_id) if rel is None else rel
-    return bool(rel & roles_for(action, state))
+    if not rel & roles_for(action, state):
+        return False
+    if action in EVENT_WRITES and event_locked(uid, kind, scope_id):
+        return action in EVENT_KKR_WRITES and HR_MASTER in rel
+    return True
 
 
 @memoized("access.season_state", copy_result=False)
@@ -755,12 +804,12 @@ def event_caps(event, uid=None):
         table["create_subevent"] = "event.create_subevent"
         table["create_task"] = "task.create"
     result = _caps(table, uid, "event", event.event_id, state)
-    from event_workspace import event_closed
-    with db._session() as session:
-        closed = event_closed(session, event.event_id)
+    closed = closed_event_scope("event", event.event_id)
     result = [cap for cap in result if cap != ("close_event" if closed else "reopen_event")]
-    if closed:
-        result = [cap for cap in result if cap != "create_head_merit" or bool(relations(uid) & TACHKI)]
+    if closed and event_locked(uid, "event", event.event_id):
+        result.append("event_read_only")
+        if allowed(uid, "task.view", "event", event.event_id):
+            result.append("view_tasks")
     return result
 
 
@@ -794,10 +843,8 @@ def subevent_caps(sub, uid=None):
     if state in ("planned", "open"):
         table["create_task"] = "task.create"
     result = _caps(table, uid, "subevent", sub.subevent_id, state)
-    if "create_volunteer_merit" in result:
-        from merit_rules import can_create
-        if not can_create(uid, "subevent_volunteer", None, sub.subevent_id, state=state):
-            result.remove("create_volunteer_merit")
+    if event_locked(uid, "subevent", sub.subevent_id):
+        result.append("event_read_only")
     return result
 
 
@@ -810,7 +857,10 @@ def subevent_task_caps(sub, uid=None):
     table = {"view_tasks": "task.view"}
     if state in ("planned", "open"):
         table["create_task"] = "task.create"
-    return _caps(table, uid, "subevent", sub.subevent_id, state)
+    result = _caps(table, uid, "subevent", sub.subevent_id, state)
+    if result and event_locked(uid, "subevent", sub.subevent_id):
+        result.append("event_read_only")
+    return result
 
 
 def meeting_caps(owner_kind, owner_id, uid=None):

@@ -173,6 +173,8 @@ def permitted(session, fr, uid, write=False):
         if fr.owner_id is None:return fr.purpose=="attachment" and fr.uploaded_by_user_id==uid
         task = session.get(TaskORM,fr.owner_id)
         if not task or not db.can_read_task(uid,task,session):return False
+        from access import event_locked
+        if write and event_locked(uid, task.scope_kind, task.scope_id):return False
         if fr.purpose == "comment":
             # Upload/complete belongs to the uploader, including an ordinary
             # task reader. Publication is only a CURRENT comment binding; old
@@ -209,6 +211,8 @@ def permitted(session, fr, uid, write=False):
         if not a or (write and a.assignee_user_id != uid):return False
         task = session.get(TaskORM, a.task_id)
         if not task or not db.can_read_task(uid,task,session):return False
+        from access import event_locked
+        if write and event_locked(uid, task.scope_kind, task.scope_id):return False
         # An unsubmitted draft belongs to its assignee; the task's other readers see a
         # file only once it is in a submission of this assignment or of the task.
         if write:return fr.uploaded_by_user_id == uid

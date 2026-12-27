@@ -189,7 +189,7 @@ def patch(task_id, uid, expected_revision, values):
     classic = {name: values[name] for name in ("title", "description", "parent_task_id", "file_ids") if name in values}
     with db.atomic():
         with db._session() as session:
-            task = visible_task(session, task_id, uid)
+            task = visible_task(session, task_id, uid, write=True)
             if task.revision != expected_revision:
                 raise revision_conflict()
             if any(name in extras for name in ("starts_at","starts_all_day","task_type","priority")) and not can_edit_public(session, task, uid):
@@ -240,7 +240,7 @@ def correct_own_task_start(task_id, uid, expected_revision, starts_at, starts_al
     from validation import planned_start, validate_planned_start
 
     with db.atomic(), db._session() as session:
-        task = visible_task(session, task_id, uid)
+        task = visible_task(session, task_id, uid, write=True)
         meta = metadata(session, task)
         if not can_edit_own_task_start(session, task, meta, uid):
             raise Forbidden("Only the task author can change its planned start with this action")
@@ -317,7 +317,12 @@ def enrich(session, task, result, uid, facts=None):
         ref = task_ref(session, other, uid)
         if ref:
             kind = link.kind if outgoing or link.kind == "related" else {"blocks":"blocked_by", "epic":"epic_member"}[link.kind]
-            result.links.append(dict(link_id=link.link_id, kind=kind, task=ref,managed=(facts.control() if facts else is_control_task(session,task.task_id)) or is_control_task(session,other)))
+            from access import event_locked
+            target = session.get(TaskORM, other)
+            managed = ((facts.control() if facts else is_control_task(session, task.task_id))
+                       or is_control_task(session, other)
+                       or event_locked(uid, target.scope_kind, target.scope_id))
+            result.links.append(dict(link_id=link.link_id, kind=kind, task=ref, managed=managed))
     result.children = []
     def hierarchy_ref(ref):
         other = session.get(TaskORM, ref["task_id"])
@@ -396,7 +401,7 @@ def toggle_checklist(task_id, item_id, uid, expected_revision, checked):
         raise InvalidInput("Checklist state must be boolean")
     with db.atomic():
         with db._session() as session:
-            task = visible_task(session, task_id, uid)
+            task = visible_task(session, task_id, uid, write=True)
             if task.revision != expected_revision:
                 raise revision_conflict()
             item = session.get(TaskChecklistORM, item_id)
@@ -471,7 +476,7 @@ def _reader_can_add_link(session, task, uid, facts=None):
 
 def _editable(session, task_id, uid, expected_revision, *, adding=False):
     from tracker import visible_task, can_edit_public, is_control_task
-    task = visible_task(session, task_id, uid)
+    task = visible_task(session, task_id, uid, write=True)
     if is_control_task(session,task_id):raise Conflict("Control epic relations are managed automatically","control_epic_managed")
     if not can_edit_public(session, task, uid) and not (adding and _reader_can_add_link(session, task, uid)):
         raise Forbidden("Cannot edit task relations")
@@ -497,7 +502,7 @@ def add_link(task_id, uid, expected_revision, target_task_id, kind, *, build_res
     with db.atomic():
         with db._session() as session:
             task = _editable(session, task_id, uid, expected_revision, adding=True)
-            target = visible_task(session, target_task_id, uid)
+            target = visible_task(session, target_task_id, uid, write=True)
             _insert_link(session, task, target, uid, kind)
             session.commit()
             return db.get_task(task_id, uid) if build_response else None
@@ -542,6 +547,9 @@ def _insert_link(session, task, target, uid, kind, *, replacing_hierarchy=False)
 
 def _can_manage_hierarchy(session, task, other, uid, facts=None):
     from tracker import can_edit_public, is_control_task
+    from access import event_locked
+    if event_locked(uid, task.scope_kind, task.scope_id) or event_locked(uid, other.scope_kind, other.scope_id):
+        return False
     return bool(uid and not is_control_task(session, task.task_id) and not is_control_task(session, other.task_id)
                 and (can_edit_public(session, task, uid, facts) or can_edit_public(session, other, uid)))
 
@@ -564,8 +572,8 @@ def change_relation(task_id, uid, expected_revision, target_id, relation, link_i
     from task_queues import validate_parent
     from tracker import can_edit_public, is_control_task, metadata, visible_task
     with db.atomic(), db._session() as session:
-        task = visible_task(session, task_id, uid)
-        target = visible_task(session, target_id, uid)
+        task = visible_task(session, task_id, uid, write=True)
+        target = visible_task(session, target_id, uid, write=True)
         if is_control_task(session, task_id) or is_control_task(session, target_id):
             raise Conflict("Control epic relations are managed automatically", "control_epic_managed")
         if task.revision != expected_revision:
@@ -612,7 +620,7 @@ def remove_link(task_id, uid, expected_revision, link_id):
             if not link or task_id not in (link.source_task_id, link.target_task_id):
                 raise NotFound("Task relation not found")
             other = link.target_task_id if link.source_task_id == task_id else link.source_task_id
-            visible_task(session, other, uid)
+            visible_task(session, other, uid, write=True)
             from tracker import is_control_task
             if is_control_task(session,task_id) or is_control_task(session,other):raise Conflict("Control epic relations are managed automatically","control_epic_managed")
             _relation_activity(session, link, uid, removed=True)

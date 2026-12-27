@@ -42,7 +42,7 @@ def can_delete(session, queue, uid):
     if not can_read(session,queue,uid):return False
     rel=access.relations(uid,queue.scope_kind,queue.scope_id)
     if queue.owner_user_id == uid:rel=rel | {access.QUEUE_OWNER}
-    return access.allowed(uid,'queue.delete',rel=rel)
+    return access.allowed(uid,'queue.delete',queue.scope_kind,queue.scope_id,rel=rel)
 
 
 def base_read(uid, queue):
@@ -845,6 +845,10 @@ def projection(session, queue, uid, *, include_assignable=True, binding=None):
     if can_request:caps.append('request_queue_access')
     if not managed_control and request and request.status=='pending' and request.user_id==uid:caps.append('cancel_queue_access_request')
     if queue.deleted_at:can_request=False
+    locked = access.event_locked(uid, queue.scope_kind, queue.scope_id)
+    if locked:
+        can_request = False
+        caps = [c for c in caps if c == "view_queue_requests"]
     result=dict(**queue_ref(queue),access='granted' if granted else 'locked',capabilities=caps,
         can_request_access=can_request,access_request_status=request.status if request else None,
         access_request_id=request.request_id if request else None,access_request_revision=request.revision if request else None)
@@ -862,7 +866,7 @@ def projection(session, queue, uid, *, include_assignable=True, binding=None):
         if queue.deleted_at:result['deleted_at']=queue.deleted_at
         # Only readers who see the scope see where the queue lives (owner 2026-11-08, В8).
         place=dict(binding if binding is not None else queue_bindings(session,[queue])[queue.queue_id])
-        if managed_control or is_support_queue(session,queue) or queue.deleted_at:place['task_creation']=None
+        if locked or managed_control or is_support_queue(session,queue) or queue.deleted_at:place['task_creation']=None
         result.update(**place)
     return result
 
@@ -923,7 +927,10 @@ def create_access(uid):
     with db._session() as session:
         rows=session.query(TaskQueueORM).filter_by(deleted_at=None).all() if active(session,uid) else []
         _prime_catalog(session,rows,uid)
-        return dict(can_create_task=any(queue.key!='KKR' and can_read(session,queue,uid) and not is_support_queue(session,queue) for queue in rows))
+        from access import event_locked
+        return dict(can_create_task=any(queue.key!='KKR' and can_read(session,queue,uid)
+            and not is_support_queue(session,queue) and not event_locked(uid,queue.scope_kind,queue.scope_id)
+            for queue in rows))
 
 
 def catalog(uid,cursor=None):
@@ -1015,13 +1022,19 @@ def _owner_for_service(session,queue,owner_user_id):
     return successor[0]
 
 
-def managed(session,queue_id,uid,*,allow_deleted=False):
+def require_queue_write(queue, uid):
+    from access import require_event_write
+    require_event_write(uid, queue.scope_kind, queue.scope_id)
+
+
+def managed(session,queue_id,uid,*,allow_deleted=False,write=True):
     q=session.get(TaskQueueORM,queue_id)
     if not q or (q.deleted_at and not allow_deleted):raise NotFound('Queue not found')
     if q.key=='KKR':raise Conflict('Control queue is managed automatically','control_epic_managed')
     from support import is_support_queue
     if is_support_queue(session,q):raise Forbidden('Use support settings to manage this queue')
     if not can_read(session,q,uid) or not owns(session,q,uid):raise Forbidden('Only the queue owner can manage this queue')
+    if write:require_queue_write(q,uid)
     return q
 
 
@@ -1067,10 +1080,13 @@ def patch(queue_id,uid,expected_revision,**values):
 
 
 def request_projection(session,row,owner_uid):
+    from access import event_locked
+    queue = session.get(TaskQueueORM, row.queue_id)
     grant=session.get(TaskQueueMemberORM,(row.queue_id,row.user_id))
     granted=bool(grant and grant.active and grant.request_id==row.request_id)
     caps=['approve_queue_access','reject_queue_access'] if row.status=='pending' else []
     if granted:caps.append('revoke_queue_access')
+    if event_locked(owner_uid,queue.scope_kind,queue.scope_id):caps=[]
     ref=_user_to_ref_dc(session.get(UserORM,row.user_id))
     return dict(request_id=row.request_id,user=asdict(ref) if ref else None,message=row.message,status=row.status,
         created_at=row.created_at,revision=row.revision,capabilities=caps,access_granted=granted)
@@ -1082,6 +1098,7 @@ def request_access(queue_id,uid,message=''):
         q=session.get(TaskQueueORM,queue_id)
         if not q or q.deleted_at:raise NotFound('Queue not found')
         if q.key=='KKR':raise Conflict('Control queue access is managed automatically','control_epic_managed')
+        require_queue_write(q,uid)
         if not active(session,uid):raise Forbidden('Only active users may request queue access')
         from support import is_support_queue
         if is_support_queue(session,q):raise Forbidden('Support access is delegated by its leaders')
@@ -1100,7 +1117,7 @@ def request_access(queue_id,uid,message=''):
 def requests(queue_id,uid,cursor=None):
     from api_contract import cursor_page
     with db._session() as session:
-        managed(session,queue_id,uid,allow_deleted=True)
+        managed(session,queue_id,uid,allow_deleted=True,write=False)
         rows=session.query(TaskQueueRequestORM).filter_by(queue_id=queue_id).all()
         page=cursor_page(rows,lambda r:(r.created_at,r.request_id),cursor,descending=True)
         return dict(items=[request_projection(session,r,uid) for r in page.items],next_cursor=page.next_cursor)
@@ -1113,6 +1130,7 @@ def cancel_request(queue_id,request_id,uid,expected_revision):
         if not queue or queue.deleted_at:raise NotFound('Queue not found')
         row=session.get(TaskQueueRequestORM,request_id)
         if not row or row.queue_id!=queue_id or row.user_id!=uid:raise NotFound('Access request not found')
+        require_queue_write(queue,uid)
         if row.revision!=expected_revision:raise revision_conflict()
         if row.status!='pending':raise Conflict('Access request is no longer pending')
         row.status='cancelled';row.decided_at=now();row.decided_by_user_id=uid;row.revision+=1
@@ -1155,6 +1173,8 @@ def validate_parent(session,task_id,season_id,parent_task_id,uid):
     if parent_task_id is None:return
     parent=session.get(TaskORM,parent_task_id)
     if not parent or not task_read(session,parent,uid):raise NotFound('Parent task not found')
+    from access import require_event_write
+    require_event_write(uid, parent.scope_kind, parent.scope_id)
     from tracker import is_control_task
     if is_control_task(session,parent_task_id):raise Conflict('Control epics cannot be parent tasks','control_epic_managed')
     if parent.season_id!=season_id:raise InvalidInput('Parent task must belong to the same season')

@@ -75,6 +75,8 @@ export function ReportsPage() {
       ),
   });
   const filtered = valid && !!ownerId, ownerTitle = filtered ? owner.data?.title : undefined;
+  const finalOnly = can(owner.data, "event_read_only");
+  const hasFinal = query.data?.items.some((item) => item.kind === "final");
   // The server filters a team's reports to an empty list for people who may not read them, such as
   // outsiders or the team's HR curator; say so instead of "none yet". Capabilities are empty only in a
   // closed season, whose snapshot readers the server decides by itself.
@@ -94,22 +96,23 @@ export function ReportsPage() {
             {refused ? <Empty>Отчёты подмероприятия доступны только его команде.</Empty> : query.data?.items.length === 0 && <Empty>Отчётов пока нет.</Empty>}
           </Card>
         </QueryState>
-        {can(owner.data, "create_report") && valid && (
-          <Card title="Новый отчёт">
+        {can(owner.data, "create_report") && valid && (!finalOnly || (query.isSuccess && !hasFinal)) && (
+          <Card title={finalOnly ? "Финальный отчёт" : "Новый отчёт"}>
+            {finalOnly && <p>Мероприятие закрыто. К черновику финального отчёта можно прикрепить файлы.</p>}
             <ActionForm
               fields={[
                 { name: "title", label: "Название", required: true },
-                {
+                ...(finalOnly ? [] : [{
                   name: "kind",
                   label: "Тип отчёта",
-                  type: "select",
+                  type: "select" as const,
                   required: true,
                   value: "regular",
                   options: [
                     { value: "regular", label: "Регулярный" },
                     { value: "final", label: "Финальный" },
                   ],
-                },
+                }]),
                 {
                   name: "body",
                   label: "Текст в Markdown",
@@ -124,7 +127,7 @@ export function ReportsPage() {
                     owner_kind: kind,
                     owner_id: ownerId,
                     title: text(v, "title"),
-                    kind: text(v, "kind") as "regular" | "final",
+                    kind: finalOnly ? "final" : text(v, "kind") as "regular" | "final",
                     content: richText(text(v, "body")),
                     file_ids: [],
                   });

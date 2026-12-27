@@ -59,7 +59,8 @@ export function useTrackerCreation(
     queue ? "" : filters.scope_kind,
     filters.scope_id,
   );
-  const permitted = queue ? can(queue, "create_task") : canCreateInScope || canCreateInCatalog;
+  const permitted = queue ? can(queue, "create_task")
+    : !can(eventNavigation, "event_read_only") && (canCreateInScope || canCreateInCatalog);
   if (!permitted) return { eventNavigation, createRoute: null, refusal: null };
   if (queue && !queueTakesTasks(queue)) {
     return { eventNavigation, createRoute: null, refusal: queueCreationNotice(queue) };

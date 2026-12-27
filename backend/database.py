@@ -2138,7 +2138,8 @@ def _assignment_orm_to_dc(session: Session, a: AssignmentORM, current_user_id: O
 
     caps = []
     accessible=task and current_user_id and readable(current_user_id)
-    if accessible and current_user_id==a.assignee_user_id:
+    from access import event_locked
+    if accessible and current_user_id==a.assignee_user_id and not event_locked(current_user_id,task.scope_kind,task.scope_id):
         if a.status=="assigned": caps += ["start_assignment","submit_result","request_help"]
         if a.status in ("in_progress","help_required","needs_revision"): caps += ["submit_result"]
         if a.status in ("in_progress","needs_revision"): caps += ["request_help"]
@@ -2246,7 +2247,7 @@ def _task_caps(t: TaskORM, uid: int, table: dict, facts=None) -> list[str]:
             and (
                 can_edit_public(session, t, uid, facts=facts)
                 if action == "task.edit"
-                else access.allowed(uid, action, state=state, rel=rel)
+                else access.allowed(uid, action, t.scope_kind, t.scope_id, state=state, rel=rel)
             )
         ]
 
@@ -4621,6 +4622,9 @@ class Database:
             else:
                 raise InvalidInput(f"Invalid owner_kind '{owner_kind}'")
 
+            if kind != "final":
+                from access import require_event_write
+                require_event_write(user_id, owner_kind, owner_id)
             if kind == "final":
                 existing_final = session.query(ReportORM).filter(
                     ReportORM.owner_kind == owner_kind,
@@ -5754,6 +5758,8 @@ class Database:
                 if not can_read(session,queue,created_by_user_id):raise Forbidden("Queue access is required")
                 if scope_kind and (scope_kind!=queue.scope_kind or scope_id!=queue.scope_id):raise InvalidInput("Queue scope mismatch")
                 scope_kind,scope_id=queue.scope_kind,queue.scope_id
+            from access import require_event_write
+            require_event_write(created_by_user_id, scope_kind, scope_id)
             season = session.get(SeasonORM, season_id) if season_id is not None else None
             if season is None and (season_id is not None or scope_kind != "block"):
                 raise NotFound("Season not found")
@@ -6015,6 +6021,11 @@ class Database:
                 validate_parent(session,task_id,t.season_id,parent_task_id,user_id)
                 meta=metadata(session,t)
                 if meta.parent_task_id!=parent_task_id:
+                    if meta.parent_task_id:
+                        from access import require_event_write
+                        parent = session.get(TaskORM, meta.parent_task_id)
+                        if parent:
+                            require_event_write(user_id, parent.scope_kind, parent.scope_id)
                     before=meta.parent_task_id;meta.parent_task_id=parent_task_id
                     activity(session,t,"task_updated",user_id,"Изменена родительская задача",
                         changes=[dict(field="parent_task_id",label="Родительская задача",before=before,after=parent_task_id)])
@@ -7412,12 +7423,8 @@ class Database:
 
     def create_comment(self, task_id: str, content: dict, author_user_id: int, file_ids: Optional[list[str]] = None) -> CommentDC:
         with self._session() as session:
-            t = session.get(TaskORM, task_id)
-            if not t:
-                raise NotFound("Task not found")
-            from tracker import can_comment
-            if not can_comment(session,t,author_user_id):
-                raise NotFound("Task not found")  # every reader comments; others get its GET's 404 (GL-24)
+            from tracker import visible_task
+            t = visible_task(session, task_id, author_user_id, write=True)
 
             body = content.get("body", "") if isinstance(content, dict) else str(content)
             file_ids = [] if file_ids is None else file_ids

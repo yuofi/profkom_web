@@ -366,7 +366,7 @@ def change(task_id, actor, expected_revision, command, target_uid=None):
     from tracker import is_control_task
 
     with db.atomic(), db._session() as session:
-        task = visible_task(session, task_id, actor)
+        task = visible_task(session, task_id, actor, write=True)
         if is_control_task(session, task_id):
             raise Forbidden("Control epic participants are managed automatically")
         meta = metadata(session, task)

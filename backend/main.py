@@ -2884,7 +2884,7 @@ def patch_subevent(subevent_id: str, payload: SubeventPatchIn, cur: User = Depen
 
 @router.put("/events/{event_id}/leaders", response_model=EventOut)
 def set_event_leaders(event_id: str, payload: UserIdsIn, cur: User = Depends(get_current_user)):
-    if not access.allowed(cur.user_id, "event.manage_leaders"):
+    if not access.allowed(cur.user_id, "event.manage_leaders", "event", event_id):
         raise HTTPException(403, "Only the chair and deputies can assign event leaders")
     ev = db.set_event_leaders(event_id, payload.user_ids, payload.expected_revision)
     return _to_event_out(ev)
