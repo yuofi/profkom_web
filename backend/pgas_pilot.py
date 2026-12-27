@@ -82,6 +82,11 @@ class Details(Input):
     days: dict[str, Annotated[int, Field(ge=1)]] = {}
 
 
+class SocialHeader(Input):
+    team: Text = Field(max_length=128)
+    posts: int = Field(ge=0, strict=True)
+
+
 class Action(Input):
     revision: int
     action: Literal[
@@ -92,6 +97,7 @@ class Action(Input):
         "remove",
         "restore",
         "details",
+        "social",
         "approve",
         "sign",
         "return",
@@ -107,6 +113,7 @@ class Action(Input):
     group: Text | None = None
     course: Literal[1, 2, 3] | None = None
     details: Details | None = None
+    social: SocialHeader | None = None
 
 
 def actor(cur: User = Depends(get_current_user)):
@@ -174,6 +181,10 @@ def reviewers(s, d):
 
 def can_review(s, d, uid):
     return active(d) and uid in reviewers(s, d)
+
+
+def social_review(d):
+    return d["status"] == "review" and d["kind"] == "support" and "posts" in d["meta"]
 
 
 def published_for(d, uid):
@@ -458,6 +469,11 @@ def change(s, cur, doc, d, a):
         )
         d["status"] = "published"
         text = "Подписанный документ опубликован"
+    elif a.action == "social":
+        check(social_review(d) and cur.user_id in reviewers(s, d), status=403)
+        check(a.social, "Укажите группу и количество постов")
+        d["meta"].update(team=a.social.team, posts=a.social.posts)
+        text = f"Группа «{a.social.team}» · опубликовано постов — {a.social.posts}"
     elif a.action == "details":
         check(active(d), status=409)
         set_details(d, a.details)
@@ -664,7 +680,8 @@ def register_routes(router):
     def detail(document_id: str, cur: User = Depends(get_current_user)):
         with db._session() as s:
             doc, d = read(s, document_id)
-            check(manager(cur) or can_review(s, d, cur.user_id), status=403)
+            reviewer = can_review(s, d, cur.user_id)
+            check(manager(cur) or reviewer, status=403)
             from pgas_forms import wording
 
             try:
@@ -677,6 +694,7 @@ def register_routes(router):
                 batch=doc.batch,
                 revision=doc.revision,
                 description=description,
+                can_edit_social=reviewer and social_review(d),
                 directory=(
                     list(directory(s).values())
                     if active(d) and d["kind"] != "reps"
@@ -690,7 +708,7 @@ def register_routes(router):
             doc, d = read(s, document_id)
             if not manager(cur):
                 check(d["status"] == "review" and cur.user_id in reviewers(s, d)
-                      and body.action in {"role", "add", "guest", "rep", "remove", "restore", "approve"},
+                      and body.action in {"role", "add", "guest", "rep", "remove", "restore", "social", "approve"},
                       status=403)
             check(body.revision == doc.revision, "Документ изменился. Обновите страницу.", 409)
             if body.action == "discard":

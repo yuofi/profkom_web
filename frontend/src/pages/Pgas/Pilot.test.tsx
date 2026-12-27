@@ -252,6 +252,39 @@ function enter(input: HTMLInputElement, text: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+it("lets the Instagram master edit just the group and post count until approval", async () => {
+  const doc: PilotDoc = {
+    ...pendingRow, id: "social", kind: "support", name: "Instagram", title: "Ведения социальных сетей",
+    directory: [], people: [], removed: [], history: [], signers: [], description: null,
+    meta: { semester: "spring", year: 2025, team: "pk.cmc.msu", posts: 40 }, can_edit_social: true,
+  };
+  const get = vi.spyOn(pilotApi, "detail").mockResolvedValue(doc);
+  const change = vi.spyOn(pilotApi, "change").mockResolvedValue();
+  page = await mountWorkspace(<PilotEditor id={doc.id} review />, { role: "organizer" });
+  await waitForPage(page);
+  const c = page.container;
+  const panel = () => c.querySelector('section[aria-label="Публикации группы"]')!;
+  expect(panel().textContent).toContain("pk.cmc.msu");
+  expect(c.textContent).not.toContain("Реквизиты");
+  await act(async () => panel().querySelector("button")!.click());
+  const [team, posts] = c.querySelectorAll<HTMLInputElement>("dialog form input");
+  const save = c.querySelector<HTMLButtonElement>("dialog form button")!;
+  expect([team.value, posts.value]).toEqual(["pk.cmc.msu", "40"]);
+  await act(async () => enter(team, " "));
+  expect(save.disabled).toBe(true);
+  await act(async () => enter(team, " pk.test "));
+  await act(async () => enter(posts, "-1"));
+  expect(save.disabled).toBe(true);
+  await act(async () => enter(posts, "0"));
+  get.mockResolvedValue({ ...doc, status: "approved", can_edit_social: false,
+    meta: { ...doc.meta, team: "pk.test", posts: 0 } });
+  await act(async () => save.click());
+  await waitForPage(page);
+  expect(change).toHaveBeenCalledWith(doc, { action: "social", social: { team: "pk.test", posts: 0 } });
+  expect(panel().textContent).toContain("pk.test");
+  expect(panel().querySelector("button")).toBeNull();
+});
+
 it("lets the PGAS admin change the Instagram post count in document details", async () => {
   const doc: PilotDoc = {
     ...pendingRow, id: "social", kind: "support", name: "Инстаграм", title: "Ведения социальных сетей",

@@ -539,13 +539,48 @@ def test_instagram_post_count_in_preview_and_docx(client, setup_event, pgas_admi
     )
     assert read()["description"] == expected
     assert expected in [p.text for p in fill(read()).paragraphs]
+    master = w["head"].headers
+    assert ok(client.get(path, headers=master))["can_edit_social"]
+    assert not read()["can_edit_social"]
+    social = dict(team="  pk.test  ", posts=0)
+    assert change("social", w["lead"].headers, social=social).status_code == 403
+    assert change("details", master, details=dict(fields, posts=1)).status_code == 403
+    for bad in (dict(team=" "), dict(posts=-1), dict(posts=1.5), dict(year=2027)):
+        assert change("social", master, social={**social, **bad}).status_code == 422
+    before = read()
+    ok(change("social", master, social=social))
+    after = read()
+    assert after["meta"] == dict(before["meta"], team="pk.test", posts=0)
+    assert after["title"] == before["title"] and after["people"] == before["people"]
+    assert after["history"][-1]["actor"] == "Мастер блока"
+    edited = expected.replace("40 постов", "0 постов").replace("pk.cmc.msu", "pk.test")
+    assert after["description"] == edited
+    assert edited in [p.text for p in fill(after).paragraphs]
+    assert client.post(path, headers=master, json=dict(
+        action="social", revision=before["revision"], social=social)).status_code == 409
     ok(change("approve", w["head"].headers))
+    assert not ok(client.get(path, headers=master))["can_edit_social"]
+    assert change("social", master, social=social).status_code == 403
     ok(change("details", details=dict(fields, posts=42)))
     ok(change("sign"))
     result = client.get(path + "/docx", headers=admin)
     assert result.status_code == 200
     word = Document(BytesIO(result.content))
     assert expected.replace("40 постов", "42 поста") in [p.text for p in word.paragraphs]
+
+
+def test_infoblock_master_cannot_set_instagram_fields(client, setup_event, pgas_admin, root):
+    from models import Block
+
+    w = setup_event
+    master = w["head"]
+    db.create_block(Block(name="Инфоблок", master="", master_user_id=master.user_id))
+    path = start(client, pgas_admin, w["season"]["season_id"])["support"]
+    doc = ok(client.get(path, headers=master.headers))
+    assert not doc["can_edit_social"]
+    response = client.post(path, headers=master.headers, json=dict(
+        action="social", revision=doc["revision"], social=dict(team="pk.test", posts=12)))
+    assert response.status_code == 403
 
 
 @pytest.mark.parametrize("kind", ["project1", "project2", "sub"])

@@ -205,6 +205,24 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
             )}
           </div>
         )}
+        {review && d.kind === "support" && "posts" in d.meta && (
+          <section aria-label="Публикации группы" className={s.publications}>
+            <div>
+              <small>Группа</small>
+              <b>{d.meta.team}</b>
+            </div>
+            <div>
+              <small>Опубликовано постов</small>
+              <b>{d.meta.posts}</b>
+            </div>
+            {pending && d.can_edit_social && (
+              <button className={w.button} disabled={busy} onClick={() => show("social")}>
+                <Glyph name="edit" />
+                Изменить
+              </button>
+            )}
+          </section>
+        )}
         {!modal && run.error && <p role="alert">{message(run.error)}</p>}
         <div className={s.between}>
           <input
@@ -327,6 +345,7 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
         {modal && (
           <Dialog close={() => show("")} error={run.error} title={titles[modal]}>
             {modal === "details" && <Details d={d} busy={busy} change={change} />}
+            {modal === "social" && <SocialHeader d={d} busy={busy} change={change} />}
             {modal === "preview" && <Preview d={d} />}
             {modal === "history" &&
               [...d.history].reverse().map((h, i) => (
@@ -445,6 +464,7 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
   );
 }
 const titles: Record<string, string> = {
+  social: "Публикации группы",
   details: "Реквизиты документа",
   rep: "Профорг группы",
   history: "История изменений",
@@ -518,6 +538,32 @@ function Add({ d, busy, change }: EditorProps) {
     </div>
   );
 }
+function SocialHeader({ d, busy, change }: EditorProps) {
+  const [team, setTeam] = useState(String(d.meta.team ?? ""));
+  const [posts, setPosts] = useState(String(d.meta.posts ?? ""));
+  const count = Number(posts);
+  const valid = team.trim() && posts !== "" && Number.isSafeInteger(count) && count >= 0;
+  return (
+    <form className={s.stack} onSubmit={(e) => {
+      e.preventDefault();
+      if (valid && !busy) change({ action: "social", social: { team: team.trim(), posts: count } });
+    }}>
+      <label>
+        Название группы
+        <input required name="team" value={team} maxLength={128} placeholder="pk.cmc.msu"
+          onChange={(e) => setTeam(e.target.value)} />
+      </label>
+      <label>
+        Опубликовано постов
+        <input required name="posts" type="number" inputMode="numeric" min="0" step="1"
+          value={posts} onChange={(e) => setPosts(e.target.value)} />
+      </label>
+      <small>Эти данные попадут в шапку документа. После сохранения проверьте её в предпросмотре.</small>
+      <button className={s.primary} disabled={busy || !valid}>Сохранить</button>
+    </form>
+  );
+}
+
 function Details({ d, busy, change }: EditorProps) {
   const fields: Record<string, string> = {
     event: "Мероприятие",

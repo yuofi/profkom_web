@@ -213,6 +213,7 @@ export interface PilotMember {
   role: number;
 }
 export interface PilotDoc extends Omit<PilotRow, "count" | "changes"> {
+  can_edit_social?: boolean;
   directory: { uid: number; name: string; group: string }[];
   people: PilotMember[];
   removed: PilotMember[];
@@ -230,4 +231,5 @@ export type PilotAction =
   | { action: "guest"; person?: string; name: string; group: string }
   | { action: "rep"; person?: string; name: string; group: string; course: number }
   | { action: "details"; details: Record<string, unknown> }
+  | { action: "social"; social: { team: string; posts: number } }
   | { action: "approve" | "return" | "review" | "sign" | "publish" | "unpublish" | "discard" };
