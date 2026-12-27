@@ -34,6 +34,7 @@ function Registry() {
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("");
   const [batch, setBatch] = useState("");
+  const [pending, setPending] = useState<PilotRow[]>([]);
   const navigate = useNavigate(),
     client = useQueryClient();
   const reg = useQuery({
@@ -175,12 +176,25 @@ function Registry() {
         )}
         {batches.map((b) => {
           const rows = visible.filter((d) => d.batch === b);
+          const awaiting = docs.filter((d) => d.batch === b && d.status === "review" && d.kind !== "main");
           return (
             <section className={s.stack} key={b}>
               <div className={s.between}>
                 <h3>
                   {rows[0].season} · {stamp(rows[0].started)} МСК
                 </h3>
+                {tab === "collection" && awaiting.length > 0 && (
+                  <button
+                    className={w.button}
+                    onClick={() => {
+                      setBatch(b);
+                      setPending(awaiting);
+                      show("finish");
+                    }}
+                  >
+                    Завершить все согласования
+                  </button>
+                )}
                 {tab === "collection" &&
                   docs.some((d) => d.batch === b && d.status === "approved") && (
                     <button
@@ -275,6 +289,37 @@ function Registry() {
               busy={run.isPending}
               submit={(payload) => run.mutate(() => pilotApi.signers(payload))}
             />
+          </Dialog>
+        )}
+        {modal === "finish" && (
+          <Dialog close={close} title="Завершить все согласования?" error={run.error}>
+            <div className={s.stack}>
+              <p>
+                {pending[0].season} · сбор от {stamp(pending[0].started)} МСК.
+                Списки получат статус «Согласовано» без ответа команды.
+                Чтобы вернуть руководителям доступ к правкам, отправьте документ на повторную проверку.
+              </p>
+              <p>Документов на проверке с учётом скрытых фильтрами — {pending.length}.</p>
+              {pending.map((d) => (
+                <Link key={d.id} to={pilotPath(false, d.id)}>
+                  {d.title}{d.section !== d.title && " · " + d.section} · {forms[d.kind]} · {d.count} чел.
+                </Link>
+              ))}
+              <div className={s.end}>
+                <button className={w.button} disabled={run.isPending} onClick={close}>Отмена</button>
+                <button
+                  className={s.primary}
+                  disabled={run.isPending}
+                  onClick={() => run.mutate(async () => {
+                    await pilotApi.finishReviews(batch, pending);
+                    setSearch("");
+                    setFilter("");
+                  })}
+                >
+                  Завершить согласования · {pending.length}
+                </button>
+              </div>
+            </div>
           </Dialog>
         )}
         {modal === "sign" && (

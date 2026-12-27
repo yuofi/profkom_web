@@ -227,6 +227,7 @@ export type PilotAction =
   | { action: "role"; person: string; role: number }
   | { action: "remove" | "restore"; person: string }
   | { action: "add"; uid: number }
+  | { action: "guest"; person?: string; name: string; group: string }
   | { action: "rep"; person?: string; name: string; group: string; course: number }
   | { action: "details"; details: Record<string, unknown> }
   | { action: "approve" | "return" | "review" | "sign" | "publish" | "unpublish" | "discard" };

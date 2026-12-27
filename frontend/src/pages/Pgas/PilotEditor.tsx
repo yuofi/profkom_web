@@ -251,6 +251,11 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
                   <small>
                     {p.source} · гр. {p.group || "—"}
                   </small>
+                  {edit && !reps && p.uid == null && (
+                    <button className={s.link} disabled={busy} onClick={() => show("guest", p)}>
+                      Исправить данные
+                    </button>
+                  )}
                 </div>
               </div>
               <strong>
@@ -333,6 +338,7 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
                 </p>
               ))}
             {modal === "add" && <Add d={d} busy={busy} change={change} />}
+            {modal === "guest" && selected && <Guest person={selected} busy={busy} change={change} />}
             {modal === "rep" && (
               <form
                 className={s.stack}
@@ -443,6 +449,7 @@ const titles: Record<string, string> = {
   rep: "Профорг группы",
   history: "История изменений",
   add: "Добавить участника",
+  guest: "Исправить данные участника",
   remove: "Убрать участника?",
   approve: "Подтверждение списка",
   publish: "Опубликовать документ?",
@@ -451,27 +458,63 @@ const titles: Record<string, string> = {
   preview: "Предпросмотр документа",
 };
 type EditorProps = { d: PilotDoc; busy: boolean; change: (a: PilotAction) => void };
+function Guest({ person, busy, change }: Omit<EditorProps, "d"> & { person?: PilotMember }) {
+  const [name, setName] = useState(person?.name ?? "");
+  const [group, setGroup] = useState(person?.group ?? "");
+  return (
+    <form className={s.stack} onSubmit={(e) => {
+      e.preventDefault();
+      change({ action: "guest", person: person?.id, name: name.trim(), group: group.trim() });
+    }}>
+      <label>
+        ФИО
+        <input required maxLength={240} placeholder="Фамилия Имя Отчество" value={name}
+          autoComplete="off" onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label>
+        Группа
+        <input required maxLength={240} placeholder="Например, 317" value={group}
+          autoComplete="off" onChange={(e) => setGroup(e.target.value)} />
+      </label>
+      <small>Данные останутся только в этом документе. Аккаунт на сайте не создаётся.</small>
+      <button className={s.primary} disabled={busy || name.trim().split(/\s+/).length < 2 || !group.trim()}>
+        {person ? "Сохранить" : "Добавить в список"}
+      </button>
+    </form>
+  );
+}
+
 function Add({ d, busy, change }: EditorProps) {
   const [q, set] = useState("");
+  const [guest, setGuest] = useState(false);
   const used = new Set([...d.people, ...d.removed].map((p) => p.uid));
   return (
     <div className={s.stack}>
-      <input placeholder="ФИО или группа" value={q} onChange={(e) => set(e.target.value)} />
-      {d.directory
-        .filter((p) => !used.has(p.uid) && (p.name + " " + p.group).toLowerCase().includes(q.toLowerCase()))
-        .slice(0, 30)
-        .map((p) => (
-          <button
-            className={s.option}
-            key={p.uid}
-            disabled={busy}
-            onClick={() => change({ action: "add", uid: p.uid })}
-          >
-            {p.name}
-            <small>гр. {p.group}</small>
-            <Glyph name="add" />
-          </button>
-        ))}
+      <label className={s.option}>
+        <input type="checkbox" checked={guest} disabled={busy}
+          onChange={(e) => setGuest(e.target.checked)} />
+        Не зарегистрирован на сайте
+      </label>
+      {guest ? <Guest busy={busy} change={change} /> : (
+        <>
+          <input placeholder="ФИО или группа" value={q} onChange={(e) => set(e.target.value)} />
+          {d.directory
+            .filter((p) => !used.has(p.uid) && (p.name + " " + p.group).toLowerCase().includes(q.toLowerCase()))
+            .slice(0, 30)
+            .map((p) => (
+              <button
+                className={s.option}
+                key={p.uid}
+                disabled={busy}
+                onClick={() => change({ action: "add", uid: p.uid })}
+              >
+                {p.name}
+                <small>гр. {p.group}</small>
+                <Glyph name="add" />
+              </button>
+            ))}
+        </>
+      )}
     </div>
   );
 }
