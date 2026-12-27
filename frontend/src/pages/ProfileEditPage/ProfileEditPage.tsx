@@ -3,7 +3,11 @@ import { useQueryClient, useMutation, useQuery } from "@tanstack/react-query";
 import { useMe } from "../../utils/me";
 import { useSession } from "../../utils/session";
 import { authApi } from "../../utils/api/auth.api";
-import { profileFeaturesApi, type AvatarSelection, type ProfileEditorData } from "../../utils/api/profileFeatures.api";
+import {
+  profileFeaturesApi,
+  type AvatarSelection,
+  type ProfileEditorData,
+} from "../../utils/api/profileFeatures.api";
 import { ProfileAvatarDraft } from "../../components/Workspace/ProfileAvatarDraft";
 import { FormTextField } from "../../components/Form/FormTextFiled";
 import { FormSelectField } from "../../components/Form/FormSelectField";
@@ -18,7 +22,10 @@ import { Avatar } from "../../components/Avatar/Avatar";
 import { ProfileValidationSchema, ChangePasswordValidationSchema } from "../../utils/zod";
 import styles from "./ProfileEditPage.module.css";
 import type { ProfileUpdate } from "../../utils/api/types";
-import { useGuardedAction, useUnsavedChanges } from "../../components/Workspace/unsavedChangesHooks";
+import {
+  useGuardedAction,
+  useUnsavedChanges,
+} from "../../components/Workspace/unsavedChangesHooks";
 import { isBackdropClick, useModalDialog } from "../../components/Workspace/useModalDialog";
 
 export const ProfileEditPage = () => {
@@ -30,20 +37,31 @@ export const ProfileEditPage = () => {
   const requestLeave = useGuardedAction(passwordScope);
   // The service account's name and address are the server's, its password the server's settings
   // (backend/docs/SERVICE_ACCOUNT.md): no form to fill, nothing to read for it.
-  const { session } = useSession(), service = !!session?.service_account;
-  const editorQuery = useQuery({ queryKey: ["profileEditor"], queryFn: profileFeaturesApi.editor, enabled: !!session && !service });
+  const { session } = useSession(),
+    service = !!session?.service_account;
+  const editorQuery = useQuery({
+    queryKey: ["profileEditor"],
+    queryFn: profileFeaturesApi.editor,
+    enabled: !!session && !service,
+  });
   const baseline = useRef<ProfileEditorData | null>(null);
   const [avatar, setAvatar] = useState<AvatarSelection | null>(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const avatarDrafts = useRef(new Set<string>());
   const discardAvatarDrafts = () => {
-    for (const id of avatarDrafts.current) void profileFeaturesApi.discardAvatar(id).catch(() => {});
-    avatarDrafts.current.clear();setAvatar(null);
-  };
-  useEffect(() => () => {
-    for (const id of avatarDrafts.current) void profileFeaturesApi.discardAvatar(id).catch(() => {});
+    for (const id of avatarDrafts.current)
+      void profileFeaturesApi.discardAvatar(id).catch(() => {});
     avatarDrafts.current.clear();
-  }, []);
+    setAvatar(null);
+  };
+  useEffect(
+    () => () => {
+      for (const id of avatarDrafts.current)
+        void profileFeaturesApi.discardAvatar(id).catch(() => {});
+      avatarDrafts.current.clear();
+    },
+    [],
+  );
 
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const passwordDialog = useModalDialog(isPasswordModalOpen);
@@ -63,7 +81,6 @@ export const ProfileEditPage = () => {
       queryClient.invalidateQueries({ queryKey: ["contacts"] });
       queryClient.setQueryData(["profileEditor"], saved);
     },
-
   });
 
   const { formik: profileFormik, globalError: profileError } = useForm({
@@ -73,14 +90,14 @@ export const ProfileEditPage = () => {
       name: user?.name || "",
       patronymic: user?.patronymic || "",
       group_number: user?.group_number ? String(user.group_number) : "",
-      gender: user?.gender === "unspecified" ? "" : user?.gender ?? "",
+      gender: user?.gender === "unspecified" ? "" : (user?.gender ?? ""),
       budget: user?.budget ? "Бюджет" : "Контракт",
       location: user?.location || "",
       phone: user?.phone || "",
       tg: user?.tg || "",
       email: user?.email || "",
       vk: user?.vk || "",
-      photo_url: user?.photo_url || ""
+      photo_url: user?.photo_url || "",
     },
     validationSchema: ProfileValidationSchema,
     onSubmit: async (values, actions) => {
@@ -101,9 +118,20 @@ export const ProfileEditPage = () => {
         budget: values.budget === "Бюджет",
       };
       await updateMutation.mutateAsync(updateData);
-      actions.resetForm({ values: { ...values, surname: clean.surname, name: clean.name, group_number: clean.group_number, phone: clean.phone ?? "", patronymic: clean.patronymic, tg: clean.tg ?? "", vk: clean.vk ?? "" } });
+      actions.resetForm({
+        values: {
+          ...values,
+          surname: clean.surname,
+          name: clean.name,
+          group_number: clean.group_number,
+          phone: clean.phone ?? "",
+          patronymic: clean.patronymic,
+          tg: clean.tg ?? "",
+          vk: clean.vk ?? "",
+        },
+      });
       profileSaved.current = true;
-    }
+    },
   });
 
   useEffect(() => {
@@ -111,43 +139,54 @@ export const ProfileEditPage = () => {
     if (saved && baseline.current === null) {
       baseline.current = saved;
       const contact = saved.contact;
-      profileFormik.resetForm({ values: {
-        surname: contact.surname || "", name: contact.name || "", patronymic: contact.patronymic || "",
-        gender: contact.gender === "unspecified" ? "" : contact.gender ?? "",
-        group_number: contact.group_number ? String(contact.group_number) : "", budget: contact.budget ? "Бюджет" : "Контракт",
-        location: contact.location || "", phone: contact.phone || "", tg: contact.tg || "", email: contact.email || "",
-        vk: contact.vk || "", photo_url: contact.photo_url || "",
-      } });
+      profileFormik.resetForm({
+        values: {
+          surname: contact.surname || "",
+          name: contact.name || "",
+          patronymic: contact.patronymic || "",
+          gender: contact.gender === "unspecified" ? "" : (contact.gender ?? ""),
+          group_number: contact.group_number ? String(contact.group_number) : "",
+          budget: contact.budget ? "Бюджет" : "Контракт",
+          location: contact.location || "",
+          phone: contact.phone || "",
+          tg: contact.tg || "",
+          email: contact.email || "",
+          vk: contact.vk || "",
+          photo_url: contact.photo_url || "",
+        },
+      });
     }
-  // This initializes the saved editor once; refetch never replaces a user's draft/baseline.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // This initializes the saved editor once; refetch never replaces a user's draft/baseline.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorQuery.data]);
 
   useEffect(() => {
     if (user && !profileFormik.dirty) {
-      profileFormik.resetForm({ values: {
-        surname: user.surname || "",
-        name: user.name || "",
-        patronymic: user.patronymic || "",
-        group_number: user.group_number ? String(user.group_number) : "",
-        gender: user.gender === "unspecified" ? "" : user.gender ?? "",
-        budget: user.budget ? "Бюджет" : "Контракт",
-        location: user.location || "",
-        phone: user.phone || "",
-        tg: user.tg || "",
-        email: user.email || "",
-        vk: user.vk || "",
-        photo_url: user.photo_url || ""
-      } });
+      profileFormik.resetForm({
+        values: {
+          surname: user.surname || "",
+          name: user.name || "",
+          patronymic: user.patronymic || "",
+          group_number: user.group_number ? String(user.group_number) : "",
+          gender: user.gender === "unspecified" ? "" : (user.gender ?? ""),
+          budget: user.budget ? "Бюджет" : "Контракт",
+          location: user.location || "",
+          phone: user.phone || "",
+          tg: user.tg || "",
+          email: user.email || "",
+          vk: user.vk || "",
+          photo_url: user.photo_url || "",
+        },
+      });
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   const {
     formik: passwordFormik,
     globalError: passwordError,
     isSuccess: passwordSuccess,
-    setIsSuccess: setPasswordSuccess
+    setIsSuccess: setPasswordSuccess,
   } = useForm({
     errorTexts: { 400: "Неверный текущий пароль." },
     initialValues: {
@@ -164,12 +203,12 @@ export const ProfileEditPage = () => {
 
       await authApi.changePassword({
         old_password: hasPassword ? values.oldPassword || "" : "",
-        new_password: values.newPassword
+        new_password: values.newPassword,
       });
       setPasswordSuccess(true);
       actions.resetForm();
       passwordSaved.current = true;
-    }
+    },
   });
 
   // Handle closing modal and resetting password form
@@ -189,7 +228,10 @@ export const ProfileEditPage = () => {
       await profileFormik.submitForm();
       return profileSaved.current;
     },
-    discard: () => { profileFormik.resetForm();discardAvatarDrafts(); },
+    discard: () => {
+      profileFormik.resetForm();
+      discardAvatarDrafts();
+    },
   });
   useUnsavedChanges({
     dirty: isPasswordModalOpen && passwordFormik.dirty,
@@ -205,15 +247,22 @@ export const ProfileEditPage = () => {
   });
 
   if (!user) return null;
-  if (service) return (
-    <Page title="Редактирование профиля" description="Сервисный аккаунт не показывается в контактах."
-      actions={<RouteLink to="/profile">К профилю</RouteLink>}>
-      <title>Редактирование профиля | Профком ВМК</title>
-      <Card title="Данные аккаунта">
-        <p className={s.muted}>Данные сервисного аккаунта задаёт сервер: имя и адрес — при первом запуске, пароль — в настройках сервера. Здесь их не меняют.</p>
-      </Card>
-    </Page>
-  );
+  if (service)
+    return (
+      <Page
+        title="Редактирование профиля"
+        description="Сервисный аккаунт не показывается в контактах."
+        actions={<RouteLink to="/profile">К профилю</RouteLink>}
+      >
+        <title>Редактирование профиля | Профком ВМК</title>
+        <Card title="Данные аккаунта">
+          <p className={s.muted}>
+            Данные сервисного аккаунта задаёт сервер: имя и адрес — при первом запуске, пароль — в
+            настройках сервера. Здесь их не меняют.
+          </p>
+        </Card>
+      </Page>
+    );
 
   return (
     <Page
@@ -223,11 +272,27 @@ export const ProfileEditPage = () => {
     >
       <title>Редактирование профиля | Профком ВМК</title>
       <QueryState loading={editorQuery.isLoading} error={editorQuery.error}>
-        {editorQuery.error && <button type="button" className={s.button} onClick={() => { baseline.current = null;void editorQuery.refetch(); }}>Перечитать профиль</button>}
+        {editorQuery.error && (
+          <button
+            type="button"
+            className={s.button}
+            onClick={() => {
+              baseline.current = null;
+              void editorQuery.refetch();
+            }}
+          >
+            Перечитать профиль
+          </button>
+        )}
       </QueryState>
       <FormikProvider value={profileFormik}>
         <form className={styles.form} onSubmit={profileFormik.handleSubmit}>
-          <fieldset className={s.formFields} disabled={profileFormik.isSubmitting || avatarBusy || !editorQuery.data || !!editorQuery.error}>
+          <fieldset
+            className={s.formFields}
+            disabled={
+              profileFormik.isSubmitting || avatarBusy || !editorQuery.data || !!editorQuery.error
+            }
+          >
             <div className={s.columns}>
               <div className={s.stack}>
                 <Card title="Основная информация">
@@ -240,24 +305,44 @@ export const ProfileEditPage = () => {
                     <FormTextField name="name" label="Имя" color="on-surface" />
                     <FormTextField name="patronymic" label="Отчество" color="on-surface" />
                     <FormSelectField name="gender" label="Пол" required options={genderChoices} />
-                    <small className={s.muted}>Участники смогут найти вас по этому фильтру в контактах.</small>
+                    <small className={s.muted}>
+                      Участники смогут найти вас по этому фильтру в контактах.
+                    </small>
                   </div>
                 </Card>
-                <ProfileAvatarDraft value={avatar} savedUrl={user.photo_url} disabled={profileFormik.isSubmitting}
-                  onBusy={setAvatarBusy} onChange={next => {
-                    if (avatar && "file_id" in avatar && (!("file_id" in next) || avatar.file_id !== next.file_id)) {
-                      const old = avatar.file_id;avatarDrafts.current.delete(old);void profileFeaturesApi.discardAvatar(old).catch(() => {});
+                <ProfileAvatarDraft
+                  value={avatar}
+                  savedUrl={user.photo_url}
+                  disabled={profileFormik.isSubmitting}
+                  onBusy={setAvatarBusy}
+                  onChange={(next) => {
+                    if (
+                      avatar &&
+                      "file_id" in avatar &&
+                      (!("file_id" in next) || avatar.file_id !== next.file_id)
+                    ) {
+                      const old = avatar.file_id;
+                      avatarDrafts.current.delete(old);
+                      void profileFeaturesApi.discardAvatar(old).catch(() => {});
                     }
                     if ("file_id" in next) avatarDrafts.current.add(next.file_id);
                     setAvatar(next);
-                  }} />
+                  }}
+                />
               </div>
               <div className={s.stack}>
                 <Card title="Данные об обучении">
                   <div className={styles.fields}>
                     <div className={styles.formGrid}>
                       <FormTextField name="group_number" label="Номер группы" color="on-surface" />
-                      <FormSelectField name="budget" label="Форма обучения" options={Object.values(fundingLabels).map(label => ({ value: label, label }))} />
+                      <FormSelectField
+                        name="budget"
+                        label="Форма обучения"
+                        options={Object.values(fundingLabels).map((label) => ({
+                          value: label,
+                          label,
+                        }))}
+                      />
                     </div>
                     <FormTextField name="location" label="Место жительства" color="on-surface" />
                   </div>
@@ -274,7 +359,11 @@ export const ProfileEditPage = () => {
                     Администрирование is in the main menu. */}
                 <Card title="Безопасность">
                   <div className={s.row}>
-                    <button type="button" className={s.button} onClick={() => setIsPasswordModalOpen(true)}>
+                    <button
+                      type="button"
+                      className={s.button}
+                      onClick={() => setIsPasswordModalOpen(true)}
+                    >
                       {hasPassword ? "Изменить пароль" : "Задать пароль"}
                     </button>
                   </div>
@@ -284,13 +373,25 @@ export const ProfileEditPage = () => {
             {/* The way to save stays in sight under the fields, and tells what happened. */}
             <div className={styles.saveBar}>
               {profileError ? (
-                <p role="alert" className={styles.saveError}>{profileError}</p>
+                <p role="alert" className={styles.saveError}>
+                  {profileError}
+                </p>
               ) : updateMutation.isSuccess && !profileFormik.dirty && avatar === null ? (
-                <p role="status" className={s.success}>Профиль успешно обновлён</p>
+                <p role="status" className={s.success}>
+                  Профиль успешно обновлён
+                </p>
               ) : (
-                <p className={s.muted}>{profileFormik.dirty || avatar !== null ? "Есть несохранённые изменения" : "Изменений нет"}</p>
+                <p className={s.muted}>
+                  {profileFormik.dirty || avatar !== null
+                    ? "Есть несохранённые изменения"
+                    : "Изменений нет"}
+                </p>
               )}
-              <button type="submit" className={`${s.button} ${s.primary}`} disabled={profileFormik.isSubmitting || (!profileFormik.dirty && avatar === null)}>
+              <button
+                type="submit"
+                className={`${s.button} ${s.primary}`}
+                disabled={profileFormik.isSubmitting || (!profileFormik.dirty && avatar === null)}
+              >
                 {profileFormik.isSubmitting ? "Сохраняем…" : "Сохранить"}
               </button>
             </div>
@@ -300,57 +401,82 @@ export const ProfileEditPage = () => {
 
       {/* Password Modal */}
       {isPasswordModalOpen && (
-        <dialog ref={passwordDialog} className={styles.modalContent} aria-labelledby={passwordTitleId}
-          onCancel={(event) => { event.preventDefault(); handleClosePasswordModal(); }}
-          onClick={(event) => { if (isBackdropClick(event)) handleClosePasswordModal(); }}>
-            <div className={styles.modalHeader}>
-              <h3 id={passwordTitleId}>Изменение пароля</h3>
-              <button type="button" className={styles.closeBtn} disabled={passwordFormik.isSubmitting} onClick={handleClosePasswordModal} aria-label="Закрыть окно пароля">
-                <Icon name="close" size={24} />
-              </button>
-            </div>
+        <dialog
+          ref={passwordDialog}
+          className={styles.modalContent}
+          aria-labelledby={passwordTitleId}
+          onCancel={(event) => {
+            event.preventDefault();
+            handleClosePasswordModal();
+          }}
+          onClick={(event) => {
+            if (isBackdropClick(event)) handleClosePasswordModal();
+          }}
+        >
+          <div className={styles.modalHeader}>
+            <h3 id={passwordTitleId}>Изменение пароля</h3>
+            <button
+              type="button"
+              className={styles.closeBtn}
+              disabled={passwordFormik.isSubmitting}
+              onClick={handleClosePasswordModal}
+              aria-label="Закрыть окно пароля"
+            >
+              <Icon name="close" size={24} />
+            </button>
+          </div>
 
-            <FormikProvider value={passwordFormik}>
-              <form className={styles.form} onSubmit={passwordFormik.handleSubmit}>
-                <fieldset className={s.formFields} disabled={passwordFormik.isSubmitting}>
-                  {hasPassword && (
-                    <FormTextField
-                      name="oldPassword"
-                      label="Старый пароль"
-                      type="password"
-                      isPassword
-                      color="on-surface"
-                    />
-                  )}
+          <FormikProvider value={passwordFormik}>
+            <form className={styles.form} onSubmit={passwordFormik.handleSubmit}>
+              <fieldset className={s.formFields} disabled={passwordFormik.isSubmitting}>
+                {hasPassword && (
                   <FormTextField
-                    name="newPassword"
-                    label="Новый пароль"
+                    name="oldPassword"
+                    label="Старый пароль"
                     type="password"
                     isPassword
                     color="on-surface"
                   />
-                  <FormTextField
-                    name="newPasswordAgain"
-                    label="Новый пароль ещё раз"
-                    type="password"
-                    isPassword
-                    color="on-surface"
-                  />
+                )}
+                <FormTextField
+                  name="newPassword"
+                  label="Новый пароль"
+                  type="password"
+                  isPassword
+                  color="on-surface"
+                />
+                <FormTextField
+                  name="newPasswordAgain"
+                  label="Новый пароль ещё раз"
+                  type="password"
+                  isPassword
+                  color="on-surface"
+                />
 
-                  {passwordError && <div style={{ color: "var(--error)", fontSize: "14px" }}>{passwordError}</div>}
-                  {passwordSuccess && <div style={{ color: "var(--primary)", fontSize: "14px" }}>Пароль успешно {hasPassword ? "изменен" : "установлен"}!</div>}
-
-                  <div className={styles.modalActions}>
-                    <button type="button" className={styles.cancelBtn} onClick={handleClosePasswordModal}>
-                      Отмена
-                    </button>
-                    <Button variant="primary" type="submit" disabled={passwordFormik.isSubmitting}>
-                      Сохранить
-                    </Button>
+                {passwordError && (
+                  <div style={{ color: "var(--error)", fontSize: "14px" }}>{passwordError}</div>
+                )}
+                {passwordSuccess && (
+                  <div style={{ color: "var(--primary)", fontSize: "14px" }}>
+                    Пароль успешно {hasPassword ? "изменен" : "установлен"}!
                   </div>
-                </fieldset>
-              </form>
-            </FormikProvider>
+                )}
+
+                <div className={styles.modalActions}>
+                  <button
+                    type="button"
+                    className={styles.cancelBtn}
+                    onClick={handleClosePasswordModal}
+                  >
+                    Отмена
+                  </button>
+                  <Button variant="primary" type="submit" disabled={passwordFormik.isSubmitting}>
+                    Сохранить
+                  </Button>
+                </div>
+              </fieldset>
+            </form>
+          </FormikProvider>
         </dialog>
       )}
     </Page>
