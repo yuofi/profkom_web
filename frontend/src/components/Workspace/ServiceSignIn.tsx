@@ -10,16 +10,25 @@ type Parts = { kind: string; details: NotificationDetails; className?: string };
  *  a shield before the title; failed attempts in a row take the danger colour, a warning and their number. */
 export function ServiceSignInTitle({ kind, details, className }: Parts) {
   const failed = kind === "service_login_failed";
-  return <span className={clsx(className, s.title)} data-failed={failed || undefined}>
-    <Glyph name={failed ? "error" : "security"} className={s.icon} />
-    {failed ? `Неудачные попытки входа в сервисный аккаунт${details.failures ? ` · ${details.failures} подряд` : ""}` : "Вход в сервисный аккаунт"}
-  </span>;
+  return (
+    <span className={clsx(className, s.title)} data-failed={failed || undefined}>
+      <Glyph name={failed ? "error" : "security"} className={s.icon} />
+      {failed
+        ? `Неудачные попытки входа в сервисный аккаунт${details.failures ? ` · ${details.failures} подряд` : ""}`
+        : "Вход в сервисный аккаунт"}
+    </span>
+  );
 }
 /** Its muted line in place of the notice's date: when (the last attempt of a failed streak), from which IP, in which browser.
  *  The time reads as every other notice's date in the same list (displayDate). */
 export function ServiceSignInFacts({ kind, details, className }: Parts) {
-  const moment = details.at && !Number.isNaN(Date.parse(details.at)) ? displayDate(details.at) : null;
-  return <span className={clsx(className, s.facts)}>
-    {kind === "service_login_failed" && "последняя "}{moment ? <time dateTime={details.at!}>{moment}</time> : "время неизвестно"} · IP {details.ip ?? "неизвестен"} · {details.browser ?? "неизвестный браузер"}
-  </span>;
+  const moment =
+    details.at && !Number.isNaN(Date.parse(details.at)) ? displayDate(details.at) : null;
+  return (
+    <span className={clsx(className, s.facts)}>
+      {kind === "service_login_failed" && "последняя "}
+      {moment ? <time dateTime={details.at!}>{moment}</time> : "время неизвестно"} · IP{" "}
+      {details.ip ?? "неизвестен"} · {details.browser ?? "неизвестный браузер"}
+    </span>
+  );
 }
