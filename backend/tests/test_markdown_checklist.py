@@ -41,6 +41,34 @@ def test_text_that_only_looks_like_a_marker_is_refused():
         assert checklist_marker_offsets(body) == set(), body
 
 
+@pytest.mark.parametrize(
+    "tag",
+    [
+        """<x-widget2 disabled data-id = v_1 class='a b' title="a > b">""",
+        "<img\t_src:tag.1='a/b' />",
+        "</x-widget2  >\t",
+    ],
+)
+def test_standalone_tag_hides_markers_until_blank_line(tag):
+    body = f"{tag}\n- [ ] В HTML\n\n- [x] После HTML"
+    assert checklist_marker_offsets(body) == {body.index("[x]") + 1}
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["<span", "<span title='open>", "<span title=>", "<img src=a/b>", "<span> Текст", "<1span>"],
+)
+def test_incomplete_or_inline_tag_keeps_next_marker_visible(line):
+    body = f"{line}\n- [ ] Пункт"
+    assert checklist_marker_offsets(body) == {body.index("[ ]") + 1}
+
+
+def test_tags_in_fenced_code_do_not_open_html_outside_it():
+    body = "```html\n<pre>🔥\n- [ ] В коде\n```\n- [x] После кода\n\n<pre>\n\n- [ ] В HTML"
+    marker = body.index("[x]") + 1
+    assert checklist_marker_utf16_offsets(body) == {marker + 1: marker}
+
+
 def test_browser_offsets_count_utf16_code_units():
     # A browser counts 😀 (outside the Basic Multilingual Plane) as two string positions.
     body = "- [ ] A " + "😀" * 11 + "\n- [ ] Бета\n- [ ] Гамма\n"
