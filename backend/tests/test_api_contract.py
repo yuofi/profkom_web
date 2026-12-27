@@ -187,6 +187,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('GET', '/api/participants/{user_id}/category'),
     ('GET', '/api/participation'),
     ('GET', '/api/pgas-pilot'),
+    ('POST', '/api/pgas-pilot/finish-reviews'),
     ('POST', '/api/pgas-pilot/sign'),
     ('GET', '/api/pgas-pilot/personal'),
     ('POST', '/api/pgas-pilot'),

@@ -239,3 +239,63 @@ it("keeps formats independent for two events with the same title", async () => {
     "project2:second",
   ]);
 });
+
+const pendingRow = {
+  key: "project2:photo", kind: "project2" as const, section: "День математика",
+  name: "Фото", title: "Фото", batch: "first", id: "photo", revision: 3,
+  status: "review" as const, season: "Осень", started: "2026-10-10T12:00:00Z",
+  due: null, file: null, count: 6, changes: 0,
+};
+
+function enter(input: HTMLInputElement, text: string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+it("confirms all pending team lists in one batch even when search hides a document", async () => {
+  const sub = { ...pendingRow, id: "talks", title: "Лекции", name: "Лекции", kind: "sub" as const };
+  registry().mockResolvedValue({
+    seasons: [], options: [], settings: { revision: 0, signers: [] },
+    documents: [pendingRow, sub, { ...sub, id: "leaders", kind: "main" },
+      { ...sub, id: "done", status: "approved" }, { ...sub, id: "other", batch: "second" }],
+  });
+  const finish = vi.spyOn(pilotApi, "finishReviews").mockResolvedValue();
+  page = await mountWorkspace(<Pilot />, {
+    path: "/pgas", session: { ...createFixtures("organizer").session, pgas_admin: true },
+  });
+  await waitForPage(page);
+  const c = page.container;
+  await act(async () => enter(c.querySelector('input[type="search"]')!, "Фото"));
+  expect(c.textContent).not.toContain("Лекции");
+  const click = (text: string) => act(async () =>
+    [...c.querySelectorAll("button")].find((b) => b.textContent === text)!.click());
+  await click("Завершить все согласования");
+  expect(c.querySelectorAll("dialog a")).toHaveLength(2);
+  expect(c.querySelector("dialog")?.textContent).toContain("Лекции");
+  await click("Отмена");
+  expect(finish).not.toHaveBeenCalled();
+  await click("Завершить все согласования");
+  await click("Завершить согласования · 2");
+  expect(finish).toHaveBeenCalledWith("first", [pendingRow, sub]);
+});
+
+it("adds an unregistered person from the reviewer dialog without choosing an account", async () => {
+  const doc = { ...pendingRow, directory: [{ uid: 3, name: "Анна", group: "314" }],
+    people: [], removed: [], history: [], signers: [], meta: {}, description: null };
+  vi.spyOn(pilotApi, "detail").mockResolvedValue(doc);
+  const change = vi.spyOn(pilotApi, "change").mockResolvedValue();
+  page = await mountWorkspace(<PilotEditor id="photo" review />, { role: "organizer" });
+  await waitForPage(page);
+  const c = page.container;
+  await act(async () => [...c.querySelectorAll("button")].find(b => b.textContent?.includes("Добавить участника"))!.click());
+  expect(c.querySelector("dialog")?.textContent).toContain("Анна");
+  await act(async () => c.querySelector<HTMLInputElement>('dialog input[type="checkbox"]')!.click());
+  expect(c.querySelector("dialog")?.textContent).not.toContain("Анна");
+  const [name, group] = c.querySelectorAll<HTMLInputElement>("dialog form input");
+  const submit = c.querySelector<HTMLButtonElement>("dialog form button")!;
+  await act(async () => enter(name, "Петров Пётр"));
+  expect(submit.disabled).toBe(true);
+  await act(async () => enter(group, "315"));
+  await act(async () => submit.click());
+  expect(change).toHaveBeenCalledWith(doc, { action: "guest", name: "Петров Пётр", group: "315" });
+});

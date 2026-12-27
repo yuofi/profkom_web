@@ -62,6 +62,10 @@ class Selection(Input):
     documents: dict[str, int] = Field(min_length=1, max_length=100)
 
 
+class FinishReviews(Selection):
+    batch: Text
+
+
 class Details(Input):
     title: Text = Field(max_length=128)
     day: date | None = None
@@ -82,6 +86,7 @@ class Action(Input):
     action: Literal[
         "role",
         "add",
+        "guest",
         "rep",
         "remove",
         "restore",
@@ -289,6 +294,10 @@ def spec(d):
     return d
 
 
+def roster_identity(person):
+    return tuple(" ".join(person[field].split()).casefold() for field in ("name", "group"))
+
+
 def roster(d, a, cur, s):
     k = d["kind"]
     rows = d["people"]
@@ -296,24 +305,45 @@ def roster(d, a, cur, s):
         check(d["status"] == "review" and cur.user_id in reviewers(s, d), status=403)
     pool = d["removed"] if a.action == "restore" else rows
     p = next((x for x in pool if x["id"] == a.person), None)
-    if a.action == "add":
+    if a.action in ("add", "guest"):
         check(k != "reps", status=403)
-        ref = directory(s).get(a.uid)
-        check(
-            ref and not any(x.get("uid") == a.uid for x in rows + d["removed"]),
-            "Участник уже в списке, удалён или недоступен",
-        )
+        guest = a.action == "guest"
+        existing = rows + d["removed"]
+        if guest:
+            check(a.uid is None and a.name and a.group, "Укажите ФИО и группу")
+            check(len(a.name.split()) >= 2, "Укажите фамилию и имя")
+            ref = dict(name=" ".join(a.name.split()), group=" ".join(a.group.split()))
+            if a.person is not None:
+                check(p and p.get("uid") is None, "Нельзя менять данные аккаунта", 403)
+        else:
+            check(a.uid is not None and a.person is None, "Выберите участника")
+            ref = directory(s).get(a.uid)
+            check(
+                ref and not any(x.get("uid") == a.uid for x in existing),
+                "Участник уже в списке, удалён или недоступен",
+            )
+        for other in existing:
+            if other is p or (not guest and other.get("uid") is not None):
+                continue
+            check(roster_identity(other) != roster_identity(ref),
+                  "Участник уже есть в списке или среди убранных из документа")
+        if guest and p:
+            text = f"Исправлены данные · {p['name']}, гр. {p['group']} → {ref['name']}, гр. {ref['group']}"
+            p.update(ref)
+            return text
         rows.append(
             dict(
                 **ref,
-                id=str(a.uid),
+                id=uuid4().hex if guest else str(a.uid),
                 score=None,
                 days=1,
                 role=0 if k == "main" else 2,
                 initial=None,
-                source="Добавлен вручную",
+                source="Без аккаунта" if guest else "Добавлен вручную",
             )
         )
+        if guest:
+            return f"Добавлен участник без аккаунта · {ref['name']}, гр. {ref['group']}"
         return "Добавлен участник · " + ref["name"]
     if a.action == "rep":
         check(
@@ -547,6 +577,32 @@ def register_routes(router):
             s.commit()
             return dict(batch=batch)
 
+    @router.post("/pgas-pilot/finish-reviews")
+    def finish_reviews(body: FinishReviews, cur: User = Depends(actor)):
+        with db._session() as s:
+            pending = []
+            for doc in s.query(PilotDocument).filter_by(batch=body.batch):
+                d = json.loads(doc.data)
+                if d.get("live") and d.get("status") == "review" and d["kind"] != "main":
+                    pending.append((doc, d))
+            check(
+                {doc.id: doc.revision for doc, _ in pending} == body.documents,
+                "Списки изменились. Обновите страницу и проверьте документы ещё раз.",
+                409,
+            )
+            for doc, d in pending:
+                try:
+                    validate(d)
+                except HTTPException as error:
+                    raise HTTPException(
+                        error.status_code, f"{d['title']} · {d['section']}. {error.detail}"
+                    ) from error
+                d["status"] = "approved"
+                log(d, cur, "Согласование завершено администратором ПГАС без ответа команды")
+                doc.data = json.dumps(d, ensure_ascii=False)
+            s.commit()
+            return dict(count=len(pending))
+
     @router.post("/pgas-pilot/sign")
     def sign_batch(body: Selection, cur: User = Depends(actor)):
         with db._session() as s:
@@ -630,7 +686,7 @@ def register_routes(router):
             doc, d = read(s, document_id)
             if not manager(cur):
                 check(d["status"] == "review" and cur.user_id in reviewers(s, d)
-                      and body.action in {"role", "add", "rep", "remove", "restore", "approve"},
+                      and body.action in {"role", "add", "guest", "rep", "remove", "restore", "approve"},
                       status=403)
             check(body.revision == doc.revision, "Документ изменился. Обновите страницу.", 409)
             if body.action == "discard":

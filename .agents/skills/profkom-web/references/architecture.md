@@ -233,4 +233,6 @@ else to the «Комментарии» tab; owner 2026-11-08, В5).
 
 ## PGAS collection
 
+The admin can finish all pending team reviews of one batch together after confirming the complete set of document revisions. The separate event leader list still needs individual approval. Manual guest rows have a document-local ID and no account ID. Never grant file access by name or group.
+
 See [PGAS collection](../../../../backend/docs/PGAS_PILOT.md). Reviewers are current block masters, subevent leads or, for a combined document, event leaders. The PGAS admin approves the separate event leader list. Recheck access for each change and download. Keep the shared archive separate. Use local bell notifications without external delivery.

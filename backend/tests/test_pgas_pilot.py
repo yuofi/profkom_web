@@ -25,7 +25,7 @@ def root(client, configured):
 def start(client, admin, season):
     registry = ok(client.get(URL, headers=admin.headers, params={"season": season}))
     assert registry["options"]
-    ok(
+    result = ok(
         client.post(
             URL,
             headers=admin.headers,
@@ -35,6 +35,7 @@ def start(client, admin, season):
     return {
         d["kind"]: URL + "/" + d["id"]
         for d in ok(client.get(URL, headers=admin.headers))["documents"]
+        if d["batch"] == result["batch"]
     }
 
 
@@ -645,3 +646,100 @@ def test_missing_reviewer_aborts_entire_batch(client, setup_event, pgas_admin, r
     assert not ok(client.get(URL, headers=ah))["documents"]
     with db._session() as s:
         assert not s.query(NotificationORM).filter_by(kind="pgas_pilot.review").count()
+
+
+def test_finish_all_team_reviews_requires_exact_batch(client, setup_event, pgas_admin, root):
+    from models import Block
+
+    w = setup_event
+    admin, lead = pgas_admin.headers, w["lead"].headers
+    db.create_block(Block(name="IT", master="", master_user_id=w["head"].user_id))
+    paths = start(client, pgas_admin, w["season"]["season_id"])
+
+    def read(kind):
+        return ok(client.get(paths[kind], headers=admin))
+
+    batch = read("sub")["batch"]
+    another = start(client, pgas_admin, w["season"]["season_id"])
+    assert another["sub"] != paths["sub"]
+
+    def versions():
+        return {d["id"]: d["revision"] for d in (read("sub"), read("project2"))}
+
+    def finish(documents, headers=admin):
+        return client.post(URL + "/finish-reviews", headers=headers,
+                           json=dict(batch=batch, documents=documents))
+
+    original = versions()
+    assert finish(original, lead).status_code == 403
+    assert finish(original, w["head"].headers).status_code == 403
+    assert finish(dict([next(iter(original.items()))])).status_code == 409
+    assert finish({**original, read("main")["id"]: 1}).status_code == 409
+    ok(client.post(paths["sub"], headers=lead, json=dict(
+        revision=read("sub")["revision"], action="guest", name="Иванов Пётр", group="313")))
+    assert finish(original).status_code == 409
+    # The third head is missing. Other documents must stay open too.
+    assert finish(versions()).status_code == 422
+    assert read("project2")["status"] == "review"
+    sub = read("sub")
+    guest = next(p for p in sub["people"] if not p.get("uid"))
+    ok(client.post(paths["sub"], headers=lead, json=dict(
+        revision=sub["revision"], action="role", person=guest["id"], role=0)))
+    selected = versions()
+    assert ok(finish(selected)) == {"count": 2}
+    assert finish(selected).status_code == 409
+    assert read("main")["status"] == "review"
+    assert ok(client.get(another["sub"], headers=admin))["status"] == "review"
+    for kind in ("sub", "project2"):
+        d = read(kind)
+        assert d["status"] == "approved"
+        assert d["history"][-1]["uid"] == pgas_admin.user_id
+        assert "без ответа команды" in d["history"][-1]["text"]
+    action = dict(action="remove", person=guest["id"], revision=read("sub")["revision"])
+    assert client.post(paths["sub"], headers=lead, json=action).status_code == 403
+    ok(client.post(paths["sub"], headers=admin, json=dict(action="review", revision=action["revision"])))
+    assert read("sub")["status"] == "review"
+
+
+def test_guest_is_only_a_document_row(client, setup_event, pgas_admin, root):
+    from models import Block
+
+    w = setup_event
+    admin, master = pgas_admin.headers, w["head"].headers
+    db.create_block(Block(name="IT", master="", master_user_id=w["head"].user_id))
+    path = start(client, pgas_admin, w["season"]["season_id"])["project2"]
+
+    def read():
+        return ok(client.get(path, headers=admin))
+
+    def submit(headers=master, action="guest", **values):
+        return client.post(path, headers=headers,
+                           json=dict(revision=read()["revision"], action=action, **values))
+
+    original = read()
+    data = dict(name="Смирнова  Анна Олеговна", group="317")
+    assert submit(w["lead"].headers, **data).status_code == 403
+    assert submit(uid=w["outsider"].user_id, **data).status_code == 422
+    assert submit(name="Анна", group="317").status_code == 422
+    assert submit(name="Смирнова Анна").status_code == 422
+    assert submit(person=original["people"][0]["id"], **data).status_code == 403
+    ok(submit(**data))
+    assert submit(name="смирнова анна олеговна", group="317").status_code == 422
+    row = next(p for p in read()["people"] if not p.get("uid"))
+    assert row["score"] is None and row["days"] == 1 and row["role"] == 2
+    assert read()["directory"] == original["directory"]
+    ok(submit(action="role", person=row["id"], role=1))
+    ok(submit(admin, person=row["id"], name=data["name"], group="318"))
+    ok(submit(action="remove", person=row["id"]))
+    assert submit(name=data["name"], group="318").status_code == 422
+    ok(submit(action="restore", person=row["id"]))
+    ok(submit(action="approve"))
+    assert submit(**data).status_code == 403
+    ok(submit(admin, "details", details=dict(title="ИТ", event="Фестиваль",
+        start="2026-03-08", end="2026-03-09", days={row["id"]: 2})))
+    ok(submit(admin, "sign"))
+    result = client.get(path + "/docx", headers=admin)
+    assert result.status_code == 200
+    word = Document(BytesIO(result.content))
+    assert any([c.text for c in r.cells][1:] == ["Смирнова Анна Олеговна", "318", "2"]
+               for r in word.tables[1].rows)

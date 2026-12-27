@@ -2,6 +2,7 @@ import { api } from "./index";
 import type { PilotDoc, PilotRow, PilotRegistry, PilotSigners, PilotAction } from "./types";
 const base = "/pgas-pilot";
 const url = (id: string) => base + "/" + encodeURIComponent(id);
+const revisions = (rows: PilotRow[]) => Object.fromEntries(rows.map((d) => [d.id, d.revision]));
 export const pilotApi = {
   personal: async () => {
     type Entry = Pick<PilotRow, "id" | "title" | "kind" | "season" | "section" | "started">;
@@ -17,8 +18,11 @@ export const pilotApi = {
     (await api.get<PilotRegistry>(base, { params: season ? { season } : {} })).data,
   start: async (season: string, keys: string[]) =>
     (await api.post<{ batch: string }>(base, { season, keys, confirm_live: true })).data,
+  finishReviews: async (batch: string, rows: PilotRow[]) => {
+    await api.post(base + "/finish-reviews", { batch, documents: revisions(rows) });
+  },
   sign: async (rows: PilotRow[]) => {
-    await api.post(base + "/sign", { documents: Object.fromEntries(rows.map((d) => [d.id, d.revision])) });
+    await api.post(base + "/sign", { documents: revisions(rows) });
   },
   signers: async (data: PilotSigners) => {
     await api.put(base + "/signers", data);
