@@ -79,7 +79,7 @@ class Converter(HTMLParser):
             if safe_link(src):
                 self.out.append(
                     "!["
-                    + esc(attrs.get("alt", ""))
+                    + esc(attrs.get("alt") or "")
                     + "]("
                     + src.replace(" ", "%20").replace(")", "\\)")
                     + ")"

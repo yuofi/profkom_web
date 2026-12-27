@@ -159,6 +159,22 @@ def test_legacy_id_mapping_markup_preservation_and_draft_conflict(
     )
 
 
+def test_import_legacy_images_preserves_empty_alt_and_original_html(client):
+    from materials import legacy_mapping
+
+    source = (
+        '<p><img src="/a.png" alt> <img src="/b.png" alt=""> '
+        '<img src="/c.png"> <img src="/d.png" alt="Фото [1]"></p>'
+    )
+    guide = db.create_guide(Guide(guide_id=0, title="Фото", owner_block="none", text=source))
+    with db.atomic(), db._session() as session:
+        mapped = legacy_mapping(session, guide.guide_id)
+        assert mapped.published_body == (
+            r"![](/a.png) ![](/b.png) ![](/c.png) ![Фото \[1\]](/d.png)"
+        )
+        assert session.get(GuideORM, guide.guide_id).text == source
+
+
 def test_markdown_gallery_is_unchanged_and_unsafe_html_does_not_execute():
     source = "# Гайд\n\n```gallery\n/img/a.png|Подпись\n```"
     assert to_markdown(source) == source
