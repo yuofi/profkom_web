@@ -27,7 +27,8 @@ export function ServiceSignInFacts({ kind, details, className }: Parts) {
   return (
     <span className={clsx(className, s.facts)}>
       {kind === "service_login_failed" && "последняя "}
-      {moment ? <time dateTime={details.at!}>{moment}</time> : "время неизвестно"} · IP{" "}
+      {moment ? <time dateTime={details.at!}>{moment}</time> : "время неизвестно"}
+      {" · IP "}
       {details.ip ?? "неизвестен"} · {details.browser ?? "неизвестный браузер"}
     </span>
   );

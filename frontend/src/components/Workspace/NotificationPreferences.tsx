@@ -50,7 +50,7 @@ function ChannelNotes({ state }: { state: PreferenceSettings["channels"] }) {
       )}
       {state.vk === "link_required" && (
         <p className={w.muted}>
-          Чтобы получать уведомления в VK,{" "}
+          {"Чтобы получать уведомления в VK, "}
           <Link to={`${getProfileSettingsRoute()}#${BOT_LINK_ANCHOR}`}>привяжите бота</Link>.
         </p>
       )}

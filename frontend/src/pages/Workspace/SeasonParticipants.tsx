@@ -315,8 +315,10 @@ function ParticipantWork({ seasonId, person }: { seasonId: string; person: Summa
                 </div>
                 {item.assignment_inputs && (
                   <p>
-                    Часы: {metricValue(item.assignment_inputs.hours)} · Оценка:{" "}
-                    {metricValue(item.assignment_inputs.evaluation)} · Выполнено:{" "}
+                    Часы: {metricValue(item.assignment_inputs.hours)}
+                    {" · Оценка: "}
+                    {metricValue(item.assignment_inputs.evaluation)}
+                    {" · Выполнено: "}
                     {displayDate(item.assignment_inputs.effective_completed_at)}
                   </p>
                 )}

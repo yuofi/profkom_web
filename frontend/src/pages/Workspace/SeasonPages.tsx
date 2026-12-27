@@ -86,7 +86,7 @@ const dateRange = (season: Season) =>
 function PlannedSeason({ season }: { season: Season }) {
   return (
     <p className={u.plannedNotice} role="status">
-      Уже есть запланированный сезон:{" "}
+      {"Уже есть запланированный сезон: "}
       <Link to={getSeasonRoute(season.season_id)}>{season.title}</Link>
     </p>
   );
@@ -1000,8 +1000,10 @@ function SeasonOverview({
               {bonuses.data?.items.map((bonus) => (
                 <details className={w.details} key={bonus.bonus_id}>
                   <summary>
-                    {bonus.recipient?.display_name ?? "Мастер не назначен"} ·{" "}
-                    {metricValue(bonus.amount)} ККР · учитываемых организаторов{" "}
+                    {bonus.recipient?.display_name ?? "Мастер не назначен"}
+                    {" · "}
+                    {metricValue(bonus.amount)}
+                    {" ККР · учитываемых организаторов "}
                     {bonus.eligible_organizer_count}
                   </summary>
                   <Link
@@ -1013,7 +1015,8 @@ function SeasonOverview({
                   <ul className={u.coverage}>
                     {bonus.basis.map((member) => (
                       <li key={member.participant_id}>
-                        {member.user.display_name}: {metricValue(member.member_task_score)} —{" "}
+                        {member.user.display_name}: {metricValue(member.member_task_score)}
+                        {" — "}
                         {member.included
                           ? "включён"
                           : member.exclusion === "master"

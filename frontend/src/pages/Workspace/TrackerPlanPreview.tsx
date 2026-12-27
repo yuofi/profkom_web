@@ -35,7 +35,7 @@ export function TrackerPlanPreview({ task }: { task: Task }) {
       </dl>
       {(task.links ?? []).some((link) => link.kind === "epic") && (
         <p>
-          Эпик:{" "}
+          {"Эпик: "}
           {(task.links ?? [])
             .filter((link) => link.kind === "epic")
             .map((link) => `${link.task.task_key} · ${link.task.title}`)

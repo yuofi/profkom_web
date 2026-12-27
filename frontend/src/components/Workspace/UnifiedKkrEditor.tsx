@@ -403,7 +403,7 @@ function BatchEditor({
         )}
         {stale && (
           <p className={w.warning}>
-            Данные изменились.{" "}
+            {"Данные изменились. "}
             <button
               type="button"
               className={w.button}
@@ -485,7 +485,7 @@ function BatchEditor({
         />
         {showPreview && preview.isError && (
           <p className={w.error} role="status">
-            Не удалось показать расчёт ККР.{" "}
+            {"Не удалось показать расчёт ККР. "}
             <button type="button" className={w.button} onClick={() => void preview.refetch()}>
               Повторить расчёт
             </button>

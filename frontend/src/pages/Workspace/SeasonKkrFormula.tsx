@@ -234,18 +234,20 @@ function FormulaForm({ seasonId, saved }: { seasonId: string; saved: SeasonFormu
               <p>
                 <strong>
                   {impact.changed} из {impact.evaluated}
-                </strong>{" "}
-                начислений по задачам и заслугам изменятся.
+                </strong>
+                {" начислений по задачам и заслугам изменятся."}
               </p>
               <p>
-                Сумма до коэффициентов источников:{" "}
+                {"Сумма до коэффициентов источников: "}
                 <strong>
                   {metricValue(impact.before)} → {metricValue(impact.after)}
                 </strong>
               </p>
               <p>
-                Пример: 4 часа, оценка 1,5, творческая задача, срок 4 календарных дня, сдача на день
-                позже. Результат: <strong>{metricValue(impact.example)} ККР</strong>.
+                {
+                  "Пример: 4 часа, оценка 1,5, творческая задача, срок 4 календарных дня, сдача на день позже. Результат: "
+                }
+                <strong>{metricValue(impact.example)} ККР</strong>.
               </p>
             </div>
           )}

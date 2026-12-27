@@ -302,7 +302,7 @@ export function DirectoryPage() {
         >
           {leadership.isError && (
             <div role="alert" className={s.muted}>
-              Роли руководства не удалось обновить.{" "}
+              {"Роли руководства не удалось обновить. "}
               <button
                 type="button"
                 className={s.button}
@@ -316,7 +316,7 @@ export function DirectoryPage() {
           )}
           {blockDirectory.isError && (
             <div role="alert" className={s.muted}>
-              Блоки и должности мастеров не удалось обновить.{" "}
+              {"Блоки и должности мастеров не удалось обновить. "}
               <button
                 type="button"
                 className={s.button}

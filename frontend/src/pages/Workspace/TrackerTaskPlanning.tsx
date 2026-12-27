@@ -96,7 +96,8 @@ export function TaskPlanningEditor({
         submitLabel="Сохранить параметры"
         savedDetails={
           <p>
-            {taskTypeNames[task.task_type ?? "task"]} ·{" "}
+            {taskTypeNames[task.task_type ?? "task"]}
+            {" · "}
             {taskPriorityNames[task.priority ?? "normal"]}
           </p>
         }

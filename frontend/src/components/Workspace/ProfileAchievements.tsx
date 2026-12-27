@@ -243,7 +243,8 @@ function AwardGrantCard({
         <ul>
           {grant.history.map((event) => (
             <li key={event.event_id}>
-              {event.kind === "issued" ? "Выдана" : "Отозвана"} · {displayDate(event.created_at)} ·{" "}
+              {event.kind === "issued" ? "Выдана" : "Отозвана"} · {displayDate(event.created_at)}
+              {" · "}
               {event.actor.display_name}
             </li>
           ))}

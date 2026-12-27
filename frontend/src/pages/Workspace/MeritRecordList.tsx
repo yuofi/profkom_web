@@ -464,8 +464,10 @@ export function MeritRecordList({
                 {current.team} · {kindTitles[current.merit.source_kind]}
               </p>
               <p>
-                Выдано {shortDate(current.merit.assigned_at)} · срок{" "}
-                {shortDate(current.merit.deadline_at)} · записал(а) {current.author.name},{" "}
+                Выдано {shortDate(current.merit.assigned_at)}
+                {" · срок "}
+                {shortDate(current.merit.deadline_at)} · записал(а) {current.author.name}
+                {", "}
                 {shortDate(current.merit.created_at)}
               </p>
             </div>

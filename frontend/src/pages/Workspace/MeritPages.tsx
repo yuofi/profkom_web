@@ -592,7 +592,8 @@ function MeritEditor({
             <ul>
               {existing.recipients.map((r) => (
                 <li key={r.user_id}>
-                  {recipientOptions.find((p) => p.value === String(r.user_id))?.label}: часы{" "}
+                  {recipientOptions.find((p) => p.value === String(r.user_id))?.label}
+                  {": часы "}
                   {metricValue(r.hours)}, оценка {metricValue(r.evaluation)}, выполнено{" "}
                   {displayDate(r.completed_at)}
                 </li>
@@ -659,7 +660,7 @@ function MeritEditor({
         <p className={s.muted}>
           {source.endsWith("_volunteer") ? (
             <>
-              Волонтёрская работа — помощь активиста, который не входил в состав выбранного{" "}
+              {"Волонтёрская работа — помощь активиста, который не входил в состав выбранного "}
               {source === "block_volunteer" ? "блока" : "подмероприятия"} на дату выполнения. Запись
               относится только к этой области и не даёт участнику доступ к её задачам. Укажите часы
               и оценку выбранным волонтёрам. Состав на дату работы проверяется при сохранении.
@@ -1642,8 +1643,9 @@ export function SeasonCorrectionForm() {
               >
                 {preview.data && (
                   <p>
-                    Вместе с мероприятием будут перенесены: подмероприятия —{" "}
-                    {preview.data.counts.subevents}, задачи — {preview.data.counts.tasks}, отчёты —{" "}
+                    {"Вместе с мероприятием будут перенесены: подмероприятия — "}
+                    {preview.data.counts.subevents}, задачи — {preview.data.counts.tasks}
+                    {", отчёты — "}
                     {preview.data.counts.reports}, заслуги — {preview.data.counts.merits}.
                   </p>
                 )}

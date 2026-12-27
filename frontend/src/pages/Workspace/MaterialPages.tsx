@@ -170,7 +170,7 @@ export function MaterialsPage() {
           )}
           {!!query.data?.items.length && !visibleItems.length && (
             <Empty>
-              Ничего не найдено. Измените условия поиска или{" "}
+              {"Ничего не найдено. Измените условия поиска или "}
               <button className={s.button} onClick={clearFilters}>
                 Сбросить фильтры
               </button>

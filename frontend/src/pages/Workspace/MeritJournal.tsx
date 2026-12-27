@@ -168,7 +168,8 @@ export function MeritJournal({
       >
         {total > 0 && (
           <p className={j.summary} data-stale={stale || undefined}>
-            <strong>{total}</strong> {plural(total, "изменение", "изменения", "изменений")} в{" "}
+            <strong>{total}</strong> {plural(total, "изменение", "изменения", "изменений")}
+            {" в "}
             <strong>{records}</strong> {plural(records, "записи", "записях", "записях")} · сначала
             новые
           </p>

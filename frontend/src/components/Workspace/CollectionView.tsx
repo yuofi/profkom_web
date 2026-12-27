@@ -305,7 +305,7 @@ export function CollectionView({
             {awarded ? (
               <>
                 <span className={s.dim}>
-                  Получена{" "}
+                  {"Получена "}
                   {new Date(awarded).toLocaleDateString("ru-RU", {
                     day: "numeric",
                     month: "long",

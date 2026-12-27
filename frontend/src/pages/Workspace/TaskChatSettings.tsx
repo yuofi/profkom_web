@@ -174,9 +174,10 @@ export function TaskChatSettings({
                       </button>
                     </div>
                     <p role="status">
-                      {copied ? "Команда скопирована. " : ""}Код действует ещё{" "}
-                      {Math.max(1, Math.ceil((Date.parse(visibleCode.expires_at) - now) / 60000))}{" "}
-                      мин.
+                      {copied ? "Команда скопирована. " : ""}
+                      {"Код действует ещё "}
+                      {Math.max(1, Math.ceil((Date.parse(visibleCode.expires_at) - now) / 60000))}
+                      {" мин."}
                     </p>
                     <p className={s.note}>
                       Код одноразовый и привязан к вашему VK. Не пересылайте его другим людям. После

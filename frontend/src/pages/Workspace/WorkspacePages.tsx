@@ -407,7 +407,7 @@ export function DashboardPage() {
                   />
                 ) : (
                   <p className={d.todayEmpty}>
-                    Сегодня событий нет ·{" "}
+                    {"Сегодня событий нет · "}
                     <Link to={`/calendar?view=day&date=${shown.today}`}>открыть календарь</Link>
                   </p>
                 )}

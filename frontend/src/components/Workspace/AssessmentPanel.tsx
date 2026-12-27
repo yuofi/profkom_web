@@ -390,7 +390,8 @@ export function TaskInputsPanel({ task }: { task: Task }) {
       <QueryState keepDataOnError={!!query.data} loading={query.isLoading} error={query.error}>
         {inputs && !datesEditable && (
           <p>
-            Выдана: {displayDate(inputs.assigned_at)} · Дедлайн: {displayDate(inputs.deadline_at)}
+            Выдана: {displayDate(inputs.assigned_at)}
+            {" · Дедлайн:"} {displayDate(inputs.deadline_at)}
           </p>
         )}
         {inputs && !can(inputs, "edit_assessment_inputs") && (
@@ -398,7 +399,8 @@ export function TaskInputsPanel({ task }: { task: Task }) {
             <ul>
               {criteriaKeys.map((key) => (
                 <li key={key}>
-                  {criteriaLabels[key]}: {inputs.criteria[key] ? "да" : "нет"}
+                  {criteriaLabels[key]}
+                  {":"} {inputs.criteria[key] ? "да" : "нет"}
                 </li>
               ))}
             </ul>

@@ -126,7 +126,8 @@ export function SupportPage() {
                     {visibleReports?.items.map((report) => (
                       <Card key={report.report_id} title={report.title}>
                         <p className={s.muted}>
-                          {report.kind === "bug" ? "Ошибка" : "Предложение"} ·{" "}
+                          {report.kind === "bug" ? "Ошибка" : "Предложение"}
+                          {" · "}
                           {report.task_key ?? "Ожидает создания тикета"}
                         </p>
                         <MarkdownContent body={report.body} />

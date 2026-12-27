@@ -695,7 +695,7 @@ function TaskCreationEditor({
               {sourceTask && (
                 <div className={s.relationContext}>
                   <span>
-                    Связь с{" "}
+                    {"Связь с "}
                     <Link to={getTaskRoute(sourceTask)}>
                       {sourceTask.task_key ?? sourceTask.title}
                       {sourceTask.task_key ? ` · ${sourceTask.title}` : ""}

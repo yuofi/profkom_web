@@ -291,7 +291,8 @@ function LibraryEditor({
           <div className={s.badge} key={row.template_id}>
             <strong>{row.values.title}</strong>
             <span>
-              {row.visibility === "personal" ? "Личный" : templateOwner(row)} ·{" "}
+              {row.visibility === "personal" ? "Личный" : templateOwner(row)}
+              {" · "}
               {row.archived
                 ? "В архиве"
                 : `${metricValue(row.values.hours)} ч · оценка ${metricValue(row.values.evaluation)}`}

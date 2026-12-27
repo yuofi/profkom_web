@@ -198,7 +198,8 @@ export function SeasonEditor({ season, onClose }: { season?: Season; onClose?: (
                 <span className={u.eyebrow}>Так сезон увидят участники</span>
                 <strong>{title.trim() || "Название сезона"}</strong>
                 <p>
-                  {starts ? previewDate(starts) : "Дата начала"} —{" "}
+                  {starts ? previewDate(starts) : "Дата начала"}
+                  {" — "}
                   {ends ? previewDate(ends) : "Дата окончания"}
                 </p>
                 <span>{types[type]}</span>
