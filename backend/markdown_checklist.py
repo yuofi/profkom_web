@@ -31,9 +31,16 @@ _BLOCK = frozenset(
     "li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td "
     "tfoot th thead title tr track ul".split())
 _DECLARATION = re.compile(r"<![A-Za-z]")
-_TAG = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)(?=[ \t/>]|$)")
-_COMPLETE = re.compile(r"""(?:/[A-Za-z][A-Za-z0-9-]*|[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*"""
-                       r"""(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`/]+|'[^']*'|"[^"]*"))?)*[ \t]*/?)[ \t]*>[ \t]*$""")
+_TAG_NAME = r"[A-Za-z][A-Za-z0-9-]*"
+_TAG = re.compile(rf"<(/?)({_TAG_NAME})(?=[ \t/>]|$)")
+
+# Kind 7 needs a complete tag on its own line. _html starts this match just after '<'.
+_ATTR_NAME = r"[A-Za-z_:][A-Za-z0-9_.:-]*"
+_ATTR_VALUE = r"""(?:[^ \t"'=<>`/]+|'[^']*'|"[^"]*")"""
+_ATTRIBUTE = rf"{_ATTR_NAME}(?:[ \t]*=[ \t]*{_ATTR_VALUE})?"
+_OPEN_TAG = rf"{_TAG_NAME}(?:[ \t]+{_ATTRIBUTE})*[ \t]*/?"
+_COMPLETE = re.compile(rf"(?:/{_TAG_NAME}|{_OPEN_TAG})[ \t]*>[ \t]*$")
+
 _HTML_END = {1: re.compile(r"</(?:pre|script|style|textarea)>", re.I), 2: re.compile("-->"), 3: re.compile(r"\?>"),
              4: re.compile(">"), 5: re.compile(r"\]\]>")}
 
