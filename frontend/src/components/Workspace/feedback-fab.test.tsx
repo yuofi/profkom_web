@@ -65,9 +65,9 @@ it("D-03: on a wide task page the button stands bottom-left below the side menu 
     await height(900);
     page = await layout("/tasks/task-1");await settle();
     expect(trigger().className).toMatch(/start/);
-    // Keep both rows of buttons below the menu: 675 + 8 + 80 + 48 = 811 px.
-    await height(810);expect(trigger().className).not.toMatch(/start/);
-    await height(811);expect(trigger().className).toMatch(/start/);
+    // The button needs its 48 px, 22 px below and 8 px above it: 675 + 8 + 70 = 753 px.
+    await height(752);expect(trigger().className).not.toMatch(/start/);
+    await height(753);expect(trigger().className).toMatch(/start/);
     // The report form opens from there and gives the focus back to the button.
     await act(async () => trigger().focus());await act(async () => trigger().click());await settle();
     const close = document.querySelector<HTMLButtonElement>('button[aria-label="Закрыть обращение"]')!;expect(close).not.toBeNull();

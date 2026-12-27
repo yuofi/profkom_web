@@ -15,7 +15,6 @@ import { FeedbackDialogContext, FeedbackSideMenuContext } from "./feedbackDialog
 import { FileButton } from "./FileButton";
 import { INLINE_IMAGE_ACCEPT } from "../../utils/filePolicy";
 import { BROKEN_SCREENSHOT, prepareScreenshot, SCREENSHOT_LIMIT, screenshotUrl } from "../../utils/feedbackScreenshot";
-import { SnowToggle } from "./WinterPreference";
 import { SiteTourLauncher } from "./SiteTour";
 import s from "./Workspace.module.css";
 import l from "./WorkspaceLayout.module.css";
@@ -49,9 +48,9 @@ function useTuckedOnScroll() {
 /** On a task page the «Параметры» panel runs down the right edge and its «×» buttons came under the
  *  button on the first screen (D-03), so there the button stands in the bottom-left corner, below the
  *  side menu, with the same 22 px offsets. Only while the menu is a column (from 961 px) and ends at
- *  least 8 px above the guide and snow controls: a short window or a long menu (the chair's, a long name) keeps it
+ *  least 8 px above the button: a short window or a long menu (the chair's, a long name) keeps it
  *  bottom-right. The sticky menu starts 24–28 px from the top; the check assumes 28. */
-const MENU_TOP = 28, MENU_CLEARANCE = 8, BUTTON_ROOM = 80 + 48;
+const MENU_TOP = 28, MENU_CLEARANCE = 8, BUTTON_ROOM = 22 + 48;
 function useStartCorner(enabled: boolean, menu: HTMLElement | null) {
   const [fits, setFits] = useState(false);
   // Measured before paint, so a task page does not show the button in the other corner for a frame.
@@ -86,7 +85,6 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
   const [sideMenu, setSideMenu] = useState<HTMLElement | null>(null), atStart = useStartCorner(isTaskPagePath(location.pathname), sideMenu);
   const triggerClass = `${f.trigger} ${tucked ? f.tucked : ""} ${atStart ? f.start : ""}`;
   return <><FeedbackSideMenuContext.Provider value={setSideMenu}><FeedbackDialogContext.Provider value={start}>{children}</FeedbackDialogContext.Provider></FeedbackSideMenuContext.Provider>
-    {isWorkingSession(session) && <SnowToggle className={`${triggerClass} ${f.snowTrigger}`} />}
     <SiteTourLauncher className={`${triggerClass} ${f.tourTrigger}`} paused={open} />
     <button type="button" className={triggerClass} aria-label="Сообщить об ошибке или предложить улучшение" title="Сообщить об ошибке или предложить улучшение" onClick={start}><BugIcon /></button>
     {open && <FeedbackForm diagnostics={diagnostics} onClose={() => setOpen(false)} />}
