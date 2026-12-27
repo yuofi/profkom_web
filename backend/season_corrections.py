@@ -173,7 +173,10 @@ def correct(kind, id, revision, target_id, reason, uid):
             for item in [*tasks, *merits]:
                 if isinstance(item,TaskORM):
                     from tracker import metadata, activity
-                    meta=metadata(s,item);meta.assessment_revision=(meta.assessment_revision or 1)+1
+                    from validation import validate_planned_start
+                    meta = metadata(s, item)
+                    validate_planned_start(meta.starts_at, None, target)
+                    meta.assessment_revision = (meta.assessment_revision or 1) + 1
                     activity(s,item,"task_updated",uid,"Изменён сезон задачи",changes=[
                         dict(field="season_id",label="Сезон",before=source_id,after=target_id)])
                 item.season_id = target_id

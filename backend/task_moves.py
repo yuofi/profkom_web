@@ -34,7 +34,7 @@ def _season_for_destination(session, task, queue, binding):
 
 
 def _validate_destination(session, task, queue, binding):
-    from task_seasons import validate_linked_season, validate_season_deadline
+    from task_seasons import validate_linked_season, validate_season_dates
     available, season_id = _season_for_destination(session,task,queue,binding)
     if not available:
         raise Conflict("The queue cannot take this task in its current season", "queue_move_unavailable")
@@ -43,7 +43,7 @@ def _validate_destination(session, task, queue, binding):
             and queue.scope_kind == "block" and not season_id):
         raise Conflict("A closed block task must have a season", "task_season_required")
     if season_id != task.season_id:
-        validate_season_deadline(task, session.get(SeasonORM, season_id))
+        validate_season_dates(task, meta, session.get(SeasonORM, season_id))
         validate_linked_season(session,task,meta,season_id,ignore_controls=True)
     return season_id
 

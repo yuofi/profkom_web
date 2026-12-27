@@ -60,11 +60,14 @@ def period(assigned, deadline, season, *, start="assigned_at", start_moved=False
                        deadline_at="out_of_range", earliest=dt(assigned).isoformat())
 
 
-def validate_season_deadline(task, season):
+def validate_season_dates(task, meta, season):
     if task.deadline_at:
         from participation import dt
         # A previously accepted past deadline can be placed in a season later.
         period(min(task.assigned_at, task.deadline_at, key=dt), task.deadline_at, season)
+    else:
+        from validation import validate_planned_start
+        validate_planned_start(meta.starts_at, None, season)
 
 
 def assign(session, task, season_id, uid):
@@ -90,7 +93,7 @@ def assign(session, task, season_id, uid):
         raise Conflict("Season is not available", "task_season_unavailable")
     from tracker import metadata, activity
     meta = metadata(session, task)
-    validate_season_deadline(task, season)
+    validate_season_dates(task, meta, season)
     # Refuse corrupt/imported accounting too; never adopt a season implicitly.
     if session.query(ContributionORM).join(AssignmentORM, ContributionORM.assignment_id == AssignmentORM.assignment_id).filter(
             AssignmentORM.task_id == task.task_id).first():
