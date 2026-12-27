@@ -11,10 +11,10 @@ import w from "../../components/Workspace/Workspace.module.css";
 export function TaskInlineImageStatus({ images, onRemove }: { images: ReturnType<typeof useTaskImageUploads>; onRemove: (id: string) => void }) {
   return <>
     {images.notice && <p className={w.error} role="status">{images.notice}</p>}
-    {images.pending.length > 0 && <ul className={s.commentUploads} aria-label="Загрузка картинок">
+    {images.pending.length > 0 && <ul className={s.commentUploads} aria-label="Загрузка файлов">
       {images.pending.map(upload => upload.state !== "ready" && <li key={upload.id}>
         <span role={upload.state === "failed" ? "alert" : "status"}>{upload.file.name} · {upload.state === "failed" ? upload.error : "Загружается…"}</span>
-        {upload.state === "failed" && <button className={s.subtleButton} type="button" onClick={() => { void images.retry(upload.id, upload.file); }}>Повторить</button>}
+        {upload.state === "failed" && <button className={s.subtleButton} type="button" onClick={() => { void images.retry(upload); }}>Повторить</button>}
         <button className={s.subtleButton} type="button" onClick={() => onRemove(upload.id)}>Убрать</button>
       </li>)}
     </ul>}

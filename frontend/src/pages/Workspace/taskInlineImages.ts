@@ -7,10 +7,12 @@ import type { FileRef } from "../../utils/api/contract";
 
 const extensions = new Map([["image/png", "png"], ["image/jpeg", "jpg"], ["image/jpg", "jpg"], ["image/webp", "webp"]]);
 const reference = /!\[(?:\\.|[^\]\\\r\n])*\]\(file:([A-Za-z0-9_-]{1,105})\)/g;
-type Upload = { id: string } & (
-  { state: "loading" | "failed"; file: File; error?: string } |
-  { state: "ready"; result: FileRef }
-);
+type UploadItem = { id: string; inline: boolean };
+type Upload = UploadItem &
+  (
+    | { state: "loading" | "failed"; file: File; error?: string }
+    | { state: "ready"; result: FileRef }
+  );
 
 export const isInlineImage = (file: FileRef) => extensions.has(file.mime_type);
 export const inlineImageIds = (source: string) => new Set(Array.from(source.matchAll(reference), match => match[1]));
@@ -45,43 +47,86 @@ export function useTaskImageUploads(taskId: string | undefined, source: string, 
     const active = controllers.current;
     return () => { for (const controller of active.values()) controller.abort();active.clear(); };
   }, []);
-  const ready = new Map(uploads.flatMap(upload => upload.state === "ready" ? [[upload.id, upload.result] as const] : []));
+  const ready = new Map(uploads.flatMap(upload => upload.state === "ready" && upload.inline ? [[upload.id, upload.result] as const] : []));
   // Undo snapshots can still contain the original placeholder after its upload finished.
   const body = source.replace(reference, (token, id: string) => {
     const file = ready.get(id);
     return file ? token.slice(0, -id.length - 1) + file.file_id + ")" : token;
   });
   const refs = inlineImageIds(body);
-  const files = Array.from(ready.values()).filter(file => refs.has(file.file_id));
-  const pending = uploads.filter(upload => upload.state !== "ready" && refs.has(upload.id));
+  // Documents belong to the comment even when its text is empty or an image insertion is undone.
+  const files = uploads.flatMap((upload) =>
+    upload.state === "ready" && (!upload.inline || refs.has(upload.result.file_id))
+      ? [upload.result]
+      : [],
+  );
+  const pending = uploads.filter(
+    (upload) => upload.state !== "ready" && (!upload.inline || refs.has(upload.id)),
+  );
 
-  const start = async (id: string, file: File) => {
+  const start = async ({ id, inline, file }: UploadItem & { file: File }) => {
     if (controllers.current.has(id)) return;
     const controller = new AbortController();
     controllers.current.set(id, controller);
-    setUploads(current => current.map(upload => upload.id === id ? { id, file, state: "loading" } : upload));
+    setUploads((current) =>
+      current.map((upload) => (upload.id === id ? { id, inline, file, state: "loading" } : upload)),
+    );
     try {
-      const result = await filesApi.upload(file, { owner_kind: "task", owner_id: taskId, purpose }, undefined, controller.signal);
-      if (!controller.signal.aborted) setUploads(current => current.map(upload => upload.id === id ? { id, result, state: "ready" } : upload));
+      const result = await filesApi.upload(
+        file,
+        { owner_kind: "task", owner_id: taskId, purpose },
+        undefined,
+        controller.signal,
+      );
+      if (!controller.signal.aborted)
+        setUploads((current) =>
+          current.map((upload) =>
+            upload.id === id ? { id, inline, result, state: "ready" } : upload,
+          ),
+        );
     } catch (error) {
-      if (!controller.signal.aborted) setUploads(current => current.map(upload => upload.id === id ? { id, file, state: "failed", error: userMessage(error) } : upload));
-    } finally { controllers.current.delete(id); }
+      if (!controller.signal.aborted)
+        setUploads((current) =>
+          current.map((upload) =>
+            upload.id === id
+              ? { id, inline, file, state: "failed", error: userMessage(error) }
+              : upload,
+          ),
+        );
+    } finally {
+      controllers.current.delete(id);
+    }
   };
 
-  const add = (input: File[], available: number, insert: (source: string) => void) => {
-    const batch: { id: string; file: File; state: "loading" }[] = [];
+  const add = (
+    input: File[],
+    available: number,
+    insert: (source: string) => void,
+    mode: "images" | "mixed" = "images",
+  ) => {
+    const batch: (UploadItem & { file: File; state: "loading" })[] = [];
     const errors = new Set<string>();
     for (const item of input) {
-      if (batch.length >= available) { errors.add("Можно прикрепить до 100 файлов.");break; }
-      try { batch.push({ id: `temp-${createClientId()}`, file: prepareImage(item), state: "loading" }); }
-      catch (error) { errors.add(userMessage(error)); }
+      if (batch.length >= available) {
+        errors.add("Можно прикрепить до 100 файлов.");
+        break;
+      }
+      try {
+        const file = mode === "images" ? prepareImage(item) : item;
+        const inline = mode === "images" || extensions.has(fileMetadata("task", file).mime_type);
+        batch.push({ id: `temp-${createClientId()}`, file, inline, state: "loading" });
+      } catch (error) {
+        errors.add(userMessage(error));
+      }
     }
     setNotice([...errors].join(" "));
     if (!batch.length) return;
-    const tokens = batch.map(({ file, id }) => `![${file.name.replace(/[[\]\\]/g, "\\$&")}](file:${id})`);
-    insert(`\n\n${tokens.join("\n\n")}\n\n`);
-    setUploads(current => [...current, ...batch]);
-    for (const job of batch) void start(job.id, job.file);
+    const tokens = batch
+      .filter((job) => job.inline)
+      .map(({ file, id }) => `![${file.name.replace(/[[\]\\]/g, "\\$&")}](file:${id})`);
+    if (tokens.length) insert(`\n\n${tokens.join("\n\n")}\n\n`);
+    setUploads((current) => [...current, ...batch]);
+    for (const job of batch) void start(job);
   };
 
   const remove = (fileId: string) => {

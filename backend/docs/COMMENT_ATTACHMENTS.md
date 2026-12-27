@@ -18,7 +18,9 @@ Image paste and file drop in the tracker comment editor use the same upload.
 Markdown `![caption](file:file-…)` renders an image inline only when the file is
 a PNG, JPEG or WebP bound to that comment (or its current draft). The client reads
 the image through the protected `/content` route.
-Other files remain attachments. [HTML source](TRACKER_WORKFLOW.md#files-hierarchy-and-history)
+A single drop may combine images and documents, including while editing a comment.
+Documents stay attached independently of the text. The picker and the drop target
+share the 100-file limit, including uploads in progress. [HTML source](TRACKER_WORKFLOW.md#files-hierarchy-and-history)
 is available for download only.
 
 An unpublished file is readable only by its uploader while that user still has
