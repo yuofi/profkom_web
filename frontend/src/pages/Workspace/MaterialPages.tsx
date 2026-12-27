@@ -1,3 +1,4 @@
+import { UrlSearchInput } from "../../components/Workspace/UrlSearchInput";
 import { ReadGuide } from "../../components/Workspace/Collection";
 import { pilot } from "../../utils/api/collection.api";
 import { useQuery } from "@tanstack/react-query";
@@ -69,7 +70,7 @@ export function MaterialsPage() {
         <div className={s.filters} data-site-tour-anchor="guide-filters">
           <label className={s.field}>
             Поиск
-            <input value={search} onChange={(e) => setSearch(e.target.value)} />
+            <UrlSearchInput value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
           <label className={s.field}>
             Раздел
