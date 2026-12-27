@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createFixtures } from "../../mocks/fixtures";
@@ -15,7 +15,6 @@ let transport: ReturnType<typeof installMockTransport> | undefined;
 afterEach(async () => { await page?.cleanup();page = undefined;transport?.restore();transport = undefined;vi.restoreAllMocks(); });
 const statuses = Object.keys(publicStatusNames) as TaskPublicStatus[];
 const task = (status: TaskPublicStatus, capabilities: string[]): Task => ({ ...createFixtures("chair").tasks[0], status, allowed_statuses: statuses, capabilities });
-const rule = (css: string, selector: string) => css.match(new RegExp(`(?:^|[\\n}])\\s*${selector.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
 
 it.each(statuses.flatMap(status => [[status, "menu"], [status, "locked"]] as const))("owner 2026-11-01: a %s chip (%s) is sized by every status name and shows only its own", async (status, kind) => {
   transport = installMockTransport("chair", { delay: 0 });
@@ -27,19 +26,34 @@ it.each(statuses.flatMap(status => [[status, "menu"], [status, "locked"]] as con
   expect(chip.getAttribute("aria-label")).toMatch(new RegExp(`^Статус задачи: ${publicStatusNames[status]}`));
 });
 it("owner 2026-11-01: the label box takes the longest name, the locked chip keeps the arrow's place and its label size", () => {
-  const css = readFileSync(`${__dirname}/TaskStatusMenu.module.css`, "utf8");
-  expect(rule(css, ".chipLabel::after")).toMatch(/content:\s*attr\(data-sizer\);[\s\S]*height:\s*0;[\s\S]*visibility:\s*hidden;[\s\S]*white-space:\s*pre/);
-  expect(rule(css, ".chipLabel > span")).toMatch(/text-overflow:\s*ellipsis;[\s\S]*text-align:\s*center/);
-  // The 16px size belongs to the arrow glyph only; the locked chip used to catch it on its label (36px instead of 32px).
-  expect(css).not.toMatch(/\.chip > span:last-child/);
-  expect(rule(css, ".chip > [data-icon], .static::after")).toMatch(/font-size:\s*16px/);
-  expect(rule(css, ".static::after")).toMatch(/content:\s*"";[\s\S]*width:\s*1em/);
+  const css = readCss(`${__dirname}/TaskStatusMenu.module.css`);
+  expect(css.rule(".chipLabel::after")).toMatchObject({
+    content: "attr(data-sizer)",
+    height: "0",
+    visibility: "hidden",
+    "white-space": "pre",
+  });
+  expect(css.rule(".chipLabel > span")).toMatchObject({
+    "text-overflow": "ellipsis",
+    "text-align": "center",
+  });
+  // The 16px size belongs to the arrow glyph only. The locked chip used to grow to 36px.
+  expect(css.rules.map(({ selector }) => selector)).not.toContain(".chip>span:last-child");
+  expect(css.rule(".chip > [data-icon]")["font-size"]).toBe("16px");
+  expect(css.rule(".static::after")).toMatchObject({
+    "font-size": "16px",
+    content: '""',
+    width: "1em",
+  });
 });
 it("the phone status sheet opens above the feedback button", () => {
-  const menu = readFileSync(`${__dirname}/TaskStatusMenu.module.css`, "utf8"), fab = readFileSync(`${__dirname}/../../components/Workspace/FeedbackButton.module.css`, "utf8");
-  const sheet = menu.match(/@media\(max-width: 768px\)[^\n]*\.menu \{([^}]*)\}/)?.[1] ?? "";
-  const above = Number(sheet.match(/z-index:\s*(\d+)/)?.[1]), button = Number(rule(fab, ".trigger").match(/z-index:\s*(\d+)/)?.[1]);
-  expect(sheet).toMatch(/position:\s*fixed/);expect(above).toBeGreaterThan(button);
+  const menu = readCss(`${__dirname}/TaskStatusMenu.module.css`);
+  const fab = readCss(`${__dirname}/../../components/Workspace/FeedbackButton.module.css`);
+  const phone = "@media (max-width: 768px)";
+  const sheet = menu.rule(".menu", phone);
+  const trigger = { ...fab.rule(".trigger"), ...fab.rule(".trigger", phone) };
+  expect(sheet.position).toBe("fixed");
+  expect(Number(sheet["z-index"])).toBeGreaterThan(Number(trigger["z-index"]));
 });
 it("keeps the keyboard focus on the chip while the chosen status saves and after it", async () => {
   transport = installMockTransport("chair", { delay: 0 });
@@ -62,6 +76,9 @@ it("keeps the keyboard focus on the chip while the chosen status saves and after
   expect(document.activeElement).toBe(chip);expect(chip.hasAttribute("aria-busy")).toBe(false);
 });
 it("draws the saving chip as before, without `disabled`", () => {
-  const css = readFileSync(`${__dirname}/TaskStatusMenu.module.css`, "utf8");
-  expect(rule(css, '.chip[aria-disabled="true"]')).toMatch(/cursor:\s*progress;\s*opacity:\s*\.7/);
+  const css = readCss(`${__dirname}/TaskStatusMenu.module.css`);
+  expect(css.rule('.chip[aria-disabled="true"]')).toMatchObject({
+    cursor: "progress",
+    opacity: "0.7",
+  });
 });

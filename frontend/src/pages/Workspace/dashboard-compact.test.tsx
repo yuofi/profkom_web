@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
@@ -163,11 +163,12 @@ it("D-01: tasks come first in the page order, so a phone shows them before the d
   expect([...board.children].map(column => column.getAttribute("aria-label"))).toEqual(["Задачи по срокам", "Сегодня, решения и команды"]);
   expect(headings(board)).toEqual(["Ближайшие задачи", "Сегодня", "Требует решения", "Мои команды", "Мои блоки", "Мои мероприятия"]);
   // Two columns from 1100 px (2 : 1), one below; the team cards stack in the side column.
-  const css = readFileSync(`${__dirname}/Dashboard.module.css`, "utf8");
+  const css = readCss(`${__dirname}/Dashboard.module.css`);
   expect(board.className).toContain("board");
-  expect(css).toMatch(/\.board \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(300px, 1fr\)/);
-  expect(css).toMatch(/@media \(max-width: 1100px\) \{\s*\.board \{ grid-template-columns: minmax\(0, 1fr\); \}/);
-  expect(css).toMatch(/\.teamColumns \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+  expect(css.rule(".board")["grid-template-columns"]).toBe("minmax(0, 2fr) minmax(300px, 1fr)");
+  const narrow = "@media (max-width: 1100px)";
+  expect(css.rule(".board", narrow)["grid-template-columns"]).toBe("minmax(0, 1fr)");
+  expect(css.rule(".teamColumns")["grid-template-columns"]).toBe("minmax(0, 1fr)");
 });
 
 it("D-01: the watched-tasks box keeps its node and focus while the other choice loads", async () => {

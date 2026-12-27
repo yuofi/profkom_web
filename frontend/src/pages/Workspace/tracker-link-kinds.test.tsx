@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createFixtures } from "../../mocks/fixtures";
@@ -109,11 +109,19 @@ it("the cards follow the task's type and the rights behind each kind", async () 
 });
 
 it("two cards in a row, one on a phone; the chosen card in the primary colour, the focused one ringed, an unavailable one dimmed", () => {
-  const css = readFileSync(`${__dirname}/TrackerTaskStage2.module.css`, "utf8");
-  expect(css).toMatch(/\.kindGrid \{ display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\);/);
-  expect(css).toMatch(/@media\(max-width:600px\) \{ \.kindGrid \{ grid-template-columns:minmax\(0,1fr\); \} \}/);
-  expect(css).toMatch(/\.kindCard:has\(input:checked\) \{ border-color:var\(--primary\);/);
-  expect(css).toMatch(/\.kindCard:has\(input:focus-visible\) \{ outline:2px solid var\(--primary\);/);
-  expect(css).toMatch(/\.kindCards \.kindCard>input\[type="radio"\]:focus-visible \{ outline:none; \}/);
-  expect(css).toMatch(/\.kindCard\[data-unavailable\] \{ opacity:\.45;cursor:not-allowed; \}/);
+  const css = readCss(`${__dirname}/TrackerTaskStage2.module.css`);
+  expect(css.rule(".kindGrid")).toMatchObject({
+    display: "grid",
+    "grid-template-columns": "repeat(2, minmax(0, 1fr))",
+  });
+  const phone = "@media (max-width: 600px)";
+  expect(css.rule(".kindGrid", phone)["grid-template-columns"]).toBe("minmax(0, 1fr)");
+  expect(css.rule(".kindCard:has(input:checked)")["border-color"]).toBe("var(--primary)");
+  expect(css.rule(".kindCard:has(input:focus-visible)").outline).toBe("2px solid var(--primary)");
+  const radio = '.kindCards .kindCard > input[type="radio"]:focus-visible';
+  expect(css.rule(radio).outline).toBe("none");
+  expect(css.rule(".kindCard[data-unavailable]")).toMatchObject({
+    opacity: "0.45",
+    cursor: "not-allowed",
+  });
 });

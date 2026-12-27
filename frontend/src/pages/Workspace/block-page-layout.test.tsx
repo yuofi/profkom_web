@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -172,17 +172,26 @@ it.each([false, true])("shows the master only in leadership and excludes them fr
 });
 
 it("keeps the phone variants of the leader rows and the member rows (D-04, D-05)", () => {
-  const phone = (file: string) => [...readFileSync(`${__dirname}/${file}`, "utf8").matchAll(/@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)\n\}/g)].map(match => match[1]).join("\n");
-  const rows = phone("EventEditor.module.css");
-  // The leader and the pencil share the first line; that leader's deputies go under them, indented.
-  expect(rows).toMatch(/\.leaderRow>\.iconButton\s*\{[^}]*grid-column:2;grid-row:1/);
-  expect(rows).toMatch(/\.leaderRow>\.deputies\s*\{[^}]*grid-column:1\/-1;grid-row:2;padding-left:14px/);
-  // A narrow column on a wider screen (the block's master beside its HR) stacks the same way.
-  const narrow = readFileSync(`${__dirname}/EventEditor.module.css`, "utf8").match(/@container \(max-width:34rem\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
-  expect(narrow).toMatch(/\.leaderRow>\.deputies\s*\{[^}]*grid-column:1\/-1;grid-row:2/);
-  const block = phone("MembershipPages.module.css");
-  expect(block).toMatch(/\.leadership\s*\{\s*grid-template-columns:minmax\(0,1fr\)/);
-  expect(block).toMatch(/\.members \.member\.member\s*\{\s*flex-wrap:nowrap/);
-  // The removal's question is never squeezed beside the name.
-  expect(block).toMatch(/:has\(>form \[role="alert"\]\)\s*\{\s*flex-wrap:wrap/);
+  const phone = "@media (max-width: 768px)";
+  const rows = readCss(`${__dirname}/EventEditor.module.css`);
+  // The leader and pencil share a line. Deputies appear underneath, indented.
+  expect(rows.rule(".leaderRow > .iconButton", phone)).toMatchObject({
+    "grid-column": "2",
+    "grid-row": "1",
+  });
+  const below = { "grid-column": "1 / -1", "grid-row": "2" };
+  expect(rows.rule(".leaderRow > .deputies", phone)).toMatchObject({
+    ...below,
+    "padding-left": "14px",
+  });
+  // A narrow column on a wider screen stacks the same way.
+  const narrow = "@container (max-width: 34rem)";
+  expect(rows.rule(".leaderRow > .deputies", narrow)).toMatchObject(below);
+
+  const block = readCss(`${__dirname}/MembershipPages.module.css`);
+  expect(block.rule(".leadership", phone)["grid-template-columns"]).toBe("minmax(0, 1fr)");
+  expect(block.rule(".members .member.member", phone)["flex-wrap"]).toBe("nowrap");
+  // The removal question is never squeezed beside the name.
+  const confirming = '.members .member.member:has(> form [role="alert"])';
+  expect(block.rule(confirming, phone)["flex-wrap"]).toBe("wrap");
 });

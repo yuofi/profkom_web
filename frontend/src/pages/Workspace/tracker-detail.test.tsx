@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -1059,21 +1059,29 @@ it("on a phone the folded parameters keep the status, the deadline and three ass
   } finally { vi.unstubAllGlobals(); }
 });
 it("keeps the D-03 widths: a 344 px column, labels above values beside the navigation, the summary on a phone only", () => {
-  const css = readFileSync(`${__dirname}/TrackerTaskDetail.module.css`, "utf8");
-  const media = (query: string) => {
-    const start = css.indexOf(`@media(${query})`);expect(start, query).toBeGreaterThanOrEqual(0);
-    const open = css.indexOf("{", start);let depth = 0;
-    for (let at = open; at < css.length; at++) { if (css[at] === "{") depth++;if (css[at] === "}" && --depth === 0) return css.slice(open + 1, at); }
-    return "";
-  };
-  expect(css).toMatch(/\.workspace \{[^}]*grid-template-columns: minmax\(0, 1fr\) 344px/);
-  expect(css).toMatch(/\.parameters dl > div \{[^}]*grid-template-columns: 96px minmax\(0, 1fr\)/);
-  expect(css).toMatch(/(^|\n)\.summary \{ display: none; \}/);
-  // 901-1100 px: the old 235 px column, so each label stands above its value.
-  expect(media("max-width: 1100px")).toMatch(/grid-template-columns: minmax\(0, 1fr\) 235px/);
-  expect(media("min-width: 901px) and (max-width: 1100px")).toMatch(/\.parameters dl > div \{ grid-template-columns: minmax\(0, 1fr\)/);
-  const phoneRules = media("max-width: 900px");
-  expect(phoneRules).toMatch(/\.summary \{ display: flex/);expect(phoneRules).not.toMatch(/repeat\(2/);
-  // Without hover the subevent season hint stays on the card instead of the tooltip.
-  expect(media("hover: none),(pointer: coarse")).toMatch(/\.seasonHint \{ position: static/);
+  const css = readCss(`${__dirname}/TrackerTaskDetail.module.css`);
+  const columns = "grid-template-columns";
+  expect(css.rule(".workspace")[columns]).toBe("minmax(0, 1fr) 344px");
+  expect(css.rule(".parameters dl > div")[columns]).toBe("96px minmax(0, 1fr)");
+  expect(css.rule(".summary").display).toBe("none");
+
+  // At 901–1100px each label stands above its value.
+  const medium = "@media (max-width: 1100px)";
+  const narrowColumn = "@media (min-width: 901px) and (max-width: 1100px)";
+  expect(css.rule(".workspace", medium)[columns]).toBe("minmax(0, 1fr) 235px");
+  expect(css.rule(".parameters dl > div", narrowColumn)[columns]).toBe("minmax(0, 1fr)");
+
+  const phone = "@media (max-width: 900px)";
+  expect(css.rule(".summary", phone).display).toBe("flex");
+  expect(css.rule(".workspace", phone)[columns]).toBe("minmax(0, 1fr)");
+  const phoneRules = css.rules.filter(({ scope }) => scope === phone);
+  for (const { declarations } of phoneRules) {
+    for (const value of Object.values(declarations)) {
+      expect(value).not.toMatch(/repeat\(\s*2\s*,/);
+    }
+  }
+
+  // Without hover the subevent season hint stays on the card.
+  const touch = "@media (hover: none), (pointer: coarse)";
+  expect(css.rule(".seasonContext .seasonHint", touch).position).toBe("static");
 });

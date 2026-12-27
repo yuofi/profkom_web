@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AccountingChip } from "./AccountingChip";
@@ -46,8 +46,13 @@ it.each(Object.keys(stateNames) as AssignmentStatus[])("owner 2026-11-01: a «%s
   expect(link.getAttribute("aria-label")).toBe(`Учёт ККР: ${row.assignment.assignee.display_name} · ${stateNames[status]}`);
 });
 it("owner 2026-11-01: the accounting label box takes the longest name and wraps inside it in a narrow column", () => {
-  const css = readFileSync(`${__dirname}/AccountingChip.module.css`, "utf8");
-  expect(css).toMatch(/\.label::after \{[^}]*content:attr\(data-sizer\);[^}]*height:0;[^}]*visibility:hidden;[^}]*white-space:pre;/);
-  expect(css).toMatch(/\.label \{[^}]*flex-direction:column;[^}]*max-width:100%;/);
-  expect(css).toMatch(/\.label>span \{[^}]*text-align:center;/);
+  const css = readCss(`${__dirname}/AccountingChip.module.css`);
+  expect(css.rule(".label::after")).toMatchObject({
+    content: "attr(data-sizer)",
+    height: "0",
+    visibility: "hidden",
+    "white-space": "pre",
+  });
+  expect(css.rule(".label")).toMatchObject({ "flex-direction": "column", "max-width": "100%" });
+  expect(css.rule(".label > span")["text-align"]).toBe("center");
 });
