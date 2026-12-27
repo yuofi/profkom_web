@@ -27,11 +27,122 @@ from participation import dt
 from profile_features import user_ref
 
 TargetKind = Literal["task", "assignment", "merit", "season", "block", "event", "subevent", "leadership"]
-PUBLIC_TASK = {"title", "description", "deadline_at", "status", "comment", "comment_attachments", "result", "attachments", "parent_task_id", "assignees", "watchers", "season_id", "task_type", "priority", "starts_at", "checklist", "links"}
-METADATA = {"title", "description", "starts_at", "ends_at", "all_day", "announcement", "state", "is_current", "season_id", "event_id", "name", "community_url", "master_user_id", "chair_user_id", "deputy_user_ids", "organizer_user_ids", "user_id", "role", "active", "hr_user_id", "principal_assignment_id"}
-PRIVATE_INPUTS = {"hours", "evaluation", "effective_completed_at", "assigned_at", "starts_at", "starts_all_day", "deadline_at", "criteria", "recipients", "status", "review_note", "accounting_comment", "assignee_user_id", "new_assignment_id", "new_assignee_user_id", "title", "description"}
-TEXT_FIELDS = {"title", "description", "description_json", "content_json", "comment", "result", "body", "text", "review_note", "accounting_comment", "note", "reason", "announcement", "community_url", "links", "attachments", "comment_attachments", "checklist"}
-LABELS = {"title": "Название", "description": "Описание", "comment": "Комментарий", "result": "Результат", "hours": "Часы", "evaluation": "Оценка", "effective_completed_at": "Расчётная дата выполнения", "assigned_at": "Дата выдачи", "deadline_at": "Дедлайн", "criteria": "Критерии", "recipients": "Получатели и исходные поля", "status": "Состояние", "review_note": "Замечание", "accounting_comment": "Комментарий к ККР", "starts_at": "Начало", "starts_all_day": "Начало на весь день", "ends_at": "Конец", "state": "Состояние сезона", "master_user_id": "Мастер", "chair_user_id": "Председатель", "deputy_user_ids": "Заместители", "organizer_user_ids": "Организаторы", "user_id": "Участник", "role": "Роль", "active": "Назначение действует", "hr_user_id": "HR", "name": "Название блока", "announcement": "Анонс", "season_id": "Сезон", "all_day": "Весь день", "is_current": "Текущий сезон", "community_url": "Ссылка на сообщество", "event_id": "Мероприятие"}
+PUBLIC_TASK = {
+    "title",
+    "description",
+    "deadline_at",
+    "status",
+    "comment",
+    "comment_attachments",
+    "result",
+    "attachments",
+    "parent_task_id",
+    "assignees",
+    "watchers",
+    "season_id",
+    "task_type",
+    "priority",
+    "starts_at",
+    "checklist",
+    "links",
+}
+METADATA = {
+    "title",
+    "description",
+    "starts_at",
+    "ends_at",
+    "all_day",
+    "announcement",
+    "state",
+    "is_current",
+    "season_id",
+    "event_id",
+    "name",
+    "community_url",
+    "master_user_id",
+    "chair_user_id",
+    "deputy_user_ids",
+    "organizer_user_ids",
+    "user_id",
+    "role",
+    "active",
+    "hr_user_id",
+    "principal_assignment_id",
+}
+PRIVATE_INPUTS = {
+    "hours",
+    "evaluation",
+    "effective_completed_at",
+    "assigned_at",
+    "starts_at",
+    "starts_all_day",
+    "deadline_at",
+    "criteria",
+    "recipients",
+    "status",
+    "review_note",
+    "accounting_comment",
+    "assignee_user_id",
+    "new_assignment_id",
+    "new_assignee_user_id",
+    "title",
+    "description",
+}
+TEXT_FIELDS = {
+    "title",
+    "description",
+    "description_json",
+    "content_json",
+    "comment",
+    "result",
+    "body",
+    "text",
+    "review_note",
+    "accounting_comment",
+    "note",
+    "reason",
+    "announcement",
+    "community_url",
+    "links",
+    "attachments",
+    "comment_attachments",
+    "checklist",
+}
+LABELS = {
+    "title": "Название",
+    "description": "Описание",
+    "comment": "Комментарий",
+    "result": "Результат",
+    "hours": "Часы",
+    "evaluation": "Оценка",
+    "effective_completed_at": "Расчётная дата выполнения",
+    "assigned_at": "Дата выдачи",
+    "deadline_at": "Дедлайн",
+    "criteria": "Критерии",
+    "recipients": "Получатели и исходные поля",
+    "status": "Состояние",
+    "review_note": "Замечание",
+    "accounting_comment": "Комментарий к ККР",
+    "starts_at": "Начало",
+    "starts_all_day": "Начало на весь день",
+    "ends_at": "Конец",
+    "state": "Состояние сезона",
+    "master_user_id": "Мастер",
+    "chair_user_id": "Председатель",
+    "deputy_user_ids": "Заместители",
+    "organizer_user_ids": "Организаторы",
+    "user_id": "Участник",
+    "role": "Роль",
+    "active": "Назначение действует",
+    "hr_user_id": "HR",
+    "name": "Название блока",
+    "announcement": "Анонс",
+    "season_id": "Сезон",
+    "all_day": "Весь день",
+    "is_current": "Текущий сезон",
+    "community_url": "Ссылка на сообщество",
+    "event_id": "Мероприятие",
+}
 HIDDEN = "[Текст версии скрыт]"
 
 
@@ -580,7 +691,14 @@ def install_history_hooks():
             if not isinstance(tenure, ScopeTenureORM) or not inspect(tenure).attrs.ended_at.history.has_changes() or not tenure.ended_at:
                 continue
             # Bulk removal of a principal's deputies may bypass ORM delete events.
-            if any(isinstance(obj, RoleAssignmentORM) and obj.user_id == tenure.user_id and obj.scope_kind == tenure.scope_kind and obj.scope_id == tenure.scope_id and obj.role == tenure.role for obj in session.deleted):
+            if any(
+                isinstance(obj, RoleAssignmentORM)
+                and obj.user_id == tenure.user_id
+                and obj.scope_kind == tenure.scope_kind
+                and obj.scope_id == tenure.scope_id
+                and obj.role == tenure.role
+                for obj in session.deleted
+            ):
                 continue
             kind = "leadership" if tenure.scope_kind == "global" else tenure.scope_kind
             identifier = "current" if kind == "leadership" else tenure.scope_id

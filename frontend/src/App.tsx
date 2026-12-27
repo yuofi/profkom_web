@@ -204,7 +204,7 @@ const router = createBrowserRouter(createRoutesFromElements(
                     <Route path="materials" element={<MaterialsPage />} />
                     <Route path="materials/new" element={<MaterialCreatePage />} />
                     <Route path="materials/:id" element={<MaterialPage />} />
-                    <Route path="pgas-test/:id?" element={<Pilot review />} />
+                    <Route path="pgas/review/:id?" element={<Pilot review />} />
                     <Route path="pgas/collection/:id?" element={<Pilot />} />
                     <Route path="pgas" element={<PgasPage />} />
                     <Route path="docs/:id" element={<LegacyMaterialRedirect />} />

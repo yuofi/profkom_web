@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -68,10 +68,10 @@ it("shows a line per recipient with their own hours, evaluation and KKR, the rec
   const minus = lines[1].querySelector('[data-value="-1"]')!, best = lines[0].querySelector('[data-value="1.5"]')!, negative = lines[1].querySelector("[data-negative]")!;
   expect([minus.className, best.className, negative.className]).toEqual([expect.stringMatching(/evaluation/), expect.stringMatching(/evaluation/), expect.stringMatching(/score/)]);
   expect(lines[0].querySelector("[data-negative]")).toBeNull();
-  const css = readFileSync(`${__dirname}/MeritRecordList.module.css`, "utf8").replace(/\s+/g, " ");
-  expect(css).toContain('.score[data-negative] { color: var(--accent-rose); }');
-  expect(css).toContain('.evaluation[data-value="-1"] { color: var(--accent-rose); }');
-  expect(css).toContain('.evaluation[data-value="1.5"] { color: var(--accent-mint); }');
+  const css = readCss(`${__dirname}/MeritRecordList.module.css`);
+  expect(css.rule(".score[data-negative]").color).toBe("var(--accent-rose)");
+  expect(css.rule('.evaluation[data-value="-1"]').color).toBe("var(--accent-rose)");
+  expect(css.rule('.evaluation[data-value="1.5"]').color).toBe("var(--accent-mint)");
 });
 
 it("shows a chip's full name and values on keyboard focus, not only on hover", async () => {

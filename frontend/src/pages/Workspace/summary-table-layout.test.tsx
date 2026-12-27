@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createFixtures } from "../../mocks/fixtures";
@@ -131,6 +131,9 @@ it("puts the participant count and XLSX first on a phone in the page order too, 
     expect(focusable().slice(0, 3)).toEqual(["search", "Скачать XLSX", "Фильтры"]);
     expect([...bar.querySelectorAll("button")].filter(item => item.textContent === "Скачать XLSX")).toHaveLength(1);
   } finally { vi.unstubAllGlobals(); }
-  const css = readFileSync(`${__dirname}/SeasonWorkspace.module.css`, "utf8");
-  expect(css).not.toMatch(/\.participantsBar>\.barMeta \{[^}]*order:/);
+  const css = readCss(`${__dirname}/SeasonWorkspace.module.css`);
+  const meta = ".participantsBar > .barMeta";
+  for (const scope of ["", "@media (max-width: 768px)"]) {
+    expect(css.rule(meta, scope)).not.toHaveProperty("order");
+  }
 });

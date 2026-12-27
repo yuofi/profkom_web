@@ -70,6 +70,105 @@ function sendTransfer(input: HTMLElement, type: 'paste' | 'drop', files: File[])
  return event.defaultPrevented;
 }
 
+const pdf: FileRef = { file_id: 'file-pdf', name: 'План.pdf', mime_type: 'application/pdf', size_bytes: 32 };
+const html: FileRef = { file_id: 'file-html', name: 'Макет.html', mime_type: 'text/plain', size_bytes: 32 };
+
+it('drops a document onto the comment frame, waits for upload and preserves it when editing', async () => {
+  const { task, save, edit } = await setup([pdf, html]);
+  let finish!: (file: FileRef) => void;
+  const send = vi.spyOn(filesApi, 'upload')
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(html);
+  const frame = page!.container.querySelector<HTMLElement>('[data-markdown-editor="comment"]')!;
+  const form = frame.closest('form')!;
+  const documentFile = new File(['%PDF'], pdf.name, { type: pdf.mime_type });
+  await act(async () => {
+    expect(sendTransfer(frame, 'drop', [documentFile])).toBe(true);
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][1]).toEqual({ owner_kind: 'task', owner_id: task.task_id, purpose: 'comment' });
+  expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  expect(frame.querySelector('textarea')!.value).toBe('');
+  await act(async () => finish(pdf));
+  await submit(form);
+  await waitForPage(page!, () => !!page!.container.querySelector('article [aria-label="Вложения комментария"]'));
+  expect(save).toHaveBeenCalledWith(task.task_id, richText(''), [], [pdf.file_id], expect.any(String));
+  const article = page!.container.querySelector('article')!;
+  await commentAction(article, 'Редактировать');
+  const input = article.querySelector('textarea')!;
+  await change(input, 'Не менять выделенный текст');
+  input.setSelectionRange(3, 10);
+  await act(async () => {
+    sendTransfer(input, 'drop', [new File(['<b>Пример</b>'], html.name, { type: 'text/html' })]);
+  });
+  expect(input.value).toBe('Не менять выделенный текст');
+  expect([input.selectionStart, input.selectionEnd]).toEqual([3, 10]);
+  await submit(input.closest('form')!);
+  await waitForPage(page!, () => !article.querySelector('form'));
+  expect(edit).toHaveBeenCalledWith('persisted-comment', richText('Не менять выделенный текст'), [], [pdf.file_id, html.file_id]);
+});
+
+it.each([
+  ['', 'Скриншот.png'],
+  ['image', 'image.png'],
+])('keeps an image dropped without a usable extension (%s) inline', async (name, expected) => {
+  await setup([screenshot]);
+  const send = vi.spyOn(filesApi, 'upload').mockResolvedValue({ ...screenshot, name: expected });
+  const input = page!.container.querySelector<HTMLTextAreaElement>('[data-markdown-editor="comment"] textarea')!;
+  await act(async () => {
+    sendTransfer(input, 'drop', [new File(['png'], name, { type: 'image/png' })]);
+  });
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0].name).toBe(expected);
+  expect(input.value).toContain(`![${expected}](file:file-first)`);
+});
+
+it('drops a mixed batch once, puts only the image in Markdown and keeps valid files on partial failure', async () => {
+  const { save } = await setup([pdf, screenshot, html]);
+  const send = vi.spyOn(filesApi, 'upload')
+    .mockResolvedValueOnce(pdf).mockResolvedValueOnce(screenshot).mockResolvedValueOnce(html);
+  const frame = page!.container.querySelector<HTMLElement>('[data-markdown-editor="comment"]')!;
+  const input = frame.querySelector('textarea')!;
+  await change(input, 'До и после');
+  input.setSelectionRange(2, 2);
+  await act(async () => {
+    expect(sendTransfer(input, 'drop', [])).toBe(false);
+    expect(sendTransfer(input, 'drop', [
+      new File(['pdf'], pdf.name),
+      new File(['png'], screenshot.name, { type: 'image/png' }),
+      new File(['svg'], 'bad.svg', { type: 'image/svg+xml' }),
+      new File(['html'], html.name, { type: 'text/html' }),
+    ])).toBe(true);
+  });
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(input.value).toBe('До\n\n![Скриншот.png](file:file-first)\n\n и после');
+  const form = frame.closest('form')!;
+  expect(form.textContent).toContain('bad.svg');
+  expect(form.textContent).not.toContain('Картинка должна быть');
+  await act(async () => form.querySelector<HTMLButtonElement>('[aria-label="Убрать файл из комментария: Макет.html"]')!.click());
+  expect(input.value).toContain('file-first');
+  await submit(form);
+  await waitForPage(page!, () => !!page!.container.querySelector('article img[src="/api/files/file-first/content"]'));
+  expect(save.mock.calls[0][3]).toEqual([pdf.file_id, screenshot.file_id]);
+});
+
+it('retries a failed dropped document independently of the comment text', async () => {
+  const { save } = await setup([pdf]);
+  vi.spyOn(filesApi, 'upload')
+    .mockRejectedValueOnce(new ApiError('Ошибка загрузки', 503, 'server_error'))
+    .mockResolvedValueOnce(pdf);
+  const input = page!.container.querySelector<HTMLTextAreaElement>('[data-markdown-editor="comment"] textarea')!;
+  const form = input.closest('form')!;
+  await act(async () => { sendTransfer(input, 'drop', [new File(['pdf'], pdf.name)]); });
+  expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  await change(input, 'План работы');
+  const retry = [...form.querySelectorAll('button')].find(button => button.textContent === 'Повторить')!;
+  await act(async () => retry.click());
+  await submit(form);
+  await waitForPage(page!, () => !!page!.container.querySelector('article [aria-label="Вложения комментария"]'));
+  expect(save).toHaveBeenCalledWith(expect.any(String), richText('План работы'), [], [pdf.file_id], expect.any(String));
+});
+
 it('pastes and drops separate images in source order, renders bound bytes only, and keeps normal text paste', async () => {
  const { task, save } = await setup([screenshot, photo]);
  let finishFirst!: (file: FileRef) => void;

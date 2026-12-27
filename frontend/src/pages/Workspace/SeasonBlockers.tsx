@@ -14,24 +14,70 @@ const groups: { kind: SeasonBlocker["kind"]; title: string }[] = [
 const PREVIEW = 10;
 
 /** Close blockers by kind: a count per kind, its first items and the rest on request. */
-export function SeasonBlockers({ blockers, seasonId }: { blockers: SeasonBlocker[]; seasonId: string }) {
-  const known = new Set(groups.map(group => group.kind));
-  const other = blockers.filter(blocker => !known.has(blocker.kind));
-  return <div className={u.blockerGroups}>
-    {groups.map(group => <BlockerGroup key={group.kind} title={group.title} items={blockers.filter(blocker => blocker.kind === group.kind)} seasonId={seasonId} />)}
-    <BlockerGroup title="Другая незавершённая работа" items={other} seasonId={seasonId} />
-  </div>;
+export function SeasonBlockers({
+  blockers,
+  seasonId,
+}: {
+  blockers: SeasonBlocker[];
+  seasonId: string;
+}) {
+  const known = new Set(groups.map((group) => group.kind));
+  const other = blockers.filter((blocker) => !known.has(blocker.kind));
+  return (
+    <div className={u.blockerGroups}>
+      {groups.map((group) => (
+        <BlockerGroup
+          key={group.kind}
+          title={group.title}
+          items={blockers.filter((blocker) => blocker.kind === group.kind)}
+          seasonId={seasonId}
+        />
+      ))}
+      <BlockerGroup title="Другая незавершённая работа" items={other} seasonId={seasonId} />
+    </div>
+  );
 }
 
-function BlockerGroup({ title, items, seasonId }: { title: string; items: SeasonBlocker[]; seasonId: string }) {
+function BlockerGroup({
+  title,
+  items,
+  seasonId,
+}: {
+  title: string;
+  items: SeasonBlocker[];
+  seasonId: string;
+}) {
   const [all, setAll] = useState(false);
   if (!items.length) return null;
-  const assignments = items.filter(item => item.owner_kind === "assignment");
-  const tasks = new Set(assignments.map(item => item.task_id ?? item.subject ?? item.owner_id)).size;
+  const assignments = items.filter((item) => item.owner_kind === "assignment");
+  const tasks = new Set(assignments.map((item) => item.task_id ?? item.subject ?? item.owner_id))
+    .size;
   const shown = all ? items : items.slice(0, PREVIEW);
-  return <section className={u.blockerGroup} aria-label={title}>
-    <h3>{title} — {items.length}{assignments.length > 1 && tasks < assignments.length ? ` (в ${tasks} ${plural(tasks, "задаче", "задачах", "задачах")})` : ""}</h3>
-    <ul className={w.list}>{shown.map((blocker, index) => <li key={`${blocker.owner_kind}:${blocker.owner_id}:${index}`}><SeasonBlockerLink blocker={blocker} seasonId={seasonId} /></li>)}</ul>
-    {items.length > PREVIEW && <button type="button" className={u.tableAction} aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? "Свернуть" : `Показать все (${items.length})`}</button>}
-  </section>;
+  return (
+    <section className={u.blockerGroup} aria-label={title}>
+      <h3>
+        {title} — {items.length}
+        {assignments.length > 1 && tasks < assignments.length
+          ? ` (в ${tasks} ${plural(tasks, "задаче", "задачах", "задачах")})`
+          : ""}
+      </h3>
+      <ul className={w.list}>
+        {shown.map((blocker, index) => (
+          <li key={`${blocker.owner_kind}:${blocker.owner_id}:${index}`}>
+            <SeasonBlockerLink blocker={blocker} seasonId={seasonId} />
+          </li>
+        ))}
+      </ul>
+      {items.length > PREVIEW && (
+        <button
+          type="button"
+          className={u.tableAction}
+          aria-expanded={all}
+          onClick={() => setAll((value) => !value)}
+        >
+          {all ? "Свернуть" : `Показать все (${items.length})`}
+        </button>
+      )}
+    </section>
+  );
 }

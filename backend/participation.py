@@ -3,7 +3,9 @@
 from errors import InvalidInput
 from datetime import datetime, timezone
 import uuid
-from database import db
+
+# Initialize the shared ORM base before loading models registered against it.
+from database import db, SubeventORM
 from domain_models import ParticipationORM, MembershipORM
 from registration import now
 
@@ -89,7 +91,7 @@ def open_interval(session, uid, at):
 
 
 def record_roster(session, kind, id):
-    from database import RoleAssignmentORM, SubeventORM
+    from database import RoleAssignmentORM
     from domain_models import ScopeTenureORM, BlockMetaORM
 
     session.flush()
@@ -146,7 +148,6 @@ def record_roster(session, kind, id):
 
 def in_scope_at(session, uid, kind, id, at):
     from domain_models import ScopeTenureORM, BlockMetaORM
-    from database import db, SubeventORM
 
     point = dt(at)
     if kind == "block":

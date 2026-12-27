@@ -41,7 +41,10 @@ STARTUP_TIMEOUT = 5.0
 COMPILE_TIMEOUT = 1.0
 QUEUE_TIMEOUT = 0.2
 
-TAGS = frozenset("section div p span h2 h3 h4 h5 h6 br hr strong em s mark small sub sup blockquote pre code ul ol li dl dt dd table caption thead tbody tfoot tr th td details summary a figure figcaption img".split())
+TAGS = frozenset(
+    "section div p span h2 h3 h4 h5 h6 br hr strong em s mark small sub sup blockquote pre code "
+    "ul ol li dl dt dd table caption thead tbody tfoot tr th td details summary a figure figcaption img".split()
+)
 CLASSES = frozenset({
     "guide-card", "guide-grid-2", "guide-grid-3", "guide-button",
     "guide-button-secondary", "guide-compact",
@@ -350,7 +353,16 @@ def compile_content(body: str) -> dict:
     # within MAX_BLOCKS passes rather than leaving a seemingly working preview.
     for _ in range(MAX_BLOCKS):
         anchors = markdown_anchors | {node["attrs"]["anchor"] for block in result["blocks"] for node in walk_nodes(block["nodes"]) if "anchor" in node["attrs"]}
-        invalid = [block for block in result["blocks"] if any(node["tag"] == "a" and node["attrs"]["href"].startswith("#") and node["attrs"]["href"][1:] not in anchors for node in walk_nodes(block["nodes"]))]
+        invalid = [
+            block
+            for block in result["blocks"]
+            if any(
+                node["tag"] == "a"
+                and node["attrs"]["href"].startswith("#")
+                and node["attrs"]["href"][1:] not in anchors
+                for node in walk_nodes(block["nodes"])
+            )
+        ]
         if not invalid:
             break
         for block in invalid:

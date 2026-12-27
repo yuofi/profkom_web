@@ -17,9 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import or_
 
 import access
-from database import db, BlockORM, UserORM, RoleAssignmentORM
+from database import db, BlockORM, UserORM
 from domain_models import BlockMetaORM, BlockDeletionRequestORM, MembershipORM, ScopeTenureORM, BlockApplicationORM
-from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict
+from errors import Conflict, Forbidden, InvalidInput, revision_conflict
 from read_context import cached
 
 DELAY = timedelta(hours=72)
@@ -211,7 +211,6 @@ def cancel(session, meta, row, uid, at, reason):
 
 def archive(session, meta, row, at):
     """End current intervals; retain the old block roster/roles as historical ACL."""
-    from database import ContactInfoORM
     from task_chat import Binding, cancel_binding
     meta.archived_at = stamp(at)
     meta.revision += 1

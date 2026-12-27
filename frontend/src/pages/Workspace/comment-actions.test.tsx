@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -235,13 +235,16 @@ it("a refused deletion keeps the comment and its question, says why and keeps th
 });
 
 it("the question stands in the header instead of a framed box and wraps under the author on a short line", () => {
-  const css = readFileSync(`${__dirname}/TrackerTaskDetail.module.css`, "utf8");
-  expect(css).toMatch(/\.comment > header:has\(> \.commentConfirm\) \{ flex-wrap: wrap;/);
-  expect(css).toMatch(/\.commentConfirm \{[^}]*margin-left: auto;/);
-  // As tall as the author chip from outside (as «⋯»), so the comment does not jump when the question opens.
-  expect(css).toMatch(/\.commentConfirm \{[^}]*margin-block: -1\.5px;/);
-  expect(css).toMatch(/\.commentConfirm > \.confirmDelete \{ color: var\(--error-container\); \}/);
-  expect(css).toMatch(/\.comment\[data-confirming\] > :not\(header, \[role="alert"\]\) \{ opacity: \.45; \}/);
-  expect(css).toMatch(/\.commentMenuItem\.commentMenuDanger, [^{]*\{ color: var\(--error-container\); \}/);
-  expect(css).not.toMatch(/\.commentConfirm \{[^}]*border: 1px solid var\(--error\)/);
+  const css = readCss(`${__dirname}/TrackerTaskDetail.module.css`);
+  expect(css.rule(".comment > header:has(> .commentConfirm)")["flex-wrap"]).toBe("wrap");
+  // Match the author chip's height to avoid a jump when the question opens.
+  const confirm = css.rule(".commentConfirm");
+  expect(confirm).toMatchObject({ "margin-left": "auto", "margin-block": "-1.5px" });
+  expect(confirm.border).not.toBe("1px solid var(--error)");
+  expect(css.rule(".commentConfirm > .confirmDelete").color).toBe("var(--error-container)");
+  const dimmed = '.comment[data-confirming] > :not(header, [role="alert"])';
+  expect(css.rule(dimmed).opacity).toBe("0.45");
+  const danger = ".commentMenuItem.commentMenuDanger";
+  expect(css.rule(danger).color).toBe("var(--error-container)");
+  expect(css.rule(danger + ":is(:hover, :focus-visible)").color).toBe("var(--error-container)");
 });

@@ -6,6 +6,7 @@ import { installMockTransport } from "../../mocks/transport";
 import { change, mountWorkspace, waitForPage } from "../../test/workspace";
 import { kkrApi } from "../../utils/api/kkr.api";
 import { membershipApi } from "../../utils/api/membership.api";
+import { seasonsApi } from "../../utils/api/seasons.api";
 import { BlockKkrPage } from "./BlockKkrPage";
 import { BlockPage } from "./MembershipPages";
 
@@ -25,6 +26,79 @@ const routes = <Routes>
 </Routes>;
 const label = (name: string) => [...page!.container.querySelectorAll('a')].find(link => link.textContent?.trim() === name)!;
 const open = async (target: HTMLAnchorElement) => { await act(async () => target.click()); await waitForPage(page!); };
+
+it("keeps an external contributor's hours and task details when the API credits volunteering", async () => {
+  mock = installMockTransport("leader", { delay: 0 });
+  const { blocks, people, seasons, tasks } = mock.state;
+  const guest = people[2];
+  const task = tasks[0];
+  vi.spyOn(kkrApi, "block").mockResolvedValue({
+    block_id: blocks[0].block_id,
+    season_id: seasons.find(season => season.is_current)!.season_id,
+    people: [{
+      user: guest, category: null, task_count: 1, hours: 0.25,
+      task_score: 0, volunteer_score: 0.6, master_bonus_score: 0, deputy_bonus_score: 0, total_score: 0.6,
+    }],
+    tasks: [{
+      task_id: task.task_id, task_key: task.task_key ?? null, title: task.title,
+      description: "", scope_kind: "block", can_edit: false, terms: null,
+      assignments: [{ assignee: guest, hours: 0.25, evaluation: 1, effective_completed_at: null, score: 0.6 }],
+      total_score: 0.6,
+    }],
+  });
+  page = await mountWorkspace(routes, { path: `/blocks/${blocks[0].block_id}/kkr`, role: "leader" });
+  const peopleRow = () => page!.container.querySelector('table[aria-label="ККР по людям"] tbody tr');
+  await waitForPage(page, () => !!peopleRow());
+  const row = peopleRow()!;
+  expect(row.querySelector("th")?.textContent).toContain(guest.display_name);
+  expect(row.querySelector('td[data-label="Задачи"]')?.textContent).toBe("1");
+  expect(row.querySelector('td[data-label="Часы по задачам"]')?.textContent).toBe("0,25");
+  expect(row.querySelector('td[data-label="За задачи"]')?.textContent).toBe("0");
+  expect(row.querySelector('td[data-label="За волонтёрство"]')?.textContent).toBe("0,6");
+  expect(row.querySelector('td[data-label="Итого ККР"]')?.textContent).toBe("0,6");
+  await open(label("По задачам"));
+  const details = page.container.querySelector("table tbody tr")!;
+  expect(details.textContent).toContain(guest.display_name);
+  expect(details.querySelector('td[data-label="Часы"]')?.textContent).toBe("0,25");
+  expect(details.querySelector('td[data-label="ККР"]')?.textContent).toBe("0,6");
+});
+
+it("credits only external task scores as volunteering alongside manual volunteer work in the demo", async () => {
+  mock = installMockTransport("leader", { delay: 0 });
+  const { state } = mock;
+  const [junior, master, guest, deputy, member] = state.people;
+  const block = state.blocks[0];
+  block.master!.deputy_user_ids = [deputy.user_id!];
+  block.hr = guest;
+  const task = state.tasks[0];
+  const seasonId = state.seasons.find(season => season.is_current)!.season_id;
+  task.status = "closed";
+  task.scope = { kind: "block", id: block.block_id };
+  task.season_id = seasonId;
+  task.assignments = state.people.map(assignee => ({
+    ...task.assignments[0], assignment_id: `assignment-${assignee.user_id}`, assignee,
+  }));
+  state.assessments = task.assignments.map(({ assignment_id }) => ({
+    ...state.assessments[0], assignment_id, hours: 0.25, evaluation: 1, workflow_status: "accepted",
+  }));
+  await seasonsApi.createMerit({
+    season_id: seasonId, source_kind: "block_volunteer", scope: task.scope,
+    title: "Отдельная помощь", description: task.description,
+    assigned_at: state.inputs.assigned_at, deadline_at: task.deadline_at!, criteria: state.inputs.criteria,
+    recipients: [{ user_id: guest.user_id!, hours: 1, evaluation: 1, completed_at: null }],
+  });
+  const summary = await kkrApi.block(block.block_id, seasonId);
+  const row = (id: number | null) => summary.people.find(entry => entry.user.user_id === id);
+  for (const user of [junior, member, master, deputy]) {
+    expect(row(user.user_id)).toMatchObject({ task_score: 0.25, volunteer_score: 0 });
+  }
+  expect(row(guest.user_id)).toMatchObject({
+    task_count: 1, hours: 0.25, task_score: 0, volunteer_score: 1.25, total_score: 1.25,
+  });
+  const details = summary.tasks.find(entry => entry.task_id === task.task_id)!;
+  expect(details.assignments).toContainEqual(expect.objectContaining({ assignee: guest, hours: 0.25, score: 0.25 }));
+  expect(details.total_score).toBe(1.25);
+});
 
 it("shows activists without scores alongside recorded work and keeps the tasks view filtered", async () => {
   mock = installMockTransport("leader", { delay: 0 });

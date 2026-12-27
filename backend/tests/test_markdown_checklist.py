@@ -41,6 +41,84 @@ def test_text_that_only_looks_like_a_marker_is_refused():
         assert checklist_marker_offsets(body) == set(), body
 
 
+@pytest.mark.parametrize(
+    "tag",
+    [
+        """<x-widget2 disabled data-id = v_1 class='a b' title="a > b">""",
+        "<img\t_src:tag.1='a/b' />",
+        "</x-widget2  >\t",
+    ],
+)
+def test_standalone_tag_hides_markers_until_blank_line(tag):
+    body = f"{tag}\n- [ ] В HTML\n\n- [x] После HTML"
+    assert checklist_marker_offsets(body) == {body.index("[x]") + 1}
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["<span", "<span title='open>", "<span title=>", "<img src=a/b>", "<span> Текст", "<1span>"],
+)
+def test_incomplete_or_inline_tag_keeps_next_marker_visible(line):
+    body = f"{line}\n- [ ] Пункт"
+    assert checklist_marker_offsets(body) == {body.index("[ ]") + 1}
+
+
+def test_tags_in_fenced_code_do_not_open_html_outside_it():
+    body = "```html\n<pre>🔥\n- [ ] В коде\n```\n- [x] После кода\n\n<pre>\n\n- [ ] В HTML"
+    marker = body.index("[x]") + 1
+    assert checklist_marker_utf16_offsets(body) == {marker + 1: marker}
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("- [ ]\n\n- [x]\n  Настоящее продолжение\n- [ ]", {10}),
+        ("> > - [ ]\nпродолжение\n> > - [x] Снова", {7, 29}),
+        ("> - [ ]\n# Заголовок\n- [x] После", {23}),
+        ("- [ ]\n  Заголовок\n  ===\n- [x] После", {27}),
+        ("> - [ ]\n<span>\n> - [x] До пустой строки\n\n- [X] После", {20, 44}),
+    ],
+)
+def test_empty_marker_needs_continuation_in_the_same_paragraph(body, expected):
+    assert checklist_marker_offsets(body) == expected
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("- [ ] Текст\n  A | B\n  :- | -:\n  1 | 2\n- [x] После", {3, 41}),
+        ("- [ ]\n  A | B\n  :- | -:\n  1 | 2\n- [x] После", {35}),
+        ("- [ ] a \\| b\n  | --- |\n- [x] После", {26}),
+        ("- [ ] a \\| b\n  | --- | --- |\n- [x] После", {3, 32}),
+        ("- [ ] Текст\n  <span>\n  | - |\n  - [x] В HTML\n\n- [X] Конец", {3, 48}),
+    ],
+)
+def test_only_a_matching_table_header_takes_the_last_paragraph_line(body, expected):
+    assert checklist_marker_offsets(body) == expected
+
+
+@pytest.mark.parametrize("opening", ["~~~~js\n>   ~~~", "<pre>", "$$"])
+def test_unclosed_literal_block_stops_at_end_of_its_list_item(opening):
+    body = f"> - Вложено\n>   {opening}\n>   - [ ] Внутри\n> - [x] За пределами"
+    assert checklist_marker_offsets(body) == {body.index("[x]") + 1}
+
+
+def test_fence_close_rejects_trailing_text_and_indented_code():
+    body = "~~~\n~~~ x\n- [ ] В коде\n    ~~~\n- [ ] Ещё в коде\n~~~~\n- [x] Готово"
+    assert checklist_marker_offsets(body) == {body.index("[x]") + 1}
+
+
+def test_only_first_number_interrupts_a_paragraph_to_start_a_list():
+    body = "Текст\n2. [ ] Продолжение\n1. [x] Новый список\n2. [X] Второй"
+    assert checklist_marker_offsets(body) == {29, 49}
+
+
+def test_tabbed_footnote_with_mixed_line_endings_preserves_source_offsets():
+    body = "\n🔥\r\n\r\n[^a]: Начало\r\n\t> - [x] 🚀\r- [X] Конец"
+    assert checklist_marker_offsets(body) == {26, 34}
+    assert checklist_marker_utf16_offsets(body) == {27: 26, 36: 34}
+
+
 def test_browser_offsets_count_utf16_code_units():
     # A browser counts 😀 (outside the Basic Multilingual Plane) as two string positions.
     body = "- [ ] A " + "😀" * 11 + "\n- [ ] Бета\n- [ ] Гамма\n"

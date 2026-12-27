@@ -16,18 +16,16 @@ from validation import Command, password_validator
 from datetime import datetime, timezone
 from typing import List, Optional, Union, Literal
 
-from fastapi import FastAPI, HTTPException, Depends, APIRouter, Request, Response, Cookie, Body, Query, status, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Depends, APIRouter, Request, Response, Cookie, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field, field_validator, ConfigDict, model_serializer
 
-from models import Block, ContactInfo, User, PgasEntry, Season, Event, Subevent, Meeting, Leader, ReportSeries, Report, ReportVersion, Notification
+from models import ContactInfo, User, PgasEntry, Season, Event, Subevent, Meeting, Report, ReportVersion
 from database import db, generate_summary_xlsx
 import database as database_module
 
 
 import logging
-import re
-# ── Import the NEW auth module instead of inline helpers ───
 from auth import (
     hash_password,
     verify_password,
@@ -36,7 +34,6 @@ from auth import (
     revoke_refresh_token,
     revoke_all_user_tokens,
     get_current_user,          # replaces old get_current_user
-    get_current_user_optional, # optional auth
     require_superuser,         # replaces old require_superuser
     require_pgas_admin,        # права на раздел ПГАС
     REFRESH_TTL_DAYS,
@@ -103,7 +100,7 @@ class RegisterIn(PatronymicChoice):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     phone: str = Field(..., min_length=1, max_length=40)
     vk: str = Field(..., min_length=1, max_length=300)
-    gender: contact_rules.Gender = "unspecified"
+    gender: contact_rules.GenderChoice
     funding: contact_rules.Funding
     residence: str = Field(..., min_length=1, max_length=500)
     email: EmailStr
@@ -283,7 +280,14 @@ class ProfileUpdate(BaseModel):
     tg: Optional[str] = None
     email: Optional[EmailStr] = None
     budget: Optional[bool] = None
-    gender: contact_rules.Gender | None = None
+    gender: contact_rules.GenderChoice | None = None
+
+    @field_validator("gender")
+    @classmethod
+    def require_gender_if_present(cls, value):
+        if value is None:
+            raise ValueError("Укажите пол")
+        return value
 
     @field_validator("email", mode="wrap")
     @classmethod
@@ -396,6 +400,7 @@ class SessionOut(BaseModel):
     bot_link: Optional[SessionBotLinkOut] = None
     # The service (root) account (SERVICE_ACCOUNT.md): never offered as a person; its refusals are explained
     service_account: bool = False
+    site_tour_pending: bool = False
 
 
 # ─────────────────────────────────────────────────────────────
@@ -1731,7 +1736,16 @@ def get_profile(user_id: int, cur: User = Depends(get_current_user)):
     # A row without contacts is no participant: the same answer as a missing one (A-DIR-16).
     if not user or user.account_state!="active" or not contact or user.is_service:
         raise HTTPException(404, "User not found")
-    return ProfileOut(**{**user.__dict__, "photo_url": __import__("directory").avatar_url(user_id), "kkr_score": user.kkr_score if access.allowed(cur.user_id, "kkr.view") else None}, kkr_name=contact.kkr_name, email=contact.email, tg=contact.tg)
+    return ProfileOut(
+        **{
+            **user.__dict__,
+            "photo_url": __import__("directory").avatar_url(user_id),
+            "kkr_score": user.kkr_score if access.allowed(cur.user_id, "kkr.view") else None,
+        },
+        kkr_name=contact.kkr_name,
+        email=contact.email,
+        tg=contact.tg,
+    )
 
 
 @router.patch("/profile/{user_id}", response_model=UserOut, response_model_exclude_none=True)
@@ -1798,7 +1812,14 @@ def update_profile(
     )
     updated = db.get_user(user_id)
     updated_contact = db.get_contact(user_id)
-    return UserOut(**{**updated.__dict__, "photo_url": __import__("directory").avatar_url(user_id), "kkr_score": updated.kkr_score if access.allowed(cur.user_id, "kkr.view") else None}, kkr_name=updated_contact.kkr_name if updated_contact else "")
+    return UserOut(
+        **{
+            **updated.__dict__,
+            "photo_url": __import__("directory").avatar_url(user_id),
+            "kkr_score": updated.kkr_score if access.allowed(cur.user_id, "kkr.view") else None,
+        },
+        kkr_name=updated_contact.kkr_name if updated_contact else "",
+    )
 
 
 @router.delete("/profile/{user_id}")
@@ -2009,6 +2030,7 @@ def get_session(request: Request, response: Response, cur: User = Depends(get_cu
     with db._session() as session:
         application = ensure_application(session, cur.user_id, persist=False)
         reg_status, resubmit = application.status, can_resubmit(application)
+        site_tour_pending = bool(application.site_tour_pending)
     link = bot_link.summary(cur)  # from the users row already read: no SQL
     if acc_state == "pending":
         return SessionOut(
@@ -2060,7 +2082,23 @@ def get_session(request: Request, response: Response, cur: User = Depends(get_cu
         events_roles=cur.events_roles or "[]",
         bot_link=link,
         service_account=bool(cur.is_service),
+        site_tour_pending=(
+            site_tour_pending and acc_state == "active" and reg_status == "approved"
+            and not cur.is_service and not (link and link["blocked"])
+        ),
     )
+
+
+@router.post("/session/site-tour/acknowledge", status_code=204)
+def acknowledge_site_tour(cur: User = Depends(get_current_user)) -> Response:
+    from domain_models import RegistrationORM
+
+    with db._session() as session:
+        application = session.get(RegistrationORM, cur.user_id)
+        if application is not None and application.site_tour_pending:
+            application.site_tour_pending = False
+            session.commit()
+    return Response(status_code=204)
 
 
 def _leadership_out(lead, user_id):
@@ -2114,8 +2152,8 @@ def transfer_leadership(payload: LeadershipTransferIn, cur: User = Depends(get_c
     return _leadership_out(lead, cur.user_id)
 
 
-@router.put("/leadership/deputies", response_model=LeadershipOut)
-def set_deputies(payload: LeadershipDeputiesIn, cur: User = Depends(get_current_user)):
+@router.put("/leadership/deputies", response_model=LeadershipOut, name="set_deputies")
+def set_leadership_deputies(payload: LeadershipDeputiesIn, cur: User = Depends(get_current_user)):
     acc_state = getattr(cur, "account_state", "active") or "active"
     if acc_state != "active":
         raise HTTPException(403, "Approved active account required")
@@ -3679,7 +3717,19 @@ def correct_season_summary(
     with db._session() as session:
         objects = [(c, session.get(classes[c.kind], c.id)) for c in payload.changes]
         from tracker import metadata as tracker_metadata
-        revisions = [dict(kind=c.kind, id=c.id, revision=o.inputs_revision if c.kind == "assessment_inputs" else tracker_metadata(session,o).assessment_revision if c.kind=="task_inputs" else o.revision) for c, o in objects]
+
+        revisions = [
+            dict(
+                kind=c.kind,
+                id=c.id,
+                revision=o.inputs_revision
+                if c.kind == "assessment_inputs"
+                else tracker_metadata(session, o).assessment_revision
+                if c.kind == "task_inputs"
+                else o.revision,
+            )
+            for c, o in objects
+        ]
     return {**_to_season_summary_out(s).model_dump(), "applied_revisions": revisions}
 
 
@@ -3972,6 +4022,10 @@ register_material_routes(router)
 from directory import register_routes as register_directory_routes
 from profile_features import register_routes as register_profile_feature_routes
 register_profile_feature_routes(router)
+from database import ACHIEVEMENT_PILOT
+if ACHIEVEMENT_PILOT:
+    import achievement_pilot
+    achievement_pilot.register_routes(router)
 from history import register_routes as register_history_routes
 register_history_routes(router)
 register_directory_routes(router)

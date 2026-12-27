@@ -14,7 +14,7 @@ afterEach(async () => { await page?.cleanup();page = undefined;adapter?.restore(
 
 async function open() {
   const f = createFixtures("organizer");
-  const profile = { ...f.profile, group_number: "301", email: "student@example.org", phone: "", tg: "", vk: "" };
+  const profile = { ...f.profile, gender: "unspecified" as const, group_number: "301", email: "student@example.org", phone: "", tg: "", vk: "" };
   adapter = new MockAdapter(api);
   adapter.onGet("/profile/me/editor").reply(200, { revision: 1, fingerprint: "0".repeat(64), contact: profile });
   adapter.onGet("/avatars").reply(200, { items: [] });
@@ -46,7 +46,8 @@ it("profile edit offers saving only after a change and refuses blank names, bad 
 
 it("profile edit sends trimmed names and the chosen funding (PE-03)", async () => {
   await open();
-  expect(field(page!.container, "gender").value).toBe("unspecified");
+  expect(field(page!.container, "gender").value).toBe("");
+  expect((field(page!.container, "gender") as HTMLSelectElement).required).toBe(true);
   await change(field(page!.container, "gender"), "female");
   await change(field(page!.container, "name"), "  Анна  ");
   await change(field(page!.container, "budget"), "Контракт");

@@ -3,6 +3,7 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
 /* The one scroll frame of a Markdown table, with the shadow of .markdown table at the edge
    that still hides columns. The table inside is an ordinary table again, not a second
    scroll box that would clip its last column. */
@@ -12,10 +13,14 @@
   margin-block: 12px;
   scrollbar-width: thin;
   background:
-    linear-gradient(to right, var(--surface-container-low) 30%, transparent) left / 40px 100% no-repeat local,
-    linear-gradient(to left, var(--surface-container-low) 30%, transparent) right / 40px 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 55%), transparent) left / 14px 100% no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 55%), transparent) right / 14px 100% no-repeat scroll;
+    linear-gradient(to right, var(--surface-container-low) 30%, transparent) left / 40px 100%
+      no-repeat local,
+    linear-gradient(to left, var(--surface-container-low) 30%, transparent) right / 40px 100%
+      no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 55%), transparent) left / 14px 100%
+      no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 55%), transparent) right / 14px 100%
+      no-repeat scroll;
   background-color: var(--surface-container-low);
 }
 .tableWrap:focus-visible {
@@ -57,7 +62,9 @@
   color: var(--error) !important;
   white-space: pre-wrap;
 }
-.content :global(.task-list-item) { list-style: none; }
+.content :global(.task-list-item) {
+  list-style: none;
+}
 .content input[type="checkbox"] {
   /* Reset text-field sizing without replacing the native checkbox or its keyboard semantics. */
   appearance: auto;
@@ -82,14 +89,47 @@
   accent-color: var(--primary);
   vertical-align: -3px;
 }
-.content input[type="checkbox"]:not(:disabled) { cursor: pointer; }
-.content input[type="checkbox"]:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
-.highlighted :global(.hljs-keyword), .highlighted :global(.hljs-selector-tag), .highlighted :global(.hljs-literal), .highlighted :global(.hljs-built_in), .highlighted :global(.hljs-type) { color: var(--accent-lilac); }
-.highlighted :global(.hljs-string), .highlighted :global(.hljs-attr), .highlighted :global(.hljs-template-variable), .highlighted :global(.hljs-addition) { color: var(--accent-mint); }
-.highlighted :global(.hljs-number), .highlighted :global(.hljs-regexp), .highlighted :global(.hljs-symbol), .highlighted :global(.hljs-meta) { color: var(--accent-peach); }
-.highlighted :global(.hljs-title), .highlighted :global(.hljs-name), .highlighted :global(.hljs-section), .highlighted :global(.hljs-attribute) { color: var(--accent-sky); }
-.highlighted :global(.hljs-comment), .highlighted :global(.hljs-quote) { color: var(--outline-variant); font-style: italic; }
-.highlighted :global(.hljs-deletion) { color: var(--accent-rose); }
+.content input[type="checkbox"]:not(:disabled) {
+  cursor: pointer;
+}
+.content input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.highlighted :global(.hljs-keyword),
+.highlighted :global(.hljs-selector-tag),
+.highlighted :global(.hljs-literal),
+.highlighted :global(.hljs-built_in),
+.highlighted :global(.hljs-type) {
+  color: var(--accent-lilac);
+}
+.highlighted :global(.hljs-string),
+.highlighted :global(.hljs-attr),
+.highlighted :global(.hljs-template-variable),
+.highlighted :global(.hljs-addition) {
+  color: var(--accent-mint);
+}
+.highlighted :global(.hljs-number),
+.highlighted :global(.hljs-regexp),
+.highlighted :global(.hljs-symbol),
+.highlighted :global(.hljs-meta) {
+  color: var(--accent-peach);
+}
+.highlighted :global(.hljs-title),
+.highlighted :global(.hljs-name),
+.highlighted :global(.hljs-section),
+.highlighted :global(.hljs-attribute) {
+  color: var(--accent-sky);
+}
+.highlighted :global(.hljs-comment),
+.highlighted :global(.hljs-quote) {
+  color: var(--outline-variant);
+  font-style: italic;
+}
+.highlighted :global(.hljs-deletion) {
+  color: var(--accent-rose);
+}
 
 .codeBlock {
   min-width: 0;
@@ -115,4 +155,11 @@
   border: 0;
   border-radius: 0;
 }
-.mention { display: inline-flex; vertical-align: middle; max-width: 100%; margin: 2px 3px; font-size: .9em; line-height: 1.25; }
+.mention {
+  display: inline-flex;
+  vertical-align: middle;
+  max-width: 100%;
+  margin: 2px 3px;
+  font-size: 0.9em;
+  line-height: 1.25;
+}

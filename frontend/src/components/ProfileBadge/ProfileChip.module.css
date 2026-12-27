@@ -1,4 +1,4 @@
-@import '../../styles/vars.css';
+@import "../../styles/vars.css";
 
 .chip {
   display: inline-flex;
@@ -9,7 +9,6 @@
   font-weight: 500;
   line-height: 1;
 }
-
 
 .minimal {
   color: var(--on-surface);
@@ -30,14 +29,12 @@
   display: block;
 }
 
-
 .primary {
   background-color: var(--primary);
   color: var(--on-primary);
   padding: 10px 20px;
   border-radius: var(--radius-large);
 }
-
 
 .fieldView {
   display: flex;

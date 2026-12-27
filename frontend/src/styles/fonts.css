@@ -1,14 +1,14 @@
 @font-face {
-  font-family: 'GoogleSans';
-  src: url('../assets/fonts/GoogleSans-subset.woff2') format('woff2');
+  font-family: "GoogleSans";
+  src: url("../assets/fonts/GoogleSans-subset.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: 'GoogleSans';
-  src: url('../assets/fonts/GoogleSans-Italic-subset.woff2') format('woff2');
+  font-family: "GoogleSans";
+  src: url("../assets/fonts/GoogleSans-Italic-subset.woff2") format("woff2");
   font-weight: 100 900;
   font-style: italic;
   font-display: swap;
@@ -16,15 +16,15 @@
 
 /* Only the icons of src/components/icons.ts (scripts/subset_icons.py). */
 @font-face {
-  font-family: 'Material Symbols Rounded';
-  src: url('../assets/fonts/MaterialSymbolsRounded-subset.woff2') format('woff2');
+  font-family: "Material Symbols Rounded";
+  src: url("../assets/fonts/MaterialSymbolsRounded-subset.woff2") format("woff2");
   font-weight: 400 500;
   font-style: normal;
   font-display: block;
 }
 
 .material-symbols-rounded {
-  font-family: 'Material Symbols Rounded';
+  font-family: "Material Symbols Rounded";
   font-weight: normal;
   font-style: normal;
   font-size: 24px;
@@ -43,7 +43,11 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  font-feature-settings: 'liga';
-  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+  font-feature-settings: "liga";
+  font-variation-settings:
+    "FILL" 0,
+    "wght" 400,
+    "GRAD" 0,
+    "opsz" 24;
   user-select: none;
 }

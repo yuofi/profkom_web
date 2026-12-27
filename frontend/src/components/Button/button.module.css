@@ -1,20 +1,20 @@
-@import '../../styles/vars.css';
+@import "../../styles/vars.css";
 
 .btn {
   font-family: var(--font-family-base);
   font-size: 16px;
   font-weight: 500;
   line-height: 1.5;
-  
+
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  
+
   padding: 6px 20px;
   border-radius: var(--radius-large);
-  border: 1px solid transparent; 
-  
+  border: 1px solid transparent;
+
   cursor: pointer;
   transition: all 0.2s ease-in-out;
   outline: none;
@@ -24,7 +24,6 @@
 .btn:active {
   transform: scale(0.98);
 }
-
 
 .primary {
   background-color: var(--primary);
@@ -45,7 +44,11 @@
   background-color: color-mix(in srgb, var(--on-secondary) var(--hover-opacity), var(--secondary));
 }
 .secondary:active {
-  background-color: color-mix(in srgb, var(--on-secondary) var(--pressed-opacity), var(--secondary));
+  background-color: color-mix(
+    in srgb,
+    var(--on-secondary) var(--pressed-opacity),
+    var(--secondary)
+  );
 }
 
 .tertiary {
@@ -81,7 +84,6 @@
 .transparent:active {
   background-color: color-mix(in srgb, var(--primary) var(--pressed-opacity), transparent);
 }
-
 
 .btn:disabled {
   opacity: 0.5;

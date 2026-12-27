@@ -13,8 +13,7 @@ import re
 import uuid
 
 from sqlalchemy import text
-from database import (db, engine, SessionLocal, TaskORM, TaskTrackerORM, TaskActivityORM,
-    TaskQueueORM, TaskQueueAddressORM, TaskQueueKeyAliasORM, TaskQueueRequestORM, TaskQueueMemberORM, UserORM, BlockORM,
+from database import (db, engine, SessionLocal, TaskORM, TaskTrackerORM, TaskQueueORM, TaskQueueAddressORM, TaskQueueKeyAliasORM, TaskQueueRequestORM, TaskQueueMemberORM, UserORM, BlockORM,
     SubeventORM, EventORM, ContributionORM, AssignmentORM, LeadershipORM, RoleAssignmentORM, _user_to_ref_dc, _note_user)
 from errors import Forbidden, InvalidInput, NotFound, Conflict, revision_conflict
 from read_context import cached, orm_get, prime_get, reusable
@@ -84,9 +83,9 @@ class ReaderFacts:
         return self.value("active", lambda: active(self.session, self.uid))
 
     def support_queue(self, queue):
-        from support import support_queue_id
-        target = self.calculation.value("support.queue_id", lambda: support_queue_id(self.session))
-        return bool(target and queue and queue.queue_id == target)
+        from support import support_queue_ids
+        targets = self.calculation.value("support.queue_ids", lambda: support_queue_ids(self.session))
+        return bool(queue and queue.queue_id in targets)
 
     def staff(self):
         from support import is_staff
@@ -713,7 +712,15 @@ def migrate_columns():
     """Add columns before loading old ORM metadata; repeatable without public events."""
     with engine.begin() as connection:
         columns={row[1] for row in connection.execute(text('pragma table_info(task_tracker)'))}
-        for name,typ in [('queue_id','TEXT'),('queue_number','INTEGER'),('legacy_task_key','TEXT'),('parent_task_id','TEXT'),('roster_initialized','BOOLEAN NOT NULL DEFAULT 0'),('public_revisions_json',"TEXT NOT NULL DEFAULT '{}'"),('assessment_revision','INTEGER NOT NULL DEFAULT 1')]:
+        for name, typ in [
+            ("queue_id", "TEXT"),
+            ("queue_number", "INTEGER"),
+            ("legacy_task_key", "TEXT"),
+            ("parent_task_id", "TEXT"),
+            ("roster_initialized", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("public_revisions_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("assessment_revision", "INTEGER NOT NULL DEFAULT 1"),
+        ]:
             if name not in columns:
                 connection.execute(text(f'ALTER TABLE task_tracker ADD COLUMN {name} {typ}'))
                 if name=='assessment_revision':connection.execute(text('UPDATE task_tracker SET assessment_revision=(SELECT revision FROM tasks WHERE tasks.task_id=task_tracker.task_id)'))
@@ -941,8 +948,15 @@ def catalog(uid,cursor=None):
                     scopes.append(dict(**scope_out(ScopeRef(kind=kind,id=sid)),title=obj.name if kind=='block' else obj.title))
         priority={'chair':0,'event':1,'block':2,'subevent':3}
         places=queue_bindings(session,page.items)
-        return dict(items=[projection(session,q,uid,include_assignable=False,binding=places[q.queue_id]) for q in page.items],next_cursor=page.next_cursor,can_create_queue=active(session,uid) and bool(scopes),
-            create_scopes=sorted(scopes,key=lambda s:(priority[s['kind']],s['title'],s['id'])))
+        return dict(
+            items=[
+                projection(session, q, uid, include_assignable=False, binding=places[q.queue_id])
+                for q in page.items
+            ],
+            next_cursor=page.next_cursor,
+            can_create_queue=active(session, uid) and bool(scopes),
+            create_scopes=sorted(scopes, key=lambda s: (priority[s["kind"]], s["title"], s["id"])),
+        )
 
 
 def _validate_owner(session,uid,kind,sid):
@@ -954,7 +968,7 @@ def _validate_owner(session,uid,kind,sid):
 def validate_new_key(key, used):
     if not re.fullmatch(QUEUE_KEY,key):raise InvalidInput('Queue key must start with an uppercase ASCII letter followed by uppercase ASCII letters or digits')
     if key=='KKR':raise Conflict('Queue key KKR is reserved for accounting control','control_queue_conflict')
-    if key=='WEBSUPPORT' or key in used:raise Conflict('Queue key already exists or is reserved','queue_key_conflict')
+    if key in ('WEBSUPPORT', 'ACHIEVEMENTS') or key in used:raise Conflict('Queue key already exists or is reserved','queue_key_conflict')
 
 
 def create(uid,name,key,scope=None,owner_user_id=None,is_private=False):

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { createFixtures } from "../../mocks/fixtures";
@@ -40,14 +40,30 @@ it("the badge shows the public statuses in the status chip's tones and maps old 
   expectBadge(shown[statuses.length], "completed");expectBadge(shown[statuses.length + 1], "open");
 });
 it("owner 2026-11-08, В2: every badge is as wide as the longest status name, in its own font, and shows only its own name", () => {
-  const css = readFileSync(`${__dirname}/TaskStatusBadge.module.css`, "utf8");
-  const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
-  expect(rule(".label::after")).toMatch(/content:attr\(data-sizer\);height:0;overflow:hidden;visibility:hidden;white-space:pre;/);
-  expect(rule(".label")).toMatch(/display:inline-flex;flex-direction:column;min-width:0;overflow:hidden;/);
-  // The name starts after the dot in every badge, not centred; a narrow column cuts it.
-  expect(rule(".label > span")).toMatch(/text-overflow:ellipsis/);expect(css).not.toMatch(/text-align:\s*center/);
+  const css = readCss(`${__dirname}/TaskStatusBadge.module.css`);
+  expect(css.rule(".label::after")).toMatchObject({
+    content: "attr(data-sizer)",
+    height: "0",
+    overflow: "hidden",
+    visibility: "hidden",
+    "white-space": "pre",
+  });
+  const label = css.rule(".label");
+  expect(label).toMatchObject({
+    display: "inline-flex",
+    "flex-direction": "column",
+    "min-width": "0",
+    overflow: "hidden",
+  });
+  // Keep the text next to the dot and truncate it in narrow columns.
+  expect(css.rule(".label > span")["text-overflow"]).toBe("ellipsis");
+  expect(css.rules.map(({ declarations }) => declarations["text-align"])).not.toContain("center");
   // No pixel width stands in for the measured one.
-  expect(rule(".badge")).not.toMatch(/(?:^|;)\s*(?:min-)?width:\s*[1-9]/);expect(rule(".label")).not.toMatch(/width:\s*[1-9]/);
+  const badge = css.rule(".badge");
+  expect(badge.width).toBeUndefined();
+  expect(badge["min-width"]).toBe("0");
+  expect(label.width).toBeUndefined();
+  expect(label["max-width"]).toBeUndefined();
 });
 it("subtasks and related tasks show coloured statuses", async () => {
   const children = statuses.map(ref);

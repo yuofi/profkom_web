@@ -5,7 +5,6 @@ advance together when adding or removing a link. Personal favorites do not advan
 either counter.
 """
 from datetime import datetime, timezone
-import json
 import uuid
 
 from sqlalchemy import or_
@@ -105,6 +104,21 @@ def _replace_checklist(session, task, values, initial=False):
             row.text, row.checked, row.position = text, checked, position
 
 
+def _public_planned_start(session, task, meta, value, all_day):
+    from validation import planned_start, validate_planned_start
+
+    start = planned_start(value, all_day=all_day, previous=meta.starts_at)
+    if start is None:
+        return start
+    if task.deadline_at:
+        # Public planning retains its original error code for a missed deadline.
+        if _moment(start) > _moment(task.deadline_at):
+            raise InvalidInput("Planned start must not be later than the deadline")
+    elif task.season_id and start != meta.starts_at:
+        validate_planned_start(start, None, session.get(SeasonORM, task.season_id))
+    return start
+
+
 def apply_fields(session, task, values, uid=None, *, initial=False):
     """Validate and apply inside the caller's task unit of work; caller owns revision."""
     from tracker import metadata, activity
@@ -140,11 +154,8 @@ def apply_fields(session, task, values, uid=None, *, initial=False):
                 raise InvalidInput("Unsupported priority")
             before = meta.priority or "normal"
         else:
-            from validation import planned_start
             all_day = bool(values.get("starts_all_day"))
-            after = planned_start(after, all_day=all_day, previous=meta.starts_at)
-            if after and task.deadline_at and _moment(after) > _moment(task.deadline_at):
-                raise InvalidInput("Planned start must not be later than the deadline")
+            after = _public_planned_start(session, task, meta, after, all_day)
             before = meta.starts_at
             if bool(meta.starts_all_day) != all_day:
                 changes.append(dict(field="starts_all_day", label="Начало на весь день",
@@ -287,7 +298,20 @@ def enrich(session, task, result, uid, facts=None):
     result.is_favorite = bool(uid and cached(session,"task.favorite",(task.task_id,uid),lambda:bool(session.get(TaskFavoriteORM, (task.task_id, uid))),copy_result=False))
     result.checklist = [dict(item_id=row.item_id, text=row.text, checked=row.checked) for row in checklist_rows(session, task.task_id)]
     result.links = []
-    for link in orm_rows(session,"task.links",task.task_id,lambda:session.query(TaskLinkORM).filter(or_(TaskLinkORM.source_task_id == task.task_id, TaskLinkORM.target_task_id == task.task_id)).order_by(TaskLinkORM.created_at, TaskLinkORM.link_id).all()):
+    for link in orm_rows(
+        session,
+        "task.links",
+        task.task_id,
+        lambda: session.query(TaskLinkORM)
+        .filter(
+            or_(
+                TaskLinkORM.source_task_id == task.task_id,
+                TaskLinkORM.target_task_id == task.task_id,
+            )
+        )
+        .order_by(TaskLinkORM.created_at, TaskLinkORM.link_id)
+        .all(),
+    ):
         outgoing = link.source_task_id == task.task_id
         other = link.target_task_id if outgoing else link.source_task_id
         ref = task_ref(session, other, uid)
@@ -304,7 +328,15 @@ def enrich(session, task, result, uid, facts=None):
         parent_ref = task_ref(session, result.parent_task["task_id"], uid)
         if parent_ref:
             result.parent_task = hierarchy_ref(parent_ref)
-    for child in orm_rows(session,"task.children",task.task_id,lambda:session.query(TaskTrackerORM).filter_by(parent_task_id=task.task_id).order_by(TaskTrackerORM.queue_id, TaskTrackerORM.queue_number).all()):
+    for child in orm_rows(
+        session,
+        "task.children",
+        task.task_id,
+        lambda: session.query(TaskTrackerORM)
+        .filter_by(parent_task_id=task.task_id)
+        .order_by(TaskTrackerORM.queue_id, TaskTrackerORM.queue_number)
+        .all(),
+    ):
         ref = task_ref(session, child.task_id, uid)
         if ref:
             result.children.append(hierarchy_ref(ref))

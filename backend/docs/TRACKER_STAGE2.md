@@ -99,9 +99,14 @@ never projected. A stored favorite does not grant access after queue revocation.
 
 GET `/api/tasks` retains existing filters/cursor semantics and adds `task_type`,
 `priority`, `favorite`, `date_from`, `date_to`, and sorting by `priority` or `starts`.
-The date interval is overlap-based: deadline >= lower bound, and planned start (or the
-deadline point when absent) < upper bound. Bounds are canonical ISO timestamps; invalid
-or reversed windows are rejected. Cursor context includes all filters, sort and user.
+Each date bound applies independently. `date_from` requires a deadline at or after
+the lower bound. `date_to` requires a planning start strictly before the upper bound.
+The upper-bound filter and `sort=starts` both use `starts_at`, falling back to
+`created_at`. An earlier deadline takes precedence, including for past work recorded
+after its deadline. If both start timestamps are missing, the deadline alone supplies
+the planning start. Backlogs have no planning start. Bounds are ISO timestamps with
+a time zone. Invalid or non-increasing windows are rejected. Cursor context includes
+all filters, sort and user.
 Calendar/Gantt consumers exhaust cursor pages for the selected range instead of treating
 the first list page as the complete result. Membership access is checked before filtering.
 

@@ -1,13 +1,12 @@
-@import './styles/vars.css';
+@import "./styles/vars.css";
 
 body {
   margin: 0;
   padding: 0;
-  /* min-height: 100vh; */
-  
+
   background-color: var(--surface);
   color: var(--on-surface);
-  
+
   font-family: var(--font-family-base);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;

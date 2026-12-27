@@ -11,6 +11,7 @@ import { SessionContext } from "../../utils/session";
 import { workspaceQueryCache } from "../../utils/api/invalidation";
 import { workspaceApi } from "../../utils/api/workspace.api";
 import { EventsListPage, SubeventEditPage, SubeventPage } from "./EventPages";
+import { MaterialsPage } from "./MaterialPages";
 import { CalendarPage, DashboardPage } from "./WorkspacePages";
 import { TrackerListPage } from "./TrackerList";
 
@@ -26,6 +27,7 @@ async function mount(path: string) {
   const router = createMemoryRouter([
     { path: "/previous", element: <p>Предыдущая страница</p> },
     { path: "/events", element: <EventsListPage /> },
+    { path: "/materials", element: <MaterialsPage /> },
     { path: "/calendar", element: <CalendarPage /> },
     { path: "/subevents/:id", element: <SubeventPage /> },
     { path: "/subevents/:id/edit", element: <SubeventEditPage /> },
@@ -38,6 +40,34 @@ async function mount(path: string) {
 }
 async function type(input: HTMLInputElement, text: string) { for (let length = 1; length <= text.length; length++) await change(input, text.slice(0, length)); await settle(); }
 async function back() { await act(async () => { await page!.router.navigate(-1); }); await settle(); }
+
+it.each([
+  ["/tasks", 'input[aria-label="Поиск задач"]'],
+  ["/events", 'input[placeholder="Найти мероприятие"]'],
+  ["/calendar", 'input[placeholder="Название или ключ задачи"]'],
+  ["/materials", '[data-site-tour-anchor="guide-filters"] input'],
+])("%s keeps the caret after a middle paste and follows history changes (WEBSUPPORT-56)", async (path, selector) => {
+  mock = installMockTransport("chair", { delay: 0 });
+  page = await mount(`${path}?q=Абвг`);
+  const { container, router } = page;
+  const input = container.querySelector<HTMLInputElement>(selector)!;
+  input.focus();
+  await act(async () => {
+    // The browser inserts text and moves the caret before React receives input.
+    input.setRangeText("12", 1, 1, "end");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: "12" }));
+  });
+  expect(new URLSearchParams(router.state.location.search).get("q")).toBe("А12бвг");
+  expect(router.state.historyAction).toBe("REPLACE");
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("А12бвг");
+  expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
+
+  await act(async () => { await router.navigate(path); });
+  expect(input.value).toBe("");
+  await back();
+  expect(input.value).toBe("А12бвг");
+});
 
 it("event search, participation and phase filters replace the history entry (EV-03)", async () => {
   mock = installMockTransport("chair", { delay: 0 });page = await mount("/events");

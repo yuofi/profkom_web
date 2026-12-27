@@ -47,7 +47,17 @@ def purge_expired(as_of=None, *, dry_run=True, limit=25):
                 files = session.query(FileRecordORM).filter_by(owner_kind="material", owner_id=row.material_id).all()
                 addresses = {address for file in files for address in (key(file.file_id), sealed_key(file.file_id), file.storage_key) if address}
                 own_ids = [file.file_id for file in files]
-                shared = {address for address, in session.query(FileRecordORM.storage_key).filter(FileRecordORM.storage_key.in_(addresses), ~FileRecordORM.file_id.in_(own_ids))} if addresses else set()
+                shared = (
+                    {
+                        address
+                        for (address,) in session.query(FileRecordORM.storage_key).filter(
+                            FileRecordORM.storage_key.in_(addresses),
+                            ~FileRecordORM.file_id.in_(own_ids),
+                        )
+                    }
+                    if addresses
+                    else set()
+                )
                 from database import UserORM, PgasEntryORM
                 from legacy_files import legacy_key, bucket_keys
                 for person in session.query(UserORM):

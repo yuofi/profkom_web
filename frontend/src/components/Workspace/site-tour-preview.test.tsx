@@ -84,7 +84,7 @@ describe("root's guide-only role preview", () => {
     expect(blockCurator.session.assignments).toMatchObject([{ role: "block_hr", scope_id: block.block_id,
       capabilities: ["view_merits"] }]);
     expect(blockCurator.context.participation?.blocks).toEqual([]);
-    expect(blockCurator.context.canCreateTask).toBe(true);
+    expect(blockCurator.context.teams?.[0].team.capabilities).toContain("create_task");
   });
 
   it("keeps administrative capabilities distinct without requiring teams", () => {

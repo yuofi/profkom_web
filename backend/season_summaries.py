@@ -20,7 +20,6 @@ from database import (
     AssignmentORM,
     MeritORM,
     _recalculate_closed_master_bonuses_for_session,
-    _calculate_season_summary_for_session,
 )
 from domain_models import SummaryVersionORM
 from season_coefficients import weighted_score

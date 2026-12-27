@@ -31,9 +31,16 @@ _BLOCK = frozenset(
     "li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td "
     "tfoot th thead title tr track ul".split())
 _DECLARATION = re.compile(r"<![A-Za-z]")
-_TAG = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)(?=[ \t/>]|$)")
-_COMPLETE = re.compile(r"""(?:/[A-Za-z][A-Za-z0-9-]*|[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*"""
-                       r"""(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`/]+|'[^']*'|"[^"]*"))?)*[ \t]*/?)[ \t]*>[ \t]*$""")
+_TAG_NAME = r"[A-Za-z][A-Za-z0-9-]*"
+_TAG = re.compile(rf"<(/?)({_TAG_NAME})(?=[ \t/>]|$)")
+
+# Kind 7 needs a complete tag on its own line. _html starts this match just after '<'.
+_ATTR_NAME = r"[A-Za-z_:][A-Za-z0-9_.:-]*"
+_ATTR_VALUE = r"""(?:[^ \t"'=<>`/]+|'[^']*'|"[^"]*")"""
+_ATTRIBUTE = rf"{_ATTR_NAME}(?:[ \t]*=[ \t]*{_ATTR_VALUE})?"
+_OPEN_TAG = rf"{_TAG_NAME}(?:[ \t]+{_ATTRIBUTE})*[ \t]*/?"
+_COMPLETE = re.compile(rf"(?:/{_TAG_NAME}|{_OPEN_TAG})[ \t]*>[ \t]*$")
+
 _HTML_END = {1: re.compile(r"</(?:pre|script|style|textarea)>", re.I), 2: re.compile("-->"), 3: re.compile(r"\?>"),
              4: re.compile(">"), 5: re.compile(r"\]\]>")}
 
@@ -95,15 +102,221 @@ def _cells(row):
     return cells - row.startswith("|") - (edge and len(row) > 1)
 
 
+def _match_containers(line, containers):
+    """Return the column and depth reached by matching the previous line's containers."""
+    position = matched = 0
+    for kind, width in containers:
+        indent = _spaces(line, position)
+        at = position + indent
+        if kind == "quote" and indent <= 3 and line.startswith(">", at):
+            position = at + 1 + line.startswith(" ", at + 1)
+        elif kind in ("item", "note") and (not line[position:].strip() or indent >= width):
+            position = min(len(line), position + width)
+        else:
+            break
+        matched += 1
+    return position, matched
+
+
+def _open_containers(line, position, interrupts_paragraph):
+    """Consume nested quote, footnote and list prefixes, recording their required indentation."""
+    opened = []
+    while True:
+        indent = _spaces(line, position)
+        at = position + indent
+        if indent >= 4:
+            break
+        if line.startswith(">", at):
+            opened.append(("quote", 0))
+            position = at + 1 + line.startswith(" ", at + 1)
+            continue
+        if note := _NOTE.match(line, at):
+            opened.append(("note", 4))
+            position = note.end()
+            continue
+        item = _ITEM.match(line, at)
+        if not item or _BREAK.match(line, at):
+            break
+        empty = not line[item.end() :].strip()
+        if interrupts_paragraph and not opened and (empty or item[2] not in (None, "1")):
+            break
+        gap = _spaces(line, item.end())
+        if empty or gap >= 5:
+            opened.append(("item", indent + len(item[1]) + 1))
+            position = min(len(line), item.end() + 1)
+            break
+        opened.append(("item", indent + len(item[1]) + gap))
+        position = item.end() + gap
+    return position, opened
+
+
+def _closes_fence(line, position, fence):
+    indent = _spaces(line, position)
+    close = _FENCE.match(line, position + indent)
+    char, width = fence
+    return (
+        indent <= 3
+        and close is not None
+        and close[1][0] == char
+        and len(close[1]) >= width
+        and not line[close.end() :].strip()
+    )
+
+
+def _is_table_delimiter(header, rest):
+    return (
+        header is not None
+        and ("|" in rest or ":" in rest)
+        and _DELIMITER.match(rest) is not None
+        and _cells(header) == _cells(rest)
+    )
+
+
+class _ChecklistScanner:
+    """State carried between lines of one Markdown document."""
+
+    def __init__(self):
+        self.offsets = set()
+        self.containers = []
+        self.fence = None
+        self.html = None
+        self.previous = "blank"
+        self.paragraph_lines = 0
+        self.header_candidate = ""
+        self.pending_marker = None
+
+    def _settle(self, kept):
+        """Keep a pending checkbox only if the paragraph retains text after its marker."""
+        if self.pending_marker:
+            offset, empty = self.pending_marker
+            if kept >= 2 or (kept == 1 and not empty):
+                self.offsets.add(offset)
+            self.pending_marker = None
+
+    def _consume_literal(self, line, position, same_containers):
+        """Leaving a container ends its block before this line. A closing fence is consumed."""
+        if not same_containers:
+            self.fence = self.html = None
+            return False
+        if self.fence:
+            if _closes_fence(line, position, self.fence):
+                self.fence = None
+            return True
+        if self.html:
+            if self.html >= 6 and not line[position:].strip():
+                self.html = None
+                return False
+            if self.html < 6 and _HTML_END[self.html].search(line, position):
+                self.html = None
+            return True
+        return False
+
+    def _continue_paragraph(self, rest, indent, lazy):
+        """A heading or table may retroactively take lines from the current paragraph."""
+        if self.previous != "para":
+            return False
+        if not lazy and indent < 4:
+            if _SETEXT.match(rest):
+                self.pending_marker = None
+                self.previous = "other"
+                return True
+            if _is_table_delimiter(self.header_candidate, rest):
+                self._settle(self.paragraph_lines - 1)
+                # A complete tag as the header line starts an HTML block that takes this row.
+                if _html(self.header_candidate):
+                    self.html, self.previous = 7, "other"
+                else:
+                    self.previous = "table"
+                return True
+            if _starts(rest):
+                return False
+        self.paragraph_lines += 1
+        # An indented line cannot be a table header.
+        self.header_candidate = rest if indent < 4 else None
+        return True
+
+    def _start_block(self, rest, indent, exited):
+        if indent >= 4:
+            # micromark ends indented code that starts on a line leaving containers with that line.
+            self.previous = "other" if exited else "code"
+        elif fence := _opener(rest):
+            self.fence = (fence[1][0], len(fence[1]))
+            self.previous = "other"
+        elif _HEADING.match(rest) or _BREAK.match(rest):
+            self.previous = "other"
+        elif block := _html(rest):
+            kind, start = block
+            self.html = kind
+            self.previous = "other"
+            if kind < 6 and _HTML_END[kind].search(rest, start):
+                self.html = None
+        elif self.previous != "table":
+            self.previous = "para"
+            self.paragraph_lines = 1
+            self.header_candidate = rest
+
+    def _consume_line(self, text, start):
+        # Without tabs each source offset is already the corresponding column.
+        line, source = text, None
+        if "\t" in text:
+            line, source = _expand(text)
+        position, matched = _match_containers(line, self.containers)
+        same_containers = matched == len(self.containers)
+        if self._consume_literal(line, position, same_containers):
+            return
+
+        interrupts = same_containers and self.previous in ("para", "code")
+        position, opened = _open_containers(line, position, interrupts)
+        indent = _spaces(line, position)
+        at = position + indent
+        rest = line[at:]
+        blank = not rest.strip()
+        leaving = not same_containers and not opened
+        lazy = (
+            leaving and self.previous == "para" and not blank and (indent >= 4 or not _starts(rest))
+        )
+        if lazy and indent < 4 and _html(rest):
+            # A complete tag ends a lazy paragraph but stays inside its open containers.
+            self._settle(self.paragraph_lines)
+            self.html, self.previous = 7, "other"
+            return
+        if not lazy and (not same_containers or opened):
+            self.previous = "blank" if opened else "other"
+            del self.containers[matched:]
+            self.containers.extend(opened)
+
+        if blank:
+            self._settle(self.paragraph_lines)
+            self.previous = "code" if self.previous == "code" else "blank"
+            return
+        if self._continue_paragraph(rest, indent, lazy):
+            return
+        self._settle(self.paragraph_lines)
+        self._start_block(rest, indent, exited=leaving)
+        if self.previous == "para" and opened and opened[-1][0] == "item":
+            if task := _TASK.match(rest):
+                offset = at + 1 if source is None else source[at + 1]
+                self.pending_marker = (start + offset, task[1] is None)
+
+    def scan(self, body):
+        start = 0
+        for raw in _LINE.findall(body):
+            if not raw:
+                break
+            self._consume_line(raw.rstrip("\r\n"), start)
+            start += len(raw)
+        self._settle(self.paragraph_lines)
+        return self.offsets
+
+
 def checklist_marker_offsets(body):
     """Source offsets of GFM task markers ([ ]/[x]) that a reader may toggle.
 
     A conservative model of CommonMark containers (block quotes, list items and GFM
     footnote definitions at any depth, including tab indentation and lazy paragraph
-    continuation) and of the
-    leaves that hide markers: fenced code, ``$$`` math, indented code and HTML blocks
-    (rendered as nothing). A marker it does not recognize is refused, so a reader never
-    changes literal text.
+    continuation) and of the leaves that hide markers: fenced code, ``$$`` math, indented code
+    and HTML blocks (rendered as nothing). A marker it does not recognize is refused,
+    so a reader never changes literal text.
 
     A task line stays pending until its paragraph ends: a setext underline turns the
     paragraph into a heading and a table delimiter row takes its last line as the
@@ -111,129 +324,7 @@ def checklist_marker_offsets(body):
     block that may still continue (also over blank lines) is interrupted only as a
     paragraph is, while a table is not.
     """
-    offsets, containers, fence, previous, pending, base = set(), [], None, "blank", None, 0
-    lines, last, html = 0, "", None
-
-    def settle(kept):
-        """The open paragraph ends with ``kept`` lines; its pending task line counts if it renders."""
-        nonlocal pending
-        if pending and (kept >= 2 or kept == 1 and not pending[1]):
-            offsets.add(pending[0])
-        pending = None
-
-    for raw in _LINE.findall(body):
-        if not raw:
-            break
-        text, start = raw.rstrip("\r\n"), base
-        base += len(raw)
-        line, source = _expand(text)
-        position = matched = 0
-        for kind, width in containers:
-            indent = _spaces(line, position)
-            if kind == "quote" and indent <= 3 and line[position + indent:position + indent + 1] == ">":
-                position += indent + 1 + (line[position + indent + 1:position + indent + 2] == " ")
-            elif kind in ("item", "note") and (not line[position:].strip() or indent >= width):
-                position = min(len(line), position + width)
-            else:
-                break
-            matched += 1
-        if fence:
-            if matched == len(containers):
-                indent = _spaces(line, position)
-                close = _FENCE.match(line, position + indent)
-                if indent <= 3 and close and close[1][0] == fence[0] and len(close[1]) >= fence[1] and not line[close.end():].strip():
-                    fence = None
-                continue
-            fence = None
-        if html:
-            if matched == len(containers) and (html < 6 or line[position:].strip()):
-                if html < 6 and _HTML_END[html].search(line, position):
-                    html = None
-                continue
-            html = None
-        opened = []
-        while True:
-            indent = _spaces(line, position)
-            at = position + indent
-            if indent >= 4:
-                break
-            if line[at:at + 1] == ">":
-                opened.append(("quote", 0))
-                position = at + 1 + (line[at + 1:at + 2] == " ")
-                continue
-            if note := _NOTE.match(line, at):
-                opened.append(("note", 4))
-                position = note.end()
-                continue
-            item = _ITEM.match(line, at)
-            if not item or _BREAK.match(line, at):
-                break
-            empty = not line[item.end():].strip()
-            interrupts = previous in ("para", "code") and matched == len(containers) and not opened
-            if interrupts and (empty or item[2] not in (None, "1")):
-                break
-            gap = _spaces(line, item.end())
-            if empty or gap >= 5:
-                opened.append(("item", indent + len(item[1]) + 1))
-                position = min(len(line), item.end() + 1)
-                break
-            opened.append(("item", indent + len(item[1]) + gap))
-            position = item.end() + gap
-        indent = _spaces(line, position)
-        at = position + indent
-        rest = line[at:]
-        blank = not rest.strip()
-        lazy = not opened and matched < len(containers) and previous == "para" and not blank and (indent >= 4 or not _starts(rest))
-        if lazy and indent < 4 and _html(rest):
-            # A complete tag ends a lazy paragraph; micromark keeps it inside the open containers.
-            settle(lines)
-            html, previous = 7, "other"
-            continue
-        # micromark ends indented code that starts on a line leaving containers with that line.
-        exited = not lazy and matched < len(containers) and not opened
-        if not lazy:
-            if matched < len(containers) or opened:
-                previous = "blank" if opened else "other"
-            containers = containers[:matched] + opened
-        if blank:
-            settle(lines)
-            previous = "code" if previous == "code" else "blank"
-            continue
-        if previous == "para" and not lazy and indent < 4:
-            if _SETEXT.match(rest):
-                pending, previous = None, "other"
-                continue
-            if last is not None and ("|" in rest or ":" in rest) and _DELIMITER.match(rest) and _cells(last) == _cells(rest):
-                settle(lines - 1)
-                # A complete tag as the header line starts an HTML block that takes this row.
-                html, previous = (7, "other") if _html(last) else (None, "table")
-                continue
-        if lazy or (previous == "para" and (indent >= 4 or not _starts(rest))):
-            # An indented line cannot be a table header.
-            lines, last, previous = lines + 1, rest if indent < 4 else None, "para"
-            continue
-        settle(lines)
-        if indent >= 4:
-            previous = "other" if exited else "code"
-            continue
-        if fence_open := _opener(rest):
-            fence, previous = (fence_open[1][0], len(fence_open[1])), "other"
-            continue
-        if _HEADING.match(rest) or _BREAK.match(rest):
-            previous = "other"
-            continue
-        if block := _html(rest):
-            html, previous = block[0], "other"
-            if block[0] < 6 and _HTML_END[block[0]].search(rest, block[1]):
-                html = None
-            continue
-        if previous == "table":
-            continue
-        previous, lines, last = "para", 1, rest
-        if opened and opened[-1][0] == "item" and (task := _TASK.match(rest)):
-            pending = (start + source[at + 1], task[1] is None)
-    settle(lines)
-    return offsets
+    return _ChecklistScanner().scan(body)
 
 
 def checklist_marker_utf16_offsets(body):

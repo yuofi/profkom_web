@@ -3,7 +3,7 @@
 import json, uuid
 from datetime import datetime, timezone
 from fastapi import HTTPException
-from database import db, UserORM, ContactInfoORM, BlockORM
+from database import UserORM, ContactInfoORM, BlockORM
 from domain_models import RegistrationORM, BlockMetaORM, MembershipORM, MigrationORM
 
 

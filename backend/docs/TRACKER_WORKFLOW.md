@@ -315,6 +315,14 @@ already-bound and incomplete files fail with full rollback. Shared result files 
 current task-read rights. Every complete/read/download rechecks the appropriate ACL.
 Completed files use verified sealed bytes; storage URLs are not returned to users.
 
+Only `owner_kind=task` accepts `.html` for attachments (including drafts),
+comments and shared results. The 20 MiB limit and full UTF-8 text validation apply.
+The upload intent accepts `text/html`, `text/plain`, an empty MIME or
+`application/octet-stream` and signs the PUT as `text/plain`. The original bytes
+and filename are preserved. The content endpoint serves even older task HTML
+files as `text/plain` with `Content-Disposition: attachment`, `nosniff` and
+`Content-Security-Policy: sandbox`. The feedback form still accepts screenshots only.
+
 Parents may come from any readable queue in the same season. Self-links/cycles and
 season corrections that split a linked hierarchy are rejected. An unreadable parent
 is masked in both current DTOs and diffs; an unrelated edit preserves its stored link.

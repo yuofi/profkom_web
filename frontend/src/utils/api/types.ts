@@ -7,7 +7,7 @@ export interface TokenPair {
 // То, что отправляется при регистрации пользователя
 export type Gender = "unspecified" | "female" | "male";
 export interface UserIn {
-  gender?: Gender;
+  gender: Exclude<Gender, "unspecified">;
   name: string;
   surname: string;
   patronymic: string;
@@ -87,7 +87,7 @@ export interface MeOut extends ContactInfoOut  {
 
 
 export interface ProfileUpdate extends Partial<ContactInfoIn> {
-  gender?: Gender;
+  gender?: Exclude<Gender, "unspecified">;
   events_roles?: string;
 }
 
@@ -113,8 +113,10 @@ export interface PgasEntryOut {
   revision?: number;
 }
 
-export type PilotKind = "project1" | "project2" | "main" | "sub" | "support" | "reps";
+export type PilotKind = "combined" | "project1" | "project2" | "main" | "sub" | "support" | "reps";
 export interface PilotChoice {
+  event_id?: string;
+  subevents?: string[];
   key: string;
   kind: PilotKind;
   section: string;

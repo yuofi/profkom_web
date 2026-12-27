@@ -1,4 +1,4 @@
-@import './fonts.css';
+@import "./fonts.css";
 
 :root {
   /* The site is dark: the browser draws its own parts (date pickers, scrollbars) dark too. */
@@ -64,9 +64,9 @@
   --accent-sky: #a6d3f7;
 
   /* Typography */
-  --font-family-base: 'GoogleSans', system-ui, -apple-system, sans-serif;
-  --font-family-heading: 'GoogleSans', system-ui, -apple-system, sans-serif;
-  
+  --font-family-base: "GoogleSans", system-ui, -apple-system, sans-serif;
+  --font-family-heading: "GoogleSans", system-ui, -apple-system, sans-serif;
+
   /* Radius */
   --radius-large: 16px;
   --radius-medium: 8px;

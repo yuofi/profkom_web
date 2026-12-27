@@ -1,3 +1,5 @@
+import { PilotVisit } from "./Collection";
+import { pilot } from "../../utils/api/collection.api";
 import { Suspense, useContext, useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loading } from "./WorkspaceUI";
@@ -8,7 +10,8 @@ import { personName } from "../../utils/personName";
 import { can, isWorkingSession, useSession } from "../../utils/session";
 import { supportApi } from "../../utils/api/support.api";
 import { canRetainData } from "../../utils/api/request";
-import { DemoRolePicker } from "./DemoRolePicker";
+import { PageSnow, useWinterMode, WinterPreference } from "./WinterPreference";
+import { KkrPractice } from "./KkrPractice";
 import { PageErrorBoundary } from "./PageErrorBoundary";
 import { NotificationBell } from "./NotificationBell";
 import { BotLinkBanner } from "./BotLinkBanner";
@@ -30,7 +33,6 @@ const shown: Record<string, (session: Session | null) => boolean> = {
   // The chair, the deputies and the senders they name (BOT_API.md, stage 4).
   "/broadcasts": (session) => can(session, "send_broadcast") || can(session, "manage_broadcast_senders"),
   // The IT block master and the maintainers they name; not the chair (BOT_API.md, stage 5).
-  "/pgas-test": (session) => !!session?.service_account,
   "/bot": (session) => can(session, "view_bot_console"),
 };
 
@@ -85,9 +87,10 @@ function useDismissibleMenu() {
  *  registers too: on a task page the report button is bottom-left from the first frame (D-03). */
 export function WorkspaceSkeleton() {
   const { pathname } = useLocation();
+  const winter = useWinterMode();
   const registerSideMenu = useContext(FeedbackSideMenuContext);
   return (
-    <div className={s.shell} style={{ "--section": `var(--accent-${sectionOf(pathname).tone})` } as CSSProperties}>
+    <div className={s.shell} data-winter={winter} style={{ "--section": `var(--accent-${sectionOf(pathname).tone})` } as CSSProperties}>
       <aside ref={registerSideMenu ?? undefined} className={s.sidebar}>
         <Link className={s.brand} to="/">
           <ProfkomLogo variant="desktop" width={42} strokeWidth={16} aria-hidden="true" />
@@ -104,6 +107,7 @@ export function WorkspaceLayout({ children }: { children?: ReactNode } = {}) {
   const user = useMe();
   const { session } = useSession();
   const { pathname } = useLocation();
+  const winter = useWinterMode();
   const client = useQueryClient();
   // The same query as the support page: on /support only, and no extra request.
   const onSupport = pathname === "/support" || pathname.startsWith("/support/");
@@ -138,11 +142,14 @@ export function WorkspaceLayout({ children }: { children?: ReactNode } = {}) {
         aria-label="Мой профиль" aria-current={pathname === "/profile" ? "page" : pathname.startsWith("/profile/") ? "true" : undefined}>
         <Glyph name="account_circle" className={s.icon} />Мой профиль
       </Link>}
+      {includeProfile && <WinterPreference />}
     </nav>
   );
   return (
-    <div className={s.shell} style={{ "--section": `var(--accent-${section.tone})` } as CSSProperties}>
+    <div className={s.shell} data-winter={winter} style={{ "--section": `var(--accent-${section.tone})` } as CSSProperties}>
+      <PageSnow />
       <NavigationProgress />
+      <KkrPractice />
       <aside ref={registerSideMenu ?? undefined} className={s.sidebar}>
         <Link className={s.brand} to="/">
           <ProfkomLogo variant="desktop" width={42} strokeWidth={16} aria-hidden="true" />
@@ -158,8 +165,8 @@ export function WorkspaceLayout({ children }: { children?: ReactNode } = {}) {
             <Glyph name="account_circle" className={s.icon} />
             <span>{(user && personName(user)) || "Мой профиль"}</span>
           </Link>
+          <WinterPreference />
         </div>
-        <DemoRolePicker />
       </aside>
       <div className={s.notifications}><NotificationBell /></div>
       <main className={s.content}>
@@ -171,6 +178,7 @@ export function WorkspaceLayout({ children }: { children?: ReactNode } = {}) {
           </p>
         )}
         <BotLinkBanner />
+        {pilot && session && !session.service_account && <PilotVisit key={session.user_id} id={session.user_id}/> }
         <SectionContext.Provider value={section}>
           <PageErrorBoundary resetKey={pathname}>
             <Suspense fallback={<Loading />}>

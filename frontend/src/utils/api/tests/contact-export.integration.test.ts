@@ -6,12 +6,12 @@ import { profileFeaturesApi } from "../profileFeatures.api";
 import { workspaceApi } from "../workspace.api";
 import { wireIssues } from "../../../test/wireContract";
 
-it("keeps optional gender out of contact lists and exports the exact selected users through the live API", async () => {
+it("keeps gender out of contact lists and exports the exact selected users through the live API", async () => {
   const person = await liveParticipant("export");
   try {
     await liveLogin(person.email);
     const editor = await profileFeaturesApi.editor();
-    expect(editor.contact.gender).toBe("unspecified");
+    expect(editor.contact.gender).toBe("male");
     const updated = await profileFeaturesApi.saveEditor(editor, { gender: "female" }, null);
     expect(updated.contact.gender).toBe("female");
     const people = await directoryApi.search({ q: person.email, gender: "female" });
@@ -21,6 +21,8 @@ it("keeps optional gender out of contact lists and exports the exact selected us
     const controller = new AbortController();
     const column = await directoryApi.copyColumn([person.user_id], "email", controller.signal);
     expect(column.values).toEqual([person.email]);
+    expect((await directoryApi.copyColumn([person.user_id], "vk", controller.signal)).values).toEqual(["@id123"]);
+    expect((await directoryApi.copyColumn([person.user_id], "tg", controller.signal)).values).toEqual(["@profkom_test"]);
     const file = await directoryApi.exportContacts([person.user_id], ["name", "tg", "vk"], controller.signal);
     expect(file.size).toBeGreaterThan(100);
     expect(file.type).toContain("spreadsheetml");

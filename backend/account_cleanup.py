@@ -14,7 +14,6 @@ from database import (
     RoleAssignmentORM,
     FileRecordORM,
     NotificationORM,
-    AuditLogORM,
 )
 from domain_models import (
     AccountArchiveORM,
@@ -70,7 +69,22 @@ JSON_COLUMNS = {
     "material_render_artifacts": {"render_json"},
 }
 MARKDOWN_COLUMNS = {("reports", "content_json"), ("reports", "draft_content_json"), ("report_versions", "content_json")}
-CORE_TABLES = set("users contact_info guides block pgas_entries refresh_tokens external_identities leadership role_assignments seasons report_series events subevents meetings notifications season_corrections tasks task_queues task_queue_requests task_queue_members task_tracker task_checklist task_links task_favorites task_roster task_activity task_submissions assignments submissions task_comments file_records merits contributions master_bonuses season_summaries season_decisions reports report_versions report_editors audit_logs registration_applications participation_intervals block_metadata memberships block_applications category_revisions domain_migrations scope_tenures summary_versions materials profile_metadata former_contacts account_archives object_deletions event_workspace_metadata season_coefficients kkr_control_epics task_mention_requests task_access_grants".split())
+CORE_TABLES = set(
+    (
+        "users contact_info guides block pgas_entries refresh_tokens external_identities "
+        "leadership role_assignments seasons report_series events subevents meetings "
+        "notifications season_corrections tasks task_queues task_queue_requests "
+        "task_queue_members task_tracker task_checklist task_links task_favorites task_roster "
+        "task_activity task_submissions assignments submissions task_comments file_records "
+        "merits contributions master_bonuses season_summaries season_decisions reports "
+        "report_versions report_editors audit_logs registration_applications "
+        "participation_intervals block_metadata memberships block_applications "
+        "category_revisions domain_migrations scope_tenures summary_versions materials "
+        "profile_metadata former_contacts account_archives object_deletions "
+        "event_workspace_metadata season_coefficients kkr_control_epics task_mention_requests "
+        "task_access_grants"
+    ).split()
+)
 CORE_TABLES.update({"material_render_artifacts", "block_deletion_requests", "browser_sessions", "block_request_intake", "season_kkr_formulas", "task_queue_addresses", "task_queue_key_aliases"})
 # PGAS records are independent of the login lifecycle. Do not rewrite a signed
 # document, its roster/history, or the shared signer settings. In particular,
@@ -94,8 +108,13 @@ def _retention_policy():
     from task_chat import RETENTION_TABLES, anonymize as anonymize_chat
     from task_reminders import TaskReminderScheduleORM, anonymize as anonymize_reminders
     external = set(RETENTION_TABLES) | DOCUMENT_TABLES | {TaskReminderScheduleORM.__tablename__}
-    known.update(external)
     callbacks = [anonymize_chat, anonymize_reminders]
+    from database import ACHIEVEMENT_PILOT
+    if ACHIEVEMENT_PILOT:
+        from achievement_pilot import anonymize
+        external.add("achievement_pilot")
+        callbacks.append(anonymize)
+    known.update(external)
     for models_name, service_name in CALLBACKS:
         if importlib.util.find_spec(models_name) is None:
             continue

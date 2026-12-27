@@ -17,12 +17,7 @@ import type {
   SummaryVersionSnapshot,
 } from "./contract";
 import { api } from "./index";
-import {
-  idPath,
-  allPages as page,
-  request,
-  normalizeApiError,
-} from "./request";
+import { idPath, allPages as page, request, normalizeApiError } from "./request";
 /** The journal's filters: one team (the chair has no id) and one recipient. */
 export interface MeritJournalQuery {
   season_id: string;
@@ -43,40 +38,35 @@ export const seasonsApi = {
         reason: string;
       },
   ) => request<Season>("patch", `/seasons/${idPath(id)}`, data),
-  command: (
-    id: string,
-    action: "open" | "begin-summary" | "close",
-    data: Revision,
-  ) =>
+  command: (id: string, action: "open" | "begin-summary" | "close", data: Revision) =>
     request<Season | { season: Season; summary: SeasonSummary }>(
       "post",
       `/seasons/${idPath(id)}/${action}`,
       data,
     ),
-  summary: (id: string) =>
-    request<SeasonSummary>("get", `/seasons/${idPath(id)}/summary`),
+  summary: (id: string) => request<SeasonSummary>("get", `/seasons/${idPath(id)}/summary`),
   /** include_task_ids: assignment blockers carry the task the reader may open (or null). */
-  readiness: (id: string, params?: { include_task_ids?: boolean }) => request<SeasonReadiness>("get", `/seasons/${idPath(id)}/readiness`, undefined, params),
+  readiness: (id: string, params?: { include_task_ids?: boolean }) =>
+    request<SeasonReadiness>("get", `/seasons/${idPath(id)}/readiness`, undefined, params),
   analytics: (id: string, params: { participant_id?: string; block_id?: string } = {}) =>
     request<SeasonAnalytics>("get", `/seasons/${idPath(id)}/analytics`, undefined, params),
   summaryVersions: (id: string) =>
     page<SummaryVersionMetadata>(`/seasons/${idPath(id)}/summary/versions`),
   summaryVersion: (id: string, version: number) =>
     request<SummaryVersionSnapshot>("get", `/seasons/${idPath(id)}/summary/versions/${version}`),
-  bonuses: (id: string) =>
-    page<MasterBonus>(`/seasons/${idPath(id)}/master-bonuses`),
+  bonuses: (id: string) => page<MasterBonus>(`/seasons/${idPath(id)}/master-bonuses`),
   decisions: (
     id: string,
     userId: number,
     /** expected_decisions: the participant's marks the client saw; in an open or summarizing
      * season they replace the summary version check (PB-16). */
-    data: { expected_version: number; expected_decisions?: Decision[]; decisions: Decision[]; reason?: string },
-  ) =>
-    request<SeasonSummary>(
-      "put",
-      `/seasons/${idPath(id)}/summary/decisions/${userId}`,
-      data,
-    ),
+    data: {
+      expected_version: number;
+      expected_decisions?: Decision[];
+      decisions: Decision[];
+      reason?: string;
+    },
+  ) => request<SeasonSummary>("put", `/seasons/${idPath(id)}/summary/decisions/${userId}`, data),
   correctSummary: (
     id: string,
     data: {
@@ -90,11 +80,9 @@ export const seasonsApi = {
       }[];
     },
   ) =>
-    request<SeasonSummary & {applied_revisions: {kind: string; id: string; revision: number}[]}>(
-      "post",
-      `/seasons/${idPath(id)}/summary/correct`,
-      data,
-    ),
+    request<
+      SeasonSummary & { applied_revisions: { kind: string; id: string; revision: number }[] }
+    >("post", `/seasons/${idPath(id)}/summary/correct`, data),
   correctSeason: (data: {
     object_kind: "event" | "block_task" | "merit";
     object_id: string;
@@ -108,31 +96,56 @@ export const seasonsApi = {
       target_season_id: string;
       revision: number;
     }>("post", "/season-corrections", data),
-  correctionPreview: (eventId: string) => request<{ object_id: string; source_season_id: string; revision: number; counts: { subevents: number; tasks: number; reports: number; merits: number } }>("get", `/season-corrections/event/${idPath(eventId)}/preview`),
+  correctionPreview: (eventId: string) =>
+    request<{
+      object_id: string;
+      source_season_id: string;
+      revision: number;
+      counts: { subevents: number; tasks: number; reports: number; merits: number };
+    }>("get", `/season-corrections/event/${idPath(eventId)}/preview`),
   assessments: (params?: object) => page<Contribution>("/assessments", params),
   merits: (params?: object) => page<Merit>("/merits", params),
   /** Every recipient's KKR of a season's merit records (B8): the four merit kinds, every page each,
    *  without the season's task contributions. GET /assessments refuses a reader without KKR rights. */
   meritAssessments: async (seasonId: string, signal?: AbortSignal): Promise<Contribution[]> =>
-    (await Promise.all((["chair_merit", "head_merit", "block_volunteer", "subevent_volunteer"] as const)
-      .map(source_kind => page<Contribution>("/assessments", { season_id: seasonId, source_kind }, signal)))).flatMap(result => result.items),
+    (
+      await Promise.all(
+        (["chair_merit", "head_merit", "block_volunteer", "subevent_volunteer"] as const).map(
+          (source_kind) =>
+            page<Contribution>("/assessments", { season_id: seasonId, source_kind }, signal),
+        ),
+      )
+    ).flatMap((result) => result.items),
   /** One request for the merit forms' blocks, events and subevents (optionally of one season). */
-  meritContexts: (seasonId?: string) => request<MeritContexts>("get", "/merits/contexts", undefined, seasonId ? { season_id: seasonId } : undefined),
+  meritContexts: (seasonId?: string) =>
+    request<MeritContexts>(
+      "get",
+      "/merits/contexts",
+      undefined,
+      seasonId ? { season_id: seasonId } : undefined,
+    ),
   merit: (id: string) => request<Merit>("get", `/merits/${idPath(id)}`),
   /** One page of the season's journal of merit record edits, newest first (B9). */
-  meritJournal: ({ season_id, team, user_id, cursor, limit }: MeritJournalQuery, signal?: AbortSignal) =>
-    request<MeritJournalPage>("get", "/merits/history", undefined, {
-      season_id,
-      ...(team ? { scope_kind: team.kind, ...(team.id ? { scope_id: team.id } : {}) } : {}),
-      ...(user_id ? { user_id } : {}),
-      ...(cursor ? { cursor } : {}),
-      ...(limit ? { limit } : {}),
-    }, signal),
+  meritJournal: (
+    { season_id, team, user_id, cursor, limit }: MeritJournalQuery,
+    signal?: AbortSignal,
+  ) =>
+    request<MeritJournalPage>(
+      "get",
+      "/merits/history",
+      undefined,
+      {
+        season_id,
+        ...(team ? { scope_kind: team.kind, ...(team.id ? { scope_id: team.id } : {}) } : {}),
+        ...(user_id ? { user_id } : {}),
+        ...(cursor ? { cursor } : {}),
+        ...(limit ? { limit } : {}),
+      },
+      signal,
+    ),
   createMerit: (data: MeritCreate) => request<Merit>("post", "/merits", data),
-  updateMerit: (
-    id: string,
-    data: Revision & Partial<MeritPatch> & { reason: string },
-  ) => request<Merit>("patch", `/merits/${idPath(id)}`, data),
+  updateMerit: (id: string, data: Revision & Partial<MeritPatch> & { reason: string }) =>
+    request<Merit>("patch", `/merits/${idPath(id)}`, data),
   export: async (id: string): Promise<Blob> => {
     try {
       return (

@@ -15,6 +15,7 @@ REGISTER = dict(
     phone="+79990000000",
     vk="https://vk.com/id1",
     funding="budget",
+    gender="male",
     residence="Москва",
 )
 

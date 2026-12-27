@@ -47,7 +47,10 @@ export const people: UserRef[] = [
   { user_id: 104, display_name: "Алексей Соколов", avatar_url: null },
   { user_id: 105, display_name: "Дарья Белова", avatar_url: null },
 ];
-export const mockNow = "2026-10-18T12:00:00Z";
+export let mockNow = "2026-10-18T12:00:00Z";
+export function setCurrentPracticeTime() {
+  mockNow = new Date().toISOString();
+}
 /** BOT_LINK_DEADLINE of the synthetic site: active accounts see the reminder until then. */
 export const mockBotLinkDeadline = "2026-12-01T00:00:00+03:00";
 /** The synthetic VK id of a linked account (no real VK page). */
@@ -196,6 +199,7 @@ export function createFixtures(role: MockRole = "organizer") {
     vk: "https://vk.com/example",
     tg: "https://t.me/example",
     budget: true,
+    gender: "female",
     in_profcom: active,
     banned: false,
     super_user: chair,
@@ -576,6 +580,7 @@ export function createFixtures(role: MockRole = "organizer") {
       tg: profile.tg,
       vk: profile.vk,
       funding: "budget",
+      gender: profile.gender,
       residence: profile.location,
     },
     revision: 1,

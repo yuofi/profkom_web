@@ -236,7 +236,9 @@ def run_public(api: Api, rep: Report) -> None:
         def probe():
             st, body, _ = api.request("GET", path)
             if st == 200 and isinstance(body, list) and body:
-                assert False, f"{path} доступен БЕЗ авторизации: {len(body)} записей — утечка содержимого"
+                raise AssertionError(
+                    f"{path} доступен БЕЗ авторизации: {len(body)} записей — утечка содержимого"
+                )
             expect_status(st, 401, f"{path} без токена", body)
             return ""
         return probe
@@ -336,6 +338,7 @@ def run_auth(api: Api, rep: Report, args) -> Optional[str]:
         "phone": "+79990000000",
         "vk": "https://vk.com/id1",
         "funding": "budget",
+        "gender": "male",
         "residence": "Проверка",
     }
 

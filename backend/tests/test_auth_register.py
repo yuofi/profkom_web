@@ -32,6 +32,7 @@ VALID_BODY: dict[str, Any] = {
     "vk": "https://vk.com/ivan_test",
     "residence": "Москва",
     "funding": "budget",
+    "gender": "male",
 }
 
 
@@ -374,7 +375,7 @@ def test_регистр_локальной_части_email_не_позволя�
 # ═══════════════════════════════════════════════════════════
 #  6. Валидация (422)
 # ═══════════════════════════════════════════════════════════
-@pytest.mark.parametrize("field", ["email", "password", "group_number", "tg", "surname", "name", "phone", "vk", "residence", "funding"])
+@pytest.mark.parametrize("field", ["email", "password", "group_number", "tg", "surname", "name", "phone", "vk", "residence", "funding", "gender"])
 def test_отсутствие_обязательного_поля_даёт_422(client, field):
     """Каждое обязательное поле при отсутствии даёт 422 missing."""
     payload = {k: v for k, v in VALID_BODY.items() if k != field}
@@ -394,7 +395,7 @@ def test_пустое_тело_перечисляет_все_обязатель�
 
     assert response.status_code == 422, f"Ожидали 422, получили {response.status_code}"
     missing = {loc[1] for loc in error_locations(response)}
-    assert missing == set(["email", "password", "group_number", "tg", "surname", "name", "patronymic", "phone", "vk", "residence", "funding"]), (
+    assert missing == set(["email", "password", "group_number", "tg", "surname", "name", "patronymic", "phone", "vk", "residence", "funding", "gender"]), (
         f"Ожидали ошибки по всем обязательным полям, получили {missing}"
     )
 

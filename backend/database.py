@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict, season_closed
 import atexit
+import os
 import json
 import logging
 import asyncio
@@ -795,6 +796,15 @@ import bot_models
 import service_account_models
 import pgas_pilot_models
 
+ACHIEVEMENT_PILOT = os.getenv("ACHIEVEMENT_PILOT") == "1"
+if ACHIEVEMENT_PILOT:
+    from sqlalchemy import JSON
+
+    class AchievementPilotORM(Base):
+        __tablename__ = "achievement_pilot"
+        user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True)
+        data = Column(JSON, nullable=False)
+
 Base.metadata.create_all(bind=engine)
 support_models.upgrade_tasks(engine)
 service_account_models.upgrade(engine)
@@ -999,6 +1009,18 @@ def _ensure_sqlite_event_closure_columns() -> None:
 _ensure_sqlite_event_closure_columns()
 
 
+def _ensure_sqlite_site_tour_column() -> None:
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as conn:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(registration_applications)")}
+            if "site_tour_pending" not in columns:
+                conn.exec_driver_sql("ALTER TABLE registration_applications ADD COLUMN site_tour_pending BOOLEAN NOT NULL DEFAULT 0")
+
+
+_ensure_sqlite_site_tour_column()
+
+
 class SeasonNotReadyError(Conflict):
     def __init__(self, blockers: list[dict]):
         super().__init__("Season is not ready to close", "season_not_ready", blockers=blockers)
@@ -1153,7 +1175,27 @@ def generate_summary_xlsx(summary: SeasonSummaryDC, contributions: list[Calculat
             ", ".join(XLSX_DECISIONS.get(d, d) for d in r.previous_decisions),
         ] + [source_values.get(key, 0.0) for key in source_keys])
 
-    contrib_headers = ["ID", "Сезон", "Участник", "Тип источника", "Источник", "Баллы", "Версия расчёта", "ID участника", "ID источника", "Назначение", "Заслуга", "Бонус", "Часы", "Оценка", "Выдано", "Дедлайн", "Выполнено", "Критерии", "Баллы без округления"]
+    contrib_headers = [
+        "ID",
+        "Сезон",
+        "Участник",
+        "Тип источника",
+        "Источник",
+        "Баллы",
+        "Версия расчёта",
+        "ID участника",
+        "ID источника",
+        "Назначение",
+        "Заслуга",
+        "Бонус",
+        "Часы",
+        "Оценка",
+        "Выдано",
+        "Дедлайн",
+        "Выполнено",
+        "Критерии",
+        "Баллы без округления",
+    ]
     contrib_rows = [contrib_headers]
     seasons = {}
     for c in contributions:
@@ -1215,7 +1257,13 @@ def generate_xlsx(sheets: dict[str, list], *, widths=None) -> bytes:
         content_types.append("</Types>")
         z.writestr("[Content_Types].xml", "".join(content_types))
 
-        z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        z.writestr(
+            "_rels/.rels",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+            'Target="xl/workbook.xml"/></Relationships>',
+        )
 
         wb_rels = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">']
         for i in range(1, len(sheets) + 1):
@@ -1223,13 +1271,17 @@ def generate_xlsx(sheets: dict[str, list], *, widths=None) -> bytes:
         wb_rels.append("</Relationships>")
         z.writestr("xl/_rels/workbook.xml.rels", "".join(wb_rels))
 
-        wb = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>']
+        wb = [
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+        ]
         for i, name in enumerate(sheets.keys(), start=1):
             wb.append(f'<sheet name="{xml.sax.saxutils.escape(name)}" sheetId="{i}" r:id="rId{i}"/>')
         wb.append("</sheets></workbook>")
         z.writestr("xl/workbook.xml", "".join(wb))
 
-        for i, (name, rows) in enumerate(sheets.items(), start=1):
+        for i, rows in enumerate(sheets.values(), start=1):
             s = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">']
             if widths:
                 s.append("<cols>")
@@ -2025,7 +2077,16 @@ def _assignment_orm_to_dc(session: Session, a: AssignmentORM, current_user_id: O
     assignee_ref = _user_to_ref_dc(u) or UserRefDC(user_id=a.assignee_user_id, display_name=f"Участник {a.assignee_user_id}", avatar_url=None)
 
     from read_context import orm_rows, orm_get
-    sub_orms = orm_rows(session, "assignment.submissions", a.assignment_id, lambda:session.query(SubmissionORM).filter(SubmissionORM.assignment_id == a.assignment_id).order_by(SubmissionORM.submitted_at.asc()).all())
+
+    sub_orms = orm_rows(
+        session,
+        "assignment.submissions",
+        a.assignment_id,
+        lambda: session.query(SubmissionORM)
+        .filter(SubmissionORM.assignment_id == a.assignment_id)
+        .order_by(SubmissionORM.submitted_at.asc())
+        .all(),
+    )
     submissions = []
     for s in sub_orms:
         links = []
@@ -2174,7 +2235,20 @@ def _task_caps(t: TaskORM, uid: int, table: dict, facts=None) -> list[str]:
     from tracker import can_edit_public, is_control_task
     with db._session() as session:
         administrative = facts.control() if facts is not None else is_control_task(session, t.task_id)
-        return [cap for cap, action in table.items() if not ((t.scope_kind=="queue" or administrative) and action in {"task.inputs.view","task.inputs.edit","task.review","task.add_assignment"}) and (can_edit_public(session,t,uid,facts=facts) if action=="task.edit" else access.allowed(uid, action, state=state, rel=rel))]
+        return [
+            cap
+            for cap, action in table.items()
+            if not (
+                (t.scope_kind == "queue" or administrative)
+                and action
+                in {"task.inputs.view", "task.inputs.edit", "task.review", "task.add_assignment"}
+            )
+            and (
+                can_edit_public(session, t, uid, facts=facts)
+                if action == "task.edit"
+                else access.allowed(uid, action, state=state, rel=rel)
+            )
+        ]
 
 
 def _task_orm_to_dc(session: Session, t: TaskORM, current_user_id: Optional[int] = None) -> TaskPublicDC:
@@ -4894,7 +4968,19 @@ class Database:
             if season.state=="closed":raise season_closed("Conflict: closed event metadata is immutable")
             from event_rules import dates
             changing_dates = clear_starts_at or clear_ends_at or starts_at is not None or ends_at is not None or all_day is not None
-            normalized_start, normalized_end = (dates(season, None if clear_starts_at else starts_at if starts_at is not None else ev.starts_at, None if clear_ends_at else ends_at if ends_at is not None else ev.ends_at) if changing_dates else (ev.starts_at, ev.ends_at))
+            normalized_start, normalized_end = (
+                dates(
+                    season,
+                    None
+                    if clear_starts_at
+                    else starts_at
+                    if starts_at is not None
+                    else ev.starts_at,
+                    None if clear_ends_at else ends_at if ends_at is not None else ev.ends_at,
+                )
+                if changing_dates
+                else (ev.starts_at, ev.ends_at)
+            )
             if starts_at is not None:starts_at=normalized_start
             if ends_at is not None:ends_at=normalized_end
             if title is not None and not title.strip():raise InvalidInput("Title is required")
@@ -5334,15 +5420,6 @@ class Database:
             session.commit()
 
             u = session.get(UserORM, assignment.user_id)
-            display_name = f"Участник {assignment.user_id}"
-            photo_url = None
-            if u and u.contact:
-                parts = [u.contact.surname, u.contact.name, u.contact.patronymic]
-                display_name = " ".join([p for p in parts if p]).strip() or u.contact.kkr_name or display_name
-                photo_url = u.photo_url
-            elif u:
-                photo_url = u.photo_url
-
             user_ref = _user_to_ref_dc(u) or UserRefDC(user_id=None,display_name="Обезличенный участник",avatar_url=None)
             return LeaderDC(
                 role_assignment_id=assignment.role_assignment_id,
@@ -5559,7 +5636,14 @@ class Database:
         if action in {"task.inputs.view", "task.inputs.edit", "task.review", "task.add_assignment", "task.dates.edit"}:
             with self._session() as session:
                 self.require_accountable_task(session, t)
-        if t.scope_kind=="queue" and action in {"task.inputs.view","task.inputs.edit","task.review","task.add_assignment","task.dates.edit"}:raise InvalidInput("Independent tasks have no accounting source")
+        if t.scope_kind == "queue" and action in {
+            "task.inputs.view",
+            "task.inputs.edit",
+            "task.review",
+            "task.add_assignment",
+            "task.dates.edit",
+        }:
+            raise InvalidInput("Independent tasks have no accounting source")
         if action=="task.edit":
             from tracker import can_edit_public
             with self._session() as session:permitted=can_edit_public(session,t,user_id)
@@ -5618,7 +5702,14 @@ class Database:
                     uids.add(r.user_id)
                 sub=session.get(SubeventORM,scope_id)
                 if sub:
-                    uids.update(r.user_id for r in session.query(RoleAssignmentORM).filter(RoleAssignmentORM.scope_kind=="event",RoleAssignmentORM.scope_id==sub.event_id,RoleAssignmentORM.role.in_(("event_leader","deputy_event_leader"))))
+                    uids.update(
+                        r.user_id
+                        for r in session.query(RoleAssignmentORM).filter(
+                            RoleAssignmentORM.scope_kind == "event",
+                            RoleAssignmentORM.scope_id == sub.event_id,
+                            RoleAssignmentORM.role.in_(("event_leader", "deputy_event_leader")),
+                        )
+                    )
             elif scope_kind == "event":
                 uids.update(r.user_id for r in session.query(RoleAssignmentORM).filter_by(scope_kind="event", scope_id=scope_id) if r.role in {"event_leader", "deputy_event_leader"})
             elif scope_kind == "chair":
@@ -6144,7 +6235,17 @@ class Database:
             a.revision += 1
             a.updated_at = datetime.now(timezone.utc).isoformat()
 
-            session.add(AuditLogORM(target_kind="assignment",target_id=a.assignment_id,changed_by_user_id=reviewer_user_id,reason=review_note or "Assignment accepted",old_values_json=json.dumps({"status":"submitted"}),new_values_json=json.dumps({"status":"accepted","evaluation":evaluation}),created_at=a.updated_at))
+            session.add(
+                AuditLogORM(
+                    target_kind="assignment",
+                    target_id=a.assignment_id,
+                    changed_by_user_id=reviewer_user_id,
+                    reason=review_note or "Assignment accepted",
+                    old_values_json=json.dumps({"status": "submitted"}),
+                    new_values_json=json.dumps({"status": "accepted", "evaluation": evaluation}),
+                    created_at=a.updated_at,
+                )
+            )
             _recalculate_assignment_contribution(session, a, t)
             from season_summaries import refresh
             refresh(session,t.season_id,reviewer_user_id,review_note or "Assignment accepted")
@@ -6471,7 +6572,7 @@ class Database:
                 raise Conflict("New assignee already has an active assignment on this task")
 
             before_assignees=[str(row.assignee_user_id) for row in participants(session,t.task_id)]
-            shared_status, was_mixed = shared_meta.status, shared_meta.legacy_mixed_statuses
+            shared_status = shared_meta.status
             now_str = datetime.now(timezone.utc).isoformat()
             old_status = a.status
             a.status = previous_outcome
@@ -7106,7 +7207,16 @@ class Database:
                 raise InvalidInput("Reason is required")
 
             from merit_rules import validate
-            candidate=dict(season_id=m.season_id,source_kind=m.source_kind,event_id=m.event_id,scope={"kind":m.scope_kind,"id":m.scope_id} if m.scope_kind else None,assigned_at=m.assigned_at,deadline_at=m.deadline_at,recipients=json.loads(m.recipients_json))
+
+            candidate = dict(
+                season_id=m.season_id,
+                source_kind=m.source_kind,
+                event_id=m.event_id,
+                scope={"kind": m.scope_kind, "id": m.scope_id} if m.scope_kind else None,
+                assigned_at=m.assigned_at,
+                deadline_at=m.deadline_at,
+                recipients=json.loads(m.recipients_json),
+            )
             candidate.update(values)
             validate(session,candidate)
             before = _merit_state(m)
@@ -7582,14 +7692,6 @@ def _load_leaders_uncached(session: Session, scope_kind: str, scope_id: str, rol
         dep_uids = [d.user_id for d in dep_rows]
         _note_user(r.user_id)
         u = session.get(UserORM, r.user_id)
-        display_name = f"Участник {r.user_id}"
-        photo_url = None
-        if u and u.contact:
-            parts = [u.contact.surname, u.contact.name, u.contact.patronymic]
-            display_name = " ".join([p for p in parts if p]).strip() or u.contact.kkr_name or display_name
-            photo_url = u.photo_url
-        elif u:
-            photo_url = u.photo_url
         user_ref = _user_to_ref_dc(u) or UserRefDC(user_id=None,display_name="Обезличенный участник",avatar_url=None)
         leaders.append(
             LeaderDC(

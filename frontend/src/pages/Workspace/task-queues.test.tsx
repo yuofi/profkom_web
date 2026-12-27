@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -126,12 +126,20 @@ it("names each refusal briefly beside the button and fully in its hint", () => {
   expect(queueCreationNotice(queue("season_closed"))).toBe("Сезон «Весна 2026» закрыт — новые задачи в этой очереди создать нельзя.");
 });
 it("a refusing queue's toolbar keeps the search, the views and the filters in one row on a laptop: its words go under it", () => {
-  const css = readFileSync(`${__dirname}/TrackerList.module.css`, "utf8");
-  const laptop = css.match(/@media \(min-width: 769px\) and \(max-width: 1320px\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
-  expect(laptop).toMatch(/\.topbar\.refusing \{[^}]*flex-wrap:wrap/);expect(laptop).toMatch(/\.topbar\.refusing > \.search \{[^}]*flex-basis:0/);
-  expect(laptop).toMatch(/\.topbar\.refusing > \.refusedNote \{[^}]*order:2;flex:1 0 100%;max-width:none/);
-  // Labels fold into icons only at 1100 px, so the note leaves the row before the toolbar runs out of room.
-  expect(css).toMatch(/@media \(max-width: 1100px\) \{\n {2}\.toolLabel/);
+  const css = readCss(`${__dirname}/TrackerList.module.css`);
+  const laptop = "@media (min-width: 769px) and (max-width: 1320px)";
+  expect(css.rule(".topbar.refusing", laptop)["flex-wrap"]).toBe("wrap");
+  expect(css.rule(".topbar.refusing > .search", laptop)["flex-basis"]).toBe("0");
+  expect(css.rule(".topbar.refusing > .refusedNote", laptop)).toMatchObject({
+    order: "2",
+    flex: "1 0 100%",
+    "max-width": "none",
+  });
+  // Labels fold into icons only at 1100 px, after the note moves to another row.
+  expect(css.rule(".toolLabel", "@media (max-width: 1100px)")).toMatchObject({
+    position: "absolute",
+    "clip-path": "inset(50%)",
+  });
 });
 it("a reader who may not create tasks in a closed season's queue sees no create button and no reason", async () => {
   transport = installMockTransport("leader", { delay: 0 });transport.state.seasons.find(season => season.season_id === "season-1")!.state = "closed";

@@ -18,7 +18,7 @@ def test_directory_export_is_explicit_and_limited_to_active_rows(client, user, m
     result = export()
     assert result.status_code == 200 and result.json() == {"values": ["@second", "@synthetic"]}
     assert "no-store" in result.headers["cache-control"]
-    assert export(fields=["vk"]).json()["values"] == ["https://vk.ru/id123456", "https://vk.ru/id123"]
+    assert export(fields=["vk"]).json()["values"] == ["@id123456", "@id123"]
     for fields in ([], ["gender"], ["phone"], ["tg", "email"], ["email", "email"]):
         assert export(fields=fields).status_code == 422
     for ids in ([], [a.user_id, a.user_id], [True]):
@@ -29,20 +29,22 @@ def test_directory_export_is_explicit_and_limited_to_active_rows(client, user, m
 
 
 def test_xlsx_text_and_order(client, user, make_user):
-    a = make_user(in_profcom=True, surname="=1+1", name="А&Б", group_number="001")
+    a = make_user(in_profcom=True, surname="=1+1", name="А&Б", group_number="001",
+                  tg="https://t.me/person_one", vk="https://m.vk.ru/one.person/")
     response = client.post("/api/contacts/export", headers=user.headers,
-                           json=dict(user_ids=[a.user_id], fields=["group_number", "name", "blocks"], format="xlsx"))
+                           json=dict(user_ids=[a.user_id], fields=["group_number", "name", "blocks", "tg", "vk"], format="xlsx"))
     assert response.status_code == 200
     with ZipFile(BytesIO(response.content)) as archive:
         sheet = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))
     assert all(c.attrib["t"] == "inlineStr" for c in sheet.findall(".//{*}c"))
     assert not sheet.findall(".//{*}f")
     values = [item.text for item in sheet.findall(".//{*}t")]
-    assert values[:4] == ["Группа", "ФИО", "Блоки", "001"]
-    assert values[4].startswith("=1+1 А&Б")
+    assert values[:6] == ["Группа", "ФИО", "Блоки", "Telegram", "VK", "001"]
+    assert values[6].startswith("=1+1 А&Б")
+    assert values[-2:] == ["@person_one", "@one.person"]
 
 
-def test_gender_opt_in_and_clear(client, user, make_user):
+def test_legacy_gender_can_be_set_and_corrected_but_not_cleared(client, user, make_user):
     person = make_user(in_profcom=True)
     def matches(gender):
         result = client.post("/api/contacts/filter", headers=user.headers, json={"in_profcom": True, "gender": gender})
@@ -58,16 +60,26 @@ def test_gender_opt_in_and_clear(client, user, make_user):
         expected_revision=editor["revision"], expected_fingerprint=editor["fingerprint"], profile={"gender": "female"}))
     assert saved.json()["contact"]["gender"] == "female"
     assert matches("female") and not matches("unspecified")
-    assert client.patch(url, headers=person.headers, json={"gender": "unspecified"}).status_code == 200
-    assert matches("unspecified")
+    for invalid in ("unspecified", "", None):
+        assert client.patch(url, headers=person.headers, json={"gender": invalid}).status_code == 422
+    assert matches("female")
+    assert client.patch(url, headers=person.headers, json={"gender": "male"}).status_code == 200
+    assert matches("male") and not matches("female")
 
 
 def test_registration_gender_persists_on_approval(client, superuser):
+    for invalid in (..., "unspecified", "", None):
+        assert client.post("/api/auth/register", json=body(gender=invalid)).status_code == 422
     result = client.post("/api/auth/register", json=body(gender="male"))
     assert result.status_code == 201
     headers = {"Authorization": "Bearer " + result.json()["access_token"]}
     application = client.get("/api/registrations/me", headers=headers).json()
     assert application["fields"]["gender"] == "male"
+    for fields in ({"gender": "unspecified"}, {"gender": None}, {}):
+        payload = {key: value for key, value in application["fields"].items() if key != "gender"}
+        invalid = client.patch("/api/registrations/me", headers=headers, json={
+            "fields": {**payload, **fields}, "expected_revision": application["revision"]})
+        assert invalid.status_code == 422
     change = client.patch("/api/registrations/me", headers=headers, json={
         "fields": {**application["fields"], "gender": "female"}, "expected_revision": application["revision"]})
     assert change.status_code == 200

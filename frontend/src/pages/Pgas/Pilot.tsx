@@ -7,7 +7,8 @@ import { useSession } from "../../utils/session";
 import { pilotPath } from "../../utils/routes";
 import { pilotApi } from "../../utils/api/pgasPilot.api";
 
-import type { PilotRow, PilotSigners, PilotRegistry } from "../../utils/api/types";
+import type { PilotRow, PilotSigners } from "../../utils/api/types";
+import { PilotStart } from "./PilotStart";
 import { PilotEditor } from "./PilotEditor";
 import s from "./Pilot.module.css";
 import w from "../../components/Workspace/Workspace.module.css";
@@ -17,18 +18,18 @@ import { forms, group, stages, stamp, message } from "./pilotLabels";
 export function Pilot({ review = false }: { review?: boolean }) {
   const { session } = useSession();
   const { id } = useParams();
-  if (!(session?.service_account || (!review && session?.pgas_admin)))
-    return <Page title="ПГАС">Нет доступа к тестовому сбору.</Page>;
+  if (!review && !(session?.service_account || session?.pgas_admin))
+    return <Page title="ПГАС">Нет доступа к управлению сбором.</Page>;
   return (
     <div className={s.pilot}>
-      {id ? <PilotEditor key={id} id={id} review={review} /> : <Registry review={review} />}
+      {id ? <PilotEditor key={id} id={id} review={review} /> : review ? <Personal /> : <Registry />}
     </div>
   );
 }
-function Registry({ review }: { review: boolean }) {
+function Registry() {
   const [season, setSeason] = useState("");
   const [query, setQuery] = useSearchParams();
-  const tab = query.get("tab") || (review ? "blocks" : "collection");
+  const tab = query.get("tab") || "collection";
   const [modal, open] = useState(""),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("");
@@ -38,7 +39,8 @@ function Registry({ review }: { review: boolean }) {
   const reg = useQuery({
     queryKey: ["pgas-pilot", "registry", season],
     queryFn: () => pilotApi.registry(season),
-    refetchInterval: 30000,
+    refetchInterval: modal === "start" ? false : 30000,
+    refetchOnWindowFocus: modal !== "start",
   });
   const run = useMutation({
     mutationFn: async (fn: () => Promise<unknown>) => fn(),
@@ -52,27 +54,14 @@ function Registry({ review }: { review: boolean }) {
   if (!data) return <Loading />;
   const docs = data.documents;
   const approved = docs.filter((d) => d.batch === batch && d.status === "approved");
-  const tabs: [string, string][] = review
-    ? [
-        ["blocks", "Блоки"],
-        ["events", "Мероприятия"],
-        ["mine", "Мои документы"],
-      ]
-    : [
-        ["collection", "Сбор"],
-        ["signing", "На подписании"],
-        ["published", "Актуальные документы"],
-      ];
-  const subset = (key: string) =>
-    docs.filter((d) => {
-      if (review)
-        return key === "mine"
-          ? d.status === "published"
-          : (key === "blocks" ? group(d.kind) : d.kind === "sub") &&
-              ["review", "approved"].includes(d.status);
-      return key === "collection" ? ["review", "approved"].includes(d.status) : d.status === key;
-    });
-  const canUpload = !review && tab === "published";
+  const tabs: [string, string][] = [
+    ["collection", "Сбор"],
+    ["signing", "На подписании"],
+    ["published", "Актуальные документы"],
+  ];
+  const subset = (key: string) => docs.filter(d =>
+    key === "collection" ? ["review", "approved"].includes(d.status) : d.status === key);
+  const canUpload = tab === "published";
   const signing = docs.filter((d) => d.status === "signing");
   const current = subset(tab),
     visible = current.filter(
@@ -91,17 +80,13 @@ function Registry({ review }: { review: boolean }) {
   };
   return (
     <Page
-      title={review ? "Тестирование ПГАС" : "ПГАС"}
-      description={
-        review ? "Согласование от лица мастера или ответственного" : "Сбор и согласование документов"
-      }
+      title="ПГАС"
+      description="Сбор и согласование документов"
       actions={
-        !review && (
-          <button className={w.button} onClick={() => show("start")}>
-            <Glyph name="add" />
-            Начать сбор
-          </button>
-        )
+        <button className={w.button} onClick={() => show("start")}>
+          <Glyph name="add" />
+          Начать сбор
+        </button>
       }
     >
       <div className={s.stack}>
@@ -121,12 +106,12 @@ function Registry({ review }: { review: boolean }) {
                 <small>{subset(key).length}</small>
               </button>
             ))}
-            {!review && <Link to="/pgas?archive">Архив</Link>}
+            <Link to={pilotPath(true)}>Мои документы</Link>
+            <Link to="/pgas?archive">Архив</Link>
           </nav>
-          <span className={s.test}>Тестовый сбор</span>
+
         </div>
-        {!review && (
-          <div className={s.signers}>
+        <div className={s.signers}>
             <button className={w.button} onClick={() => show("signers")}>
               <Glyph name="edit" />
               Подписи ПГАС
@@ -136,127 +121,120 @@ function Registry({ review }: { review: boolean }) {
               <small>Общие для всех документов до публикации</small>
             </div>
           </div>
+        {(!!current.length || canUpload) && (
+          <div className={s.between}>
+            <input
+              type="search"
+              aria-label="Найти документ"
+              placeholder="Найти документ"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {canUpload && (
+              <button className={s.primary} disabled={!signing.length} onClick={() => show("upload")}>
+                <Glyph name="upload" />
+                Загрузить подписанный документ
+              </button>
+            )}
+            {tab === "collection" && (
+              <div className={s.row}>
+                {["", "review", "approved"].map((f) => (
+                  <button
+                    className={s.chip}
+                    key={f}
+                    aria-pressed={filter === f}
+                    onClick={() => setFilter(f)}
+                  >
+                    {f ? stages[f as PilotRow["status"]] : "Все"} ·{" "}
+                    {current.filter((d) => !f || d.status === f).length}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
-        {tab === "mine" ? (
-          <Personal />
-        ) : (
-          <>
-            {(!!current.length || canUpload) && (
+        {canUpload && !signing.length && (
+          <small>Чтобы загрузить файл, сначала передайте документ на подписание.</small>
+        )}
+        {!visible.length && (
+          <div className={s.empty}>
+            <h3>
+              {current.length
+                ? "Документов по запросу нет"
+                : tab === "collection"
+                  ? "Сбор ещё не начат"
+                  : "Здесь пока нет документов"}
+            </h3>
+            {tab === "collection" && !current.length && (
+              <p>
+                Нажмите «Начать сбор», выберите формат для каждого мероприятия и проверьте список
+                документов.
+              </p>
+            )}
+          </div>
+        )}
+        {batches.map((b) => {
+          const rows = visible.filter((d) => d.batch === b);
+          return (
+            <section className={s.stack} key={b}>
               <div className={s.between}>
-                <input
-                  type="search"
-                  aria-label="Найти документ"
-                  placeholder="Найти документ"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-                {canUpload && (
-                  <button className={s.primary} disabled={!signing.length} onClick={() => show("upload")}>
-                    <Glyph name="upload" />
-                    Загрузить подписанный документ
+                <h3>
+                  {rows[0].season} · {stamp(rows[0].started)} МСК
+                </h3>
+                {tab === "collection" &&
+                  docs.some((d) => d.batch === b && d.status === "approved") && (
+                    <button
+                      className={w.button}
+                      onClick={() => {
+                        setBatch(b);
+                        show("sign");
+                      }}
+                    >
+                      Передать согласованные на подписание
+                    </button>
+                  )}
+                {!docs.some(d => d.batch === b && d.status === "published") && (
+                  <button
+                    className={s.link}
+                    onClick={() => {
+                      setBatch(b);
+                      show("discard");
+                    }}
+                  >
+                    Удалить сбор
                   </button>
                 )}
-                {tab === "collection" && (
-                  <div className={s.row}>
-                    {["", "review", "approved"].map((f) => (
-                      <button
-                        className={s.chip}
-                        key={f}
-                        aria-pressed={filter === f}
-                        onClick={() => setFilter(f)}
-                      >
-                        {f ? stages[f as PilotRow["status"]] : "Все"} ·{" "}
-                        {current.filter((d) => !f || d.status === f).length}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
-            )}
-            {canUpload && !signing.length && (
-              <small>Чтобы загрузить файл, сначала передайте документ на подписание.</small>
-            )}
-            {!visible.length && (
-              <div className={s.empty}>
-                <h3>
-                  {current.length
-                    ? "Документов по запросу нет"
-                    : tab === "collection"
-                      ? "Сбор ещё не начат"
-                      : review
-                        ? "Нет списков для согласования"
-                        : "Здесь пока нет документов"}
-                </h3>
-                {tab === "collection" && !current.length && (
-                  <p>Выберите блоки и мероприятия. Запросы на проверку получит только root.</p>
-                )}
+              <div className={s.panel}>
+                {rows.map((d) => (
+                  <Link
+                    className={s.doc}
+                    to={pilotPath(false, d.id)}
+                    key={d.id}
+                  >
+                    <span className={s.marker}>
+                      <Glyph name={group(d.kind) ? "groups" : "celebration"} />
+                    </span>
+                    <div>
+                      <b>{d.title}</b>
+                      <small>
+                        {d.section} · {forms[d.kind]}
+                      </small>
+                    </div>
+                    <div>
+                      {d.count} чел.<small>{d.changes ? d.changes + " с правками" : "Без правок"}</small>
+                    </div>
+                    <div className={s.status} data-state={d.status}>
+                      {d.kind === "main" && d.status === "review" ? "У администратора" : stages[d.status]}
+                      {d.status === "review" && d.due && <small>До {stamp(d.due)} МСК</small>}
+                    </div>
+                    <span aria-hidden>→</span>
+                  </Link>
+                ))}
               </div>
-            )}
-            {batches.map((b) => {
-              const rows = visible.filter((d) => d.batch === b);
-              return (
-                <section className={s.stack} key={b}>
-                  <div className={s.between}>
-                    <h3>
-                      {rows[0].season} · {stamp(rows[0].started)} МСК
-                    </h3>
-                    {!review &&
-                      tab === "collection" &&
-                      docs.some((d) => d.batch === b && d.status === "approved") && (
-                        <button
-                          className={w.button}
-                          onClick={() => {
-                            setBatch(b);
-                            show("sign");
-                          }}
-                        >
-                          Передать согласованные на подписание
-                        </button>
-                      )}
-                    {!review && (
-                      <button
-                        className={s.link}
-                        onClick={() => {
-                          setBatch(b);
-                          show("discard");
-                        }}
-                      >
-                        Удалить тестовый сбор
-                      </button>
-                    )}
-                  </div>
-                  <div className={s.panel}>
-                    {rows.map((d) => (
-                      <Link
-                        className={s.doc}
-                        to={pilotPath(review, d.id) + (review ? "?overview=1" : "")}
-                        key={d.id}
-                      >
-                        <span className={s.marker}>
-                          <Glyph name={group(d.kind) ? "groups" : "celebration"} />
-                        </span>
-                        <div>
-                          <b>{d.title}</b>
-                          <small>
-                            {d.section} · {forms[d.kind]}
-                          </small>
-                        </div>
-                        <div>
-                          {d.count} чел.<small>{d.changes ? d.changes + " с правками" : "Без правок"}</small>
-                        </div>
-                        <div className={s.status} data-state={d.status}>
-                          {d.kind === "main" && d.status === "review" ? "У администратора" : stages[d.status]}
-                          {d.status === "review" && d.due && <small>До {stamp(d.due)} МСК</small>}
-                        </div>
-                        <span aria-hidden>→</span>
-                      </Link>
-                    ))}
-                  </div>
-                </section>
-              );
-            })}
-          </>
-        )}
+            </section>
+          );
+        })}
         {modal === "upload" && canUpload && (
           <Dialog close={close} title="Загрузка файла" error={run.error}>
             <SignedUpload
@@ -272,22 +250,23 @@ function Registry({ review }: { review: boolean }) {
           </Dialog>
         )}
         {modal === "start" && (
-          <Dialog close={close} title="Собрать документы" error={run.error}>
-            <Start
-              data={data}
-              season={season || data.seasons[0]?.id || ""}
-              change={setSeason}
-              busy={run.isPending}
-              submit={(sid, keys) =>
-                run.mutate(async () => {
-                  await pilotApi.start(sid, keys);
-                  navigate(pilotPath(false));
-                  setFilter("");
-                  setSearch("");
-                })
-              }
-            />
-          </Dialog>
+          <PilotStart
+            key={season || data.seasons[0]?.id}
+            close={close}
+            error={run.error}
+            data={data}
+            season={season || data.seasons[0]?.id || ""}
+            change={setSeason}
+            busy={run.isPending}
+            submit={(sid, keys) =>
+              run.mutate(async () => {
+                await pilotApi.start(sid, keys);
+                navigate(pilotPath(false));
+                setFilter("");
+                setSearch("");
+              })
+            }
+          />
         )}
         {modal === "signers" && (
           <Dialog close={close} title="Подписи ПГАС" error={run.error}>
@@ -318,10 +297,10 @@ function Registry({ review }: { review: boolean }) {
           </Dialog>
         )}
         {modal === "discard" && (
-          <Dialog close={close} title="Удалить весь тестовый сбор?" error={run.error}>
+          <Dialog close={close} title="Удалить весь сбор?" error={run.error}>
             <p>
               Будут удалены все документы этого запуска ({docs.filter((d) => d.batch === batch).length}),
-              включая загруженные файлы и тестовые уведомления. Восстановить их будет нельзя.
+              включая загруженные файлы и уведомления о согласовании. Восстановить их будет нельзя.
             </p>
             <div className={s.end}>
               <button className={w.button} onClick={close}>
@@ -407,95 +386,17 @@ function SignedUpload({
         )}
       </label>
       <p>
-        Документ перейдёт в «Актуальные» под выбранным названием. Участники тестовую публикацию не увидят.
+        Документ перейдёт в «Актуальные» под выбранным названием. Скачать файл смогут участники из утверждённого списка.
       </p>
       <div className={s.end}>
         <button className={s.primary} disabled={busy || !current || !file || invalid}>
-          {busy ? "Загружаем…" : "Загрузить и опубликовать в тесте"}
+          {busy ? "Загружаем…" : "Загрузить и опубликовать"}
         </button>
       </div>
     </form>
   );
 }
 
-function Start({
-  data,
-  season,
-  change,
-  busy,
-  submit,
-}: {
-  data: PilotRegistry;
-  season: string;
-  change: (id: string) => void;
-  busy: boolean;
-  submit: (id: string, keys: string[]) => void;
-}) {
-  const [selected, pick] = useState<string[]>([]);
-  return (
-    <div className={s.stack}>
-      <p>Тестовый сбор. Проверку получит только root. Список главоргов вы утверждаете сами.</p>
-      <label>
-        Сезон ККР
-        <select
-          value={season}
-          onChange={(e) => {
-            pick([]);
-            change(e.target.value);
-          }}
-        >
-          {data.seasons.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.title}
-            </option>
-          ))}
-        </select>
-      </label>
-      {!data.options.length && <p>В этом сезоне нет команд с подходящими шаблонами.</p>}
-      {[...new Set(data.options.map((o) => o.section))].map((section) => {
-        const options = data.options.filter((o) => o.section === section),
-          keys = options.map((o) => o.key),
-          all = keys.every((k) => selected.includes(k));
-        return (
-          <section key={section}>
-            <div className={s.between}>
-              <h3>{section}</h3>
-              <button
-                className={s.link}
-                onClick={() => pick([...selected.filter((k) => !keys.includes(k)), ...(all ? [] : keys)])}
-              >
-                {all ? "Снять выбор" : "Выбрать все"}
-              </button>
-            </div>
-            {options.map((o) => (
-              <label className={s.option} key={o.key}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(o.key)}
-                  onChange={(e) =>
-                    pick(e.target.checked ? [...selected, o.key] : selected.filter((k) => k !== o.key))
-                  }
-                />
-                {o.title}
-                <small>{forms[o.kind]}</small>
-              </label>
-            ))}
-          </section>
-        );
-      })}
-      <div className={s.sticky}>
-        <span>На проверку отводится 48 часов</span>
-        <button
-          disabled={busy || !selected.length}
-          className={s.primary}
-          onClick={() => submit(season, selected)}
-        >
-          {busy ? "Собираем…" : "Начать сбор · " + selected.length}
-        </button>
-      </div>
-    </div>
-  );
-}
 function Signatures({
   settings,
   busy,
@@ -560,38 +461,54 @@ function Signatures({
   );
 }
 function Personal() {
-  const [uid, set] = useState("");
+  const { session } = useSession();
   const result = useQuery({
-    queryKey: ["pgas-pilot", "personal", uid],
-    queryFn: () => pilotApi.personal(uid),
+    queryKey: ["pgas-pilot", "personal", session?.user_id],
+    queryFn: pilotApi.personal,
+    refetchInterval: 30000,
   });
   const dl = useMutation({
     mutationFn: (d: Pick<PilotRow, "file" | "title" | "id">) => pilotApi.download(d, "file"),
   });
-  if (result.error) return <p role="alert">{message(result.error)}</p>;
+  const [query] = useSearchParams();
+  const scope = query.get("scope");
+  const reviews = result.data?.reviews.filter(d => !scope || d.scope === scope);
   return (
-    <div className={s.stack}>
-      <label>
-        Посмотреть от лица активиста
-        <select value={uid} onChange={(e) => set(e.target.value)}>
-          <option value="">Выберите активиста</option>
-          {result.data?.people.map((p) => (
-            <option key={p.uid} value={p.uid}>
-              {p.name} · {p.group}
-            </option>
+    <Page title="ПГАС" actions={<div className={w.row}>
+      {(session?.pgas_admin || session?.service_account) && <Link className={w.button} to={pilotPath(false)}>Управление сбором</Link>}
+      <Link className={w.button} to="/pgas?archive">Архив</Link>
+    </div>}>
+      {result.isLoading && <Loading />}
+      {result.error && <p role="alert">{message(result.error)}</p>}
+      {result.data && <div className={s.stack}>
+        {scope && <Link to={pilotPath(true)}>← Все мои документы</Link>}
+        {(!!reviews?.length || scope) && <section className={s.stack}>
+          <h2>Согласование</h2>
+          {!reviews?.length && <p>Сейчас нет списков для согласования.</p>}
+          {reviews?.map(d => (
+            <Link className={s.panel} key={d.id} to={pilotPath(true, d.id)}>
+              <div className={s.between}>
+                <b>{d.title}{d.section !== d.title && " · " + d.section}</b>
+                <span className={s.status} data-state={d.status}>
+                  {d.status === "review" ? "Проверить до " + stamp(d.due) + " МСК →" : "Согласовано"}
+                </span>
+              </div>
+              <small>{forms[d.kind]} · {d.season} · сбор от {stamp(d.started)}</small>
+            </Link>
           ))}
-        </select>
-      </label>
-      {dl.error && <p role="alert">{message(dl.error)}</p>}
-      {uid && result.data && !result.data.documents.length && <p>У активиста пока нет документов.</p>}
-      {result.data?.documents.map((d) => (
-        <div key={d.id} className={s.between}>
-          <b>{d.title}</b>
-          <button className={w.button} onClick={() => dl.mutate(d)}>
-            Скачать · {d.file}
-          </button>
-        </div>
-      ))}
-    </div>
+        </section>}
+        {!scope && <section className={s.stack}>
+          <h2>Актуальные документы</h2>
+          {dl.error && <p role="alert">{message(dl.error)}</p>}
+          {!result.data.documents.length && <p>Здесь появятся подписанные документы, в которых вы указаны.</p>}
+          {result.data.documents.map(d => (
+            <div key={d.id} className={s.panel}><div className={s.between}>
+              <div><b>{d.title}</b><small>{d.section} · {d.season}</small></div>
+              <button className={w.button} disabled={dl.isPending} onClick={() => dl.mutate(d)}>Скачать · {d.file}</button>
+            </div></div>
+          ))}
+        </section>}
+      </div>}
+    </Page>
   );
 }

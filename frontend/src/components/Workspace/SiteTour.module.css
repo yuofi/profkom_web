@@ -16,7 +16,9 @@
   overflow: auto;
 }
 
-.previewWelcome { width: min(620px, calc(100vw - 32px)); }
+.previewWelcome {
+  width: min(620px, calc(100vw - 32px));
+}
 
 .welcome::backdrop {
   background: #080805b8;
@@ -33,9 +35,17 @@
   color: #242007;
 }
 
-.welcomeIcon > svg { width: 30px; height: 30px; }
-.complete .welcomeIcon { background: var(--accent-mint); color: var(--on-tertiary-container); }
-.complete .welcomeIcon > span { font-size: 30px; }
+.welcomeIcon > svg {
+  width: 30px;
+  height: 30px;
+}
+.complete .welcomeIcon {
+  background: var(--accent-mint);
+  color: var(--on-tertiary-container);
+}
+.complete .welcomeIcon > span {
+  font-size: 30px;
+}
 
 .welcome h2,
 .panel h2 {
@@ -44,10 +54,16 @@
   text-wrap: balance;
 }
 
-.welcome h2 { font-size: clamp(24px, 5vw, 32px); }
-.panel h2 { font-size: 23px; }
+.welcome h2 {
+  font-size: clamp(24px, 5vw, 32px);
+}
+.panel h2 {
+  font-size: 23px;
+}
 .welcome h2:focus,
-.panel h2:focus { outline: none; }
+.panel h2:focus {
+  outline: none;
+}
 
 .welcome p,
 .panel p {
@@ -96,14 +112,25 @@
   cursor: pointer;
 }
 
-.roleOption:hover { background: var(--surface-container-high); }
+.roleOption:hover {
+  background: var(--surface-container-high);
+}
 .roleOption:has(input:checked) {
   border-color: color-mix(in srgb, var(--accent-yellow) 62%, var(--outline-variant));
   background: color-mix(in srgb, var(--accent-yellow) 9%, var(--surface-container));
 }
-.roleOption:has(input:focus-visible) { outline: 2px solid var(--accent-yellow); }
-.roleOption input { flex: none; margin: 0; accent-color: var(--accent-yellow); }
-.rolePicker:disabled .roleOption { cursor: wait; opacity: .58; }
+.roleOption:has(input:focus-visible) {
+  outline: 2px solid var(--accent-yellow);
+}
+.roleOption input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent-yellow);
+}
+.rolePicker:disabled .roleOption {
+  cursor: wait;
+  opacity: 0.58;
+}
 
 .actions {
   display: flex;
@@ -132,20 +159,52 @@
   cursor: pointer;
 }
 
-.primary { color: #242007; background: #ffdf57; }
-.primary:hover { background: #ffea86; }
+.primary {
+  color: #242007;
+  background: #ffdf57;
+}
+.primary:hover {
+  background: #ffea86;
+}
 .secondary,
-.close { color: var(--on-surface); background: transparent; border-color: var(--outline-variant); }
+.close {
+  color: var(--on-surface);
+  background: transparent;
+  border-color: var(--outline-variant);
+}
 .secondary:hover,
-.close:hover { background: var(--surface-container-high); }
-.sectionLink { margin-top: 12px; color: var(--accent-yellow); background: var(--surface-container-low); }
-.forward { transform: rotate(180deg); }
+.close:hover {
+  background: var(--surface-container-high);
+}
+.sectionLink {
+  margin-top: 12px;
+  color: var(--accent-yellow);
+  background: var(--surface-container-low);
+}
+.forward {
+  transform: rotate(180deg);
+}
 .actions button:disabled,
-.close:disabled { opacity: .58; cursor: wait; }
+.close:disabled {
+  opacity: 0.58;
+  cursor: wait;
+}
 .welcome button:focus-visible,
-.panel button:focus-visible { outline: 2px solid var(--accent-yellow); outline-offset: 3px; }
-.close { padding: 0; min-height: 34px; width: 34px; }
-.welcome .close { position: absolute; top: 16px; right: 16px; }
+.panel button:focus-visible {
+  outline: 2px solid var(--accent-yellow);
+  outline-offset: 3px;
+}
+
+.close {
+  padding: 0;
+  min-height: 34px;
+  width: 34px;
+}
+.welcome .close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}
 
 .layer {
   position: fixed;
@@ -180,7 +239,10 @@
   pointer-events: auto;
 }
 
-.panelTop { inset-block-start: var(--tour-margin-top); inset-block-end: auto; }
+.panelTop {
+  inset-block-start: var(--tour-margin-top);
+  inset-block-end: auto;
+}
 
 .stepHeader {
   display: flex;
@@ -205,10 +267,20 @@
 }
 
 .stepPicker:hover,
-.stepPicker[aria-expanded="true"] { background: var(--surface-container-high); }
-.stepPicker:disabled { opacity: .58; cursor: wait; }
-.stepPicker > span:first-child { color: var(--accent-yellow); }
-.stepPicker > span:last-child { margin-inline-start: auto; color: var(--secondary); }
+.stepPicker[aria-expanded="true"] {
+  background: var(--surface-container-high);
+}
+.stepPicker:disabled {
+  opacity: 0.58;
+  cursor: wait;
+}
+.stepPicker > span:first-child {
+  color: var(--accent-yellow);
+}
+.stepPicker > span:last-child {
+  margin-inline-start: auto;
+  color: var(--secondary);
+}
 
 .pickerCaption {
   display: grid;
@@ -227,7 +299,9 @@
   font-size: 15px;
 }
 
-.stepHeader .close { flex: 0 0 34px; }
+.stepHeader .close {
+  flex: 0 0 34px;
+}
 
 .roleSwitch {
   display: flex;
@@ -249,10 +323,19 @@
   cursor: pointer;
 }
 
-.roleSwitch:hover { background: var(--surface-container-high); }
-.roleSwitch:disabled { opacity: .58; cursor: wait; }
-.roleSwitch strong { color: var(--on-surface); }
-.roleSwitch span:last-child { color: var(--accent-yellow); }
+.roleSwitch:hover {
+  background: var(--surface-container-high);
+}
+.roleSwitch:disabled {
+  opacity: 0.58;
+  cursor: wait;
+}
+.roleSwitch strong {
+  color: var(--on-surface);
+}
+.roleSwitch span:last-child {
+  color: var(--accent-yellow);
+}
 
 .progress {
   display: block;
@@ -268,9 +351,17 @@
   color: #ffdf57;
 }
 
-.progress::-webkit-progress-bar { background: var(--surface-container-high); }
-.progress::-webkit-progress-value { border-radius: 6px; background: #ffdf57; }
-.progress::-moz-progress-bar { border-radius: 6px; background: #ffdf57; }
+.progress::-webkit-progress-bar {
+  background: var(--surface-container-high);
+}
+.progress::-webkit-progress-value {
+  border-radius: 6px;
+  background: #ffdf57;
+}
+.progress::-moz-progress-bar {
+  border-radius: 6px;
+  background: #ffdf57;
+}
 
 .panelBody {
   min-height: 0;
@@ -322,14 +413,18 @@
   cursor: pointer;
 }
 
-.stepGroup button:hover { background: var(--surface-container-high); }
+.stepGroup button:hover {
+  background: var(--surface-container-high);
+}
 .stepGroup button[aria-current="step"] {
   border-color: color-mix(in srgb, var(--accent-yellow) 38%, transparent);
   color: var(--accent-yellow);
   background: color-mix(in srgb, var(--accent-yellow) 10%, var(--surface-container));
   font-weight: 650;
 }
-.stepGroup button:focus-visible { outline-offset: -2px; }
+.stepGroup button:focus-visible {
+  outline-offset: -2px;
+}
 
 .points {
   display: grid;
@@ -341,8 +436,13 @@
   line-height: 1.48;
 }
 
-.points li::marker { color: #ffdf57; }
-.panel .actions { flex: none; margin-top: 15px; }
+.points li::marker {
+  color: #ffdf57;
+}
+.panel .actions {
+  flex: none;
+  margin-top: 15px;
+}
 
 .panel .tip {
   margin-top: 13px;
@@ -355,7 +455,11 @@
 }
 
 .welcome .error,
-.panel .error { margin-top: 12px; color: var(--error-container); font-size: 14px; }
+.panel .error {
+  margin-top: 12px;
+  color: var(--error-container);
+  font-size: 14px;
+}
 
 @media (max-width: 700px) {
   .panel {
@@ -365,7 +469,30 @@
     max-height: min(var(--tour-available-height), max(62dvh, 310px));
     padding: 15px;
   }
-  .panel h2 { font-size: 21px; }
-  .panel p { font-size: 14px; }
-  .panel .actions { margin-top: 10px; }
+  .panel h2 {
+    font-size: 21px;
+  }
+  .panel p {
+    font-size: 14px;
+  }
+  .panel .actions {
+    margin-top: 10px;
+  }
+}
+
+@media (max-width: 480px) {
+  .complete .actions button {
+    width: 100%;
+  }
+  .complete .actions {
+    margin-top: 8px;
+  }
+}
+
+/* The last card on a short page needs room to scroll above the guide. */
+body:has(.layer[data-site-tour-active])::after {
+  content: "";
+  display: block;
+  height: min(66dvh, 590px);
+  pointer-events: none;
 }
