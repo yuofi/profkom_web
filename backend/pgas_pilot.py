@@ -231,7 +231,7 @@ def save(s, doc, d):
 
 
 def active(d):
-    return d["status"] in ("review", "approved")
+    return d.get("status") in ("review", "approved")
 
 
 def validate(d):
