@@ -14,6 +14,10 @@ def test_registration_approval_and_contact_preservation(client, superuser):
     h, r = signup(client)
     assert r["attempts_used"] == 1 and r["status"] == "pending"
     assert client.get("/api/registrations", headers=h).status_code == 403
+    tour = "/api/session/site-tour/acknowledge"
+    assert client.get("/api/session", headers=h).json()["site_tour_pending"] is False
+    assert client.post(tour, headers=h).status_code == 403
+    assert client.get("/api/session", headers=superuser.headers).json()["site_tour_pending"] is False
     a = client.post(
         f"/api/registrations/{r['user_id']}/approve",
         headers=superuser.headers,
@@ -21,10 +25,33 @@ def test_registration_approval_and_contact_preservation(client, superuser):
     )
     assert a.status_code == 200, a.text
     assert a.json()["status"] == "approved"
-    assert client.get("/api/session", headers=h).json()["account_state"] == "active"
+    session = client.get("/api/session", headers=h).json()
+    assert session["account_state"] == "active"
+    assert session["site_tour_pending"] is True
+    assert client.post(tour, headers=superuser.headers).status_code == 204
+    assert client.get("/api/session", headers=h).json()["site_tour_pending"] is True
+    for _ in range(2):
+        acknowledged = client.post(tour, headers=h)
+        assert acknowledged.status_code == 204 and acknowledged.content == b""
+    assert client.get("/api/session", headers=h).json()["site_tour_pending"] is False
+    duplicate = client.post(f"/api/registrations/{r['user_id']}/approve", headers=superuser.headers,
+                            json={"expected_revision": a.json()["revision"]})
+    assert duplicate.status_code == 409
+    assert client.get("/api/session", headers=h).json()["site_tour_pending"] is False
     p = client.get("/api/profile/me", headers=h).json()
     assert p["phone"] == REGISTER["phone"] and p["in_profcom"] is True
     assert client.get("/api/contacts", headers=h).status_code == 200
+
+
+def test_approval_does_not_schedule_a_tour_for_an_already_active_account(client, superuser):
+    headers, application = signup(client)
+    user_id = application["user_id"]
+    db.update_user(user_id, account_state="active")
+
+    approved = client.post(f"/api/registrations/{user_id}/approve", headers=superuser.headers,
+                           json={"expected_revision": application["revision"]})
+    assert approved.status_code == 200, approved.text
+    assert client.get("/api/session", headers=headers).json()["site_tour_pending"] is False
 
 
 def test_registration_resubmissions_limit_and_reset(client, superuser):
@@ -145,6 +172,7 @@ def test_vk_application_reaches_reviewers_once_complete(client, superuser, mock_
                            json={"expected_revision": again.json()["revision"]})
     assert approved.status_code == 200, approved.text
     assert db.get_contact(a["user_id"]).budget is False
+    assert client.get("/api/session", headers=h).json()["site_tour_pending"] is True
 
 
 def test_application_email_is_unique_regardless_of_case(client):

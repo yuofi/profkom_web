@@ -3,7 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MarkdownContent } from "../../components/Workspace/MarkdownContent";
 import { QueryState } from "../../components/Workspace/WorkspaceUI";
 import { useUnsavedChanges } from "../../components/Workspace/unsavedChangesHooks";
-import { kkrApi, type FormulaImpact, type FormulaRules, type SeasonFormula } from "../../utils/api/kkr.api";
+import {
+  kkrApi,
+  type FormulaImpact,
+  type FormulaRules,
+  type SeasonFormula,
+} from "../../utils/api/kkr.api";
 import { userMessage } from "../../utils/api/messages";
 import { criteriaKeys, criteriaLabels } from "../../utils/kkrCriteria";
 import { metricValue } from "./seasonAnalyticsView";
@@ -55,27 +60,55 @@ $a$ — максимальная надбавка за срочность, $d$ �
 `;
 
 export function SeasonKkrFormula({ seasonId }: { seasonId: string }) {
-  const query = useQuery({ queryKey: ["season-kkr-formula", seasonId], queryFn: () => kkrApi.formula(seasonId) });
-  return <QueryState loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
-    {query.data && <FormulaForm key={`${seasonId}:${query.data.revision}:${query.data.can_edit}`} seasonId={seasonId} saved={query.data} />}
-  </QueryState>;
+  const query = useQuery({
+    queryKey: ["season-kkr-formula", seasonId],
+    queryFn: () => kkrApi.formula(seasonId),
+  });
+  return (
+    <QueryState loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
+      {query.data && (
+        <FormulaForm
+          key={`${seasonId}:${query.data.revision}:${query.data.can_edit}`}
+          seasonId={seasonId}
+          saved={query.data}
+        />
+      )}
+    </QueryState>
+  );
 }
 
 function FormulaForm({ seasonId, saved }: { seasonId: string; saved: SeasonFormula }) {
   const client = useQueryClient();
-  const [draft, setDraft] = useState(saved.rules), [reason, setReason] = useState("");
+  const [draft, setDraft] = useState(saved.rules),
+    [reason, setReason] = useState("");
   const [impact, setImpact] = useState<FormulaImpact | null>(null);
-  const [pending, setPending] = useState(false), [error, setError] = useState("");
+  const [pending, setPending] = useState(false),
+    [error, setError] = useState("");
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved.rules) || !!reason;
-  const update = (rules: FormulaRules) => { setDraft(rules);setImpact(null);setError(""); };
-  const discard = () => { update(saved.rules);setReason(""); };
+  const update = (rules: FormulaRules) => {
+    setDraft(rules);
+    setImpact(null);
+    setError("");
+  };
+  const discard = () => {
+    update(saved.rules);
+    setReason("");
+  };
   const preview = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending) return;
-    setPending(true);setImpact(null);setError("");
-    try { setImpact(await kkrApi.previewFormula(seasonId, { rules: draft, expected_revision: saved.revision })); }
-    catch (failure) { setError(userMessage(failure)); }
-    finally { setPending(false); }
+    setPending(true);
+    setImpact(null);
+    setError("");
+    try {
+      setImpact(
+        await kkrApi.previewFormula(seasonId, { rules: draft, expected_revision: saved.revision }),
+      );
+    } catch (failure) {
+      setError(userMessage(failure));
+    } finally {
+      setPending(false);
+    }
   };
   const save = async () => {
     if (!impact || !reason.trim()) {
@@ -83,65 +116,171 @@ function FormulaForm({ seasonId, saved }: { seasonId: string; saved: SeasonFormu
       return false;
     }
     if (pending) return false;
-    setPending(true);setError("");
+    setPending(true);
+    setError("");
     try {
-      const formula = await kkrApi.saveFormula(seasonId, { rules: draft, expected_revision: saved.revision,
-        expected_summary_version: impact.summary_version, reason: reason.trim() });
+      const formula = await kkrApi.saveFormula(seasonId, {
+        rules: draft,
+        expected_revision: saved.revision,
+        expected_summary_version: impact.summary_version,
+        reason: reason.trim(),
+      });
       client.setQueryData(["season-kkr-formula", seasonId], formula);
-      setReason("");setImpact(null);
-      await Promise.all(["summary", "assessments", "season-statistics", "analytics", "kkr-history", "masterBonuses", "block-kkr", "event-kkr"].map(key =>
-        client.invalidateQueries({ queryKey: [key] })));
+      setReason("");
+      setImpact(null);
+      await Promise.all(
+        [
+          "summary",
+          "assessments",
+          "season-statistics",
+          "analytics",
+          "kkr-history",
+          "masterBonuses",
+          "block-kkr",
+          "event-kkr",
+        ].map((key) => client.invalidateQueries({ queryKey: [key] })),
+      );
       return true;
     } catch (failure) {
-      setImpact(null);setError(userMessage(failure));return false;
-    } finally { setPending(false); }
+      setImpact(null);
+      setError(userMessage(failure));
+      return false;
+    } finally {
+      setPending(false);
+    }
   };
-  useUnsavedChanges({ dirty: saved.can_edit && dirty, busy: pending, label: "Правила расчёта ККР", save, discard });
+  useUnsavedChanges({
+    dirty: saved.can_edit && dirty,
+    busy: pending,
+    label: "Правила расчёта ККР",
+    save,
+    discard,
+  });
 
-  return <form className={u.stack} onSubmit={event => void preview(event)}>
-    <section className={u.formulaSheet} aria-label="Формула ККР">
-      <div className={u.formulaMain}>
-        <span className={w.muted}>Версия {saved.revision}</span>
-        <MarkdownContent body={scoreEquation} />
-      </div>
-      <div className={u.formulaParts}>
-        <section className={u.formulaPart}>
-          <h3>Оценка</h3>
-          <MarkdownContent body={evaluationEquation} />
-        </section>
-        <section className={u.formulaPart}>
-          <h3>Срочность и просрочка</h3>
-          <MarkdownContent body={timingEquations} />
-        </section>
-      </div>
-      <p className={u.formulaNote}>Без часов или оценки ККР не начисляется.</p>
-    </section>
-    <div className={u.overviewColumns}>
-      <section className={u.panel}><h3>Оценка и сроки</h3>
-        {parameters.map(({ key, label, min, max }) => <label key={key} className={w.field}>{label}
-          <input type="number" min={min} max={max} step="any" value={Number.isNaN(draft[key]) ? "" : draft[key]}
-            required disabled={pending || !saved.can_edit} onChange={event => update({ ...draft, [key]: event.target.valueAsNumber })} />
-        </label>)}
+  return (
+    <form className={u.stack} onSubmit={(event) => void preview(event)}>
+      <section className={u.formulaSheet} aria-label="Формула ККР">
+        <div className={u.formulaMain}>
+          <span className={w.muted}>Версия {saved.revision}</span>
+          <MarkdownContent body={scoreEquation} />
+        </div>
+        <div className={u.formulaParts}>
+          <section className={u.formulaPart}>
+            <h3>Оценка</h3>
+            <MarkdownContent body={evaluationEquation} />
+          </section>
+          <section className={u.formulaPart}>
+            <h3>Срочность и просрочка</h3>
+            <MarkdownContent body={timingEquations} />
+          </section>
+        </div>
+        <p className={u.formulaNote}>Без часов или оценки ККР не начисляется.</p>
       </section>
-      <section className={u.panel}><h3>Признаки задачи</h3>
-        {criteriaKeys.map(key => <label key={key} className={w.field}>{criteriaLabels[key]}
-          <input type="number" min={0} max={5} step="any" value={Number.isNaN(draft.criteria_factors[key]) ? "" : draft.criteria_factors[key]}
-            required disabled={pending || !saved.can_edit} onChange={event => update({ ...draft, criteria_factors: { ...draft.criteria_factors, [key]: event.target.valueAsNumber } })} />
-        </label>)}
-      </section>
-    </div>
-    {saved.can_edit && <div className={u.stack}>
-      <div><button type="submit" className={w.button} disabled={pending}>Предпросмотр пересчёта</button></div>
-      {impact && <div className={u.panel} role="status">
-        <p><strong>{impact.changed} из {impact.evaluated}</strong> начислений по задачам и заслугам изменятся.</p>
-        <p>Сумма до коэффициентов источников: <strong>{metricValue(impact.before)} → {metricValue(impact.after)}</strong></p>
-        <p>Пример: 4 часа, оценка 1,5, творческая задача, срок 4 календарных дня, сдача на день позже. Результат: <strong>{metricValue(impact.example)} ККР</strong>.</p>
-      </div>}
-      {impact && dirty && <label className={w.field}>Причина изменения
-        <textarea value={reason} maxLength={500} disabled={pending} onChange={event => setReason(event.target.value)} />
-      </label>}
-      {impact && dirty && <div><button type="button" className={`${w.button} ${w.primary}`} disabled={pending || !reason.trim()} onClick={() => void save()}>Применить к сезону</button></div>}
-    </div>}
-    {error && <p className={w.error} role="alert">{error}</p>}
-  </form>;
+      <div className={u.overviewColumns}>
+        <section className={u.panel}>
+          <h3>Оценка и сроки</h3>
+          {parameters.map(({ key, label, min, max }) => (
+            <label key={key} className={w.field}>
+              {label}
+              <input
+                type="number"
+                min={min}
+                max={max}
+                step="any"
+                value={Number.isNaN(draft[key]) ? "" : draft[key]}
+                required
+                disabled={pending || !saved.can_edit}
+                onChange={(event) => update({ ...draft, [key]: event.target.valueAsNumber })}
+              />
+            </label>
+          ))}
+        </section>
+        <section className={u.panel}>
+          <h3>Признаки задачи</h3>
+          {criteriaKeys.map((key) => (
+            <label key={key} className={w.field}>
+              {criteriaLabels[key]}
+              <input
+                type="number"
+                min={0}
+                max={5}
+                step="any"
+                value={Number.isNaN(draft.criteria_factors[key]) ? "" : draft.criteria_factors[key]}
+                required
+                disabled={pending || !saved.can_edit}
+                onChange={(event) =>
+                  update({
+                    ...draft,
+                    criteria_factors: {
+                      ...draft.criteria_factors,
+                      [key]: event.target.valueAsNumber,
+                    },
+                  })
+                }
+              />
+            </label>
+          ))}
+        </section>
+      </div>
+      {saved.can_edit && (
+        <div className={u.stack}>
+          <div>
+            <button type="submit" className={w.button} disabled={pending}>
+              Предпросмотр пересчёта
+            </button>
+          </div>
+          {impact && (
+            <div className={u.panel} role="status">
+              <p>
+                <strong>
+                  {impact.changed} из {impact.evaluated}
+                </strong>
+                {" начислений по задачам и заслугам изменятся."}
+              </p>
+              <p>
+                {"Сумма до коэффициентов источников: "}
+                <strong>
+                  {metricValue(impact.before)} → {metricValue(impact.after)}
+                </strong>
+              </p>
+              <p>
+                {
+                  "Пример: 4 часа, оценка 1,5, творческая задача, срок 4 календарных дня, сдача на день позже. Результат: "
+                }
+                <strong>{metricValue(impact.example)} ККР</strong>.
+              </p>
+            </div>
+          )}
+          {impact && dirty && (
+            <label className={w.field}>
+              Причина изменения
+              <textarea
+                value={reason}
+                maxLength={500}
+                disabled={pending}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </label>
+          )}
+          {impact && dirty && (
+            <div>
+              <button
+                type="button"
+                className={`${w.button} ${w.primary}`}
+                disabled={pending || !reason.trim()}
+                onClick={() => void save()}
+              >
+                Применить к сезону
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {error && (
+        <p className={w.error} role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  );
 }

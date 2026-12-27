@@ -19,6 +19,7 @@ dist-ssr
 *.local
 
 # Editor directories and files
+.ruff_cache/
 .vscode/*
 !.vscode/extensions.json
 .idea

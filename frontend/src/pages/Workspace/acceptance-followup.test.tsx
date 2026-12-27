@@ -264,7 +264,7 @@ it("pauses and resumes the join action from the HR intake control", async () => 
   expect((await membershipApi.intake()).paused).toBe(false);
 });
 
-it("retains the separate PGAS page and its own management permission", async () => {
+it("retains the PGAS archive and its own management permission", async () => {
   mock = installMockTransport("organizer", { delay: 0 });
   page = await mountWorkspace(
     <HelmetProvider>
@@ -272,10 +272,10 @@ it("retains the separate PGAS page and its own management permission", async () 
         <PgasPage />
       </UserContext.Provider>
     </HelmetProvider>,
-    { role: "organizer" },
+    { role: "organizer", path: "/pgas?archive" },
   );
   await settle();
   expect(page.container.textContent).toContain("ПГАС");
-  expect(page.container.textContent).not.toContain("Добавить документ");
+  expect(page.container.textContent).not.toContain("Загрузить файл");
   expect(mock.adapter.history.get.some((r) => r.url === "/pgas")).toBe(true);
 });

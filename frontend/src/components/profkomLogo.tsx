@@ -2,10 +2,9 @@ import type { FC } from "react";
 import type { MainElementVariant, MainElementProps } from "./componetsTypes";
 
 const WIDTHS: Record<MainElementVariant, number> = {
-    desktop: 44,
-    mobile: 32
-}
-
+  desktop: 44,
+  mobile: 32,
+};
 
 const ProfkomLogo: FC<MainElementProps & { width?: number; strokeWidth?: number }> = ({
   variant = "desktop",
@@ -16,7 +15,6 @@ const ProfkomLogo: FC<MainElementProps & { width?: number; strokeWidth?: number 
   if (!width) {
     width = WIDTHS[variant];
   }
-
 
   const strokeWidth = customStrokeWidth ?? (variant === "mobile" ? 6 : 5);
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { change, field, mountWorkspace, submit, waitForPage } from "../../test/workspace";
@@ -185,8 +185,13 @@ it("ends a long chosen team in «…» where the site draws its own lists, and a
     await change(team, "subevent:sub-long");
     expect(team.value).toBe("subevent:sub-long");expect(team.title).toBe(`Подмероприятие: ${long.name}`);expect(team.firstElementChild?.tagName).toBe("BUTTON");
     expect(page.container.querySelectorAll("strong")).toHaveLength(1);
-    const css = readFileSync(`${__dirname}/ProfileFeatures.module.css`, "utf8");
-    expect(css).toMatch(/\.listFilter select:not\(\[multiple\]\) selectedcontent \{[^}]*overflow: hidden;[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
+    const css = readCss(`${__dirname}/ProfileFeatures.module.css`);
+    const value = ".libraryFilters .listFilter select:not([multiple]) selectedcontent";
+    expect(css.rule(value, "@supports (appearance: base-select)")).toMatchObject({
+      overflow: "hidden",
+      "white-space": "nowrap",
+      "text-overflow": "ellipsis",
+    });
     await page.cleanup();page = undefined;
     // Without such lists the select keeps its own options only.
     supports.mockReturnValue(false);

@@ -4,7 +4,7 @@ import json, uuid
 from datetime import datetime, timezone, timedelta
 from dataclasses import asdict
 from typing import Literal
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from database import (
     db,
@@ -24,7 +24,7 @@ from domain_models import (
 from auth import get_current_user
 import access
 from models import User
-from registration import Revision, Decision, audit, now, version, fail
+from registration import Revision, Decision, audit, version, fail
 from api_contract import Page
 from read_context import memoized
 from domain_contract import BlockRequest as RequestOut
@@ -176,7 +176,16 @@ def replace_block_avatar(session, meta, file_id, uid):
     from file_access import INLINE, key, sealed_key
 
     file = session.get(FileRecordORM, file_id) if file_id else None
-    if file_id and (not file or file.owner_kind != "block" or file.owner_id != meta.block_id or file.purpose != "avatar" or file.uploaded_by_user_id != uid or file.state != "completed" or not file.sealed_at or file.mime_type not in INLINE):
+    if file_id and (
+        not file
+        or file.owner_kind != "block"
+        or file.owner_id != meta.block_id
+        or file.purpose != "avatar"
+        or file.uploaded_by_user_id != uid
+        or file.state != "completed"
+        or not file.sealed_at
+        or file.mime_type not in INLINE
+    ):
         fail(422, "Completed own block avatar file required")
     previous = meta.avatar_file_id
     if previous == file_id:

@@ -60,7 +60,7 @@ export const Image: React.FC<ImageProps> = ({ className, disableModal, onClick, 
   return (
     <>
       <img 
-        className={clsx(styles.image, !disableModal && styles.zoomable, className)} 
+        className={clsx(!disableModal && styles.zoomable, className)}
         onClick={handleClick} 
         role={!disableModal ? 'button' : undefined}
         tabIndex={!disableModal ? 0 : undefined}

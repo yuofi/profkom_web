@@ -36,6 +36,7 @@
   gap: 12px;
   align-items: center;
 }
+
 /* Outside the workspace frame the list of choice keeps its own arrow (the frame draws it there). */
 .layout.layout select:not([multiple]) {
   appearance: none;
@@ -49,6 +50,7 @@
     padding: 16px 16px 88px;
   }
 }
+
 /* The bot step under the registration card, with the same distance as between cards. */
 .step {
   margin-top: 16px;
@@ -57,13 +59,57 @@
   display: none;
 }
 
-.wide { max-width:960px; }
-.top { display:flex; justify-content:space-between; align-items:center; gap:20px; }
-.registrationHero.registrationHero { padding:14px 0 8px; background:none; color:var(--on-surface); border-radius:0; }
-.registrationHero.registrationHero::before,.registrationHero.registrationHero::after { display:none; }
-.registrationHero.registrationHero h1 { color:var(--on-surface); font-size:36px; }
-.registrationHero.registrationHero p { color:color-mix(in srgb,var(--on-surface) 65%,transparent); max-width:580px; font-size:15px; }
-.registrationBody { display:grid; gap:16px; }
-.registrationBody>p { margin:0; font-size:13px; line-height:1.5; color:color-mix(in srgb,var(--on-surface) 70%,transparent); }
-.attempts { font-size:12px; }
-@media(max-width:768px) { .registrationHero.registrationHero h1 { font-size:29px; } .top { gap:12px; } .brand { font-size:21px; } }
+.wide {
+  max-width: 960px;
+}
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+}
+
+.registrationHero.registrationHero {
+  padding: 14px 0 8px;
+  background: none;
+  color: var(--on-surface);
+  border-radius: 0;
+}
+.registrationHero.registrationHero::before,
+.registrationHero.registrationHero::after {
+  display: none;
+}
+.registrationHero.registrationHero h1 {
+  color: var(--on-surface);
+  font-size: 36px;
+}
+.registrationHero.registrationHero p {
+  color: color-mix(in srgb, var(--on-surface) 65%, transparent);
+  max-width: 580px;
+  font-size: 15px;
+}
+
+.registrationBody {
+  display: grid;
+  gap: 16px;
+}
+.registrationBody > p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--on-surface) 70%, transparent);
+}
+.attempts {
+  font-size: 12px;
+}
+@media (max-width: 768px) {
+  .registrationHero.registrationHero h1 {
+    font-size: 29px;
+  }
+  .top {
+    gap: 12px;
+  }
+  .brand {
+    font-size: 21px;
+  }
+}

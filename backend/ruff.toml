@@ -1,0 +1,15 @@
+target-version = "py312"
+line-length = 100
+
+[lint]
+# PLR1702 needs preview rules. Keep the formatter on stable defaults.
+preview = true
+explicit-preview-rules = true
+select = ["C901", "PLR1702"]
+exclude = ["scripts/**", "tests/**"]
+
+[lint.mccabe]
+max-complexity = 15
+
+[lint.pylint]
+max-nested-blocks = 4

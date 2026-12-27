@@ -71,6 +71,10 @@ def check_metadata(fr, metadata):
         raise HTTPException(422, "Uploaded object metadata mismatch")
 
 
+def _task_html(kind, name):
+    return kind == "task" and name.lower().endswith(".html")
+
+
 def validate_metadata(kind, purpose, name, mime, size):
     if kind not in ("avatar", "block", "assignment", "task", "report", "material", "pgas"):
         raise InvalidInput("Unsupported file context")
@@ -89,16 +93,39 @@ def validate_metadata(kind, purpose, name, mime, size):
         raise InvalidInput(f"File size must be between 1 byte and {limit} MiB")
     if not name or "/" in name or "\\" in name or any(ord(c) < 32 for c in name):
         raise InvalidInput("Invalid file name")
+    mime = (mime or "").strip().lower()
+    if _task_html(kind, name):
+        # Sign, verify and seal HTML as UTF-8 source, never as a web page.
+        if mime not in ("", "application/octet-stream", "text/plain", "text/html"):
+            raise InvalidInput("File type is not allowed")
+        return "text/plain"
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     canonical = next((m for m, extensions in TYPES.items() if ext in extensions), None)
-    mime = (mime or "").strip().lower()
     if mime in ("", "application/octet-stream"):
         mime = canonical
     mime = {
         "image/jpg": "image/jpeg",
         "application/x-zip-compressed": "application/zip",
     }.get(mime, mime)
-    if canonical=="text/plain" and mime in {"text/markdown","text/x-python","text/x-python-script","application/javascript","text/javascript","application/typescript","text/typescript","application/json","text/yaml","application/yaml","application/toml","text/x-shellscript","text/x-csrc","text/x-c++src","text/x-java-source","text/css"}:mime="text/plain"
+    if canonical == "text/plain" and mime in {
+        "text/markdown",
+        "text/x-python",
+        "text/x-python-script",
+        "application/javascript",
+        "text/javascript",
+        "application/typescript",
+        "text/typescript",
+        "application/json",
+        "text/yaml",
+        "application/yaml",
+        "application/toml",
+        "text/x-shellscript",
+        "text/x-csrc",
+        "text/x-c++src",
+        "text/x-java-source",
+        "text/css",
+    }:
+        mime = "text/plain"
     if not canonical or mime != canonical:
         raise InvalidInput("File type is not allowed")
     if kind in ("avatar", "block") and mime not in ("image/png", "image/jpeg", "image/webp"):
@@ -141,8 +168,8 @@ def permitted(session, fr, uid, write=False):
         own_draft = not meta.archived_at and fr.uploaded_by_user_id == uid and access.allowed(uid, "block.edit", "block", block.name)
         return own_draft if write else meta.avatar_file_id == fr.file_id or own_draft
     if fr.owner_kind == "task":
-        from tracker import metadata, can_work
-        from database import TaskSubmissionORM, SeasonORM
+        from tracker import metadata
+        from database import TaskSubmissionORM
         if fr.owner_id is None:return fr.purpose=="attachment" and fr.uploaded_by_user_id==uid
         task = session.get(TaskORM,fr.owner_id)
         if not task or not db.can_read_task(uid,task,session):return False
@@ -403,17 +430,22 @@ def stored_key(fr):
     return sealed_key(fr.file_id) if fr.sealed_at else ensure_sealed(fr)
 
 
+def _delivery_mime(fr):
+    # Older records may predate upload normalization. Both delivery paths use this type.
+    return "text/plain" if _task_html(fr.owner_kind, fr.name) else fr.mime_type
+
+
 def disposition(fr):
     """RFC 6266 with the original name (A-MAT-15): an ASCII fallback and the UTF-8 form."""
     name = re.sub(r'[\x00-\x1f\x7f"\\]', "", fr.name).strip() or "file"
     fallback = re.sub(r"[^\x20-\x7e]", "_", name)
-    kind = "inline" if fr.mime_type in INLINE else "attachment"
+    kind = "inline" if _delivery_mime(fr) in INLINE else "attachment"
     return f"{kind}; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
 
 
 def delivery_headers(fr):
     return {
-        "Content-Type": fr.mime_type,
+        "Content-Type": _delivery_mime(fr),
         "Content-Disposition": disposition(fr),
         # Every use asks again, so a revoked reader stops at once (decision 23).
         "Cache-Control": "private, no-cache",

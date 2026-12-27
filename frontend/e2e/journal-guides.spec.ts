@@ -16,6 +16,39 @@ const compile = (body: string): MaterialText => ({ format: "journal-v1", body, r
 )) as JournalRender });
 const title = "От «кто возьмёт?» до готовой афиши.";
 
+test("KKR contents keep both digits together when a section title wraps", async ({ page, baseURL, external, isMobile }) => {
+  const fixture = createFixtures("it");
+  const guides = resolve(repository, "docs/user-guides");
+  const { kkr } = JSON.parse(readFileSync(resolve(guides, "catalog.json"), "utf8"));
+  const content = compile(readFileSync(resolve(guides, kkr.source), "utf8"));
+  const material: Material = {
+    ...fixture.materials[0], material_id: kkr.material_id, title: kkr.title,
+    published_content: content, source_content: content, draft_content: undefined,
+  };
+  await page.setViewportSize(isMobile ? { width: 320, height: 844 } : { width: 1424, height: 723 });
+  await page.context().addCookies([{ name: "access_token", value: "synthetic-kkr-reader-only", url: baseURL! }]);
+  const responses: Record<string, unknown> = {
+    "/session": fixture.session, "/profile/me": fixture.profile, "/blocks": fixture.blocks,
+    "/notifications/unread-count": { count: 0 }, [`/materials/${material.material_id}`]: material,
+  };
+  await page.route(/\/api\//, async route => {
+    const path = new URL(route.request().url()).pathname.replace(/^\/api/, "");
+    await route.fulfill({ json: responses[path] ?? { items: [], next_cursor: null } });
+  });
+  await page.goto(`/materials/${material.material_id}`);
+  const numbers = page.locator('[data-journal-guide][data-interactive] nav a > span[aria-hidden="true"]');
+  await expect(numbers).toHaveText(["01", "02", "03", "04", "05", "06", "07", "08"]);
+  await page.evaluate(() => document.fonts.ready);
+  // A number can split vertically without causing any horizontal overflow.
+  const split = await numbers.evaluateAll(nodes => nodes.filter(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getClientRects().length !== 1;
+  }).map(node => node.textContent));
+  expect(split).toEqual([]);
+  expect(external).toEqual([]);
+});
+
 test("journal reads as a page, navigates stable sections and switches examples without requests", async ({ page, baseURL, external }, info) => {
   const fixture = createFixtures("chair"), errors: string[] = [], requests: string[] = [];
   const content = compile(source);
@@ -30,6 +63,13 @@ test("journal reads as a page, navigates stable sections and switches examples w
   await page.context().addCookies([{ name: "access_token", value: "synthetic-journal-browser-only", url: baseURL! }]);
   await page.route(/\/api\//, async route => {
     const path = new URL(route.request().url()).pathname.replace(/^\/api/, "");
+    // Winter production also records a site visit on mount. Keep all journal
+    // mutations (including collection progress for reading) in the assertion.
+    if (path === "/profile/me/collection" && route.request().method() === "POST"
+        && route.request().postDataJSON().kind === "visit") {
+      await route.fulfill({ json: { earned: {}, visible: [], found: [], read: [] } });
+      return;
+    }
     requests.push(`${route.request().method()} ${path}`);
     if (path === "/files/file-journal-task/content") {
       await route.fulfill({ body: readFileSync(resolve(repository, "docs/user-guides/images/tracker-task.png")), contentType: "image/png" }); return;

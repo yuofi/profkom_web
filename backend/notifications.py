@@ -2,7 +2,7 @@
 connected, through the bot's queue (profile_features.collect_delivery_event, BOT_API.md)."""
 
 import json, uuid
-from database import db, UserORM, NotificationORM, AssignmentORM
+from database import db, UserORM, NotificationORM
 from registration import now
 from service_account import visible
 

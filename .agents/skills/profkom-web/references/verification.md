@@ -16,6 +16,10 @@ logs and transfer artifacts there preserve their original evidence and paths;
 use the current launcher for ordinary checks rather than replaying an old command.
 The standard commands below remain the contract for other configured checkouts.
 
+For refactors, run the [readability checks](../../../../backend/TESTING.md#readability-checks)
+on the relevant files. Prettier and Ruff check formatting. The ESLint review
+profile and Ruff flag complex or deeply nested functions. Keep the regular
+lint, type and behavior checks in place.
 
 Run backend commands from backend/ with an isolated Python environment. Read backend/TESTING.md for the current suite and safety boundaries.
 

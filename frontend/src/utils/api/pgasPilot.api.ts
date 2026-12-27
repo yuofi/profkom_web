@@ -3,20 +3,20 @@ import type { PilotDoc, PilotRow, PilotRegistry, PilotSigners, PilotAction } fro
 const base = "/pgas-pilot";
 const url = (id: string) => base + "/" + encodeURIComponent(id);
 export const pilotApi = {
-  personal: async (uid: string) =>
-    (
-      await api.get<{ people: PilotDoc["directory"]; documents: Pick<PilotRow, "file" | "title" | "id">[] }>(
-        base + "/personal",
-        { params: uid ? { uid } : {} },
-      )
-    ).data,
+  personal: async () => {
+    type Entry = Pick<PilotRow, "id" | "title" | "kind" | "season" | "section" | "started">;
+    return (await api.get<{
+      documents: (Entry & { file: string })[];
+      reviews: (Entry & { scope: string; due: string; status: "review" | "approved" })[];
+    }>(base + "/personal")).data;
+  },
   discard: async (d: PilotRow) => {
     await api.post(url(d.id), { action: "discard", revision: d.revision });
   },
   registry: async (season: string) =>
     (await api.get<PilotRegistry>(base, { params: season ? { season } : {} })).data,
   start: async (season: string, keys: string[]) =>
-    (await api.post<{ batch: string }>(base, { season, keys })).data,
+    (await api.post<{ batch: string }>(base, { season, keys, confirm_live: true })).data,
   sign: async (rows: PilotRow[]) => {
     await api.post(base + "/sign", { documents: Object.fromEntries(rows.map((d) => [d.id, d.revision])) });
   },

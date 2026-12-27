@@ -6,9 +6,11 @@ import pytest
 
 from database import AssignmentORM, ContributionORM, MasterBonusORM, SeasonORM, TaskORM, TaskTrackerORM, UserORM, db
 from domain_models import MembershipORM, SeasonCoefficientORM, SeasonFormulaORM, SummaryVersionORM
+from membership import set_membership
 from models import Block
 from test_block_hr_access import volunteer
 from test_kkr_iteration import batch, payload
+from test_task_guest_assignment import assign
 from test_v13_tracker import close_by_author, work  # noqa:F401
 
 
@@ -28,6 +30,131 @@ def assess(client, task, actor, *, evaluation=1, hours=2):
     command["assignments"][0]["evaluation"] = evaluation
     command["assignments"][0]["hours"] = hours
     return ok(client.put(f"/api/tasks/{task['task_id']}/accounting-batch", headers=actor.headers, json=command))
+
+
+def assess_guest(client, work, guest, evaluation=1):
+    master = work["master"]
+    body = {**work["payload"], "title": f"Помощь {guest.user_id}", "assignees": []}
+    task = ok(client.post("/api/tasks", headers=master.headers, json=body))
+    ok(assign(client, f"/api/tasks/{task['task_id']}", master, guest, task["revision"]))
+    result = assess(client, task, master, evaluation=evaluation, hours=0.25)
+    return result["assignments"][0]["score"]
+
+
+def test_same_task_is_classified_per_assignee_without_changing_the_bonus(client, work):
+    task, master, guest = work["task"], work["master"], work["outside"]
+    ok(assign(client, f"/api/tasks/{task['task_id']}", master, guest, task["revision"]))
+    saved = assess(client, task, master, hours=0.25)
+    scores = {a["assignee"]["user_id"]: a["score"] for a in saved["assignments"]}
+    member_score, guest_score = scores[work["member"].user_id], scores[guest.user_id]
+    assert member_score > 0 and guest_score > 0
+    result = ok(block_summary(client, work, master))
+    people = {row["user"]["user_id"]: row for row in result["people"]}
+    member, helper = people[work["member"].user_id], people[guest.user_id]
+    assert member["task_score"] == pytest.approx(member_score) and member["volunteer_score"] == 0
+    assert helper["volunteer_score"] == pytest.approx(guest_score) and helper["task_score"] == 0
+    assert people[master.user_id]["master_bonus_score"] == pytest.approx((member_score + guest_score) / 2)
+    detail, = result["tasks"]
+    assert len(detail["assignments"]) == 2
+    assert detail["total_score"] == pytest.approx(member_score + guest_score)
+
+
+@pytest.mark.parametrize("evaluation", [1, -1])
+def test_external_work_keeps_task_details_and_uses_membership_at_work(client, work, superuser, evaluation):
+    from test_v13_season_integrity import close
+
+    master, guest = work["master"], work["outside"]
+    block_id = work["block"]["block_id"]
+    own_score = assess(client, work["task"], master)["assignments"][0]["score"]
+    external = assess_guest(client, work, guest, evaluation=evaluation)
+    assert own_score > 0 and external * evaluation > 0
+
+    def summary():
+        result = ok(block_summary(client, work, master))
+        people = {row["user"]["user_id"]: row for row in result["people"]}
+        assert people[work["member"].user_id]["task_score"] == pytest.approx(own_score)
+        assert people[work["member"].user_id]["volunteer_score"] == 0
+        return people[guest.user_id], result["tasks"]
+
+    person, tasks = summary()
+    assert person["task_count"] == 1 and person["hours"] == 0.25
+    assert person["task_score"] == 0
+    assert person["volunteer_score"] == person["total_score"] == pytest.approx(external)
+    task = next(t for t in tasks if t["task_id"] != work["task"]["task_id"])
+    assert task["total_score"] == pytest.approx(external)
+    assert task["assignments"][0]["assignee"]["user_id"] == guest.user_id
+
+    # Both tasks have a future deadline. Joining and leaving between now and
+    # then must not reassign the points for work already completed.
+    with db._session() as session:
+        assert set_membership(session, guest.user_id, block_id, True, None, "Вступление")
+        session.commit()
+    body = {**work["payload"], "title": "После вступления", "assignees": [{"user_id": guest.user_id}]}
+    internal_task = ok(client.post("/api/tasks", headers=master.headers, json=body))
+    internal = assess(client, internal_task, master)["assignments"][0]["score"]
+    assert internal > 0
+    with db._session() as session:
+        assert set_membership(session, guest.user_id, block_id, False, None, "Выход")
+        session.commit()
+
+    person, _ = summary()
+    assert person["task_count"] == 2 and person["hours"] == 2.25
+    assert person["task_score"] == pytest.approx(internal)
+    assert person["volunteer_score"] == pytest.approx(external)
+    assert person["total_score"] == pytest.approx(internal + external)
+    close(client, work, superuser)
+    # Corrections to the roster cannot alter an approved assessment.
+    with db._session() as session:
+        session.query(MembershipORM).filter_by(block_id=block_id, user_id=guest.user_id).delete()
+        session.commit()
+    assert summary()[0] == person
+
+
+def test_legacy_task_split_needs_a_frozen_date_and_never_uses_live_dates(client, work, superuser):
+    from test_v13_season_integrity import close
+
+    guest = work["outside"]
+    assess(client, work["task"], work["master"])
+    score = assess_guest(client, work, guest)
+    close(client, work, superuser)
+
+    def legacy_result(with_dates):
+        with db._session() as session:
+            snapshot = session.query(SummaryVersionORM).filter_by(season_id=work["season"]["season_id"]).one()
+            stored = json.loads(snapshot.summary_json)
+            if with_dates:
+                for assessment in stored["analytics_facts"]["block_assessments"].values():
+                    assessment.pop("external_task")
+            else:
+                stored.pop("analytics_facts")
+            snapshot.summary_json = json.dumps(stored)
+            session.commit()
+        people = ok(block_summary(client, work, work["master"]))["people"]
+        return next(row for row in people if row["user"]["user_id"] == guest.user_id)
+
+    dated = legacy_result(with_dates=True)
+    assert dated["task_score"] == 0 and dated["volunteer_score"] == pytest.approx(score)
+    undated = legacy_result(with_dates=False)
+    assert undated["task_score"] == pytest.approx(score) and undated["volunteer_score"] == 0
+    assert undated["total_score"] == dated["total_score"]
+
+
+def test_deputy_without_membership_keeps_task_points_after_leaving_role(client, work):
+    master, deputy = work["master"], work["outside"]
+    block_id = work["block"]["block_id"]
+
+    def deputies(ids):
+        lead = ok(client.get(f"/api/blocks/{block_id}", headers=master.headers))["master"]
+        ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=master.headers,
+                      json={"user_ids": ids, "expected_revision": lead["revision"]}))
+
+    deputies([deputy.user_id])
+    score = assess_guest(client, work, deputy)
+    deputies([])
+    rows = ok(block_summary(client, work, master))["people"]
+    person = next(row for row in rows if row["user"]["user_id"] == deputy.user_id)
+    assert person["task_score"] == pytest.approx(score)
+    assert person["volunteer_score"] == 0
 
 
 def test_all_block_kkr_follows_current_hr_master(client, work, superuser, make_hr, make_user):

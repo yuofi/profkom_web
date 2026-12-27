@@ -35,8 +35,8 @@ test("ККР по людям — кнопки в шапках мероприят
       name: path === parent ? "Действия мероприятия" : "Действия подмероприятия", exact: true,
     });
     await expect(actions.getByRole("link", { name, exact: true })).toBeVisible();
-    await expect(tab).toHaveAttribute("href", path + "/kkr");
     await expect(tab).toHaveCount(1);
+    await expect(tab).toHaveAttribute("href", path + "/kkr");
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(path === parent ? "event-header.png" : "subevent-header.png") });

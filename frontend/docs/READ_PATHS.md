@@ -51,7 +51,9 @@ unless explicitly selected; primary profile images and editing previews retain
 their ordinary behavior. Check both the initial request count and a complete
 scroll: delaying an image must not prevent its eventual display.
 
-Search keeps the input and URL immediate while coalescing backend reads. Forward
+Search keeps the input and URL immediate while coalescing backend reads.
+Use `UrlSearchInput` for searches backed by the URL. It preserves the browser's
+caret and undo history during edits and follows navigation and filter resets. Forward
 TanStack Query's AbortSignal through the API helpers and every pagination request,
 so obsolete reads can be cancelled. Do not let a late response replace the current
 filter result or turn cancellation into access to stale private data.

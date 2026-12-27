@@ -18,7 +18,12 @@
   border-radius: var(--radius-large);
   /* The curve takes this corner, as on the login page. */
   border-top-right-radius: 0;
-  background: radial-gradient(circle at 0% 0%, #ebe2e5 0%, #f0ebe5 40%, var(--section, var(--primary)) 100%);
+  background: radial-gradient(
+    circle at 0% 0%,
+    #ebe2e5 0%,
+    #f0ebe5 40%,
+    var(--section, var(--primary)) 100%
+  );
   color: var(--background);
 }
 .header::before {
@@ -97,6 +102,7 @@
   max-width: 70ch;
   margin: 8px 0 0;
 }
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
@@ -111,6 +117,7 @@
 .stack > .linkButton {
   justify-self: start;
 }
+
 /* Two columns where there is room for them; the second holds the smaller cards. */
 .columns {
   display: grid;
@@ -123,6 +130,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
 .avatars {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
@@ -140,7 +148,9 @@
   font: inherit;
   font-size: 13px;
   cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
 }
 .avatarTile:hover {
   background: var(--surface-container-high);
@@ -160,6 +170,7 @@
 .avatarTile img {
   border-radius: 50%;
 }
+
 .upload {
   display: flex;
   flex-wrap: wrap;
@@ -178,6 +189,7 @@
   opacity: 0.5;
   cursor: progress;
 }
+
 .visuallyHidden {
   position: absolute;
   width: 1px;
@@ -186,6 +198,7 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
 .card {
   display: flex;
   flex-direction: column;
@@ -221,6 +234,7 @@
 .card p {
   line-height: 1.6;
 }
+
 .row {
   display: flex;
   align-items: center;
@@ -234,6 +248,7 @@
   justify-content: space-between;
   gap: 16px;
 }
+
 .button,
 .linkButton {
   box-sizing: border-box;
@@ -254,7 +269,9 @@
   text-decoration: none;
   cursor: pointer;
   gap: 8px;
-  transition: background-color 0.15s, border-color 0.15s;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
 }
 .button:hover,
 .linkButton:hover {
@@ -290,12 +307,16 @@
   border-color: transparent;
   color: color-mix(in srgb, var(--on-surface) 70%, transparent);
 }
-/* A loading «Показать ещё» or a pager end stays enabled to keep the keyboard focus (aria-disabled) and reads the same. */
+/*
+ * A loading «Показать ещё» or a pager end stays enabled to keep the keyboard focus (aria-disabled)
+ * and reads the same.
+ */
 .button:disabled,
 .button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: progress;
 }
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -326,13 +347,18 @@ span.cardIcon {
   background: color-mix(in srgb, var(--tone) 16%, transparent);
   color: var(--tone);
   font-size: 20px;
-  font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+  font-variation-settings:
+    "FILL" 1,
+    "wght" 400,
+    "GRAD" 0,
+    "opsz" 20;
 }
 .card h2:has(.cardIcon) {
   display: flex;
   align-items: center;
   gap: 12px;
 }
+
 /* The rows of a coloured card carry its colour on the left edge. */
 .toned .list > li {
   box-shadow: inset 3px 0 0 color-mix(in srgb, var(--tone) 70%, transparent);
@@ -355,6 +381,7 @@ span.cardIcon {
 .success {
   color: var(--tertiary);
 }
+
 .formFields {
   display: grid;
   gap: 16px;
@@ -386,7 +413,9 @@ span.cardIcon {
   background: var(--surface-container-low);
   padding: 10px 14px;
   font: inherit;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
 }
 .field input:hover,
 .field select:hover,
@@ -435,16 +464,21 @@ span.cardIcon {
 .fieldError {
   color: var(--error);
 }
+
 /* A shadow at the edge shows that the table goes on to the side. */
 .tableWrap {
   max-width: 100%;
   overflow-x: auto;
   border-radius: 12px;
   background:
-    linear-gradient(to right, var(--surface-container-low) 30%, transparent) left / 40px 100% no-repeat local,
-    linear-gradient(to left, var(--surface-container-low) 30%, transparent) right / 40px 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 55%), transparent) left / 14px 100% no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 55%), transparent) right / 14px 100% no-repeat scroll;
+    linear-gradient(to right, var(--surface-container-low) 30%, transparent) left / 40px 100%
+      no-repeat local,
+    linear-gradient(to left, var(--surface-container-low) 30%, transparent) right / 40px 100%
+      no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 55%), transparent) left / 14px 100%
+      no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 55%), transparent) right / 14px 100%
+      no-repeat scroll;
 }
 .table {
   width: 100%;
@@ -470,6 +504,7 @@ span.cardIcon {
 .summaryTable th:nth-child(6) {
   min-width: 220px;
 }
+
 /* Every tab stays in sight: they wrap to a second line rather than scroll away. */
 .tabs {
   display: flex;
@@ -501,6 +536,7 @@ span.cardIcon {
   background: var(--tone, var(--section, var(--primary)));
   color: var(--on-primary);
 }
+
 .markdown {
   line-height: 1.75;
   overflow-wrap: anywhere;
@@ -570,6 +606,7 @@ span.cardIcon {
   font-weight: 600;
   white-space: nowrap;
 }
+
 /* One table look in every Markdown text (tasks, events, reports): grid lines and a filled
    head on the existing tokens, and an edge shadow while columns are still off to the side. */
 .markdown th,
@@ -581,10 +618,14 @@ span.cardIcon {
 }
 .markdown table {
   background:
-    linear-gradient(to right, var(--surface-container-low) 30%, transparent) left / 40px 100% no-repeat local,
-    linear-gradient(to left, var(--surface-container-low) 30%, transparent) right / 40px 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 55%), transparent) left / 14px 100% no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 55%), transparent) right / 14px 100% no-repeat scroll;
+    linear-gradient(to right, var(--surface-container-low) 30%, transparent) left / 40px 100%
+      no-repeat local,
+    linear-gradient(to left, var(--surface-container-low) 30%, transparent) right / 40px 100%
+      no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 55%), transparent) left / 14px 100%
+      no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 55%), transparent) right / 14px 100%
+      no-repeat scroll;
   background-color: var(--surface-container-low);
 }
 .markdown blockquote {
@@ -597,6 +638,7 @@ span.cardIcon {
   border: 0;
   border-top: 1px solid var(--surface-variant);
 }
+
 /* The beginning of a long description in a list card; the page shows it in full. */
 .preview {
   max-height: 9.4em;
@@ -608,6 +650,7 @@ span.cardIcon {
   margin: 0 0 0.3em;
   font-size: inherit;
 }
+
 .list {
   display: grid;
   gap: 6px;
@@ -702,6 +745,7 @@ span.cardIcon {
   padding: 5px 12px;
   font-size: 14px;
 }
+
 .filters {
   display: flex;
   gap: 12px;
@@ -730,6 +774,7 @@ span.cardIcon {
   /* Room for "Все категории" and the arrow on one line. */
   min-width: 160px;
 }
+
 .details {
   border-top: 1px solid var(--surface-variant);
   padding-top: 18px;
@@ -785,6 +830,7 @@ span.cardIcon {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
 /* The dashed box of the login page. */
 .empty {
   padding: 16px 18px;
@@ -807,6 +853,7 @@ span.cardIcon {
   color: var(--on-error-container);
   background: var(--error-container);
 }
+
 @media (max-width: 768px) {
   .card {
     padding: 18px;
@@ -856,6 +903,7 @@ span.cardIcon {
   padding: 12px;
   border-radius: 12px;
 }
+
 .recipientOptions {
   display: grid;
   gap: 0.5rem;
@@ -899,6 +947,7 @@ span.cardIcon {
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+
 .decision.golden_red_bull {
   background: #f2d477;
   color: #302300;
@@ -915,6 +964,7 @@ span.cardIcon {
   background: var(--tertiary-container);
   color: var(--on-tertiary-container);
 }
+
 /* The site's list draws its own arrow (WorkspaceLayout.module.css). */
 @supports (appearance: base-select) {
   .page select:not([multiple]) {
@@ -929,6 +979,7 @@ span.cardIcon {
 .page details > summary::marker {
   color: var(--primary);
 }
+
 /* Badges that follow one another share a line. */
 .badges {
   display: flex;
@@ -954,6 +1005,7 @@ span.cardIcon {
 .person > :not(:first-child) {
   flex: none;
 }
+
 /* Links of a contact as chips: easy to hit with a finger. */
 .contactLinks {
   display: flex;
@@ -988,6 +1040,7 @@ span.cardIcon {
 .wide {
   grid-column: 1 / -1;
 }
+
 /* What waits for a decision, side by side: a line and its way to it. */
 .decisions {
   display: grid;
@@ -1016,6 +1069,7 @@ span.cardIcon {
 .unread {
   font-weight: 500;
 }
+
 /* A row or a stack with nothing in it takes no room in its card. */
 .row:empty,
 .stack:empty {
@@ -1040,6 +1094,7 @@ span.cardIcon {
 .assignees li > span {
   min-width: 0;
 }
+
 /* A checkbox and its words on one line. */
 .check,
 .page > .check {
@@ -1050,6 +1105,7 @@ span.cardIcon {
   margin-bottom: 20px;
   cursor: pointer;
 }
+
 /* A leader with the deputies and their form: one block, apart from the next leader. */
 .leader {
   display: grid;
@@ -1074,6 +1130,7 @@ span.cardIcon {
 .nowrap {
   white-space: nowrap;
 }
+
 /* A heading of a group of cards, outside of a card. */
 .stack > h2 {
   margin: 10px 0 0;
@@ -1090,6 +1147,7 @@ span.cardIcon {
 .form > .button {
   justify-self: start;
 }
+
 /* The editor's formatting buttons: a quiet strip above the text. */
 .toolbar {
   display: flex;
@@ -1113,6 +1171,7 @@ span.cardIcon {
 .toolbar .button {
   color: var(--on-surface);
 }
+
 /* A table cell breaks between words, never inside a word or a number. */
 .table th,
 .table td {
@@ -1136,6 +1195,7 @@ span.cardIcon {
   margin: 0;
   line-height: 1.5;
 }
+
 /* The cross of a chosen chip: big enough to see and to aim at. */
 .chipClose {
   display: inline-grid;
@@ -1154,6 +1214,7 @@ span.cardIcon {
 .linkButton .glyph {
   font-size: 20px;
 }
+
 /* On a phone the filters go two in a row; the search, and a filter left alone, take the line. */
 @media (max-width: 768px) {
   .filters {
@@ -1180,7 +1241,11 @@ span.cardIcon {
 .formFields > .field {
   min-width: 0;
 }
-/* ActionForm `compact`: short fields of one group share a row; everything else keeps the full width. */
+
+/*
+ * ActionForm `compact`: short fields of one group share a row; everything else keeps the full
+ * width.
+ */
 .compactFields {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
 }
@@ -1194,6 +1259,7 @@ span.cardIcon {
 .compactFields > .compactField {
   align-content: end;
 }
+
 /* ActionForm `checkbox`: the box and its words on one line, as tall as the inputs of its row. */
 .checkField .check {
   min-height: 44px;
@@ -1212,6 +1278,7 @@ span.cardIcon {
 .checkField input[type="checkbox"]:focus {
   box-shadow: none;
 }
+
 .eyebrow {
   font-size: 12px;
   opacity: 0.82;
@@ -1241,6 +1308,7 @@ span.cardIcon {
 .list > li > p:not(:has(a)) {
   opacity: 0.78;
 }
+
 .contactGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
@@ -1307,7 +1375,11 @@ span.cardIcon {
 }
 
 /* An opt-in toggle button shows when it is on, besides announcing aria-pressed (EV-15). */
-.toggle[aria-pressed="true"] { background: var(--primary-container); color: var(--on-primary-container); border-color: var(--primary); }
+.toggle[aria-pressed="true"] {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  border-color: var(--primary);
+}
 
 /* An icon-only button keeps its square where a phone row stretches its buttons (PE-31). */
 .iconButton {
@@ -1342,15 +1414,52 @@ span.cardIcon {
 }
 
 /* Opt-in stepped forms retain one draft, validation and revision across all steps. */
-.formProgress { display:flex; gap:8px; padding:0; margin:0 0 8px; list-style:none; }
-.formProgress li { flex:1; height:5px; border-radius:9px; background:color-mix(in srgb,var(--outline-variant) 20%,transparent); }
-.formProgress li[data-complete="true"] { background:var(--primary); }
-.formStepHeading { display:flex; align-items:center; justify-content:space-between; gap:14px; }
-.formStepHeading h2 { margin:0; font-size:23px; }
-.formStepHeading h2:focus { outline:none; }
-.formStepHeading span { color:var(--on-surface-variant); font-size:12px; white-space:nowrap; }
-.formStepActions { display:flex; justify-content:space-between; gap:12px; margin-top:10px; }
-.disclosure, .markdown [data-markdown-cut] { margin-block: 12px; border-block: 1px solid var(--surface-variant); }
+.formProgress {
+  display: flex;
+  gap: 8px;
+  padding: 0;
+  margin: 0 0 8px;
+  list-style: none;
+}
+.formProgress li {
+  flex: 1;
+  height: 5px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--outline-variant) 20%, transparent);
+}
+.formProgress li[data-complete="true"] {
+  background: var(--primary);
+}
+.formStepHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.formStepHeading h2 {
+  margin: 0;
+  font-size: 23px;
+}
+.formStepHeading h2:focus {
+  outline: none;
+}
+.formStepHeading span {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.formStepActions {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.disclosure,
+.markdown [data-markdown-cut] {
+  margin-block: 12px;
+  border-block: 1px solid var(--surface-variant);
+}
 :is(.disclosure, .markdown [data-markdown-cut]) > summary {
   display: flex;
   justify-content: space-between;
@@ -1363,7 +1472,9 @@ span.cardIcon {
   cursor: pointer;
   color: var(--primary);
 }
-:is(.disclosure, .markdown [data-markdown-cut]) > summary::-webkit-details-marker { display: none; }
+:is(.disclosure, .markdown [data-markdown-cut]) > summary::-webkit-details-marker {
+  display: none;
+}
 :is(.disclosure, .markdown [data-markdown-cut]) > summary::after {
   content: "";
   width: 7px;
@@ -1374,8 +1485,75 @@ span.cardIcon {
   border-bottom: 1.5px solid currentColor;
   transform: translateY(-2px) rotate(45deg);
 }
-:is(.disclosure, .markdown [data-markdown-cut])[open] > summary::after { transform: translateY(2px) rotate(225deg); }
-:is(.disclosure, .markdown [data-markdown-cut])[open] { padding-bottom: 8px; }
-.supportScreenshot { display: block; width: fit-content; max-width: 100%; }
-.supportScreenshot > img { display: block; max-width: 100%; max-height: 540px; object-fit: contain; border-radius: 8px; }
-.supportTrace { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; }
+:is(.disclosure, .markdown [data-markdown-cut])[open] > summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+:is(.disclosure, .markdown [data-markdown-cut])[open] {
+  padding-bottom: 8px;
+}
+
+.supportScreenshot {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+}
+.supportScreenshot > img {
+  display: block;
+  max-width: 100%;
+  max-height: 540px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.supportTrace {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 300px;
+  overflow: auto;
+}
+
+/* Keep the artwork behind the controls, including the clipped BrandedHeader layer. */
+[data-winter] .header:not(:has(> .header)) {
+  background:
+    linear-gradient(90deg, #f1e7e1 0%, #f5e9dd 48%, #f5e9dd00 75%),
+    var(--winter-flurries, url("/winter/flurries.svg")) right bottom / 216px 240px repeat,
+    url("/winter/evening.svg") right bottom / min(55%, 620px) auto no-repeat,
+    linear-gradient(#bfd0e3, #fcd4b2);
+}
+@media (max-width: 760px) {
+  [data-winter] .header:not(:has(> .header)) {
+    background:
+      linear-gradient(90deg, #f1e7e1 10%, #f5e9dddc 44%, #f5e9dd55 88%),
+      var(--winter-flurries, url("/winter/flurries.svg")) right bottom / 216px 240px repeat,
+      url("/winter/evening.svg") right bottom / min(92%, 380px) auto no-repeat,
+      linear-gradient(#e7e1df, #fcd4b2);
+  }
+}
+
+/* The header illustration covers the page snow. Move only its own texture. */
+.headerSnow {
+  display: none;
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  [data-winter="snow"] .header:has(> .headerSnow) {
+    --winter-flurries: none;
+  }
+  [data-winter="snow"] .header > .headerSnow {
+    display: block;
+    position: absolute;
+    inset: -240px 0 0 36%;
+    z-index: -2;
+    pointer-events: none;
+    background: url("/winter/flurries.svg") right bottom / 216px 240px repeat;
+  }
+  .headerSnow[data-running] {
+    animation: winterHeaderSnow 8s steps(96) infinite;
+  }
+}
+@keyframes winterHeaderSnow {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(240px);
+  }
+}

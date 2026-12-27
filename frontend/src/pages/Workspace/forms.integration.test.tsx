@@ -169,7 +169,7 @@ it("2.12 A-FE-2: a subevent's organizers and then its description save without a
 it("2.12 A-FE-2: a returned registration saves its details and is resubmitted without a conflict", async () => {
   const email = `integration-resubmit-${crypto.randomUUID()}@example.com`;
   const registered = await authApi.register({ email, password: livePassword, surname: "Тестовый", name: "Повторная", patronymic: "", no_patronymic: true,
-    group_number: 301, tg: "@profkom_test", phone: "+79990000000", vk: "https://vk.com/id123", funding: "budget", residence: "Тест" });
+    group_number: 301, tg: "@profkom_test", phone: "+79990000000", vk: "https://vk.com/id123", gender: "male" as const, funding: "budget", residence: "Тест" });
   Cookies.set("access_token", registered.data.access_token);
   const user = await sessionApi.get();
   let application = await membershipApi.registration();

@@ -126,6 +126,7 @@ it("A-ROL-20: an unfinished VK application lists what to fill and preselects no 
   expect(page.container.textContent).toContain("Заполните обязательные поля анкеты на трёх шагах.");
   expect(page.container.textContent).not.toContain("Дождитесь решения");
   await change(field(page.container, "no_patronymic"), "true");
+  await change(field(page.container, "gender"), "female");
   await submit(page.container.querySelector("form")!); await settle();
   expect(field(page.container, "funding").value).toBe("");
 });

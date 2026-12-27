@@ -54,7 +54,7 @@ def value(person, column, masters, archived):
         match = contact_rules.VK_URL.fullmatch(raw) or contact_rules.VK_NAME.fullmatch(raw)
         if match:
             name = match[1]
-            return "https://vk.ru/" + ("id" if name.isdecimal() else "") + name
+            return "@" + ("id" if name.isdecimal() else "") + name
     return raw
 
 

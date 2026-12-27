@@ -34,10 +34,14 @@ it("opens code in a dialog through checked API bytes rather than triggering a do
   expect(page!.container.querySelector("figcaption")?.textContent).toBe("JavaScript");
   expect(click).not.toHaveBeenCalled();
 });
-it("HTML/SVG/JavaScript attachments stay escaped source and cannot create executable frames or nodes", async () => {
+it.each([
+  ["source.html", "text/plain"],
+  ["legacy.html", "text/html"],
+  ["unsafe.svg", "image/svg+xml"],
+])("%s stays escaped source and cannot create executable frames or nodes", async (name, type) => {
   const source = '<svg onload="alert(1)"><script>window.bad = true</script></svg>';
-  vi.spyOn(filesApi, "content").mockResolvedValue(blob(source, "image/svg+xml"));
-  await open(ref("unsafe.svg", "image/svg+xml"));
+  vi.spyOn(filesApi, "content").mockResolvedValue(blob(source, type));
+  await open(ref(name, type));
   expect(page!.container.querySelector("pre code")?.textContent).toBe(source);
   expect(page!.container.querySelector("script, svg, iframe, object, embed")).toBeNull();
   expect(URL.createObjectURL).not.toHaveBeenCalled();

@@ -1,3 +1,4 @@
+import { demoGuideImages } from "../utils/demoData";
 import type { Material } from "../utils/api/contract";
 import type { JournalDocument } from "../utils/api/journal";
 
@@ -8,10 +9,23 @@ type GuideMetadata = Pick<Material, "material_id" | "title" | "description" | "a
 };
 
 // The demo reads the checked-in guides directly. A frontend-only checkout can omit docs.
-const [catalog] = Object.values(import.meta.glob<Record<"overview" | "tracker", GuideMetadata>>("../../../docs/user-guides/catalog.json", { eager: true, import: "default" }));
-const journals = import.meta.glob<JournalDocument>("../../../docs/user-guides/journal/{overview,tracker}.json", { eager: true, import: "default" });
+const [catalog] = Object.values(import.meta.glob<Record<"overview" | "tracker" | "kkr", GuideMetadata>>("../../../docs/user-guides/catalog.json", { eager: true, import: "default" }));
+const journals = import.meta.glob<JournalDocument>("../../../docs/user-guides/journal/{overview,tracker,kkr}.json", { eager: true, import: "default" });
 
-export const demoParticipantGuides: Material[] = catalog ? [catalog.overview, catalog.tracker].flatMap(guide => {
+const images = import.meta.glob<string>("../../../docs/user-guides/images/*.png", { eager: true, import: "default", query: "?url" });
+for (const [path, url] of Object.entries(images)) {
+  const name = path.split("/").pop()!.slice(0, -4);
+  demoGuideImages.set(`file-guide-${name}`, url);
+}
+
+// Preview the tutorial with every training role. Published permissions stay in the catalog.
+const previews: GuideMetadata[] = catalog ? [
+  { ...catalog.overview, description: "Как найти своё подмероприятие, включить уведомления и отправить работу на проверку." },
+  { ...catalog.kkr, audience: "everyone", description: "Мастерам и ответственным — как принять работу, оценить вклад каждого и сверить баллы команды." },
+  { ...catalog.tracker, description: "Как найти поручение, отправить результат на проверку и завести задачу в своей очереди." },
+] : [];
+
+export const demoParticipantGuides: Material[] = previews.flatMap(guide => {
   const document = journals[`../../../docs/user-guides/${guide.source}`];
   if (!document) return [];
 
@@ -43,4 +57,4 @@ export const demoParticipantGuides: Material[] = catalog ? [catalog.overview, ca
       },
     },
   }];
-}) : [];
+});

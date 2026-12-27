@@ -16,18 +16,11 @@ from service_account import visible
 
 BLOCKS = {
     "project1": "бднс зачет zachеt zachet матьпомощь матпомощь профорги профоргиблок",
-    "project2": "фото фотоблок декораторы дизайн техники склад видео видеолаба сценаристы закупки p2b блокит ит it блокit itблок итблок креативнаягруппа кг",
+    "project2": "фото фотоблок декораторы дизайн техники склад видео видеолаба сценаристы закупки спонсоры p2b блокит ит it блокit itблок итблок креативнаягруппа кг",
     "support": "инстаграм instagram инфоблок инстаграмблок",
 }
 PROJECTS = {"project1", "project2"}
 GROUPS = PROJECTS | {"support", "reps"}
-PARENTS = {
-    "деньматематика": "День математика",
-    "посвят": "Посвят",
-    "посвящение": "Посвят",
-    "деньфакультета": "День факультета",
-    "деньфаку": "День факультета",
-}
 
 
 def check(condition, message="Действие недоступно", status=422):
@@ -51,6 +44,7 @@ def day(value):
 
 
 def choices(s, season):
+    event_blocks = []
     for b in s.query(BlockORM).order_by(BlockORM.name):
         meta = meta_for(s, b.name, persist=False)
         if meta.archived_at:
@@ -59,7 +53,7 @@ def choices(s, season):
         for kind, names in BLOCKS.items():
             if name not in names.split():
                 continue
-            yield dict(
+            option = dict(
                 key=kind + ":" + meta.block_id,
                 scope=meta.block_id,
                 kind=kind,
@@ -67,6 +61,10 @@ def choices(s, season):
                 name=b.name,
                 title="Спонсоры" if name == "p2b" else b.name,
             )
+            if kind == "project2":
+                event_blocks.append(option)
+            else:
+                yield option
             if name.startswith("профорги"):
                 yield dict(
                     key="reps:" + meta.block_id,
@@ -79,35 +77,40 @@ def choices(s, season):
     for e in (
         s.query(EventORM).filter_by(season_id=season.season_id).order_by(EventORM.title)
     ):
-        parent = next((v for k, v in PARENTS.items() if k in normalized(e.title)), None)
-        if not parent:
-            continue
-        yield dict(
-            key="main:" + e.event_id,
-            scope=e.event_id,
-            kind="main",
-            section=e.title,
-            name=e.title,
-            title=e.title,
-            parent=parent,
-            day=day(e.starts_at),
+        children = (
+            s.query(SubeventORM).filter_by(event_id=e.event_id)
+            .order_by(SubeventORM.title, SubeventORM.subevent_id).all()
         )
-        for child in (
-            s.query(SubeventORM)
-            .filter_by(event_id=e.event_id)
-            .order_by(SubeventORM.title)
-        ):
+        common = dict(event_id=e.event_id, section=e.title)
+        dates = dict(start=day(e.starts_at), end=day(e.ends_at or e.starts_at))
+        for kind in ("combined", "main"):
+            yield dict(
+                **common, key=kind + ":" + e.event_id, scope=e.event_id,
+                kind=kind, name=e.title, title=e.title, day=dates["start"],
+                **(dict(**dates, subevents=[child.title for child in children])
+                   if kind == "combined" else {}),
+            )
+        for block in event_blocks:
+            yield dict(block, **common, **dates, key=block["key"] + ":" + e.event_id)
+        for child in children:
             meta = s.get(EventWorkspaceMetaORM, ("subevent", child.subevent_id))
             yield dict(
-                key="sub:" + child.subevent_id,
-                scope=child.subevent_id,
-                kind="sub",
-                section=e.title,
-                name=child.title,
-                title=child.title,
-                parent=parent,
+                **common, key="sub:" + child.subevent_id, scope=child.subevent_id,
+                kind="sub", name=child.title, title=child.title,
                 day=day(meta.starts_at if meta else None),
             )
+
+
+def check_formats(options, selected):
+    packages = {}
+    for option in options:
+        if option.get("event_id"):
+            packages.setdefault(option["event_id"], []).append(option)
+    for package in packages.values():
+        keys = {o["key"] for o in package}
+        single = {o["key"] for o in package if o["kind"] == "combined"}
+        check(keys & selected in (set(), single, keys - single),
+              "Выберите один документ или полный комплект мероприятия", 409)
 
 
 def directory(s):
@@ -146,8 +149,10 @@ def rank(people, kind):
     # Reserve the required heads before filling the organizer quota by score.
     for i, p in enumerate(ranked):
         head = i < 3 if kind == "sub" else p["tier"] < 2
+        if kind == "combined":
+            head = head and i < 3
         p["role"] = 0 if head else 2
-    if kind in PROJECTS | {"sub"}:
+    if kind in PROJECTS | {"sub", "combined"}:
         candidates = sorted((p for p in people if p["role"] != 0), key=order)
         for p in candidates[: limit(len(people))]:
             p["role"] = 1
@@ -187,6 +192,15 @@ def snapshot(s, option, season, root, users):
                 scores[uid] = row["total_score"]
                 if row["volunteer_score"] > 0:
                     team.setdefault(uid, (2, "Волонтёр с ККР"))
+    elif k == "combined":
+        # The event projection already consolidates all child scopes by participant.
+        for row in event_kkr.summary("event", scope, root)["people"]:
+            uid = row["user"].user_id
+            scores[uid] = row["total_score"]
+            if "event_leader" in row["roles"]:
+                team[uid] = (0, "Главорг мероприятия")
+            else:
+                team[uid] = (2, "Участник мероприятия")
     elif k == "main":
         for uid in role_holders(s, "event", [scope], ["event_leader"])[
             scope, "event_leader"
@@ -228,9 +242,11 @@ def snapshot(s, option, season, root, users):
     if k == "project1":
         meta = dict(annual=None, term=None)
     if k == "project2":
-        meta = dict(event="", start="", end="")
+        meta = dict(event=option["section"], start=option["start"], end=option["end"])
     if k not in GROUPS:
         meta = {}
+    if k == "combined":
+        meta = dict(start=option["start"], end=option["end"])
     return dict(
         **option,
         season=season.title,

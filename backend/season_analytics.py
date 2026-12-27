@@ -15,6 +15,7 @@ from sqlalchemy.orm import joinedload
 
 import access
 from auth import get_current_user
+from block_work import BlockWorkRoster
 from database import (db, SeasonORM, SeasonSummaryORM, AssignmentORM, TaskORM, TaskTrackerORM, criteria_flags,
     ContributionORM, MeritORM, UserORM, _user_to_ref_dc)
 from domain_models import BlockMetaORM, SummaryVersionORM, AccountArchiveORM
@@ -111,7 +112,13 @@ def snapshot_facts(session, season_id):
     merits = session.query(MeritORM).filter_by(season_id=season_id).all()
     anonymous = {row.user_id: row.anonymous_participant_id for row in session.query(AccountArchiveORM) if row.purged_at}
     participant_ids = {row.assignee_user_id: anonymous.get(row.assignee_user_id) or "participant-" + str(row.assignee_user_id) for row in assignments}
-    facts = _facts(session, tasks, assignments, contributions, merits, participant_ids, _block_maps(session)[0])
+    block_ids, _ = _block_maps(session)
+    facts = _facts(session, tasks, assignments, contributions, merits, participant_ids, block_ids)
+    task_blocks = {
+        task.task_id: block_ids.get(task.scope_id, task.scope_id)
+        for task in tasks.values() if task.scope_kind == "block"
+    }
+    roster = BlockWorkRoster(session, set(task_blocks.values()))
     by_assignment = {row.assignment_id: row for row in assignments}
     # Keep the existing block key readable by earlier releases. Accepted assignments
     # alone omit zero and negative evaluations, whose hours must also stay frozen.
@@ -127,8 +134,14 @@ def snapshot_facts(session, season_id):
             if credit.source_kind != "event_task" and tid not in facts["task_terms"]:
                 facts["task_terms"][tid] = task_terms(session, tasks[tid], metadata[tid])
             key = "block_assessments" if credit.source_kind == "block_task" else "event_assessments"
-            facts[key][credit.contribution_id] = dict(assignment_id=assignment.assignment_id,
-                                                      hours=assignment.hours, evaluation=assignment.evaluation)
+            assessment = dict(assignment_id=assignment.assignment_id, hours=assignment.hours,
+                              evaluation=assignment.evaluation)
+            if credit.source_kind == "block_task" and tid in task_blocks:
+                assessment["external_task"] = roster.is_external(
+                    task_blocks[tid], credit.participant_id, assignment.effective_completed_at,
+                    facts["task_terms"][tid]["closed_at"],
+                )
+            facts[key][credit.contribution_id] = assessment
     return facts
 
 

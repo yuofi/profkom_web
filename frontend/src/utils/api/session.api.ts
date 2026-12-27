@@ -2,9 +2,7 @@ import type { Leadership, Revision, Session } from "./contract";
 import { request } from "./request";
 export const sessionApi = {
   get: () => request<Session>("get", "/session"),
-  acknowledgeSiteTour: () => import.meta.env.DEV
-    ? request<void>("post", "/session/site-tour/acknowledge", {})
-    : Promise.resolve(),
+  acknowledgeSiteTour: () => request<void>("post", "/session/site-tour/acknowledge", {}),
   leadership: () => request<Leadership>("get", "/leadership"),
   transfer: (new_chair_user_id: number, version: Revision) =>
     request<Leadership>("post", "/leadership/transfer", {

@@ -8,6 +8,7 @@ import type { IconName } from "../icons";
 import { PageNavContext, SectionContext, toneStyle, type Tone } from "./sections";
 import s from "./Workspace.module.css";
 import { SectionHomeLink } from "./SectionHomeLink";
+import { HeaderSnow } from "./HeaderSnow";
 /** An icon beside a text: it comes from CSS, so it is not part of the text. */
 export const Glyph = ({ name, className }: { name: IconName; className?: string }) => (
   <span className={clsx("material-symbols-rounded", s.glyph, className)} data-icon={name} aria-hidden="true" />
@@ -43,6 +44,7 @@ export function Page({
           {headerNav}
         </div>
         {actions}
+        <HeaderSnow />
       </header>
       {nav}
       {children}

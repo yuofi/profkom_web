@@ -1,7 +1,6 @@
 from errors import InvalidInput, NotFound
-import json
 from database import db, SeasonORM, EventORM, SubeventORM, BlockORM, UserORM
-from validation import period, hours, assessment, timestamp
+from validation import period, hours, assessment
 from participation import in_scope_at
 import access
 

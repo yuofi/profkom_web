@@ -1,0 +1,132 @@
+.snow {
+  display: none;
+}
+
+/* Clip the moving texture to the viewport, including the horizontal drift.
+   The wrapper stays behind the UI without changing the stacking of menus. */
+@media screen {
+  .snow {
+    display: block;
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: -1;
+  }
+  .snow::before {
+    content: "";
+    position: absolute;
+    inset: -240px -6px 0;
+    background: url("/winter/flurries.svg") repeat;
+    opacity: 0.46;
+  }
+}
+
+@media (forced-colors: active) {
+  .snow {
+    display: none;
+  }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Travel one tile per cycle. Each half takes 48 steps in four seconds. */
+  .snow[data-running]::before {
+    animation: pageSnow 8s steps(48) infinite;
+  }
+}
+
+@keyframes pageSnow {
+  from {
+    transform: translate3d(-6px, 0, 0);
+  }
+  50% {
+    transform: translate3d(6px, 120px, 0);
+  }
+  to {
+    transform: translate3d(-6px, 240px, 0);
+  }
+}
+
+.setting {
+  margin: 7px 3px 4px;
+  min-width: 0;
+  color: color-mix(in srgb, var(--on-surface) 75%, transparent);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.28;
+  text-align: left;
+}
+
+.title {
+  margin: 0 0 9px 9px;
+}
+
+.group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  gap: 2px;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-surface) 10%, transparent);
+  background: var(--surface-container);
+}
+
+.group button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 0;
+  border: 0;
+  border-radius: 13px;
+  color: var(--outline-variant);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.group svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+}
+
+.group button:hover {
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+}
+.group button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.group button[aria-pressed="true"] {
+  color: color-mix(in srgb, var(--accent-sky) 18%, black);
+  background: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--accent-sky) 40%, white),
+    var(--accent-sky)
+  );
+  font-weight: 500;
+}
+
+.setting small {
+  display: block;
+  margin: 6px 9px;
+  font-size: 12px;
+}
+
+@media (max-width: 960px) {
+  .setting {
+    margin: 5px 5px 3px;
+  }
+  .group {
+    background: var(--surface);
+  }
+}
+
+@media (forced-colors: active) {
+  .group button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+}

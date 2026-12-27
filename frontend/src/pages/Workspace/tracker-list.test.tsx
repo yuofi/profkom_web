@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -288,12 +288,16 @@ it("from 1360 px the key column fits the page's longest key and a date column wi
   ], next_cursor: null, total: 2, scopes: [], assignees: [] }));
   const table = page!.container.querySelector<HTMLTableElement>('table[aria-label="Список задач"]')!;
   expect(table.style.getPropertyValue("--key-chars")).toBe("11");expect(table.hasAttribute("data-year-deadline")).toBe(true);expect(table.hasAttribute("data-year-updated")).toBe(false);
-  const css = readFileSync(`${__dirname}/TrackerList.module.css`, "utf8");
-  const wide = css.match(/@media \(min-width: 1360px\) \{([^@]*)\}/)?.[1] ?? "";
-  // 104 px of type, priority and star beside the key, 7.6 px a character: SCHOOL-1180 gets 188 px, a short key keeps 150.
-  expect(wide).toMatch(/\.table \.colKey \{ width: clamp\(150px, calc\(104px \+ var\(--key-chars, 0\) \* 7\.6px\), 220px\); \}/);
-  expect(wide).toMatch(/\.table\[data-year-deadline\] \.colDeadline, \.table\[data-year-updated\] \.colUpdated \{ width: 114px; \}/);
-  expect(wide).toMatch(/\.table :is\(td\.deadline, td\.updated\) time \{ white-space: nowrap; \}/);
+  const css = readCss(`${__dirname}/TrackerList.module.css`);
+  const wide = "@media (min-width: 1360px)";
+  // SCHOOL-1180 gets 188px, a short key keeps 150px.
+  expect(css.rule(".table .colKey", wide).width).toBe(
+    "clamp(150px, calc(104px + var(--key-chars, 0) * 7.6px), 220px)",
+  );
+  expect(css.rule(".table[data-year-deadline] .colDeadline", wide).width).toBe("114px");
+  expect(css.rule(".table[data-year-updated] .colUpdated", wide).width).toBe("114px");
+  const dates = ".table :is(td.deadline, td.updated) time";
+  expect(css.rule(dates, wide)["white-space"]).toBe("nowrap");
 });
 it("D-02: the key cell is one row of type, priority, key and star, the key and its star wrapping together", async () => {
   await mount();
@@ -303,19 +307,46 @@ it("D-02: the key cell is one row of type, priority, key and star, the key and i
   expect(name.querySelector("[class*='keyText']")?.textContent).toBe("TASK-17");expect(name.querySelector('button[aria-label^="Добавить в избранное"], button[aria-label^="Убрать из избранного"]')).not.toBeNull();
 });
 it("D-02: on a phone the deadline closes the people row, and joins the key row from 480 px", () => {
-  const css = readFileSync(`${__dirname}/TrackerList.module.css`, "utf8");
-  const phone = css.slice(css.indexOf("@media (max-width: 768px)"));
-  expect(phone).toMatch(/\.table tbody tr \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto auto;/);
-  expect(phone).toMatch(/\.status \{ grid-column: 2 \/ 4; grid-row: 1; justify-self: end;/);
-  expect(phone).toMatch(/\.assignees \{ grid-column: 1 \/ 3; grid-row: 3; \}/);
-  expect(phone).toMatch(/\.deadline \{ grid-column: 3; grid-row: 3; align-self: center; justify-self: end;/);
-  expect(phone).not.toMatch(/content: "Дедлайн · "/);
-  const wide = css.match(/@media\(min-width:480px\) and \(max-width:768px\) \{([^\n]*)\}/)?.[1] ?? "";
-  expect(wide).toMatch(/\.deadline \{ grid-column:2;grid-row:1; \}/);expect(wide).toMatch(/\.status \{ grid-column:3; \}/);expect(wide).toMatch(/\.assignees \{ grid-column:1 \/ -1; \}/);
+  const css = readCss(`${__dirname}/TrackerList.module.css`);
+  const phone = "@media (max-width: 768px)";
+  const columns = css.rule(".table tbody tr", phone)["grid-template-columns"];
+  expect(columns).toBe("minmax(0, 1fr) auto auto");
+  expect(css.rule(".status", phone)).toMatchObject({
+    "grid-column": "2 / 4",
+    "grid-row": "1",
+    "justify-self": "end",
+  });
+  expect(css.rule(".assignees", phone)).toMatchObject({ "grid-column": "1 / 3", "grid-row": "3" });
+  expect(css.rule(".deadline", phone)).toMatchObject({
+    "grid-column": "3",
+    "grid-row": "3",
+    "align-self": "center",
+    "justify-self": "end",
+  });
+
+  const widePhone = "@media (min-width: 480px) and (max-width: 768px)";
+  expect(css.rule(".deadline", widePhone)).toMatchObject({ "grid-column": "2", "grid-row": "1" });
+  expect(css.rule(".status", widePhone)["grid-column"]).toBe("3");
+  expect(css.rule(".assignees", widePhone)["grid-column"]).toBe("1 / -1");
+  // Both media queries match at 480–768px. The wider layout must win.
+  const deadlineRows = css.rules
+    .filter(({ selector, declarations }) => selector === ".deadline" && declarations["grid-row"])
+    .map(({ scope }) => scope);
+  expect(deadlineRows.indexOf(widePhone)).toBeGreaterThan(deadlineRows.indexOf(phone));
+  for (const { scope, declarations } of css.rules) {
+    if (scope === phone || scope === widePhone) {
+      expect(declarations.content).not.toBe('"Дедлайн · "');
+    }
+    expect(declarations).not.toMatchObject({ order: "-1", flex: "1 0 100%" });
+    expect(scope).not.toContain("min-width: 1441px");
+  }
+
   // Desktop: one key line at every width, short dates on one line, one width set.
-  expect(css).not.toMatch(/order:-1;flex:1 0 100%/);expect(css).not.toMatch(/min-width: 1441px/);
-  expect(css).toMatch(/@media \(min-width: 769px\) \{ \.table :is\(td\.deadline, td\.updated\) time:not\(\[data-full\]\) \{ white-space: nowrap; \} \}/);
-  expect(css).toMatch(/\.table \.colKey \{ width: 150px; \}.*\.table \.colDeadline \{ width: 84px; \}.*\.table \.colUpdated \{ width: 84px; \}/);
+  const dates = ".table :is(td.deadline, td.updated) time:not([data-full])";
+  expect(css.rule(dates, "@media (min-width: 769px)")["white-space"]).toBe("nowrap");
+  expect(css.rule(".table .colKey").width).toBe("150px");
+  expect(css.rule(".table .colDeadline").width).toBe("84px");
+  expect(css.rule(".table .colUpdated").width).toBe("84px");
 });
 
 it("keeps the current rows and paging in place while the next page loads", async () => {

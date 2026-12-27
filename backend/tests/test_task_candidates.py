@@ -182,5 +182,9 @@ def test_private_queue_reader_invites_guest_to_only_one_task(client, work, make_
     assert client.get("/api/tasks", params={"queue_id": queue["queue_id"]}, headers=guest.headers).status_code == 403
     repeated = ok(client.post(invite, headers=reader.headers, json={"expected_revision": added["revision"]}))
     assert repeated["revision"] == added["revision"]
-    ok(client.post(f"{path}/unwatch", headers=guest.headers, json={"expected_revision": added["revision"]}))
+    left = ok(client.post(f"{path}/unwatch", headers=guest.headers, json={
+        "expected_revision": added["revision"],
+    }))
+    # This response contains the updated roster even though the next GET is denied.
+    assert left["watchers"] == [] and left["revision"] == added["revision"] + 1
     assert client.get(path, headers=guest.headers).status_code == 404

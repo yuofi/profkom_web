@@ -322,3 +322,19 @@ it("filters gender through the request body and respects manual selection and Ex
   expect(sheet.mock.calls[0][1]).toEqual(["name", "group_number", "email", "tg", "vk"]);
   expect(page.container.querySelector("dialog [role=alert]")).not.toBeNull();
 });
+
+it.each(["VK", "Telegram"])("separates %s handles with spaces in both clipboard paths", async label => {
+  mock = installMockTransport("organizer", { delay: 0 });
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error("disabled"));
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  vi.spyOn(directoryApi, "copyColumn").mockResolvedValue({ values: ["@first", "@second"] });
+  page = await mountWorkspace(<DirectoryPage />, { role: "organizer" });
+  await waitForPage(page);
+  await button("Экспорт контактов");
+  const input = [...page.container.querySelectorAll("dialog label")].find(node => node.textContent === label)!.querySelector("input")!;
+  await act(async () => input.click());
+  await button("Скопировать");
+  expect(writeText).toHaveBeenCalledWith("@first @second");
+  await button("Скопировать");
+  expect(page.container.querySelector<HTMLTextAreaElement>("dialog textarea")?.value).toBe("@first @second");
+});

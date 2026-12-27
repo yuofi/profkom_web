@@ -96,7 +96,6 @@ type PreviewExamples = {
 type PreviewContext = {
   participation?: Participation;
   teams?: readonly SiteTourLeadershipTeam[];
-  canCreateTask?: boolean;
 };
 
 const noContext: PreviewContext = {};
@@ -168,8 +167,7 @@ export function buildSiteTourPreview(actual: Session, role: SiteTourPreviewRole,
     // This projection belongs only to the guide's step builder. The app keeps the authenticated root.
     session: { user_id: actual.user_id, account_state: actual.account_state, registration_status: actual.registration_status,
       service_account: false, capabilities, assignments },
-    context: { participation, teams, canCreateTask: role === "chair" || role === "chair_deputy" ||
-      teams.some(({ team }) => can(team, "create_task")) },
+    context: { participation, teams },
   };
 }
 

@@ -1,7 +1,7 @@
 """Read-only season-close blockers shared by readiness and the actual command."""
 from sqlalchemy.orm import joinedload
 
-from database import db, SeasonORM, TaskORM, TaskTrackerORM, AssignmentORM, EventORM, SubeventORM, ReportORM, UserORM, UNRESOLVED_STATUSES, _user_ref_with_avatar
+from database import SeasonORM, TaskORM, TaskTrackerORM, AssignmentORM, EventORM, SubeventORM, ReportORM, UserORM, UNRESOLVED_STATUSES, _user_ref_with_avatar
 
 def blockers(session, row, actor=None):
     season_id = row.season_id

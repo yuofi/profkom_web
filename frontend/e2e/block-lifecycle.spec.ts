@@ -96,7 +96,8 @@ test("block task can be created without a season and closes through one explicit
     }
     const data: Record<string, unknown> = {
       "/session": f.session, "/profile/me": f.profile, "/task-queues": { ...empty, items: [queue] },
-      [`/task-queues/${queue.queue_id}`]: queue, [`/tasks/${task.task_id}`]: task, [`/tasks/${task.task_key}`]: task,
+      [`/task-queues/${queue.queue_id}`]: queue, [`/tasks/${task.task_id}`]: task,
+      [`/tasks/${task.task_key}`]: task,
       "/seasons": { ...empty, items: [season] }, "/blocks": f.blocks,
       "/notifications": empty, "/notifications/unread-count": { count: 0 }, "/contacts": [],
       "/events": empty, "/tasks": empty, "/block-requests": empty,
@@ -112,7 +113,7 @@ test("block task can be created without a season and closes through one explicit
   await page.getByRole("button", { name: "Создать задачу", exact: true }).click();
   await expect.poll(() => posted.length).toBe(1);
   expect(posted[0].season_id).toBeNull();
-  await expect(page).toHaveURL(`/tasks/${task.task_key}`);
+  await expect(page).toHaveURL(new RegExp(`/tasks/${task.task_key}$`));
   const parameters = page.locator('details').filter({ has: page.locator("summary", { hasText: "Параметры" }) });
   if (!await parameters.getAttribute("open").then(v => v !== null)) await parameters.locator("summary").click();
   await expect(page.getByText("Укажите сезон до закрытия", { exact: true })).toBeVisible();

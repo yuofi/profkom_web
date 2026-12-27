@@ -27,7 +27,12 @@
 }
 /* Large and in two groups: easy to compare with what the bot shows or to retype. */
 .code {
-  font: 600 32px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font:
+    600 32px/1.2 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
   letter-spacing: 0.12em;
   color: var(--primary);
   white-space: nowrap;

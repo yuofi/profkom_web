@@ -1,8 +1,7 @@
-"""Website feedback, private diagnostics and a dedicated WEBSUPPORT queue."""
+"""Private intake for website feedback and achievement ideas."""
 from __future__ import annotations
 
 import base64
-from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -25,6 +24,11 @@ from registration import audit, version
 from validation import Command
 from read_context import cached
 from settings import settings
+
+WEB_CONFIG = 1
+IDEAS_CONFIG = 2
+IDEA_KIND = "achievement"
+IDEAS_KEY = "ACHIEVEMENTS"
 
 
 def now():
@@ -53,8 +57,8 @@ def _active(session, uid):
     return bool(user and not user.banned and user.account_state == "active")
 
 
-def _config(session):
-    return session.get(SupportConfigORM, 1)
+def _config(session, config_id=WEB_CONFIG):
+    return session.get(SupportConfigORM, config_id)
 
 
 def _leaders(session, current_only=False):
@@ -66,7 +70,15 @@ def _leaders(session, current_only=False):
     result = {block.master_user_id}
     master = session.query(RoleAssignmentORM).filter_by(scope_kind="block", scope_id=block.name, role="master", user_id=block.master_user_id).first()
     if master:
-        result.update(row.user_id for row in session.query(RoleAssignmentORM).filter_by(scope_kind="block", scope_id=block.name, role="deputy_master", principal_assignment_id=master.role_assignment_id))
+        result.update(
+            row.user_id
+            for row in session.query(RoleAssignmentORM).filter_by(
+                scope_kind="block",
+                scope_id=block.name,
+                role="deputy_master",
+                principal_assignment_id=master.role_assignment_id,
+            )
+        )
     return {uid for uid in result if _active(session, uid)}
 
 
@@ -85,22 +97,31 @@ def is_staff(session, uid):
     return uid in _leaders(session) or bool(assignment and assignment.active)
 
 
-def support_queue_id(session):
+def support_queue_ids(session):
     def load():
-        config = _config(session)
-        return config.queue_id if config else None
-    return cached(session,"support.queue_id",None,load,copy_result=False)
+        rows = session.query(SupportConfigORM.queue_id).filter(
+            SupportConfigORM.config_id.in_((WEB_CONFIG, IDEAS_CONFIG)))
+        return frozenset(qid for (qid,) in rows if qid)
+    return cached(session, "support.queue_ids", None, load, copy_result=False)
 
 
 def is_support_queue(session, queue):
-    target = support_queue_id(session)
-    return bool(target and queue and queue.queue_id == target)
+    return bool(queue and queue.queue_id in support_queue_ids(session))
 
 
 def owns_task(session, task_id, uid):
     # This ACL needs existence only; diagnostics and screenshot blobs never need
     # to be materialized just to decide access to a tracker reference.
-    return cached(session,"support.owns_task",(task_id,uid),lambda:bool(_active(session, uid) and session.query(FeedbackORM.report_id).filter_by(task_id=task_id, user_id=uid).first()),copy_result=False)
+    return cached(
+        session,
+        "support.owns_task",
+        (task_id, uid),
+        lambda: bool(
+            _active(session, uid)
+            and session.query(FeedbackORM.report_id).filter_by(task_id=task_id, user_id=uid).first()
+        ),
+        copy_result=False,
+    )
 
 
 def is_support_task(session, task):
@@ -117,9 +138,12 @@ def context(uid):
         config = _config(session)
         system_editor = _system_editor(uid)
         manager = uid in _leaders(session,current_only=True) or system_editor
+        staff = is_staff(session, uid)
+        ideas = _config(session, IDEAS_CONFIG) if staff else None
         return dict(configured=bool(config and config.queue_id), revision=config.revision if config else 1,
                     block_id=config.block_id if config else None, queue_id=config.queue_id if config else None,
-                    can_configure=system_editor, can_manage_staff=manager, can_triage=is_staff(session, uid),
+                    ideas_queue_id=ideas.queue_id if ideas else None,
+                    can_configure=system_editor, can_manage_staff=manager, can_triage=staff,
                     staff_user_ids=[row.user_id for row in session.query(SupportStaffORM).filter_by(active=True)] if manager else [])
 
 
@@ -277,7 +301,7 @@ def configure(uid, payload):
         require_active(session,meta.block_id)
         config = _config(session)
         if not config:
-            config = SupportConfigORM(config_id=1, revision=1)
+            config = SupportConfigORM(config_id=WEB_CONFIG, revision=1)
             session.add(config)
         version(config, payload.expected_revision)
         if config.block_id != meta.block_id or not config.queue_id:
@@ -332,21 +356,57 @@ def set_staff(uid, payload):
     return context(uid)
 
 
-def _accepts_reports(session, config=None):
-    config = config or _config(session)
+def provision_ideas_queue(uid):
+    """Explicit, idempotent operator command. Never adopt another team's queue by key."""
+    from database import TaskQueueKeyAliasORM
+    from service_account import is_service_id
+
+    with db.atomic(), db._session() as session:
+        if not is_service_id(uid) or not _active(session, uid):
+            raise Forbidden("The service account is required")
+        existing = _config(session, IDEAS_CONFIG)
+        if existing:
+            if not _accepts_reports(session, existing):
+                raise Conflict("The achievement queue configuration is unavailable")
+            return existing.queue_id
+        block = session.get(BlockORM, access.IT_BLOCK)
+        meta = session.query(BlockMetaORM).filter_by(legacy_name=access.IT_BLOCK).one_or_none()
+        if not block or not meta or meta.archived_at or not _active(session, block.master_user_id):
+            raise InvalidInput("An active IT block and master are required")
+        if (session.query(TaskQueueORM).filter_by(key=IDEAS_KEY).first()
+                or session.get(TaskQueueKeyAliasORM, IDEAS_KEY)):
+            raise Conflict("The achievement queue key is already in use", "queue_key_conflict")
+        queue = TaskQueueORM(queue_id="queue-" + str(uuid.uuid4()), name="Предложения ачивок",
+                             key=IDEAS_KEY, scope_kind="block", scope_id=block.name,
+                             owner_user_id=block.master_user_id, is_private=True, is_default=False,
+                             next_task_number=1, revision=1, created_at=now().isoformat())
+        session.add(queue)
+        session.flush()
+        session.add(SupportConfigORM(config_id=IDEAS_CONFIG, block_id=meta.block_id,
+                                     queue_id=queue.queue_id, revision=1))
+        audit(session, "support", "achievement_ideas", uid, "Создание очереди предложений ачивок",
+              {}, {"block_id": meta.block_id, "queue_id": queue.queue_id})
+        return queue.queue_id
+
+
+def _accepts_reports(session, config):
     if not config or not config.queue_id or not config.block_id:
         return False
     meta = session.get(BlockMetaORM,config.block_id)
     queue = session.get(TaskQueueORM,config.queue_id)
-    return bool(meta and not meta.archived_at and queue)
+    return bool(meta and not meta.archived_at and queue and not queue.deleted_at
+                and (config.config_id != IDEAS_CONFIG or
+                     (queue.key == IDEAS_KEY and queue.is_private and queue.scope_kind == "block"
+                      and queue.scope_id == meta.legacy_name)))
 
 
-def _auto_assign_report_task(session, task, meta):
+def _auto_assign_report_task(session, task, meta, *, suggestion=False):
     from database import _user_to_ref_dc
     from task_roster import add_initial_assignee
     from tracker_collaboration import add_mention_comment
 
-    uid = settings.SUPPORT_DEFAULT_ASSIGNEE_USER_ID
+    uid = (settings.ACHIEVEMENT_IDEAS_ASSIGNEE_USER_ID if suggestion
+           else settings.SUPPORT_DEFAULT_ASSIGNEE_USER_ID)
     if uid is None or not is_staff(session, uid):
         return
     user = session.get(UserORM, uid)
@@ -360,14 +420,16 @@ def _auto_assign_report_task(session, task, meta):
     meta.public_revisions_json = json.dumps({assignment_id: 1})
     display_name = " ".join(_user_to_ref_dc(user).display_name.split())
     label = re.sub(r"([\[\]\\])", r"\\\1", display_name)
-    add_mention_comment(session, task, sender,
-        f"[{label}](/contacts/{uid}), создан новый запрос в поддержку, обрати внимание.", [uid])
+    message = ("посмотри новое предложение ачивки." if suggestion
+               else "создан новый запрос в поддержку, обрати внимание.")
+    add_mention_comment(session, task, sender, f"[{label}](/contacts/{uid}), {message}", [uid])
 
 
 def _task_for_report(session, report):
     if report.task_id:
         return
-    config = _config(session)
+    suggestion = report.kind == IDEA_KIND
+    config = _config(session, IDEAS_CONFIG if suggestion else WEB_CONFIG)
     queue = session.get(TaskQueueORM, config.queue_id) if config and config.queue_id else None
     if not queue or not _accepts_reports(session,config):
         return
@@ -396,7 +458,16 @@ def _task_for_report(session, report):
     report.task_id, report.state = task_id, "linked"
     report.attempts += 1
     session.flush()
-    _auto_assign_report_task(session, task, meta)
+    _auto_assign_report_task(session, task, meta, suggestion=suggestion)
+
+
+def _pending_reports(session):
+    kinds = []
+    if _accepts_reports(session, _config(session)):
+        kinds.extend(("bug", "feature"))
+    if _accepts_reports(session, _config(session, IDEAS_CONFIG)):
+        kinds.append(IDEA_KIND)
+    return session.query(FeedbackORM).filter(FeedbackORM.state == "pending", FeedbackORM.kind.in_(kinds))
 
 
 def _outbox_due(session):
@@ -406,7 +477,7 @@ def _outbox_due(session):
     return bool(
         session.query(FeedbackORM.report_id).filter(FeedbackORM.diagnostics_expires_at <= cutoff, or_(
             FeedbackORM.diagnostics_json.isnot(None), FeedbackORM.screenshot.isnot(None), FeedbackORM.contact.isnot(None))).first()
-        or (_accepts_reports(session) and session.query(FeedbackORM.report_id).filter_by(state="pending").first())
+        or _pending_reports(session).with_entities(FeedbackORM.report_id).first()
         or session.query(FeedbackRateORM.key).filter(FeedbackRateORM.window < int(now().timestamp()) // 60 - 1440).first())
 
 
@@ -424,7 +495,7 @@ def retry_pending():
             session.query(FeedbackImageORM).filter(FeedbackImageORM.report_id.in_(expired)).delete(synchronize_session=False)
             session.query(FeedbackORM).filter(FeedbackORM.diagnostics_expires_at <= cutoff).update(
                 {FeedbackORM.diagnostics_json: None, FeedbackORM.screenshot: None, FeedbackORM.contact: None}, synchronize_session=False)
-            pending = session.query(FeedbackORM).filter_by(state="pending").order_by(FeedbackORM.attempts, FeedbackORM.created_at).limit(25).all()
+            pending = _pending_reports(session).order_by(FeedbackORM.attempts, FeedbackORM.created_at).limit(25).all()
             for report in pending:
                 # Advance outside the savepoint: a failing report must yield to later reports.
                 report.attempts += 1
@@ -456,14 +527,18 @@ def name_system_user(session, user_id):
         session.flush()
 
 
-def create_feedback(uid, payload, client_host):
+def create_feedback(uid, payload, client_host, *, achievement_idea=False):
     with db._session() as session:
         uid = uid if _active(session, uid) else None
+        if achievement_idea and uid is None:
+            raise Forbidden("An active account is required to suggest an achievement")
+        # Only the collection route can choose this kind. Preserve it across edits and retries.
+        kind = IDEA_KIND if achievement_idea else payload.kind
         # Preserve the digest of requests sent by the one-image client.
         digest = hashlib.sha256(payload.model_dump_json(exclude=None if payload.screenshots else {"screenshots"}).encode()).hexdigest()
         previous = session.query(FeedbackORM).filter_by(idempotency_key=payload.idempotency_key).first()
         if previous:
-            if previous.user_id != uid or previous.request_hash != digest:
+            if previous.user_id != uid or previous.request_hash != digest or previous.kind != kind:
                 raise Conflict("Idempotency key has already been used", "feedback_duplicate_key")
             return receipt(session, previous)
         window = int(now().timestamp()) // 60
@@ -477,7 +552,7 @@ def create_feedback(uid, payload, client_host):
         if rate.count >= 10:
             raise HTTPException(429, "Too many feedback reports; try again later", headers={"Retry-After": "60"})
         rate.count += 1
-        report = FeedbackORM(report_id="feedback-" + str(uuid.uuid4()), user_id=uid, kind=payload.kind,
+        report = FeedbackORM(report_id="feedback-" + str(uuid.uuid4()), user_id=uid, kind=kind,
                              title=payload.title, body=payload.body, contact=payload.contact,
                              diagnostics_json=payload.diagnostics.model_dump_json() if payload.diagnostics else None,
                              screenshot=payload.screenshots[0] if payload.screenshots else payload.screenshot,
@@ -507,8 +582,9 @@ def receipt(session, report, known=None):
     else:
         task = session.get(TaskORM, report.task_id) if report.task_id else None
         meta = session.query(TaskTrackerORM).filter_by(task_id=report.task_id).first() if task else None
+    prefix = IDEAS_KEY if report.kind == IDEA_KIND else "WEBSUPPORT"
     return dict(report_id=report.report_id, state=report.state, kind=report.kind, revision=report.revision,
-                task_id=report.task_id, task_key=f"WEBSUPPORT-{meta.queue_number}" if meta else None,
+                task_id=report.task_id, task_key=f"{prefix}-{meta.queue_number}" if meta else None,
                 diagnostics_expires_at=report.diagnostics_expires_at)
 
 
@@ -534,6 +610,7 @@ def _report_page(session, cursor):
     from sqlalchemy import and_, or_
     from sqlalchemy.orm import defer
     key = lambda row: (row.created_at, row.report_id)
+    reports = session.query(FeedbackORM).filter(FeedbackORM.kind != IDEA_KIND)
     last = None
     if cursor is not None:
         try:
@@ -541,8 +618,8 @@ def _report_page(session, cursor):
         except (ValueError, TypeError, UnicodeError):
             last = None
         if not (isinstance(last, list) and len(last) == 2 and all(isinstance(v, str) for v in last)):
-            return cursor_page(session.query(FeedbackORM).all(), key, cursor, descending=True)
-    query = session.query(FeedbackORM).options(defer(FeedbackORM.screenshot), defer(FeedbackORM.diagnostics_json))
+            return cursor_page(reports.all(), key, cursor, descending=True)
+    query = reports.options(defer(FeedbackORM.screenshot), defer(FeedbackORM.diagnostics_json))
     if last is not None:
         query = query.filter(or_(FeedbackORM.created_at < last[0],
                                  and_(FeedbackORM.created_at == last[0], FeedbackORM.report_id < last[1])))
@@ -630,10 +707,24 @@ def register_routes(router):
                 first = session.query(FeedbackORM.screenshot.isnot(None)).filter_by(report_id=report.report_id).scalar()
                 if first:
                     screenshot_count = 1 + session.query(FeedbackImageORM.position).filter_by(report_id=report.report_id).count()
-            return dict(**receipt(session, report), can_triage=staff, diagnostics_expired=expired,
-                        diagnostics=json.loads(report.diagnostics_json) if staff and not expired and report.diagnostics_json else None,
-                        has_screenshot=bool(screenshot_count), screenshot_count=screenshot_count,
-                        notes=[dict(note_id=note.note_id, body=note.body, created_at=note.created_at) for note in session.query(SupportNoteORM).filter_by(report_id=report.report_id).order_by(SupportNoteORM.created_at)] if staff else [])
+            return dict(
+                **receipt(session, report),
+                can_triage=staff,
+                diagnostics_expired=expired,
+                diagnostics=json.loads(report.diagnostics_json)
+                if staff and not expired and report.diagnostics_json
+                else None,
+                has_screenshot=bool(screenshot_count),
+                screenshot_count=screenshot_count,
+                notes=[
+                    dict(note_id=note.note_id, body=note.body, created_at=note.created_at)
+                    for note in session.query(SupportNoteORM)
+                    .filter_by(report_id=report.report_id)
+                    .order_by(SupportNoteORM.created_at)
+                ]
+                if staff
+                else [],
+            )
 
     @router.post("/support/tasks/{task_id}/notes")
     def add_note(task_id: str, payload: NoteIn, cur=Depends(get_current_user)):

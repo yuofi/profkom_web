@@ -25,7 +25,7 @@ from database import (db, SessionLocal, engine, TaskORM, AssignmentORM, Submissi
 from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict, season_closed
 from read_context import orm_rows, orm_get, cached
 
-from tracker_status import BACKLOG, BACKLOG_STATUSES, STATUSES, TERMINAL_STATUSES, LABELS, assignment_status_as_public, public_status
+from tracker_status import BACKLOG, BACKLOG_STATUSES, STATUSES, TERMINAL_STATUSES, assignment_status_as_public, public_status
 ACTIVE = {"assigned", "in_progress", "help_required", "submitted", "needs_revision"}
 PUBLIC_ACTIVE = {"open", "in_progress", "completed"}
 
@@ -107,8 +107,27 @@ def metadata(session, task, queue=None):
 
 def activity(session, task, kind, actor, description, *, at=None, before=None, after=None, changes=None):
     at=at or now();meta=metadata(session,task);meta.public_updated_at=at
-    session.add(TaskActivityORM(event_id="activity-"+str(uuid.uuid4()),task_id=task.task_id,
-        kind=kind,actor_user_id=actor,created_at=at,description=description,from_status=before,to_status=after,changes_json=json.dumps(changes or ([dict(field="status",label="Статус",before=before,after=after)] if before is not None or after is not None else []),ensure_ascii=False)))
+    session.add(
+        TaskActivityORM(
+            event_id="activity-" + str(uuid.uuid4()),
+            task_id=task.task_id,
+            kind=kind,
+            actor_user_id=actor,
+            created_at=at,
+            description=description,
+            from_status=before,
+            to_status=after,
+            changes_json=json.dumps(
+                changes
+                or (
+                    [dict(field="status", label="Статус", before=before, after=after)]
+                    if before is not None or after is not None
+                    else []
+                ),
+                ensure_ascii=False,
+            ),
+        )
+    )
 
 
 def seed_existing():
@@ -202,7 +221,16 @@ def install_activity_hooks():
                         hist=inspect(obj).attrs.files_json.history
                         before=json.loads(hist.deleted[0] if hist.deleted else '[]')
                         after=json.loads(obj.files_json or '[]')
-                        if before!=after:changes.append(dict(field="comment_attachments",label="Вложения комментария",comment_id=obj.comment_id,before=_file_refs(session,before),after=_file_refs(session,after)))
+                        if before != after:
+                            changes.append(
+                                dict(
+                                    field="comment_attachments",
+                                    label="Вложения комментария",
+                                    comment_id=obj.comment_id,
+                                    before=_file_refs(session, before),
+                                    after=_file_refs(session, after),
+                                )
+                            )
                     if changes:activity(session,task,"comment_edited",actor,"Комментарий отредактирован",at=obj.updated_at,changes=changes)
             # Assignment outcomes/inputs are private accounting. No raw status is
             # reaggregated into public Task workflow after its migration baseline.
@@ -311,7 +339,15 @@ def enrich_task(session,task,result,uid,facts=None):
     result.created_by=work_author(session,task.created_by_user_id)
     result.created_at=task.created_at
     result.updated_at=meta.public_updated_at
-    owner=session.get(BlockORM,task.scope_id) if task.scope_kind=="block" else session.get(SubeventORM,task.scope_id) if task.scope_kind=="subevent" else session.get(EventORM,task.scope_id) if task.scope_kind=="event" else None
+    owner = (
+        session.get(BlockORM, task.scope_id)
+        if task.scope_kind == "block"
+        else session.get(SubeventORM, task.scope_id)
+        if task.scope_kind == "subevent"
+        else session.get(EventORM, task.scope_id)
+        if task.scope_kind == "event"
+        else None
+    )
     result.scope_title=(owner.name if task.scope_kind=="block" else owner.title) if owner else "Работа председателя" if task.scope_kind=="chair" else queue.name if queue else "Команда"
     from membership import block_avatar_url
     from domain_models import BlockMetaORM
@@ -324,7 +360,19 @@ def enrich_task(session,task,result,uid,facts=None):
     result.submissions=[_submission_dict(session,row) for row in rows]
     if not rows:
         aids=[a.assignment_id for a in participants(session,task.task_id)]
-        old=orm_rows(session,"task.legacy_submissions",tuple(aids),lambda:session.query(SubmissionORM).filter(SubmissionORM.assignment_id.in_(aids)).order_by(SubmissionORM.submitted_at).all()) if aids else []
+        old = (
+            orm_rows(
+                session,
+                "task.legacy_submissions",
+                tuple(aids),
+                lambda: session.query(SubmissionORM)
+                .filter(SubmissionORM.assignment_id.in_(aids))
+                .order_by(SubmissionORM.submitted_at)
+                .all(),
+            )
+            if aids
+            else []
+        )
         result.submissions=[_submission_dict(session,row,False) for row in old]
     if uid:
         state=task_state(session,task)
@@ -361,7 +409,19 @@ def enrich_task(session,task,result,uid,facts=None):
             from service_account import is_service_id
             outsider=is_service_id(uid)
             if result.status!="cancelled" and (not member or member.role!="assignee") and not new_row and not outsider:result.capabilities.append("join_task")
-            if result.status!="cancelled" and can_change_status(session,task,uid,"in_progress",facts) and (not member or member.role!="assignee" or meta.status!="in_progress" or meta.legacy_mixed_statuses) and not new_row and not outsider:result.capabilities.append("take_task")
+            if (
+                result.status != "cancelled"
+                and can_change_status(session, task, uid, "in_progress", facts)
+                and (
+                    not member
+                    or member.role != "assignee"
+                    or meta.status != "in_progress"
+                    or meta.legacy_mixed_statuses
+                )
+                and not new_row
+                and not outsider
+            ):
+                result.capabilities.append("take_task")
             if (not member or member.role not in {"assignee","watcher"}) and not outsider:result.capabilities.append("watch_task")
             if member and member.role=="watcher":result.capabilities.append("unwatch_task")
             manages_roster = can_manage_task_roster(session,task,uid,facts)
@@ -386,7 +446,30 @@ def enrich_task(session,task,result,uid,facts=None):
                      "start_task", "resume_task", "submit_task_result"}
         result.capabilities = [cap for cap in result.capabilities if cap not in work_caps]
     if facts.control() if facts else is_control_task(session,task.task_id):
-        result.capabilities=[cap for cap in result.capabilities if cap not in {"view_assessment_inputs","edit_assessment_inputs","edit_task","edit_task_description","attach_task_file","review_task","join_task","take_task","watch_task","unwatch_task","assign_task_participants","remove_task_watcher","remove_task_assignee","change_task_status","start_task","resume_task","submit_task_result"}]
+        result.capabilities = [
+            cap
+            for cap in result.capabilities
+            if cap
+            not in {
+                "view_assessment_inputs",
+                "edit_assessment_inputs",
+                "edit_task",
+                "edit_task_description",
+                "attach_task_file",
+                "review_task",
+                "join_task",
+                "take_task",
+                "watch_task",
+                "unwatch_task",
+                "assign_task_participants",
+                "remove_task_watcher",
+                "remove_task_assignee",
+                "change_task_status",
+                "start_task",
+                "resume_task",
+                "submit_task_result",
+            }
+        ]
         result.allowed_statuses=[]
         for assignment in result.assignments:
             assignment.capabilities=[cap for cap in assignment.capabilities if cap not in {"view_assessment_inputs","edit_assessment_inputs"}]
@@ -579,7 +662,28 @@ def can_change_status(session,task,uid,status,facts=None):
 def public_changes(session,event,uid):
     from database import TaskQueueORM
     from task_queues import can_read,task_read,task_queue
-    allowed={"title","description","deadline_at","status","comment","comment_attachments","result","attachments","parent_task_id","assignees","watchers","season_id","task_type","priority","starts_at","starts_all_day","checklist","links","queue_id"}
+
+    allowed = {
+        "title",
+        "description",
+        "deadline_at",
+        "status",
+        "comment",
+        "comment_attachments",
+        "result",
+        "attachments",
+        "parent_task_id",
+        "assignees",
+        "watchers",
+        "season_id",
+        "task_type",
+        "priority",
+        "starts_at",
+        "starts_all_day",
+        "checklist",
+        "links",
+        "queue_id",
+    }
     changes=[]
     for raw in json.loads(event.changes_json or "[]"):
         if raw.get("field") not in allowed:continue
@@ -637,10 +741,32 @@ def history(task_id,uid):
         result=[]
         if not any(e.kind=="task_created" for e in events):
             ref=work_author(session,task.created_by_user_id)
-            result.append(dict(event_id="created:"+task_id,kind="task_created",created_at=task.created_at,actor=asdict(ref) if ref else None,description="Задача создана",from_status=None,to_status=None,changes=[]))
+            result.append(
+                dict(
+                    event_id="created:" + task_id,
+                    kind="task_created",
+                    created_at=task.created_at,
+                    actor=asdict(ref) if ref else None,
+                    description="Задача создана",
+                    from_status=None,
+                    to_status=None,
+                    changes=[],
+                )
+            )
         for row in events:
             ref=work_author(session,row.actor_user_id) if row.actor_user_id else None
-            result.append(dict(event_id=row.event_id,kind=row.kind,created_at=row.created_at,actor=asdict(ref) if ref else None,description=row.description,from_status=row.from_status,to_status=row.to_status,changes=public_changes(session,row,uid)))
+            result.append(
+                dict(
+                    event_id=row.event_id,
+                    kind=row.kind,
+                    created_at=row.created_at,
+                    actor=asdict(ref) if ref else None,
+                    description=row.description,
+                    from_status=row.from_status,
+                    to_status=row.to_status,
+                    changes=public_changes(session, row, uid),
+                )
+            )
         return result
 
 
@@ -655,12 +781,46 @@ def patch_files(task_id,uid,expected_revision,file_ids,*,increment_revision=True
         meta=metadata(session,task);before=json.loads(meta.files_json or "[]")
         meta.files_json=json.dumps(file_ids)
         if increment_revision:task.revision+=1
-        if before!=file_ids:activity(session,task,"attachments_updated",uid,"Изменены вложения задачи",changes=[dict(field="attachments",label="Вложения",before=[x["name"] for x in _file_refs(session,before)],after=[x["name"] for x in _file_refs(session,file_ids)])])
+        if before != file_ids:
+            activity(
+                session,
+                task,
+                "attachments_updated",
+                uid,
+                "Изменены вложения задачи",
+                changes=[
+                    dict(
+                        field="attachments",
+                        label="Вложения",
+                        before=[x["name"] for x in _file_refs(session, before)],
+                        after=[x["name"] for x in _file_refs(session, file_ids)],
+                    )
+                ],
+            )
         session.commit()
         return db.get_task(task_id,uid) if build_response else None
 
 
-def change_status(task_id,uid,expected_revision,status,*,text="",links=None,file_ids=None,message=None,evaluation=None,review_note=None,reason=None,evaluations=None,legacy_assignment=None,require_result=False,respond=None,season_id=None,season_supplied=False):
+def change_status(
+    task_id,
+    uid,
+    expected_revision,
+    status,
+    *,
+    text="",
+    links=None,
+    file_ids=None,
+    message=None,
+    evaluation=None,
+    review_note=None,
+    reason=None,
+    evaluations=None,
+    legacy_assignment=None,
+    require_result=False,
+    respond=None,
+    season_id=None,
+    season_supplied=False,
+):
     """Readers change working status. Team leaders can also close eligible tasks.
 
     ``respond(session)`` replaces the full task DTO answer (legacy assignment commands)."""
@@ -777,52 +937,118 @@ def require_closed_task(session,task,state):
 def private_review(assignment_id,uid,expected_revision,status,*,evaluation=None,reason=None,review_note=None,**_ignored):
     from season_summaries import refresh
     with db.atomic():
-      with db._session() as session:
-        row=session.get(AssignmentORM,assignment_id)
-        if not row:raise NotFound("Assignment not found")
-        task=visible_task(session,row.task_id,uid)
-        state=task_state(session,task)
-        db.require_task_right(uid,"task.review",task,state,"Forbidden: cannot review task accounting","Forbidden: cannot review closed accounting")
-        if metadata(session,task).status=="cancelled":raise Conflict("A cancelled task cannot be assessed","task_cancelled")
-        if task.scope_kind=="queue":raise InvalidInput("Independent tasks have no accounting source")
-        # «Принять работу» and «не выполнено» are KKR assessment; a return for revision and
-        # an exclusion are not, and stay available on an open task.
-        if status in {"accepted","not_completed"}:require_closed_task(session,task,state)
-        if row.inputs_revision!=expected_revision:raise revision_conflict()
-        note=reason or review_note or ""
-        before=dict(status=row.status,hours=row.hours,evaluation=row.evaluation,effective_completed_at=row.effective_completed_at)
-        if status in {"cancelled","not_completed","needs_revision"} and not note.strip():raise InvalidInput("Reason is required")
-        if status in {"cancelled","not_completed"} and row.status not in ACTIVE:raise Conflict("Only unfinished private assignments may receive this outcome")
-        if status=="accepted" and row.status in {"cancelled","not_completed"}:raise Conflict("Private accounting outcome cannot be reopened by acceptance")
-        if status=="needs_revision" and row.status not in {"submitted","accepted"}:
-            observed=session.query(TaskSubmissionORM).filter_by(task_id=task.task_id).first() or session.query(SubmissionORM).filter_by(assignment_id=assignment_id).first()
-            if not observed:raise Conflict("Private assignment has no reviewable result")
-        if status=="accepted":
-            if evaluation not in (1,1.5):raise InvalidInput("Evaluation must be 1 or 1.5")
-            if row.hours is None:raise InvalidInput("Hours must be set before acceptance")
-            if not row.effective_completed_at:
-                from task_completion import completion_at
-                shared=session.query(TaskSubmissionORM).filter_by(task_id=task.task_id).order_by(TaskSubmissionORM.submitted_at.desc()).first()
-                old=session.query(SubmissionORM).filter_by(assignment_id=assignment_id).order_by(SubmissionORM.submitted_at.desc()).first()
-                observed=[s.submitted_at for s in (shared,old) if s]
-                row.effective_completed_at=completion_at(session,task) or (max(observed) if observed else None)
-                if not row.effective_completed_at:raise InvalidInput("A real submission or explicit authorized completion date is required")
-        elif status=="not_completed":
-            if evaluation not in (0,-1):raise InvalidInput("Evaluation must be 0 or -1")
-        elif status not in {"cancelled","needs_revision"}:raise InvalidInput("Unsupported accounting outcome")
-        row.status=status
-        if status in {"accepted","not_completed"}:row.evaluation=evaluation
-        elif status=="cancelled":row.evaluation=None
-        row.review_note=note;row.revision+=1;row.inputs_revision+=1;row.updated_at=now()
-        session.info.setdefault("manual_inputs_revision",set()).add(row.assignment_id)
-        session.add(AuditLogORM(target_kind="assignment",target_id=assignment_id,changed_by_user_id=uid,reason=note or "Accounting decision",
-            old_values_json=json.dumps(before),new_values_json=json.dumps(dict(status=status,hours=row.hours,evaluation=row.evaluation,effective_completed_at=row.effective_completed_at)),created_at=now()))
-        try:
-            _recalculate_assignment_contribution(session,row,task)
-            refresh(session,task.season_id,uid,note or "Accounting decision")
-            session.commit()
-        finally:session.info.get("manual_inputs_revision",set()).discard(row.assignment_id)
-        return assignment_response(session,task.task_id,assignment_id,uid)
+        with db._session() as session:
+            row = session.get(AssignmentORM, assignment_id)
+            if not row:
+                raise NotFound("Assignment not found")
+            task = visible_task(session, row.task_id, uid)
+            state = task_state(session, task)
+            db.require_task_right(
+                uid,
+                "task.review",
+                task,
+                state,
+                "Forbidden: cannot review task accounting",
+                "Forbidden: cannot review closed accounting",
+            )
+            if metadata(session, task).status == "cancelled":
+                raise Conflict("A cancelled task cannot be assessed", "task_cancelled")
+            if task.scope_kind == "queue":
+                raise InvalidInput("Independent tasks have no accounting source")
+            # «Принять работу» and «не выполнено» are KKR assessment; a return for revision and
+            # an exclusion are not, and stay available on an open task.
+            if status in {"accepted", "not_completed"}:
+                require_closed_task(session, task, state)
+            if row.inputs_revision != expected_revision:
+                raise revision_conflict()
+            note = reason or review_note or ""
+            before = dict(
+                status=row.status,
+                hours=row.hours,
+                evaluation=row.evaluation,
+                effective_completed_at=row.effective_completed_at,
+            )
+            if status in {"cancelled", "not_completed", "needs_revision"} and not note.strip():
+                raise InvalidInput("Reason is required")
+            if status in {"cancelled", "not_completed"} and row.status not in ACTIVE:
+                raise Conflict("Only unfinished private assignments may receive this outcome")
+            if status == "accepted" and row.status in {"cancelled", "not_completed"}:
+                raise Conflict("Private accounting outcome cannot be reopened by acceptance")
+            if status == "needs_revision" and row.status not in {"submitted", "accepted"}:
+                observed = (
+                    session.query(TaskSubmissionORM).filter_by(task_id=task.task_id).first()
+                    or session.query(SubmissionORM).filter_by(assignment_id=assignment_id).first()
+                )
+                if not observed:
+                    raise Conflict("Private assignment has no reviewable result")
+            if status == "accepted":
+                if evaluation not in (1, 1.5):
+                    raise InvalidInput("Evaluation must be 1 or 1.5")
+                if row.hours is None:
+                    raise InvalidInput("Hours must be set before acceptance")
+                if not row.effective_completed_at:
+                    from task_completion import completion_at
+
+                    shared = (
+                        session.query(TaskSubmissionORM)
+                        .filter_by(task_id=task.task_id)
+                        .order_by(TaskSubmissionORM.submitted_at.desc())
+                        .first()
+                    )
+                    old = (
+                        session.query(SubmissionORM)
+                        .filter_by(assignment_id=assignment_id)
+                        .order_by(SubmissionORM.submitted_at.desc())
+                        .first()
+                    )
+                    observed = [s.submitted_at for s in (shared, old) if s]
+                    row.effective_completed_at = completion_at(session, task) or (
+                        max(observed) if observed else None
+                    )
+                    if not row.effective_completed_at:
+                        raise InvalidInput(
+                            "A real submission or explicit authorized completion date is required"
+                        )
+            elif status == "not_completed":
+                if evaluation not in (0, -1):
+                    raise InvalidInput("Evaluation must be 0 or -1")
+            elif status not in {"cancelled", "needs_revision"}:
+                raise InvalidInput("Unsupported accounting outcome")
+            row.status = status
+            if status in {"accepted", "not_completed"}:
+                row.evaluation = evaluation
+            elif status == "cancelled":
+                row.evaluation = None
+            row.review_note = note
+            row.revision += 1
+            row.inputs_revision += 1
+            row.updated_at = now()
+            session.info.setdefault("manual_inputs_revision", set()).add(row.assignment_id)
+            session.add(
+                AuditLogORM(
+                    target_kind="assignment",
+                    target_id=assignment_id,
+                    changed_by_user_id=uid,
+                    reason=note or "Accounting decision",
+                    old_values_json=json.dumps(before),
+                    new_values_json=json.dumps(
+                        dict(
+                            status=status,
+                            hours=row.hours,
+                            evaluation=row.evaluation,
+                            effective_completed_at=row.effective_completed_at,
+                        )
+                    ),
+                    created_at=now(),
+                )
+            )
+            try:
+                _recalculate_assignment_contribution(session, row, task)
+                refresh(session, task.season_id, uid, note or "Accounting decision")
+                session.commit()
+            finally:
+                session.info.get("manual_inputs_revision", set()).discard(row.assignment_id)
+            return assignment_response(session, task.task_id, assignment_id, uid)
 
 
 def legacy_command(assignment_id,uid,expected_revision,status,*,required_source_status=None,**kwargs):
@@ -885,7 +1111,32 @@ def task_facets(uid,*,queue_id=None,season_id=None,scope_kind=None,scope_id=None
         return _facets(index,rows)
 
 
-def task_page(uid,*,queue_id=None,season_id=None,scope_kind=None,scope_id=None,mine=False,status=None,q="",unfinished=False,overdue=False,assignee_user_id=None,task_type=None,priority=None,favorite=False,date_from=None,date_to=None,sort="deadline",order="asc",cursor=None,limit=20,converter,include_facets=True,exclude_kkr_control=False):
+def task_page(
+    uid,
+    *,
+    queue_id=None,
+    season_id=None,
+    scope_kind=None,
+    scope_id=None,
+    mine=False,
+    status=None,
+    q="",
+    unfinished=False,
+    overdue=False,
+    assignee_user_id=None,
+    task_type=None,
+    priority=None,
+    favorite=False,
+    date_from=None,
+    date_to=None,
+    sort="deadline",
+    order="asc",
+    cursor=None,
+    limit=20,
+    converter,
+    include_facets=True,
+    exclude_kkr_control=False,
+):
     from api_contract import cursor_page
     with db._session() as session:
         index,rows,internal_scope,queue_id=_selection(session,uid,queue_id,season_id,scope_kind,scope_id)
@@ -927,7 +1178,34 @@ def task_page(uid,*,queue_id=None,season_id=None,scope_kind=None,scope_id=None,m
             else:value=getattr(item,field) or item.created_at or ""
             return value,item.task_id
         import base64,hashlib,binascii
-        context=hashlib.sha256(json.dumps(dict(uid=uid,queue_id=queue_id,season_id=season_id,scope_kind=scope_kind,scope_id=internal_scope,mine=mine,status=status,q=needle,unfinished=unfinished,overdue=overdue,assignee_user_id=assignee_user_id,task_type=task_type,priority=priority,favorite=favorite,date_from=date_from,date_to=date_to,sort=sort,order=order,limit=limit,**({'exclude_kkr_control':True} if exclude_kkr_control else {})),sort_keys=True).encode()).hexdigest()
+
+        context = hashlib.sha256(
+            json.dumps(
+                dict(
+                    uid=uid,
+                    queue_id=queue_id,
+                    season_id=season_id,
+                    scope_kind=scope_kind,
+                    scope_id=internal_scope,
+                    mine=mine,
+                    status=status,
+                    q=needle,
+                    unfinished=unfinished,
+                    overdue=overdue,
+                    assignee_user_id=assignee_user_id,
+                    task_type=task_type,
+                    priority=priority,
+                    favorite=favorite,
+                    date_from=date_from,
+                    date_to=date_to,
+                    sort=sort,
+                    order=order,
+                    limit=limit,
+                    **({"exclude_kkr_control": True} if exclude_kkr_control else {}),
+                ),
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
         inner=None
         if cursor:
             try:

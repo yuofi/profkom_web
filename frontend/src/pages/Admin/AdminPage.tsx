@@ -25,7 +25,14 @@ const elements: Record<AdminTab, () => ReactNode> = {
   passwords: () => <TemporaryPasswords />,
 };
 /** Bookmarked addresses of the old admin panel. */
-const moved: Record<string, string> = { users: "/admin/registrations", blocks: "/blocks", events: "/events", seasons: "/seasons", materials: "/materials?kind=general", guides: "/materials?kind=guide" };
+const moved: Record<string, string> = {
+  users: "/admin/registrations",
+  blocks: "/blocks",
+  events: "/events",
+  seasons: "/seasons",
+  materials: "/materials?kind=general",
+  guides: "/materials?kind=guide",
+};
 
 export const AdminPanel = () => {
   const { tab } = useParams<{ tab?: string }>();
@@ -52,11 +59,7 @@ export const AdminPanel = () => {
       ))}
     </nav>
   );
-  return (
-    <PageNavContext.Provider value={tabs}>
-      {elements[current.tab]()}
-    </PageNavContext.Provider>
-  );
+  return <PageNavContext.Provider value={tabs}>{elements[current.tab]()}</PageNavContext.Provider>;
 };
 
 const fullName = (p: { surname: string; name: string }) => `${p.surname} ${p.name}`;
@@ -66,15 +69,24 @@ function PgasAdmins() {
   const admins = useQuery({ queryKey: ["pgasAdmins"], queryFn: adminApi.pgasAdmins });
   const people = useContacts();
   const current = new Set(admins.data?.items.map((a) => a.user_id));
-  const choices = people.data
-    ?.filter((p) => !current.has(p.user_id))
-    .map((p) => ({ value: String(p.user_id), label: fullName(p), user: { user_id: p.user_id, display_name: fullName(p), avatar_url: p.photo_url ?? null } })) ?? [];
+  const choices =
+    people.data
+      ?.filter((p) => !current.has(p.user_id))
+      .map((p) => ({
+        value: String(p.user_id),
+        label: fullName(p),
+        user: { user_id: p.user_id, display_name: fullName(p), avatar_url: p.photo_url ?? null },
+      })) ?? [];
   return (
     <Page
       title="Администраторы ПГАС"
       description="Председатель и замы правят ПГАС всегда. Право администратора ПГАС можно выдать любому участнику."
     >
-      <QueryState loading={admins.isLoading || people.isLoading} error={admins.error || people.error} keepDataOnError={!!admins.data}>
+      <QueryState
+        loading={admins.isLoading || people.isLoading}
+        error={admins.error || people.error}
+        keepDataOnError={!!admins.data}
+      >
         <div className={s.stack}>
           {admins.data?.items.map((a) => (
             <Card key={a.user_id} title={a.display_name}>
@@ -91,7 +103,16 @@ function PgasAdmins() {
           <Card title="Выдать право">
             <ActionForm
               resetOnSuccess
-              fields={[{ name: "user", label: "Участник", type: "select", entity: "person", required: true, options: choices }]}
+              fields={[
+                {
+                  name: "user",
+                  label: "Участник",
+                  type: "select",
+                  entity: "person",
+                  required: true,
+                  options: choices,
+                },
+              ]}
               submitLabel="Выдать право"
               onSubmit={async (v) => {
                 await perform(() => adminApi.setPgasAdmin(number(v, "user"), true));
@@ -109,10 +130,18 @@ function TemporaryPasswords() {
   const leadership = useLeadership();
   const [issued, setIssued] = useState<TemporaryPassword | null>(null);
   // The chair and deputies change their own passwords; the server refuses theirs.
-  const leaders = new Set([leadership.data?.chair?.user_id, ...(leadership.data?.deputies.map((d) => d.user_id) ?? [])]);
-  const choices = people.data
-    ?.filter((p) => !leaders.has(p.user_id))
-    .map((p) => ({ value: String(p.user_id), label: fullName(p), user: { user_id: p.user_id, display_name: fullName(p), avatar_url: p.photo_url ?? null } })) ?? [];
+  const leaders = new Set([
+    leadership.data?.chair?.user_id,
+    ...(leadership.data?.deputies.map((d) => d.user_id) ?? []),
+  ]);
+  const choices =
+    people.data
+      ?.filter((p) => !leaders.has(p.user_id))
+      .map((p) => ({
+        value: String(p.user_id),
+        label: fullName(p),
+        user: { user_id: p.user_id, display_name: fullName(p), avatar_url: p.photo_url ?? null },
+      })) ?? [];
   const person = issued && people.data?.find((p) => p.user_id === issued.user_id);
   return (
     <Page
@@ -125,11 +154,21 @@ function TemporaryPasswords() {
             <p>Прежний пароль перестанет действовать, а открытые сессии участника завершатся.</p>
             <ActionForm
               resetOnSuccess
-              fields={[{ name: "user", label: "Участник", type: "select", entity: "person", required: true, options: choices }]}
+              fields={[
+                {
+                  name: "user",
+                  label: "Участник",
+                  type: "select",
+                  entity: "person",
+                  required: true,
+                  options: choices,
+                },
+              ]}
               submitLabel="Выдать временный пароль"
               confirm={{
                 label: "Да, выдать пароль",
-                text: (v) => `Выдать временный пароль: ${choices.find((choice) => choice.value === v.user)?.label ?? "выбранному участнику"}? Прежний пароль перестанет действовать, а открытые сессии участника завершатся.`,
+                text: (v) =>
+                  `Выдать временный пароль: ${choices.find((choice) => choice.value === v.user)?.label ?? "выбранному участнику"}? Прежний пароль перестанет действовать, а открытые сессии участника завершатся.`,
               }}
               onSubmit={async (v) => {
                 setIssued(null);

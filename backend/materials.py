@@ -1,9 +1,8 @@
 """Material drafts, publication, per-object editors and old-ID resolution."""
 
-import json, re, uuid
+import re, uuid
 from typing import Literal
-from pydantic import Field
-from fastapi import Body, Depends, HTTPException
+from fastapi import Body, Depends
 from database import db, GuideORM, RoleAssignmentORM, UserORM
 from domain_models import MaterialORM, BlockMetaORM
 from models import User
@@ -406,7 +405,6 @@ def legacy_mapping(s, guide_id):
     from database import BlockORM
 
     owner = (g.owner_block or "").strip()
-    from sqlalchemy import func
 
     matches = [b for b in s.query(BlockORM) if b.name.casefold() == owner.casefold()]
     block = matches[0] if len(matches) == 1 else None

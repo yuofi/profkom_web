@@ -6,11 +6,11 @@
     "audience": "everyone",
     "material_id": "6d7192f2-74cb-4967-9e35-3938e8a0b15c",
     "published_url": "https://profcom-cmc.ru/materials/6d7192f2-74cb-4967-9e35-3938e8a0b15c",
-    "published_source_sha256": "b59d75192aecd157e48988c92d8a298246fcfa646fd2506d83ea2caa9fc53e90",
+    "published_source_sha256": "29aab35f73bfadda85f3f55c1961994613a668370982dbf0d430f4947592c8b3",
     "published_format": "journal-v1",
-    "published_revision": 10,
+    "published_revision": 12,
     "catalog_section": "general",
-    "revision": 10
+    "revision": 12
   },
   "overview": {
     "title": "Сайт Профкома: руководство участника",
@@ -19,11 +19,11 @@
     "audience": "everyone",
     "material_id": "dd268682-8837-4b24-a072-d053cab7fadb",
     "published_url": "https://profcom-cmc.ru/materials/dd268682-8837-4b24-a072-d053cab7fadb",
-    "published_source_sha256": "dd6d922dcd77fd54989e5a508bf4eb73b935507b40a99127ca74ecd87e826084",
+    "published_source_sha256": "3f157956d7740eaec060e8991944df211672912b48a89dea2b6d9c20075370f1",
     "published_format": "journal-v1",
-    "published_revision": 8,
+    "published_revision": 11,
     "catalog_section": "general",
-    "revision": 9
+    "revision": 11
   },
   "kkr": {
     "title": "Как заполнять ККР на сайте",
@@ -32,11 +32,11 @@
     "audience": "leadership",
     "material_id": "897ffde7-b9cc-486f-bc99-042401ecaf97",
     "published_url": "https://profcom-cmc.ru/materials/897ffde7-b9cc-486f-bc99-042401ecaf97",
-    "published_source_sha256": "cd1686a5a587c2694b342aa00f9aa2e87a41864cd9bbbae26310d5534b84f9e8",
+    "published_source_sha256": "9fd54d40a3f63f3f28ffd07bf8c7540638de19ad7e57939b9dda63918707dbf6",
     "published_format": "journal-v1",
-    "published_revision": 15,
+    "published_revision": 17,
     "catalog_section": "general",
-    "revision": 15
+    "revision": 17
   },
   "authoring": {
     "title": "Как создавать и обновлять гайды",
