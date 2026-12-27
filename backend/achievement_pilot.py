@@ -100,6 +100,12 @@ def progress(s, user, read, stamp):
                 chief=int("event_leader" in roles), bug=bugs, sanitary=bugs)
 
 
+def _grant_reached_goals(earned, scores, stamp):
+    for key, goal in GOALS.items():
+        if scores[key] >= goal:
+            earned.setdefault(key, stamp)
+
+
 def collection(s, user, self_view, action=None):
     row = s.get(AchievementPilotORM, user.user_id)
     state = dict(row.data) if row else {}
@@ -143,10 +149,9 @@ def collection(s, user, self_view, action=None):
                 order = [value] + [k for k in order if k != value]
 
     scores = progress(s, user, read, stamp) if self_view else {}
+    if isinstance(action, Action):
+        _grant_reached_goals(earned, scores, stamp)
     if action:
-        for key, goal in GOALS.items():
-            if scores[key] >= goal:
-                earned.setdefault(key, stamp)
         updated = dict(earned=earned, read=sorted(read), found=sorted(found),
                        order=order, hidden=sorted(hidden))
         if updated != state:

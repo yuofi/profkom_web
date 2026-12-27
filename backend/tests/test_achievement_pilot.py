@@ -89,9 +89,11 @@ def test_former_collection_survives_cleanup_without_hidden_badges_or_progress(cl
 
 
 @pilot
-def test_reorder_only_own_visible_awards(client, make_user):
+def test_reorder_only_own_visible_awards(client, make_user, monkeypatch):
     from achievement_pilot import SITES
 
+    # A visit between 02:00 and 06:00 UTC would grant an additional badge.
+    monkeypatch.setattr("achievement_pilot.now", lambda: "2026-01-03T06:00:00Z")
     user, visitor = make_user(), make_user()
     view = f"/api/profiles/{user.user_id}/collection"
     ok(act(client, user, "tour"))
@@ -115,6 +117,38 @@ def test_reorder_only_own_visible_awards(client, make_user):
                              json=dict(kind="reorder", order=["hunter", "duck"])))
     assert updated["visible"] == ["hunter", "duck"]
     assert ok(act(client, user, "show", "start"))["visible"] == ["start", "hunter", "duck"]
+
+
+@pilot
+@pytest.mark.parametrize("hour, nighttime", [("02", True), ("06", False)])
+def test_reorder_does_not_grant_new_awards_before_visit(
+    client, make_user, monkeypatch, hour, nighttime
+):
+    from database import UserORM
+
+    stamp = f"2026-01-03T{hour}:00:00Z"
+    monkeypatch.setattr("achievement_pilot.now", lambda: stamp)
+    user = make_user()
+    ok(act(client, user, "tour"))
+    before = ok(act(client, user, "find", "/"))
+    assert before["visible"] == ["duck", "start"]
+
+    # Linking the bot makes a goal eligible between opening the shelf and saving.
+    with db._session() as session:
+        session.get(UserORM, user.user_id).bot_link_state = "ok"
+        session.commit()
+    order = ["start", "duck"]
+    result = ok(client.post(url, headers=user.headers, json={"kind": "reorder", "order": order}))
+    assert result["earned"] == before["earned"]
+    assert result["visible"] == order
+
+    visited = ok(act(client, user))
+    expected = {**before["earned"], "online": stamp}
+    if nighttime:
+        expected["night"] = stamp
+    assert visited["earned"] == expected
+    assert visited["visible"][:2] == order
+    assert set(visited["visible"]) == set(expected)
 
 
 @pilot
