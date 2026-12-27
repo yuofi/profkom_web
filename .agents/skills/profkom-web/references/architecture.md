@@ -231,6 +231,6 @@ header (role=group, focus on «Удалить», Escape/«Отмена» refocus
 to the «⋯» of the next comment, or of the previous one for the last, else to that comment itself,
 else to the «Комментарии» tab; owner 2026-11-08, В5).
 
-## PGAS rehearsal
+## PGAS collection
 
-See [PGAS pilot](../../../../backend/docs/PGAS_PILOT.md). Keep the admin and service-only pilot separate from the shared legacy registry. Only the service account reviews team documents. Use local bell notifications without external delivery.
+See [PGAS collection](../../../../backend/docs/PGAS_PILOT.md). Reviewers are current block masters, subevent leads or, for a combined document, event leaders. The PGAS admin approves the separate event leader list. Recheck access for each change and download. Keep the shared archive separate. Use local bell notifications without external delivery.

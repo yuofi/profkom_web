@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { pilotPath } from "../../utils/routes";
 import { pilotApi } from "../../utils/api/pgasPilot.api";
 import type { PilotDoc, PilotAction, PilotMember } from "../../utils/api/types";
@@ -31,7 +31,7 @@ function issue(d: PilotDoc) {
 }
 export function PilotEditor({ id, review }: { id: string; review: boolean }) {
   const client = useQueryClient();
-  const [query, setQuery] = useSearchParams();
+
   const [modal, open] = useState(""),
     [selected, select] = useState<PilotMember>(),
     [search, setSearch] = useState(""),
@@ -64,10 +64,8 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
   const busy = run.isPending,
     n = d.people.length,
     orgs = d.people.filter((p) => p.role === 1).length;
-  const back =
-    pilotPath(review) +
-    "?tab=" +
-    (review ? (master ? "blocks" : "events") : signing || d.status === "published" ? d.status : "collection");
+  const back = review ? pilotPath(true) : pilotPath(false) +
+    "?tab=" + (signing || d.status === "published" ? d.status : "collection");
   const change = (a: PilotAction) => run.mutate(() => pilotApi.change(d, a));
   const show = (mode: string, p?: PilotMember) => {
     run.reset();
@@ -78,7 +76,7 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
   const rows = d.people.filter(
     (p) => (!only || p.initial !== p.role) && p.name.toLowerCase().includes(search.toLowerCase()),
   );
-  const overview = review && query.has("overview");
+
   const preview = (
     <button className={w.button} onClick={() => show("preview")}>
       <Glyph name="visibility" />
@@ -90,270 +88,236 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
     selected && project(d) ? d.people.filter((p) => p !== selected && p.role === 1).slice(quota(n - 1)) : [];
   return (
     <Page
-      title={overview ? d.name : d.title}
+      title={d.title}
       description={
         review
           ? (master ? "Мастер блока" : d.kind === "combined" ? "Главорг мероприятия" : "Ответственный за подмероприятие") + " · " + d.season
           : d.section + " · " + forms[d.kind] + " · " + d.season
       }
-      actions={
-        overview ? (
-          <button className={w.button} onClick={() => setQuery({})}>
-            <Glyph name="workspace_premium" />
-            ПГАС
-          </button>
-        ) : (
-          preview
-        )
-      }
+      actions={preview}
     >
       <div className={s.stack}>
         <div className={s.between}>
-          <Link to={back}>← {review ? (master ? "Блоки" : "Мероприятия") : "К документам"}</Link>
-          <span className={s.test}>Тестовый сбор · {stages[d.status]}</span>
+          <Link to={back}>← К документам</Link>
+          <span className={s.test}>{stages[d.status]}</span>
         </div>
-        {overview ? (
-          <section className={s.stack}>
-            <h2>{master ? "Управление блоком" : d.kind === "combined" ? "Управление мероприятием" : "Управление подмероприятием"}</h2>
-            <div className={s.panel}>
-              <button className={s.doc} onClick={() => setQuery({})}>
-                <Glyph name="fact_check" />
-                <b>{forms[d.kind]}</b>
-                <span>{n} чел.</span>
-                <span>{pending ? "Проверить список" : "Посмотреть список"}</span>
-                <span>→</span>
+        <div className={s.between}>
+          <div>
+            <h3>
+              {forms[d.kind]} · {n} чел.
+            </h3>
+            {pending && d.due && (
+              <small>
+                {review ? "Проверка" : "Ожидаем согласования"} до {stamp(d.due)} МСК
+              </small>
+            )}
+            {project(d) && (
+              <p>
+                Руководители <b>{d.people.filter((p) => !p.role).length}</b> · Организаторы{" "}
+                <b>
+                  {orgs} / {quota(n)}
+                </b>{" "}
+                · {n ? Math.round((orgs / n) * 1000) / 10 : 0}% списка
+              </p>
+            )}
+            {warning && <p role="alert">{warning}</p>}
+            {!review && approved && !d.description && !warning && (
+              <p>Заполните реквизиты перед подписанием.</p>
+            )}
+          </div>
+          <div className={s.row}>
+            {!review && (pending || approved) && (
+              <button className={w.button} onClick={() => show("details")}>
+                <Glyph name="edit" />
+                Реквизиты
               </button>
-            </div>
-            <h3>Команда в документе</h3>
-            <div className={s.row}>
-              {d.people.map((p) => (
-                <span key={p.id} className={s.chip}>
-                  {p.name}
+            )}
+            {canApprove && (
+              <button className={s.primary} disabled={busy || !!warning} onClick={() => show("approve")}>
+                Утвердить список
+              </button>
+            )}
+            {!review && approved && d.kind !== "main" && (
+              <button className={w.button} disabled={busy} onClick={() => change({ action: "review" })}>
+                На повторную проверку
+              </button>
+            )}
+            {!review && approved && (
+              <button
+                className={s.primary}
+                disabled={busy || !d.description}
+                onClick={() => change({ action: "sign" })}
+              >
+                На подписание
+              </button>
+            )}
+            {!review && signing && (
+              <>
+                <button className={w.button} onClick={() => show("return")}>
+                  Вернуть в сбор
+                </button>
+                <button
+                  className={s.primary}
+                  disabled={busy}
+                  onClick={() => run.mutate(() => pilotApi.download(d.kind === "project2" ? { ...d, title: d.title + " — " + d.meta.event } : d, "docx"))}
+                >
+                  Скачать DOCX
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        {!review && (signing || d.file) && (
+          <div className={s.signers}>
+            {d.file && (
+              <button
+                className={s.link}
+                disabled={busy}
+                onClick={() => run.mutate(() => pilotApi.download(d, "file"))}
+              >
+                {d.file}
+              </button>
+            )}
+            {d.status === "published" && (
+              <button className={w.button} disabled={busy} onClick={() => show("unpublish")}>
+                Снять с публикации
+              </button>
+            )}
+            {signing && (
+              <>
+                <label>
+                  {d.file ? "Заменить файл" : "Загрузить подписанный документ"}
+                  <input
+                    type="file"
+                    disabled={busy}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) run.mutate(() => pilotApi.upload(d, f));
+                    }}
+                  />
+                  <small>Любой формат · до 20 МБ</small>
+                </label>
+                <button className={s.primary} disabled={busy || !d.file} onClick={() => show("publish")}>
+                  Опубликовать
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {!modal && run.error && <p role="alert">{message(run.error)}</p>}
+        <div className={s.between}>
+          <input
+            type="search"
+            value={search}
+            placeholder="Найти участника"
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <div className={s.row}>
+            <button className={s.chip} aria-pressed={only} onClick={() => setOnly(!only)}>
+              Только правки · {d.people.filter((p) => p.initial !== p.role).length + d.removed.length}
+            </button>
+            <button className={w.button} onClick={() => show("history")}>
+              <Glyph name="pending_actions" />
+              История
+            </button>
+            {edit && (
+              <button className={w.button} disabled={busy} onClick={() => show(reps ? "rep" : "add")}>
+                <Glyph name="add" />
+                {reps ? "Добавить профорга" : "Добавить участника"}
+              </button>
+            )}
+          </div>
+        </div>
+        <div className={s.panel}>
+          <div className={s.head}>
+            <span>Участник</span>
+            <span>{reps ? "Курс" : "ККР ↓"}</span>
+            <span>{project(d) ? "Предложено" : ""}</span>
+            <span>{d.kind === "support" ? "" : "Итоговая роль"}</span>
+          </div>
+          {rows.map((p) => (
+            <div key={p.id} className={s.member}>
+              <div className={s.identity}>
+                <span className={s.avatar}>
+                  {p.name
+                    .split(" ")
+                    .slice(0, 2)
+                    .map((x) => x[0])
+                    .join("")}
                 </span>
-              ))}
-            </div>
-          </section>
-        ) : (
-          <>
-            <div className={s.between}>
-              <div>
-                <h3>
-                  {forms[d.kind]} · {n} чел.
-                </h3>
-                {pending && d.due && (
+                <div>
+                  <b>{p.name}</b>
                   <small>
-                    {review ? "Проверка" : "Ожидаем согласования от root"} до {stamp(d.due)} МСК
+                    {p.source} · гр. {p.group || "—"}
                   </small>
-                )}
-                {project(d) && (
-                  <p>
-                    Руководители <b>{d.people.filter((p) => !p.role).length}</b> · Организаторы{" "}
-                    <b>
-                      {orgs} / {quota(n)}
-                    </b>{" "}
-                    · {n ? Math.round((orgs / n) * 1000) / 10 : 0}% списка
-                  </p>
-                )}
-                {warning && <p role="alert">{warning}</p>}
-                {!review && approved && !d.description && !warning && (
-                  <p>Заполните реквизиты перед подписанием.</p>
-                )}
+                </div>
               </div>
-              <div className={s.row}>
-                {!review && (pending || approved) && (
-                  <button className={w.button} onClick={() => show("details")}>
-                    <Glyph name="edit" />
-                    Реквизиты
-                  </button>
-                )}
-                {canApprove && (
-                  <button className={s.primary} disabled={busy || !!warning} onClick={() => show("approve")}>
-                    Утвердить список
-                  </button>
-                )}
-                {!review && approved && d.kind !== "main" && (
-                  <button className={w.button} disabled={busy} onClick={() => change({ action: "review" })}>
-                    На повторную проверку
-                  </button>
-                )}
-                {!review && approved && (
-                  <button
-                    className={s.primary}
-                    disabled={busy || !d.description}
-                    onClick={() => change({ action: "sign" })}
+              <strong>
+                {reps
+                  ? p.course || "—"
+                  : (p.score?.toLocaleString("ru-RU", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    }) ?? "—")}
+              </strong>
+              <span className={s.initial}>
+                {project(d) ? (p.initial === null ? "Вручную" : roles[p.initial]) : ""}
+              </span>
+              <div>
+                {edit && project(d) ? (
+                  <select
+                    disabled={busy}
+                    data-role={p.role}
+                    aria-label={"Роль · " + p.name}
+                    value={p.role}
+                    onChange={(e) => change({ action: "role", person: p.id, role: +e.target.value })}
                   >
-                    На подписание
+                    {roles.map((r, i) => (
+                      <option key={r} value={i}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                ) : reps && edit && p.course ? (
+                  <button className={s.link} onClick={() => show("rep", p)}>
+                    Изменить
                   </button>
-                )}
-                {!review && signing && (
-                  <>
-                    <button className={w.button} onClick={() => show("return")}>
-                      Вернуть в сбор
-                    </button>
-                    <button
-                      className={s.primary}
-                      disabled={busy}
-                      onClick={() => run.mutate(() => pilotApi.download(d.kind === "project2" ? { ...d, title: d.title + " — " + d.meta.event } : d, "docx"))}
-                    >
-                      Скачать DOCX
-                    </button>
-                  </>
+                ) : d.kind === "support" ? null : (
+                  roles[p.role]
                 )}
               </div>
+              {edit && (!reps || p.course) && (
+                <button
+                  className={s.icon}
+                  aria-label={"Убрать · " + p.name}
+                  onClick={() => show("remove", p)}
+                >
+                  <Glyph name="close" />
+                </button>
+              )}
             </div>
-            {!review && (signing || d.file) && (
-              <div className={s.signers}>
-                {d.file && (
+          ))}
+          {!rows.length && <p className={s.empty}>Нет участников для отображения</p>}
+        </div>
+        {!!d.removed.length && (
+          <details open={only}>
+            <summary>Убраны из документа · {d.removed.length}</summary>
+            {d.removed.map((p) => (
+              <div className={s.between} key={p.id}>
+                {p.name}
+                {edit && (
                   <button
                     className={s.link}
                     disabled={busy}
-                    onClick={() => run.mutate(() => pilotApi.download(d, "file"))}
+                    onClick={() => change({ action: "restore", person: p.id })}
                   >
-                    {d.file}
-                  </button>
-                )}
-                {d.status === "published" && (
-                  <button className={w.button} disabled={busy} onClick={() => show("unpublish")}>
-                    Снять с публикации
-                  </button>
-                )}
-                {signing && (
-                  <>
-                    <label>
-                      {d.file ? "Заменить файл" : "Загрузить подписанный документ"}
-                      <input
-                        type="file"
-                        disabled={busy}
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          e.target.value = "";
-                          if (f) run.mutate(() => pilotApi.upload(d, f));
-                        }}
-                      />
-                      <small>Любой формат · до 20 МБ</small>
-                    </label>
-                    <button className={s.primary} disabled={busy || !d.file} onClick={() => show("publish")}>
-                      Опубликовать в тесте
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-            {!modal && run.error && <p role="alert">{message(run.error)}</p>}
-            <div className={s.between}>
-              <input
-                type="search"
-                value={search}
-                placeholder="Найти участника"
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <div className={s.row}>
-                <button className={s.chip} aria-pressed={only} onClick={() => setOnly(!only)}>
-                  Только правки · {d.people.filter((p) => p.initial !== p.role).length + d.removed.length}
-                </button>
-                <button className={w.button} onClick={() => show("history")}>
-                  <Glyph name="pending_actions" />
-                  История
-                </button>
-                {edit && (
-                  <button className={w.button} disabled={busy} onClick={() => show(reps ? "rep" : "add")}>
-                    <Glyph name="add" />
-                    {reps ? "Добавить профорга" : "Добавить участника"}
+                    Вернуть
                   </button>
                 )}
               </div>
-            </div>
-            <div className={s.panel}>
-              <div className={s.head}>
-                <span>Участник</span>
-                <span>{reps ? "Курс" : "ККР ↓"}</span>
-                <span>{project(d) ? "Предложено" : ""}</span>
-                <span>{d.kind === "support" ? "" : "Итоговая роль"}</span>
-              </div>
-              {rows.map((p) => (
-                <div key={p.id} className={s.member}>
-                  <div className={s.identity}>
-                    <span className={s.avatar}>
-                      {p.name
-                        .split(" ")
-                        .slice(0, 2)
-                        .map((x) => x[0])
-                        .join("")}
-                    </span>
-                    <div>
-                      <b>{p.name}</b>
-                      <small>
-                        {p.source} · гр. {p.group || "—"}
-                      </small>
-                    </div>
-                  </div>
-                  <strong>
-                    {reps
-                      ? p.course || "—"
-                      : (p.score?.toLocaleString("ru-RU", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        }) ?? "—")}
-                  </strong>
-                  <span className={s.initial}>
-                    {project(d) ? (p.initial === null ? "Вручную" : roles[p.initial]) : ""}
-                  </span>
-                  <div>
-                    {edit && project(d) ? (
-                      <select
-                        disabled={busy}
-                        data-role={p.role}
-                        aria-label={"Роль · " + p.name}
-                        value={p.role}
-                        onChange={(e) => change({ action: "role", person: p.id, role: +e.target.value })}
-                      >
-                        {roles.map((r, i) => (
-                          <option key={r} value={i}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                    ) : reps && edit && p.course ? (
-                      <button className={s.link} onClick={() => show("rep", p)}>
-                        Изменить
-                      </button>
-                    ) : d.kind === "support" ? null : (
-                      roles[p.role]
-                    )}
-                  </div>
-                  {edit && (!reps || p.course) && (
-                    <button
-                      className={s.icon}
-                      aria-label={"Убрать · " + p.name}
-                      onClick={() => show("remove", p)}
-                    >
-                      <Glyph name="close" />
-                    </button>
-                  )}
-                </div>
-              ))}
-              {!rows.length && <p className={s.empty}>Нет участников для отображения</p>}
-            </div>
-            {!!d.removed.length && (
-              <details open={only}>
-                <summary>Убраны из документа · {d.removed.length}</summary>
-                {d.removed.map((p) => (
-                  <div className={s.between} key={p.id}>
-                    {p.name}
-                    {edit && (
-                      <button
-                        className={s.link}
-                        disabled={busy}
-                        onClick={() => change({ action: "restore", person: p.id })}
-                      >
-                        Вернуть
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </details>
-            )}
-          </>
+            ))}
+          </details>
         )}
         {modal && (
           <Dialog close={() => show("")} error={run.error} title={titles[modal]}>
@@ -462,9 +426,9 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
             )}
             {modal === "publish" && (
               <>
-                <p>Документ появится только в тестовом хранилище. Активисты его не увидят.</p>
+                <p>Скачать документ смогут все участники из утверждённого списка.</p>
                 <button className={s.primary} disabled={busy} onClick={() => change({ action: "publish" })}>
-                  Опубликовать в тесте
+                  Опубликовать
                 </button>
               </>
             )}
@@ -481,7 +445,7 @@ const titles: Record<string, string> = {
   add: "Добавить участника",
   remove: "Убрать участника?",
   approve: "Подтверждение списка",
-  publish: "Тестовая публикация",
+  publish: "Опубликовать документ?",
   unpublish: "Снять с публикации?",
   return: "Вернуть в сбор?",
   preview: "Предпросмотр документа",
@@ -598,7 +562,7 @@ function Details({ d, busy, change }: EditorProps) {
 function Preview({ d }: { d: PilotDoc }) {
   return (
     <article className={s.paper}>
-      <small>Тестовый сбор ПГАС</small>
+      <small>ПГАС</small>
       <h3>В стипендиальную комиссию</h3>
       <p>{d.description || "Для полного текста заполните реквизиты и проверьте состав."}</p>
       {[0, 1, 2].map((role) => {

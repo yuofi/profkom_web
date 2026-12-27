@@ -271,6 +271,7 @@ export function EventPage() {
       {(can(event, "view_event_kkr") || can(event, "manage_chat") || can(event, "close_event") || can(event, "reopen_event")) && (
         <div className={`${s.row} ${e.headerActions}`} role="group" aria-label="Действия мероприятия">
           {can(event, "view_event_kkr") && <RouteLink to={eventRoutes(event).kkr}>ККР по людям</RouteLink>}
+          {session && event.leaders.some(l => l.user.user_id === session.user_id) && <RouteLink to={`/pgas/review?scope=${encodeURIComponent(event.event_id)}`}>ПГАС</RouteLink>}
           {can(event, "manage_chat") && <TaskChatSettingsAction scope={{ kind: "event", id: event.event_id }} />}
           {(can(event, "close_event") || can(event, "reopen_event")) && <button type="button" className={s.button} disabled={statePending} onClick={() => void changeClosed()}>{event.is_closed ? "Открыть мероприятие" : "Закрыть мероприятие"}</button>}
         </div>
@@ -292,6 +293,7 @@ export function EventPage() {
   </div>}</QueryState></section>;
 }
 export function SubeventPage() {
+  const { session } = useSession();
   const { id = "" } = useParams(), { perform, refresh } = useWorkspaceActions();
   const query = useQuery({ queryKey: ["events", "subevent", id], queryFn: () => eventsApi.subevent(id, withDeputies) });
   const sub = query.data;
@@ -311,6 +313,7 @@ export function SubeventPage() {
   // Editing and the team's work links form one row under the header text, so the title keeps the full width.
   const actions = [
     working && sub && can(sub, "view_event_kkr") && <RouteLink key="kkr" to={eventRoutes(sub).kkr}>ККР подмероприятия</RouteLink>,
+    session && responsibleIds.has(session.user_id) && <RouteLink key="pgas" to={`/pgas/review?scope=${encodeURIComponent(id)}`}>ПГАС</RouteLink>,
     working && reportsLink && <RouteLink key="reports" to={`/reports?owner_kind=subevent&owner_id=${encodeURIComponent(id)}`}>Отчёты</RouteLink>,
     working && can(sub, "view_meeting") && <RouteLink key="meeting" to={`/meetings/subevent/${encodeURIComponent(id)}`}>Созвон</RouteLink>,
     working && can(sub, "create_volunteer_merit") && <RouteLink key="merit" to={`/merits?source_kind=subevent_volunteer&scope_id=${encodeURIComponent(id)}`}>Учесть волонтёрскую работу</RouteLink>,

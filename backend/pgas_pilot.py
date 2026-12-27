@@ -1,4 +1,4 @@
-"""Isolated PGAS rehearsal. There is deliberately no production mode parameter."""
+"""PGAS collection, team review and signed documents. Legacy pilot URLs are kept for compatibility."""
 
 import json
 from datetime import date, datetime, timedelta, timezone
@@ -11,7 +11,10 @@ from fastapi import Header, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import desc
 from auth import get_current_user
-from database import db, SeasonORM, UserORM, NotificationORM
+from database import db, SeasonORM, UserORM, NotificationORM, BlockORM
+from domain_models import BlockMetaORM
+from domain_seed import meta_for
+from leadership_bonuses import role_holders
 from models import User
 import service_account
 from pgas_pilot_models import PilotDocument, PilotSettings, PilotFile
@@ -44,6 +47,8 @@ class Input(BaseModel):
 
 
 class Start(Input):
+    # Clients that still display the rehearsal must never send real requests.
+    confirm_live: Literal[True]
     season: Text
     keys: list[Text] = Field(min_length=1, max_length=100)
 
@@ -99,11 +104,12 @@ class Action(Input):
 
 
 def actor(cur: User = Depends(get_current_user)):
-    check(cur.is_service or cur.pgas_admin, "Нет доступа к тестовому сбору", 403)
+    check(cur.is_service or cur.pgas_admin, "Нет доступа к управлению сбором", 403)
     return cur
 
 
-def root_id(s):
+def score_reader(s):
+    """Only for the internal KKR projections, never the recipient of a review."""
     root = (
         s.query(UserORM)
         .filter_by(is_service=True, account_state="active", banned=False)
@@ -111,7 +117,7 @@ def root_id(s):
     )
     check(
         root and service_account.enabled() and root.hashed_password,
-        "Для проверки нужен включённый аккаунт root",
+        "Сервис чтения ККР недоступен",
         409,
     )
     return root.user_id
@@ -126,11 +132,55 @@ def config(s):
     )
 
 
+def manager(user):
+    return user.is_service or user.pgas_admin
+
+
+def team_role(kind):
+    if kind in GROUPS:
+        return "мастер блока"
+    return "главорг мероприятия" if kind == "combined" else "ответственный за подмероприятие"
+
+
+def reviewers(s, d):
+    """Resolve current leaders by team identity, independent of the editable roster."""
+    if not d.get("live") or d["kind"] == "main":
+        return set()
+    scope = d["scope"]
+    if d["kind"] in GROUPS:
+        meta = s.get(BlockMetaORM, scope)
+        block = s.get(BlockORM, meta.legacy_name if meta else d["name"])
+        if not block:
+            return set()
+        meta = meta or meta_for(s, block.name, persist=False)
+        if meta.archived_at or meta.block_id != scope:
+            return set()
+        ids = {block.master_user_id}
+    else:
+        area, role = (("event", "event_leader") if d["kind"] == "combined"
+                      else ("subevent", "subevent_leader"))
+        ids = role_holders(s, area, [scope], [role])[scope, role]
+    return {uid for uid, in s.query(UserORM.user_id).filter(
+        UserORM.user_id.in_(ids), UserORM.account_state == "active",
+        UserORM.banned.is_(False), UserORM.is_service.is_(False)
+    )}
+
+
+def can_review(s, d, uid):
+    return active(d) and uid in reviewers(s, d)
+
+
+def published_for(d, uid):
+    return (d.get("live") and d["status"] == "published" and d["file"]
+            and any(p.get("uid") == uid for p in d["people"]))
+
+
 def log(d, cur, text):
     d["history"].append(
         dict(
             at=datetime.now(timezone.utc).isoformat(),
-            actor="root" if cur.is_service else "Администратор ПГАС",
+            actor=("root" if cur.is_service else "Администратор ПГАС" if cur.pgas_admin
+                   else team_role(d["kind"]).capitalize()),
             uid=cur.user_id,
             text=text,
         )
@@ -138,26 +188,25 @@ def log(d, cur, text):
 
 
 def notice(s, doc, d, review=True):
-    uid = root_id(s) if review else doc.owner
-    target = s.get(UserORM, uid)
-    if not target or not (target.is_service or target.pgas_admin):
-        return
+    if review:
+        recipients = reviewers(s, d)
+        check(recipients, f'Не назначен {team_role(d["kind"])} · {d["title"]}', 409)
+    else:
+        owner = s.get(UserORM, doc.owner)
+        if not owner or not manager(owner) or owner.banned or owner.account_state != "active":
+            return
+        recipients = {doc.owner}
     title = ("Проверьте список" if review else "Список согласован") + " · " + d["title"]
-    if d["kind"] == "project2" and d.get("event_id"):
+    if d["kind"] in ("project2", "sub"):
         title += " · " + d["section"]
-    # Local bell only, never enqueue delivery to external channels.
-    s.add(
-        NotificationORM(
-            notification_id=str(uuid4()),
-            user_id=uid,
+    for uid in sorted(recipients):
+        s.add(NotificationORM(
+            notification_id=str(uuid4()), user_id=uid,
             kind="pgas_pilot." + ("review" if review else "approved"),
-            event_key=f'pilot:{doc.id}:{len(d["history"])}',
+            event_key=f'pilot:{doc.id}:{len(d["history"])}:{uid}',
             created_at=datetime.now(timezone.utc).isoformat(),
-            payload_json=json.dumps(
-                dict(title="Тест ПГАС · " + title, pilot_id=doc.id)
-            ),
-        )
-    )
+            payload_json=json.dumps(dict(title="ПГАС · " + title, pilot_id=doc.id)),
+        ))
 
 
 def read(s, document_id, revision=None):
@@ -168,7 +217,9 @@ def read(s, document_id, revision=None):
         "Документ изменился. Обновите страницу.",
         409,
     )
-    return doc, json.loads(doc.data)
+    data = json.loads(doc.data)
+    check(data.get("live"), "Документ не найден", 404)
+    return doc, data
 
 
 def save(s, doc, d):
@@ -242,7 +293,7 @@ def roster(d, a, cur, s):
     k = d["kind"]
     rows = d["people"]
     if k == "reps":
-        check(cur.is_service and d["status"] == "review", status=403)
+        check(d["status"] == "review" and cur.user_id in reviewers(s, d), status=403)
     pool = d["removed"] if a.action == "restore" else rows
     p = next((x for x in pool if x["id"] == a.person), None)
     if a.action == "add":
@@ -324,7 +375,9 @@ def change(s, cur, doc, d, a):
     if a.action == "approve":
         check(status == "review", status=409)
         if k != "main":
-            check(cur.is_service, "Согласование доступно только root", 403)
+            check(cur.user_id in reviewers(s, d), "Нет права согласования", 403)
+        else:
+            actor(cur)
         validate(d)
         d["status"] = "approved"
         log(
@@ -334,7 +387,7 @@ def change(s, cur, doc, d, a):
             + (
                 "администратор ПГАС"
                 if k == "main"
-                else "мастер блока" if k in GROUPS else "ответственный"
+                else team_role(k)
             ),
         )
         if k != "main":
@@ -360,7 +413,7 @@ def change(s, cur, doc, d, a):
     elif a.action == "review":
         check(status == "approved" and k != "main", status=409)
         d["status"] = "review"
-        text = "Повторная проверка · root"
+        text = "Повторная проверка · " + team_role(k)
         d["due"] = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
         notice(s, doc, d)
     elif a.action == "publish":
@@ -370,7 +423,7 @@ def change(s, cur, doc, d, a):
             409,
         )
         d["status"] = "published"
-        text = "Тестовая публикация"
+        text = "Подписанный документ опубликован"
     elif a.action == "details":
         check(active(d), status=409)
         set_details(d, a.details)
@@ -410,6 +463,8 @@ def register_routes(router):
             docs = []
             for doc in s.query(PilotDocument):
                 d = json.loads(doc.data)
+                if not d.get("live"):
+                    continue
                 docs.append(
                     dict(
                         id=doc.id,
@@ -456,7 +511,7 @@ def register_routes(router):
             )
             check_formats(available.values(), set(body.keys))
             root = (
-                root_id(s)
+                score_reader(s)
                 if any(available[key]["kind"] != "main" for key in body.keys)
                 else None
             )
@@ -466,6 +521,7 @@ def register_routes(router):
             for key in body.keys:
                 d = snapshot(s, available[key], season, root, users)
                 d.update(
+                    live=True,
                     started=now.isoformat(),
                     due=(
                         (now + timedelta(days=2)).isoformat()
@@ -481,7 +537,7 @@ def register_routes(router):
                     (
                         "Список главоргов · проверка администратором"
                         if d["kind"] == "main"
-                        else "Отправлено на проверку · root"
+                        else "Отправлено на проверку · " + team_role(d["kind"])
                     ),
                 )
                 doc.data = json.dumps(d, ensure_ascii=False)
@@ -518,7 +574,7 @@ def register_routes(router):
             s.add(row)
             for doc in s.query(PilotDocument):
                 d = json.loads(doc.data)
-                if d["status"] == "published":
+                if not d.get("live") or d["status"] == "published":
                     continue
                 d["signers"] = body.signers
                 log(d, cur, "Обновлены подписи")
@@ -527,26 +583,28 @@ def register_routes(router):
             return dict(ok=True)
 
     @router.get("/pgas-pilot/personal")
-    def personal(uid: int | None = None, cur: User = Depends(actor)):
-        check(cur.is_service, status=403)
+    def personal(cur: User = Depends(get_current_user)):
         with db._session() as s:
-            people = directory(s)
-            docs = []
-            if uid in people:
-                for row in s.query(PilotDocument):
-                    d = json.loads(row.data)
-                    if d["status"] == "published" and any(
-                        p.get("uid") == uid for p in d["people"]
-                    ):
-                        docs.append(dict(id=row.id, title=d["title"], file=d["file"]))
-            return dict(
-                people=sorted(people.values(), key=lambda x: x["name"]), documents=docs
-            )
+            docs, reviews = [], []
+            for row in s.query(PilotDocument):
+                d = json.loads(row.data)
+                if not d.get("live"):
+                    continue
+                summary = dict(id=row.id, title=d["title"], season=d["season"],
+                               section=d["section"], kind=d["kind"], started=d["started"])
+                if published_for(d, cur.user_id):
+                    docs.append(dict(**summary, file=d["file"]))
+                elif can_review(s, d, cur.user_id):
+                    reviews.append(dict(**summary, scope=d["scope"], due=d["due"], status=d["status"]))
+            docs.sort(key=lambda d: d["started"], reverse=True)
+            reviews.sort(key=lambda d: (d["status"] != "review", d["due"]))
+            return dict(documents=docs, reviews=reviews)
 
     @router.get("/pgas-pilot/{document_id}")
-    def detail(document_id: str, cur: User = Depends(actor)):
+    def detail(document_id: str, cur: User = Depends(get_current_user)):
         with db._session() as s:
             doc, d = read(s, document_id)
+            check(manager(cur) or can_review(s, d, cur.user_id), status=403)
             from pgas_forms import wording
 
             try:
@@ -567,11 +625,18 @@ def register_routes(router):
             )
 
     @router.post("/pgas-pilot/{document_id}")
-    def update(document_id: str, body: Action, cur: User = Depends(actor)):
+    def update(document_id: str, body: Action, cur: User = Depends(get_current_user)):
         with db._session() as s:
-            doc, d = read(s, document_id, body.revision)
+            doc, d = read(s, document_id)
+            if not manager(cur):
+                check(d["status"] == "review" and cur.user_id in reviewers(s, d)
+                      and body.action in {"role", "add", "rep", "remove", "restore", "approve"},
+                      status=403)
+            check(body.revision == doc.revision, "Документ изменился. Обновите страницу.", 409)
             if body.action == "discard":
                 batch = s.query(PilotDocument).filter_by(batch=doc.batch).all()
+                check(all(json.loads(entry.data)["status"] != "published" for entry in batch),
+                      "Сначала снимите документы с публикации", 409)
                 for entry in batch:
                     s.query(NotificationORM).filter(
                         NotificationORM.event_key.startswith("pilot:" + entry.id + ":")
@@ -633,8 +698,9 @@ def register_routes(router):
             return save(s, doc, d)
 
     @router.get("/pgas-pilot/{document_id}/file")
-    def original(document_id: str, cur: User = Depends(actor)):
+    def original(document_id: str, cur: User = Depends(get_current_user)):
         with db._session() as s:
             doc, d = read(s, document_id)
+            check(manager(cur) or published_for(d, cur.user_id), status=403)
             check(d["file"], "Нет файла", 404)
             return download(s.get(PilotFile, doc.id).content, d["file"])

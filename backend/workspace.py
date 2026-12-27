@@ -310,7 +310,10 @@ def notification_views(s, uid, notifications, *, for_delivery=False):
             doc = s.get(PilotDocument, p["pilot_id"])
             user = s.get(UserORM, uid)
             review = n.kind == "pgas_pilot.review"
-            allowed = bool(doc and user and (user.is_service or (not review and user.pgas_admin)))
+            from pgas_pilot import can_review, manager
+            allowed = bool(doc and user and (
+                can_review(s, json.loads(doc.data), uid) if review else manager(user)
+            ))
             if allowed:
                 target = {"kind": "pgas_review" if review else "pgas_pilot", "id": doc.id}
         elif n.kind == "pgas_document.created" and p.get("entry_id"):

@@ -131,3 +131,21 @@ export function WinterPreference() {
     </div>
   );
 }
+
+export function SnowToggle({ className }: { className: string }) {
+  const mode = useChoice();
+  if (!enabled()) return null;
+  const on = mode === "snow";
+  const reduced = mode === "reduced";
+  const label = reduced ? "Снегопад остановлен настройками системы" : on ? "Выключить снегопад" : "Включить снегопад";
+  return (
+    <button type="button" className={className} title={label} aria-label={label}
+      aria-pressed={on} disabled={reduced} onClick={() => choose(on ? "static" : "snow")}>
+      <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7">
+        <path d={modes[2].icon} />
+        {!on && <path d="M3 3l18 18" strokeWidth="2.4" />}
+      </svg>
+    </button>
+  );
+}

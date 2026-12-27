@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
 import { within } from "@testing-library/dom";
 import { mountWorkspace } from "../../test/workspace";
+import { SnowToggle } from "./WinterPreference";
 import { WorkspaceLayout, WorkspaceSkeleton } from "./WorkspaceLayout";
 
 const key = "profkom:winter-mode";
@@ -135,4 +136,20 @@ it("hides the control and disables winter outside the seasonal build", async () 
   expect(desktop).toBeNull();
   expect(mobile).toBeNull();
   expect(shell.hasAttribute("data-winter")).toBe(false);
+});
+
+it("removes the snow layer without removing decorations and syncs the quick button", async () => {
+  page = await mountWorkspace(<WorkspaceLayout><SnowToggle className="quick" /></WorkspaceLayout>);
+  const quick = page.container.querySelector<HTMLButtonElement>(".quick")!;
+  const controls = page.container.querySelector<HTMLElement>('aside > div [aria-label="Зимнее оформление"]')!;
+  await press(controls, "Снег");
+  expect(page.container.querySelector("[data-page-snow]")).toBeTruthy();
+  await act(async () => quick.click());
+  expect(localStorage.getItem(key)).toBe("static");
+  expect(page.container.querySelector("[data-page-snow]")).toBeNull();
+  expect(page.container.querySelector('[data-winter="static"]')).toBeTruthy();
+  expect(quick.getAttribute("aria-label")).toBe("Включить снегопад");
+  await act(async () => quick.click());
+  expect(localStorage.getItem(key)).toBe("snow");
+  expect(page.container.querySelector("[data-page-snow]")).toBeTruthy();
 });

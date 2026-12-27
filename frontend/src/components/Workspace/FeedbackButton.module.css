@@ -18,3 +18,12 @@
 .trigger { transition: transform .2s, opacity .2s; }
 .tucked:not(:focus-visible) { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
 @media(prefers-reduced-motion:reduce) { .trigger { transition: none; } }
+
+.trigger.snowTrigger { bottom: 80px; right: 80px; color: var(--on-surface); background: var(--surface); }
+.trigger.snowTrigger.start { left: 80px; right: auto; }
+.trigger.snowTrigger[aria-pressed="true"] { color: #b7e7ff; background: #192e39; border-color: #9ad7f5; }
+.trigger.snowTrigger:disabled { cursor: default; }
+@media (max-width: 768px) {
+  .trigger.snowTrigger { bottom: 62px; right: 62px; }
+  .snowTrigger > svg { width: 21px; height: 21px; }
+}

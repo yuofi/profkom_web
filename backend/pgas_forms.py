@@ -204,8 +204,4 @@ def fill(spec):
             q.paragraph_format.space_before = Pt(33 if is_line else 13)
             q.paragraph_format.space_after = Pt(0)
             q.paragraph_format.line_spacing = 1
-    footer = doc.sections[0].footer.paragraphs[0]
-    footer.alignment = 1
-    run = footer.add_run("ТЕСТОВЫЙ СБОР ПГАС · НЕ ДЛЯ ПОДАЧИ")
-    run.font.size = Pt(8)
     return doc

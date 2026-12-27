@@ -23,7 +23,7 @@ const registry = () =>
     settings: { revision: 0, signers: [] },
     options: [{ key: "term", section: "Блоки", title: "БДНС", name: "БДНС", kind: "project1" }],
   });
-it("only starts a test collection for the selected scope from the administrator page", async () => {
+it("only starts a live collection for the selected scope from the administrator page", async () => {
   registry();
   const start = vi.spyOn(pilotApi, "start").mockResolvedValue({ batch: "test" });
   page = await mountWorkspace(<PgasPage />, {
@@ -34,26 +34,32 @@ it("only starts a test collection for the selected scope from the administrator 
   const find = (text: string) =>
     [...page!.container.querySelectorAll("button")].find((x) => x.textContent?.includes(text))!;
   await act(async () => find("Начать сбор").click());
-  expect(page.container.textContent).toContain("Тестовый сбор");
+  expect(page.container.textContent).toContain("Согласование · 48 часов");
   await act(async () => page!.container.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
   await act(async () => find("Проверить состав").click());
   expect(start).not.toHaveBeenCalled();
-  expect(page.container.textContent).toContain("только root");
-  await act(async () => find("Начать тестовый сбор").click());
+  expect(page.container.textContent).toContain("получат их мастера");
+  await act(async () => find("Начать сбор и отправить").click());
   await waitForPage(page);
   expect(start).toHaveBeenCalledWith("one", ["term"]);
 });
-it("does not request review data for an administrator without service privileges", async () => {
-  const get = registry();
-  page = await mountWorkspace(<Pilot review />, {
-    session: { ...createFixtures("chair").session, service_account: false, pgas_admin: true },
+it("shows only assigned reviews and signed files without loading the admin registry", async () => {
+  const admin = registry();
+  const entry = { title: "Новый год", section: "Новый год", kind: "combined" as const,
+    started: "2026-12-27", season: "Зима" };
+  vi.spyOn(pilotApi, "personal").mockResolvedValue({
+    documents: [{ ...entry, id: "published", file: "signed.pdf" }],
+    reviews: [{ ...entry, id: "pending", scope: "new-year", status: "review", due: "2026-12-29" }],
   });
+  page = await mountWorkspace(<PgasPage />, { role: "organizer", path: "/pgas" });
   await waitForPage(page);
-  expect(get).not.toHaveBeenCalled();
-  expect(page.container.textContent).toContain("Нет доступа");
+  expect(admin).not.toHaveBeenCalled();
+  expect(page.container.querySelector('a[href="/pgas/review/pending"]')?.textContent).toContain("Новый год");
+  expect(page.container.textContent).toContain("signed.pdf");
+  expect(page.container.textContent).not.toContain("Начать сбор");
 });
-it("keeps test notices separate from the shared archive", () => {
-  expect(targetRoute({ kind: "pgas_review", id: "review-id" })).toBe("/pgas-test/review-id");
+it("keeps review notices separate from the shared archive", () => {
+  expect(targetRoute({ kind: "pgas_review", id: "review-id" })).toBe("/pgas/review/review-id");
   expect(targetRoute({ kind: "pgas_pilot", id: "doc-id" })).toBe("/pgas/collection/doc-id");
   expect(targetRoute({ kind: "pgas", id: "1" })).toBe("/pgas");
 });
@@ -223,7 +229,7 @@ it("keeps formats independent for two events with the same title", async () => {
   expect(page.container.textContent).toContain("Всего документов · 6");
   await act(async () => format(0, "Один документ").click());
   await act(async () => find("Проверить состав").click());
-  await act(async () => find("Начать тестовый сбор").click());
+  await act(async () => find("Начать сбор и отправить").click());
   await waitForPage(page);
   expect(start).toHaveBeenCalledTimes(1);
   expect(start).toHaveBeenCalledWith("one", [

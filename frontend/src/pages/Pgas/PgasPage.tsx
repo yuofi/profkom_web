@@ -89,7 +89,7 @@ export const PgasPage = () => {
   const { session } = useSession();
   const { search } = useLocation();
   const pilot = !!(session?.pgas_admin || session?.service_account);
-  if (pilot && !new URLSearchParams(search).has("archive")) return <Pilot />;
+  if (!new URLSearchParams(search).has("archive")) return <Pilot review={!pilot} />;
   return <PgasArchive pilot={pilot} />;
 };
 
@@ -247,7 +247,7 @@ const PgasArchive = ({pilot}: {pilot: boolean}) => {
         )
       }
     >
-      {pilot && <Link className={s.button} to={pilotPath(false)}>← Вернуться к сбору</Link>}
+      <Link className={s.button} to={pilotPath(!pilot)}>← {pilot ? "Вернуться к сбору" : "Мои документы"}</Link>
       <title>ПГАС | Профком ВМК</title>
       <details className={`${s.details} ${s.filterDetails}`} open={filtersOpen} onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
       <summary>Фильтры{activeFilters > 0 && ` · ${activeFilters}`}</summary>
