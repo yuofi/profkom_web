@@ -108,6 +108,21 @@ it('drops a document onto the comment frame, waits for upload and preserves it w
   expect(edit).toHaveBeenCalledWith('persisted-comment', richText('Не менять выделенный текст'), [], [pdf.file_id, html.file_id]);
 });
 
+it.each([
+  ['', 'Скриншот.png'],
+  ['image', 'image.png'],
+])('keeps an image dropped without a usable extension (%s) inline', async (name, expected) => {
+  await setup([screenshot]);
+  const send = vi.spyOn(filesApi, 'upload').mockResolvedValue({ ...screenshot, name: expected });
+  const input = page!.container.querySelector<HTMLTextAreaElement>('[data-markdown-editor="comment"] textarea')!;
+  await act(async () => {
+    sendTransfer(input, 'drop', [new File(['png'], name, { type: 'image/png' })]);
+  });
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0].name).toBe(expected);
+  expect(input.value).toContain(`![${expected}](file:file-first)`);
+});
+
 it('drops a mixed batch once, puts only the image in Markdown and keeps valid files on partial failure', async () => {
   const { save } = await setup([pdf, screenshot, html]);
   const send = vi.spyOn(filesApi, 'upload')

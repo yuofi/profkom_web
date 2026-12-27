@@ -133,8 +133,9 @@ export function useTaskImageUploads(
         break;
       }
       try {
-        const file = mode === "images" ? prepareImage(item) : item;
-        const inline = mode === "images" || extensions.has(fileMetadata("task", file).mime_type);
+        const image = mode === "images" || extensions.has(item.type);
+        const file = image ? prepareImage(item) : item;
+        const inline = image || extensions.has(fileMetadata("task", file).mime_type);
         batch.push({ id: `temp-${createClientId()}`, file, inline, state: "loading" });
       } catch (error) {
         errors.add(userMessage(error));
