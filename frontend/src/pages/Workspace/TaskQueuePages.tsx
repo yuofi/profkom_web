@@ -1,3 +1,4 @@
+import { useContacts, useQueueCatalog } from "../../utils/hooks/workspaceQueries";
 import { TrackerHomeLink } from "../../components/Workspace/TrackerHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { useEffect, useState, type MouseEvent, type KeyboardEvent } from "react";
@@ -7,7 +8,6 @@ import type { EntityOption } from "../../components/Workspace/EntityPicker";
 import { UserChip } from "../../components/Workspace/UserChip";
 import { TeamChip } from "../../components/Workspace/TeamChip";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
-import { directoryApi } from "../../utils/api/directory.api";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { useScopeMembers } from "../../components/Workspace/ScopeMembers";
@@ -27,7 +27,7 @@ import w from "../../components/Workspace/Workspace.module.css";
 import s from "./TaskQueuePages.module.css";
 
 export function TaskQueuesPage() {
-  const catalog = useQuery({ queryKey: ["tasks", "queues", "catalog"], queryFn: taskQueuesApi.catalog });
+  const catalog = useQueueCatalog();
   const [search, setSearch] = useState(""), [params, setParams] = useSearchParams();
   // Own queues come first: locked ones are one explicit choice away and the choice lives in the URL.
   const access = ["all", "locked"].includes(params.get("access") ?? "") ? params.get("access")! : "granted";
@@ -144,7 +144,7 @@ function ScopedQueueEditor({ queue, scope }: { queue: TaskQueue; scope: ScopeRef
   const members = useScopeMembers(scope);return <QueryState loading={members.loading} error={members.error}><QueueEditForm queue={queue} people={members.options} /></QueryState>;
 }
 function IndependentQueueEditor({ queue }: { queue: TaskQueue }) {
-  const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts });
+  const people = useContacts();
   return <QueryState loading={people.isLoading} error={people.error}><QueueEditForm queue={queue} people={people.data?.map(person => ({ value: String(person.user_id), label: [person.surname, person.name, person.patronymic].filter(Boolean).join(" "), user: { user_id: person.user_id, display_name: [person.surname, person.name, person.patronymic].filter(Boolean).join(" "), avatar_url: person.photo_url ?? null } })) ?? []} /></QueryState>;
 }
 function QueueEditForm({ queue, people }: { queue: TaskQueue; people: EntityOption[] }) {

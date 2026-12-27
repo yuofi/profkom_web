@@ -20,7 +20,7 @@ export const ProfilePage = () => {
     </RouteLink>}>
       <div className={s.stack}>
       <div className={s.columns}>
-        <ProfileBadge user={user} readOnly />
+        <ProfileBadge user={user} />
         <div className={s.stack}>
           <Card title="Управление профилем">
             <div className={s.row}>

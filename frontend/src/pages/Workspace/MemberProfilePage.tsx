@@ -44,7 +44,7 @@ export function MemberProfilePage() {
     <QueryState loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
       <div className={w.stack}>
       {person ? <div className={w.columns}>
-        <ProfileBadge key={person.user_id} user={person} readOnly />
+        <ProfileBadge key={person.user_id} user={person} />
         <div className={w.stack}>
           {session?.user_id === person.user_id && <Card title="Мой профиль"><RouteLink to="/profile">Управление своим профилем</RouteLink></Card>}
           <ProfileTeams userId={person.user_id} />

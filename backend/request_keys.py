@@ -7,6 +7,8 @@ with other data or by another person is a conflict, as for feedback (support.py)
 import hashlib
 import uuid
 
+from pydantic import field_validator
+
 from errors import Conflict
 
 
@@ -16,6 +18,17 @@ def canonical_key(value):
         return str(uuid.UUID(str(value)))
     except (ValueError, TypeError, AttributeError):
         return None
+
+
+@field_validator("idempotency_key")
+def validate_key(value: str | None) -> str | None:
+    """Normalize an optional command key, preserving the field validation error."""
+    if value is None:
+        return None
+    key = canonical_key(value)
+    if key is None:
+        raise ValueError("A UUID idempotency key is required")
+    return key
 
 
 def digest(payload, *context) -> str:

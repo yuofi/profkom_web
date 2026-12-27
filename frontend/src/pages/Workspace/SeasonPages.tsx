@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { useState, useRef, useEffect, useLayoutEffect, type ReactNode, type RefObject } from "react";
@@ -48,7 +49,7 @@ function PlannedSeason({ season }: { season: Season }) {
   return <p className={u.plannedNotice} role="status">Уже есть запланированный сезон: <Link to={getSeasonRoute(season.season_id)}>{season.title}</Link></p>;
 }
 export function SeasonsPage() {
-  const { session } = useSession();const query = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });const planned = query.data?.items.find(season => season.state === "planned");
+  const { session } = useSession();const query = useSeasons();const planned = query.data?.items.find(season => season.state === "planned");
   const ordered = [...(query.data?.items ?? [])].sort((a, b) => b.sequence_number - a.sequence_number);const current = ordered.find(season => season.is_current);const other = ordered.filter(season => season.season_id !== current?.season_id);
   return <section className={u.page}><BrandedHeader className={u.header}><div><SectionHomeLink to="/seasons" /><h1 className={w.title}>Сезоны и ККР</h1><p className={w.description}>Работа участников, начисления и итоги — в контексте выбранного сезона.</p></div><div className={w.row}><Link className={w.button} to={getKkrTemplatesRoute()}><Glyph name="description" />Шаблоны ККР</Link>{can(session, "open_season") && (planned ? <PlannedSeason season={planned} /> : <Link className={`${u.primary} ${w.button}`} to={getSeasonCreateRoute()}><Glyph name="add" />Создать сезон</Link>)}</div></BrandedHeader>
     <QueryState loading={query.isLoading} error={query.error} retry={() => void query.refetch()}>
@@ -63,7 +64,7 @@ export function KkrTemplatesPage() {
   </section>;
 }
 export function SeasonCreatePage() {
-  const { session } = useSession();const query = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: can(session, "open_season") });
+  const { session } = useSession();const query = useSeasons({ enabled: can(session, "open_season") });
   const planned = query.data?.items.find(season => season.state === "planned");
   if (!can(session, "open_season")) return <section className={u.page}><h1>Новый сезон</h1><Empty>Создание сезона доступно председателю.</Empty><Link to="/seasons" className={u.secondary}>Все сезоны</Link></section>;
   if (query.isLoading) return <QueryState loading error={null}>{null}</QueryState>;
@@ -163,7 +164,7 @@ function SeasonHub({ initialTab = "participants" }: { initialTab?: Tab }) {
   const notice = (useLocation().state as { notice?: string } | null)?.notice;
   const [blocked, setBlocked] = useState<{ seasonId: string; items: SeasonBlocker[] } | null>(null);
   const allowed = can(session, "view_summary");const selected = params.get("tab") ?? initialTab;const tab = tabs.some(tab => tab.id === selected) ? selected as Tab : "participants";
-  const query = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });const season = query.data?.items.find(season => season.season_id === id);
+  const query = useSeasons();const season = query.data?.items.find(season => season.season_id === id);
   // A summary exists for a found season that has opened; a planned one has nothing to sum up yet.
   const summary = useQuery({ queryKey: ["summary", id], queryFn: () => seasonsApi.summary(id), enabled: allowed && !!season && season.state !== "planned" });
   if (editing && season) return <UnsavedChangesScope><SeasonEditor key={id} season={season} onClose={() => setEditing(false)} /></UnsavedChangesScope>;

@@ -1,9 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { text } from "../../components/Workspace/formValues";
 import { Empty, QueryState } from "../../components/Workspace/WorkspaceUI";
 import type { Task } from "../../utils/api/contract";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { tasksApi } from "../../utils/api/tasks.api";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { useTaskFormCommand } from "./taskCommands";
@@ -12,7 +11,7 @@ import { useTaskFormCommand } from "./taskCommands";
 export function TaskInitialSeasonEditor({ task, closeTask = false, onSaved, onSending }: {
   task: Task; closeTask?: boolean; onSaved: (saved: Task) => void; onSending?: () => void;
 }) {
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const seasons = useSeasons();
   const run = useTaskFormCommand(task.task_id, onSending), { refresh } = useWorkspaceActions();
   const choices = (seasons.data?.items ?? []).filter(season => season.state !== "closed");
   return <>

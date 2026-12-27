@@ -1,3 +1,4 @@
+import { useSeasons, useContacts, useQueueCatalog } from "../../utils/hooks/workspaceQueries";
 import { TaskClassificationMenu } from "./TaskClassificationMenu";
 import { EventBreadcrumbs, EventTabs } from "./EventNavigation";
 import { TrackerHomeLink } from "../../components/Workspace/TrackerHomeLink";
@@ -10,10 +11,8 @@ import { useDebouncedValue } from "../../utils/hooks/useDebouncedValue";
 import { Empty, Glyph, QueryState, RouteLink } from "../../components/Workspace/WorkspaceUI";
 import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import { tasksApi } from "../../utils/api/tasks.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { membershipApi } from "../../utils/api/membership.api";
 import { eventsApi } from "../../utils/api/events.api";
-import { directoryApi } from "../../utils/api/directory.api";
 import type { ScopeRef, Task, TaskQueue, UserRef } from "../../utils/api/contract";
 import { can, isWorkingSession, useSession } from "../../utils/session";
 import { getTaskRoute, getTaskQueuesRoute, getTaskCreateRoute } from "../../utils/routes";
@@ -90,7 +89,7 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
   const selection = Object.fromEntries(Object.entries({ queue_id: filters.queue_id, season_id: filters.season_id, scope_kind: filters.scope_kind, scope_id: filters.scope_id }).filter(([, value]) => value !== ""));
   const scopeFiltered = !queue && !!filters.scope_kind && !!filters.scope_id;
   const facets = useQuery({ queryKey: ["tasks", "facets", selection], queryFn: ({ signal }) => tasksApi.facets(selection, signal), enabled: !needsDefaults && (filtersOpen || scopeFiltered) });
-  const queues = useQuery({ queryKey: ["tasks", "queues", "catalog"], queryFn: taskQueuesApi.catalog, enabled: !queue && (filtersOpen || !!filters.queue_id) });
+  const queues = useQueueCatalog({ enabled: !queue && (filtersOpen || !!filters.queue_id) });
   const createAccess = useQuery({ queryKey: ["tasks", "queues", "create-access"], queryFn: taskQueuesApi.createAccess, enabled: !queue });
   useEffect(() => {
     if (!needsDefaults && !addSort) return;
@@ -105,8 +104,8 @@ export function TrackerListPage({ queue, queueAddress, header }: { queue?: TaskQ
     const state = addUnfinished && !params.size ? { sectionDefaults: true } : location.state;
     navigate({ search: `?${next}`, hash: location.hash }, { replace: true, state });
   }, [needsDefaults, addSort, oldDefaultSeason, addUnfinished, filters.sort, filters.order, params, navigate, location.hash, location.state]);
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: filtersOpen || !!filters.season_id && !oldDefaultSeason });
-  const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts, enabled: filtersOpen || !!filters.assignee_user_id });
+  const seasons = useSeasons({ enabled: filtersOpen || !!filters.season_id && !oldDefaultSeason });
+  const people = useContacts({ enabled: filtersOpen || !!filters.assignee_user_id });
   const peopleOptions = filtersOpen && !people.isFetching && (!people.error || canRetainData(people.error)) ? people.data : undefined;
   const ownAssigneeId = session && isWorkingSession(session) && !session.service_account ? String(session.user_id) : null;
   const assigneeOptions: EntityOption[] = [{ value: "", label: "Все исполнители" }];

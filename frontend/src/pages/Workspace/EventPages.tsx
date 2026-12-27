@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
@@ -13,7 +14,6 @@ import { KkrPeopleTable } from "./KkrPeopleTable";
 import { kkrApi } from "../../utils/api/kkr.api";
 import { keys } from "../../utils/api/queryKeys";
 import { eventsApi } from "../../utils/api/events.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { reportsApi } from "../../utils/api/reports.api";
 import { workspaceApi } from "../../utils/api/workspace.api";
 import type { Event, Subevent, ParticipationRole } from "../../utils/api/contract";
@@ -74,7 +74,7 @@ export function EventsListPage() {
   const {session}=useSession(),[params,setParams]=useSearchParams();
   const [now,setNow]=useState(Date.now);useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),60000);return()=>window.clearInterval(timer);},[]);
   const events=useQuery({queryKey:["events"],queryFn:()=>eventsApi.list()});
-  const seasons=useQuery({queryKey:["seasons"],queryFn:seasonsApi.list});
+  const seasons=useSeasons();
   const participation=useQuery({queryKey:["participation"],queryFn:workspaceApi.participation});
   // /participation covers only non-closed seasons by design: the archive offers no "mine" filter.
   const archive=params.get("archive")==="true",mine=!archive&&params.get("mine")==="true",search=params.get("q")??"",seasonId=params.get("season_id")??"";
@@ -248,7 +248,7 @@ export function EventPage() {
   const query = useQuery({ queryKey: ["events", id], queryFn: () => eventsApi.get(id, withDeputies) });
   // The list needs only the address; a refused event refuses it too and the page shows the event's error.
   const subs = useQuery({ queryKey: ["events", id, "subevents"], queryFn: () => eventsApi.subevents(id) });
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const seasons = useSeasons();
   const [editor, setEditor] = useState<"leaders" | "season" | null>(null);
   const event = query.data, reportsLink = useReportsLink("event", id, event);
   const changeClosed = async () => {

@@ -11,7 +11,6 @@
 .card:focus-visible { outline:2px solid var(--primary);outline-offset:3px; }
 .card h2 { margin:0;font-size:20px;line-height:1.35;overflow-wrap:anywhere; }
 .card p { margin:0;color:var(--on-surface-variant);font-size:13px; }
-.cardTop { display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap; }
 .key { color:var(--accent-lilac);font-size:12px;letter-spacing:.03em;overflow-wrap:anywhere; }
 .badge { display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--on-surface-variant);padding:5px 8px;border-radius:20px;background:var(--surface-container-high); }
 .badge>span { font-size:14px; }

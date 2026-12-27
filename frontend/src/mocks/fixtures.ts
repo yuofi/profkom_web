@@ -40,20 +40,6 @@ export const mockRoles = [
   "multi",
 ] as const;
 export type MockRole = (typeof mockRoles)[number];
-export const mockRoleNames: Record<MockRole, string> = {
-  organizer: "Организатор",
-  leader: "Руководитель",
-  hr: "Мастер HR",
-  "hr-deputy": "Зам мастера HR",
-  chair: "Председатель",
-  "chair-deputy": "Зам председателя",
-  editor: "Редактор",
-  it: "Мастер IT",
-  pending: "Ожидание одобрения",
-  rejected: "Отказ регистрации",
-  archived: "Архивный аккаунт",
-  multi: "Несколько ролей",
-};
 export const people: UserRef[] = [
   { user_id: 101, display_name: "Анна Смирнова", avatar_url: null },
   { user_id: 102, display_name: "Иван Петров", avatar_url: null },

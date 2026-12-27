@@ -1,3 +1,4 @@
+import { useSeasons, useQueueCatalog } from "../../utils/hooks/workspaceQueries";
 import { TaskPlanningFields } from "./TrackerTaskPlanning";
 import { planningDraft, planningPayload, checklistPayload, type ChecklistDraft } from "./trackerStage2Drafts";
 import { ChecklistDraftFields } from "./TrackerTaskChecklist";
@@ -17,7 +18,6 @@ import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import { taskChatApi } from "../../utils/api/taskChat.api";
 import { TaskChatToggle } from "./TaskChatAnnouncement";
 import { audienceProblem, type ChatAudienceChoice } from "./chatAudience";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { eventsApi } from "../../utils/api/events.api";
 import { richText, emptyCriteria, type FileRef, type FirstTaskContext, type ScopeRef, type Season, type Task, type TaskLinkKind, type TaskQueue, type UserRef } from "../../utils/api/contract";
 import { can, useSession } from "../../utils/session";
@@ -47,8 +47,8 @@ const scopeRoute = (scope: ScopeRef) => scope.kind === "block" ? getBlockRoute(s
   : scope.kind === "chair" ? "/tasks?scope_kind=chair&scope_id=chair" : getSubeventRoute(scope.id);
 
 export function TaskCreateForm({ scope, queueId, parentTaskId, relatedTaskId }: { scope?: ScopeRef; queueId?: string; parentTaskId?: string; relatedTaskId?: string }) {
-  const catalog = useQuery({ queryKey: ["tasks", "queues", "catalog"], queryFn: taskQueuesApi.catalog });
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const catalog = useQueueCatalog();
+  const seasons = useSeasons();
   const parent = useQuery({ queryKey: ["tasks", parentTaskId], queryFn: () => tasksApi.get(parentTaskId!), enabled: !!parentTaskId });
   const related = useQuery({ queryKey: ["tasks", relatedTaskId], queryFn: () => tasksApi.get(relatedTaskId!), enabled: !!relatedTaskId });
   const source = relatedTaskId ? related.data : undefined;

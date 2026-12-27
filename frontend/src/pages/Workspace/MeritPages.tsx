@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { EntityPicker, type EntityOption } from "../../components/Workspace/EntityPicker";
 import { useState, type ComponentProps } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -93,7 +94,7 @@ function SeasonMissing() {
 }
 /** The season of a subpage from the shared list; `missing` once the list is known and lacks it. */
 function useSubpageSeason(id: string) {
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const seasons = useSeasons();
   const season = seasons.data?.items.find((item) => item.season_id === id);
   return { seasons, season, missing: !!seasons.data && !season };
 }
@@ -103,7 +104,7 @@ export function MeritEntryPage() {
   const { session } = useSession();
   const [params] = useSearchParams();
   const contexts = useMeritContexts(undefined);
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const seasons = useSeasons();
   const requested = params.get("source_kind");
   const scopeId = params.get("scope_id");
   const creatable = seasons.data?.items.filter((season) => allowedMeritKinds(session, contexts.data, season).some(([kind]) => {
@@ -228,7 +229,7 @@ function MeritEditor({
   // An existing record needs the lists only for its scope name, so they never block its form.
   const own = useMeritContexts(seasonId, !shared);
   const contexts = shared ?? own;
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: !existing });
+  const seasons = useSeasons({ enabled: !existing });
   const season = seasons.data?.items.find((x) => x.season_id === seasonId);
   const allowedKinds = allowedMeritKinds(session, contexts.data, season);
   const [selectedPeople, setSelectedPeople] = useState<EntityOption[]>(() =>
@@ -1111,7 +1112,7 @@ export function SeasonCorrectionForm() {
   const { perform, refresh } = useWorkspaceActions();
   const [selectedObject, setSelectedObject] = useState("");
   const allowed = can(session, "correct_season");
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: allowed });
+  const seasons = useSeasons({ enabled: allowed });
   const objects = useQuery({
     queryKey: ["events", "correction-objects"],
     queryFn: async () => {

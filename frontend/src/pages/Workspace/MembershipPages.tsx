@@ -1,3 +1,4 @@
+import { useContacts, useWorkspaceBlocks, useLeadership } from "../../utils/hooks/workspaceQueries";
 import { UserChip } from "../../components/Workspace/UserChip";
 import { BlockAvatarPicker } from "../../components/Workspace/BlockAvatarPicker";
 import { useEffect, useRef, useState } from "react";
@@ -20,8 +21,6 @@ import { fundingLabels, registrationLabels } from "../../utils/contactFields";
 import { text, number } from "../../components/Workspace/formValues";
 import { membershipApi } from "../../utils/api/membership.api";
 import { eventsApi } from "../../utils/api/events.api";
-import { sessionApi } from "../../utils/api/session.api";
-import { directoryApi } from "../../utils/api/directory.api";
 import { canRetainData, normalizeApiError } from "../../utils/api/request";
 import { richText, type BlockRequest, type BlockRequestIntake, type RegistrationApplication } from "../../utils/api/contract";
 import { RegistrationDecision } from "../../components/Workspace/RegistrationDecision";
@@ -70,13 +69,9 @@ const intakeQuery = {
 export function BlocksPage() {
   const { session } = useSession();
   const enabled = session?.account_state === "active" && session.registration_status === "approved";
-  const query = useQuery({
-    queryKey: ["workspaceBlocks"],
-    queryFn: membershipApi.blocks,
-    enabled,
-  });
-  const leadership = useQuery({ queryKey: ["leadership"], queryFn: sessionApi.leadership, enabled });
-  const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts, enabled });
+  const query = useWorkspaceBlocks({ enabled });
+  const leadership = useLeadership({ enabled });
+  const people = useContacts({ enabled });
   const errors = [query.error, leadership.error, people.error].filter(Boolean);
   const error = errors.find(item => !canRetainData(item)) ?? errors[0];
   const ready = !!query.data && !!leadership.data && !!people.data;
@@ -563,10 +558,7 @@ export function BlockRequestsPage() {
     if (before.split(" ").some(id => id && !now.has(id)))
       void client.invalidateQueries({ queryKey: ["blockRequests"], predicate: item => item.queryKey[1] !== "open" });
   }, [client, openIds]);
-  const blocks = useQuery({
-    queryKey: ["workspaceBlocks"],
-    queryFn: membershipApi.blocks,
-  });
+  const blocks = useWorkspaceBlocks();
   // Each request in one section: my decisions first, then my own, the rest, history (A-ROL-3).
   const sections: [string, BlockRequest[]][] = [
     ["Этап HR — моё решение", []],

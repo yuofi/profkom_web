@@ -9,8 +9,7 @@ import { RegistrationsPage } from "../Workspace/MembershipPages";
 import { LeadershipPage } from "../Workspace/SessionPages";
 import { AccountArchivePage } from "../Workspace/DirectoryPages";
 import { adminApi } from "../../utils/api/admin.api";
-import { directoryApi } from "../../utils/api/directory.api";
-import { sessionApi } from "../../utils/api/session.api";
+import { useContacts, useLeadership } from "../../utils/hooks/workspaceQueries";
 import type { TemporaryPassword } from "../../utils/api/contract";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { useSession } from "../../utils/session";
@@ -60,15 +59,12 @@ export const AdminPanel = () => {
   );
 };
 
-function usePeople() {
-  return useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts });
-}
 const fullName = (p: { surname: string; name: string }) => `${p.surname} ${p.name}`;
 
 function PgasAdmins() {
   const { perform } = useWorkspaceActions();
   const admins = useQuery({ queryKey: ["pgasAdmins"], queryFn: adminApi.pgasAdmins });
-  const people = usePeople();
+  const people = useContacts();
   const current = new Set(admins.data?.items.map((a) => a.user_id));
   const choices = people.data
     ?.filter((p) => !current.has(p.user_id))
@@ -109,8 +105,8 @@ function PgasAdmins() {
 }
 
 function TemporaryPasswords() {
-  const people = usePeople();
-  const leadership = useQuery({ queryKey: ["leadership"], queryFn: sessionApi.leadership });
+  const people = useContacts();
+  const leadership = useLeadership();
   const [issued, setIssued] = useState<TemporaryPassword | null>(null);
   // The chair and deputies change their own passwords; the server refuses theirs.
   const leaders = new Set([leadership.data?.chair?.user_id, ...(leadership.data?.deputies.map((d) => d.user_id) ?? [])]);

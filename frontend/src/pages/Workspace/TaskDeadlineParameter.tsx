@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionForm } from "../../components/Workspace/ActionForm";
@@ -5,7 +6,6 @@ import { text } from "../../components/Workspace/formValues";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import type { SeasonState, Task, TaskInputs } from "../../utils/api/contract";
 import { tasksApi } from "../../utils/api/tasks.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { toTaskDateUtc, displayDate, displayTaskDate, moscowInput } from "../../utils/dates";
 import { can, useSession } from "../../utils/session";
 import { TaskDateField } from "./TaskDateField";
@@ -38,7 +38,7 @@ export function TaskDeadlineParameter({ task, now, onSaved }: { task: Task; now:
   const movable = canMove || canExtend;
   const manager = accountable || can(task, "edit_task") || can(task, "edit_task_metadata");
   // The task page reads the seasons with the task (PF-14); the hint joins that entry.
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, refetchOnMount: false, enabled: manager });
+  const seasons = useSeasons({ refetchOnMount: false, enabled: manager });
   const season = seasons.data?.items.find(item => item.season_id === task.season_id);
   return <div><dt>Дедлайн, МСК</dt><dd>
     <TaskDeadlineValue task={task} now={now} />
@@ -60,7 +60,7 @@ function DeadlineEditor({ task, inputs, extendOnly, refetch, onClose, onSaved }:
   const initial = { allDay: !!task.deadline_all_day, value: inputs.deadline_at ? moscowInput(inputs.deadline_at).slice(0, task.deadline_all_day ? 10 : 16) : "" };
   const [draft, setDraft] = useState(initial);
   // The card's season parameter already reads the seasons; the end bounds the new deadline.
-  const seasonEnd = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list }).data?.items.find(item => item.season_id === task.season_id)?.ends_at;
+  const seasonEnd = useSeasons().data?.items.find(item => item.season_id === task.season_id)?.ends_at;
   const range = extendOnly
     ? `Позже текущего дедлайна${seasonEnd ? ` и не позже ${displayDate(seasonEnd)} (конец сезона)` : ""}.`
     : seasonEnd ? `Не раньше ${displayDate(inputs.assigned_at)} и не позже ${displayDate(seasonEnd)} (конец сезона), МСК.`

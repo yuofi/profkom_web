@@ -26,10 +26,6 @@
   transform: translateY(0);
 }
 
-.editMode {
-  border: 1px dashed var(--surface-variant);
-}
-
 .cardInfo {
   display: flex;
   flex-direction: column;

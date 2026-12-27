@@ -1,9 +1,9 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
 import { DeniedPage, Empty, Page, QueryState, RouteLink } from "../../components/Workspace/WorkspaceUI";
 import { kkrApi } from "../../utils/api/kkr.api";
 import { membershipApi } from "../../utils/api/membership.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { keys } from "../../utils/api/queryKeys";
 import { getBlockKkrRoute, getBlockRoute } from "../../utils/routes";
 import { can } from "../../utils/session";
@@ -19,7 +19,7 @@ export function BlockKkrPage() {
   const block = useQuery({ queryKey: [...keys.blocks, id], queryFn: () => membershipApi.block(id, { include_deputies: true }) });
   const allowed = !block.error && can(block.data, "view_block_kkr");
   const canonical = block.data?.block_id === id;
-  const seasons = useQuery({ queryKey: keys.seasons, queryFn: seasonsApi.list, enabled: allowed && canonical });
+  const seasons = useSeasons({ enabled: allowed && canonical });
   const options = [...(seasons.data?.items ?? [])].sort((a, b) => b.sequence_number - a.sequence_number);
   const chosen = options.find(season => season.season_id === params.get("season_id"))
     ?? options.find(season => season.is_current) ?? options.find(season => season.state === "open")

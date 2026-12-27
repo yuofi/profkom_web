@@ -98,7 +98,7 @@ a.person:hover { background: var(--surface-container-highest); color: var(--prim
 
 .headerLinks { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
-.keyRow { display:flex;align-items:center;gap:4px;flex-wrap:wrap; }.taskTags { display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:7px;font-size:10px;color:var(--on-surface-variant); }.taskTags span { border-radius:4px;padding:2px 5px;background:var(--surface-container); }.taskTags [data-priority=high] { color:var(--accent-peach); }.taskTags [data-priority=urgent] { color:var(--accent-rose);background:color-mix(in srgb,var(--accent-rose) 12%,var(--surface-container)); }.taskTags [data-priority=low] { opacity:.7; }
+.keyRow { display:flex;align-items:center;gap:4px;flex-wrap:wrap; }
 
 /* Type, priority, key and favourite in one line at every width (D-02). A key too long for the column moves with its
    star under the two icons and never breaks inside unless it is longer than the whole column. */

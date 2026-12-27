@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { TaskClassificationMenu } from "./TaskClassificationMenu";
 import { TaskChatDelivery } from "./TaskChatAnnouncement";
 import { TrackerFavoriteButton } from "./TrackerFavoriteButton";
@@ -28,7 +29,6 @@ import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { useGuardedAction } from "../../components/Workspace/unsavedChangesHooks";
 import { text } from "../../components/Workspace/formValues";
 import { tasksApi } from "../../utils/api/tasks.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { TaskSeasonParameter } from "./TaskSeasonParameter";
 import { TaskDeadlineParameter, TaskDeadlineValue } from "./TaskDeadlineParameter";
 import { TaskStartParameter } from "./TaskStartParameter";
@@ -81,7 +81,7 @@ export function TrackerTaskPage() {
   }, [client, id, taskKey, query.data, query.error, navigate, location.search, location.hash, location.state]);
   // Commands and comments use the stable ID, including on key-based browser routes.
   useQuery({ queryKey: ["tasks", taskId, "comments"], queryFn: () => tasksApi.comments(taskId), enabled: !!taskId });
-  useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  useSeasons();
   const error = address.error ?? query.error;
   return <section className={s.page}>
     {!query.data && <h1 className={s.loadingTitle}>Задача</h1>}

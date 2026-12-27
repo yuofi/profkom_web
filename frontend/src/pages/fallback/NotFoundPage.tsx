@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import styles from "./UnderConstruction.module.css";
-import { useMediaQuery } from "../../utils/hooks/useMediaQuery";
+import { useNarrowScreen } from "../../utils/hooks/useNarrowScreen";
 import { Image } from "../../components/Image/Image";
 import { isWorkingSession, useSession } from "../../utils/session";
 import { WorkspaceLayout, WorkspaceSkeleton } from "../../components/Workspace/WorkspaceLayout";
@@ -17,7 +17,7 @@ function BackButton({ className }: { className?: string }) {
 
 /** For visitors who are not signed in: the public page with the way to the site (GL-21). */
 export const NotFoundPage = () => {
-  const isMobile = useMediaQuery("(max-width: 768px)");
+  const isMobile = useNarrowScreen();
   return (
     <div className={styles.globalWrapper}>
       <title>{TITLE}</title>

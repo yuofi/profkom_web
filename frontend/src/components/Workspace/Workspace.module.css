@@ -856,12 +856,6 @@ span.cardIcon {
   padding: 12px;
   border-radius: 12px;
 }
-.focusedAssignment {
-  outline: 2px solid var(--primary);
-  outline-offset: 4px;
-  border-radius: 12px;
-  scroll-margin-block: 1rem;
-}
 .recipientOptions {
   display: grid;
   gap: 0.5rem;
@@ -1116,11 +1110,6 @@ span.cardIcon {
   border: 1px dashed var(--outline-variant);
   border-radius: 12px;
 }
-.inlineGlyph {
-  margin-right: 6px;
-  font-size: 18px;
-  vertical-align: -4px;
-}
 .toolbar .button {
   color: var(--on-surface);
 }
@@ -1258,20 +1247,6 @@ span.cardIcon {
   gap: 14px;
   align-items: start;
 }
-.contactCard {
-  gap: 12px;
-  padding: 18px;
-}
-.contactCard .person h2 {
-  font-size: 18px;
-}
-.contactCard .details {
-  margin-top: 2px;
-  padding-top: 10px;
-}
-.contactCard .contactLinks {
-  margin-top: 12px;
-}
 .filterDetails {
   margin-top: -10px;
   padding-top: 0;
@@ -1281,9 +1256,6 @@ span.cardIcon {
   margin: -4px 0 0;
   color: color-mix(in srgb, var(--on-surface) 78%, transparent);
   font-size: 14px;
-}
-.guideCards {
-  display: none;
 }
 @media (min-width: 769px) {
   .filterDetails > summary {
@@ -1331,31 +1303,6 @@ span.cardIcon {
   .filterDetails .filters {
     margin-top: 12px;
     margin-bottom: 0;
-  }
-  .guidesTable {
-    display: none;
-  }
-  .guideCards {
-    display: grid;
-    gap: 12px;
-  }
-  .guideCard {
-    gap: 12px;
-  }
-  .guideCard h2 {
-    font-size: 18px;
-  }
-  .guideCardActions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .guideCardActions .button {
-    flex: 1 1 150px;
-  }
-  .guideCardActions .guideIconAction {
-    flex: 0 0 44px;
-    padding-inline: 10px;
   }
 }
 

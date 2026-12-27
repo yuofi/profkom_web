@@ -2,7 +2,7 @@
 
 import json
 import uuid
-from urllib.parse import urlsplit
+from avatar_policy import is_vk_photo
 from pydantic import Field, field_validator, model_validator
 from pydantic.networks import validate_email
 from fastapi import Depends
@@ -95,21 +95,6 @@ def metadata(s, uid):
         s.add(m)
         s.flush()
     return m
-
-
-def is_vk_photo(url):
-    host = (urlsplit(url or "").hostname or "").lower()
-    return any(
-        host == h or host.endswith("." + h)
-        for h in (
-            "vk.com",
-            "vk.ru",
-            "vkuserphoto.ru",
-            "userapi.com",
-            "vk-cdn.net",
-            "vkuser.net",
-        )
-    )
 
 
 def avatar_url(uid):
