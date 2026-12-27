@@ -106,6 +106,16 @@ it("INT-05: PGAS, avatar, material and assignment use completed contextual files
   }
   const task = await tasksApi.create({ season_id: season.season_id, scope: { kind: "block", id: block.block_id }, title: "Uploaded submission", description: richText(), deadline_at: new Date(Date.now() + 86400000).toISOString(), criteria: emptyCriteria(), assignees: [{ user_id: chair.user_id, hours: 1 }] });
   const assignment = task.assignments[0];
+  const source = '<!doctype html><h1>Макет</h1><script>window.demo = true</script>';
+  const html = await filesApi.upload(new File([source], "report.html", { type: "text/html" }), {
+    owner_kind: "task", owner_id: task.task_id, purpose: "comment",
+  });
+  const comment = await tasksApi.comment(task.task_id, richText(), [], [html.file_id]);
+  expect(comment.attachments).toEqual([{ ...html, name: "report.html", mime_type: "text/plain" }]);
+  const response = await fetchFile((await filesApi.download(html.file_id)).download_url);
+  expect(response.headers["content-type"]).toMatch(/^text\/plain\b/);
+  expect(response.headers["content-disposition"]).toMatch(/^attachment;/);
+  expect(Buffer.from(response.data).toString("utf8")).toBe(source);
   const submission = await filesApi.upload(file("txt"), { owner_kind: "assignment", owner_id: assignment.assignment_id, purpose: "submission" });
   const saved = await tasksApi.command(assignment.assignment_id, "submit", { expected_revision: assignment.revision, text: richText("Uploaded"), file_ids: [submission.file_id] });
   expect(saved.submissions.at(-1)?.files[0].file_id).toBe(submission.file_id);

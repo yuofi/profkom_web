@@ -231,6 +231,42 @@ def test_nginx_serves_the_checked_bytes_with_the_backend_headers(client, site, p
     assert "Authorization" not in site["storage"].requests[-1]["headers"]
 
 
+@pytest.mark.parametrize("old_type", ["text/html", "image/png"])
+def test_nginx_downloads_legacy_task_html_even_with_old_mime(site, user, mock_s3, old_type):
+    key = "task/draft.html"
+    data = b"<!doctype html><h1>Example</h1>"
+    mock_s3["objects"][key] = (data, old_type)
+    with db._session() as session:
+        session.add(
+            FileRecordORM(
+                file_id="file-old-page",
+                owner_kind="task",
+                owner_id=None,
+                purpose="attachment",
+                name="draft.HTML",
+                mime_type=old_type,
+                size_bytes=len(data),
+                storage_key=key,
+                uploaded_by_user_id=user.user_id,
+                state="completed",
+                created_at="",
+                expires_at="",
+            )
+        )
+        session.commit()
+    url = f"{site['url']}/api/files/file-old-page/content"
+    for headers in (user.headers, {**user.headers, "Range": "bytes=0-3"}):
+        response = httpx.get(url, headers=headers)
+        assert response.content == (data[:4] if "Range" in headers else data)
+        assert response.headers.get_list("content-type") == ["text/plain"]
+        assert response.headers["content-disposition"].startswith(
+            'attachment; filename="draft.HTML"'
+        )
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["content-security-policy"] == "sandbox"
+        assert "x-storage-url" not in response.headers
+
+
 def test_nginx_keeps_the_signed_form_of_an_old_key(client, site, user, mock_s3):
     """An adopted old upload keeps a key with Cyrillic and spaces (АВ-10): nginx must pass
     the percent-encoded path it was signed for, not decode it."""
