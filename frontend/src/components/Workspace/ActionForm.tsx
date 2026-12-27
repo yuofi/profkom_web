@@ -1,5 +1,5 @@
 import { editorShortcut } from "../../utils/editorShortcuts";
-import { Suspense, lazy, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useFormik, type FormikProps } from "formik";
 import { z } from "zod";
 import { ApiError, normalizeApiError } from "../../utils/api/request";
@@ -207,6 +207,7 @@ export function ActionForm({
   const formId = useId();
   const formElement = useRef<HTMLFormElement>(null);
   const stepHeading = useRef<HTMLHeadingElement>(null);
+  const focusHeading = useRef(false);
   const [step, setStep] = useState(0);
   const lastStep = !steps || step === steps.length - 1;
   const [processedSubmit, setProcessedSubmit] = useState(0);
@@ -387,8 +388,28 @@ export function ActionForm({
   }
   // The success note speaks of the saved input: the first new change takes it away.
   if (message && form.dirty) setMessage("");
-  const saveForNavigation = async () => {
-    if (disabled || submitDisabled || externalBusy || form.isSubmitting || refreshing) return false;
+  const currentValues = { ...initialValues, ...form.values };
+  const question = typeof confirm?.text === "function" ? confirm.text(currentValues) : confirm?.text;
+  const awaitingCommand =
+    !!confirm && question !== null && pendingCommand !== null && pendingCommand === JSON.stringify(currentValues);
+  const asking = pendingRemoval.length > 0 || awaitingCommand;
+  // A changed external state (an applied template) is a change too, even when the field values match.
+  const unchanged =
+    externalValue === externalBaseline &&
+    (typeof changeRequired === "function"
+      ? JSON.stringify(changeRequired(currentValues)) === JSON.stringify(changeRequired(initialValues))
+      : !!changeRequired?.every(
+          (name) => JSON.stringify(form.values[name] ?? initialValues[name]) === JSON.stringify(initialValues[name]),
+        ));
+
+  // Advancing a step needs no change. Answering a question still needs a valid draft.
+  const fieldsDisabled = form.isSubmitting || refreshing || disabled || externalBusy;
+  const stepDisabled = fieldsDisabled || submitDisabled;
+  const saveDisabled = stepDisabled || unchanged || (versioned && (changedRevision || stale));
+  const submitButtonDisabled = lastStep ? saveDisabled || asking : stepDisabled;
+  const allowIndirectSave = allowExitSave && variant !== "danger";
+  const saveDraft = async () => {
+    if (saveDisabled || asking) return false;
     submitted.current = false;
     await form.submitForm();
     return submitted.current;
@@ -397,7 +418,7 @@ export function ActionForm({
     dirty: form.dirty || externalValue !== externalBaseline,
     busy: form.isSubmitting || externalBusy,
     label: title ?? submitLabel,
-    save: variant === "danger" || !allowExitSave ? undefined : saveForNavigation,
+    save: allowIndirectSave ? saveDraft : undefined,
     discard: () => {
       form.resetForm();
       setHoldSavedInput(false);
@@ -410,9 +431,16 @@ export function ActionForm({
     if (input instanceof HTMLElement) input.focus();
   });
   const goToStep = (next: number) => {
+    focusHeading.current = true;
     setStep(next);
-    requestAnimationFrame(() => stepHeading.current?.focus());
   };
+  // Focus the heading as the step appears. A delayed frame can steal focus from
+  // an input the user has already selected, so Enter would miss the form.
+  useLayoutEffect(() => {
+    if (!focusHeading.current) return;
+    focusHeading.current = false;
+    stepHeading.current?.focus();
+  }, [step]);
   const nextStep = async () => {
     const errors = await form.validateForm();
     const names = steps![step].fields;
@@ -437,17 +465,9 @@ export function ActionForm({
       if (invalid) focusField(invalid);
     }
   }, [steps, step, form.submitCount, form.isSubmitting, form.isValidating, form.errors]);
-  const currentValues = { ...initialValues, ...form.values };
-  const question = confirm && (typeof confirm.text === "function" ? confirm.text(currentValues) : confirm.text);
-  const awaitingCommand = !!confirm && question !== null && pendingCommand !== null && pendingCommand === JSON.stringify(currentValues);
   // The submit is disabled while a question waits, so its answer takes the focus once the form is idle.
   const answer = useRef<HTMLButtonElement>(null);
-  const asking = pendingRemoval.length > 0 || awaitingCommand;
   useEffect(() => { if (asking && !form.isSubmitting) answer.current?.focus(); }, [asking, form.isSubmitting]);
-  // A changed external state (an applied template) is a change too, even when the field values match.
-  const unchanged = (typeof changeRequired === "function"
-    ? JSON.stringify(changeRequired(currentValues)) === JSON.stringify(changeRequired(savedValues(fields)))
-    : !!changeRequired?.every((name) => JSON.stringify(form.values[name] ?? initialValues[name]) === JSON.stringify(savedValues(fields)[name]))) && externalValue === externalBaseline;
   const setValue = (field: Field, value: string | string[]) =>
     void (field.onChangeValues ? form.setValues(field.onChangeValues({ ...initialValues, ...form.values, [field.name]: value })) : form.setFieldValue(field.name, value));
   const replaceWithSaved = () => {
@@ -461,7 +481,7 @@ export function ActionForm({
     {pendingRemoval.length > 0 && (
       <div role="alert" className={s.warning}>
         <p>Будут сняты: {pendingRemoval.join(", ")}.</p>
-        <button ref={answer} type="button" className={s.button} onClick={() => {
+        <button ref={answer} type="button" className={s.button} disabled={saveDisabled} onClick={() => {
           confirmedRemoval.current = JSON.stringify(pendingRemoval);
           void form.submitForm();
         }}>
@@ -473,7 +493,7 @@ export function ActionForm({
       <div role="alert" className={s.warning}>
         <p>{question}</p>
         <div className={s.row}>
-          <button ref={answer} type="button" className={s.button} onClick={() => {
+          <button ref={answer} type="button" className={s.button} disabled={saveDisabled} onClick={() => {
             confirmedCommand.current = pendingCommand;
             void form.submitForm();
           }}>
@@ -527,7 +547,7 @@ export function ActionForm({
         type="submit"
         aria-label={form.isSubmitting ? undefined : submitTitle}
         title={submitTitle}
-        disabled={form.isSubmitting || refreshing || disabled || submitDisabled || (lastStep && (unchanged || pendingRemoval.length > 0 || awaitingCommand || (versioned && (changedRevision || stale))))}
+        disabled={submitButtonDisabled}
       >
         {form.isSubmitting ? "Сохраняем…" : !lastStep ? "Продолжить →" : submitLabel}
       </button>
@@ -536,18 +556,18 @@ export function ActionForm({
   </>;
   return (
     <form ref={formElement} className={s.form} onSubmit={event => {
-      if (submitDisabled) { event.preventDefault();return; }
+      if (submitButtonDisabled) { event.preventDefault();return; }
       if (!lastStep) { event.preventDefault(); void nextStep(); }
       else form.handleSubmit(event);
     }} noValidate onKeyDown={(event) => {
       if (editorShortcut(event) === "s") {
         event.preventDefault();
-        if (allowExitSave && variant !== "danger" && (fields.length > 0 || externalState !== undefined) && !disabled && !submitDisabled && !externalBusy && !form.isSubmitting) void form.submitForm();
+        if (allowIndirectSave && (fields.length > 0 || externalState !== undefined)) void saveDraft();
       }
     }}>
       <fieldset
         className={`${s.formFields} ${fields.some((field) => field.compact) ? s.compactFields : ""}`}
-        disabled={form.isSubmitting || refreshing || disabled || externalBusy}
+        disabled={fieldsDisabled}
       >
         {title && <h3>{title}</h3>}
         {steps && <>
