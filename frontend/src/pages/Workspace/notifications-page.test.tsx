@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readCss } from "../../test/cssRules";
 import { act } from "react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -63,8 +63,11 @@ it("moves the focus to the text of a new row that has no link and no action (smo
   await loadLastPage({ target: null, read_at: "2026-10-02T00:00:00Z" });
   expect(document.activeElement?.tagName).toBe("SPAN");expect(document.activeElement?.textContent).toBe("Работа 1");expect(document.activeElement?.closest("li")).toBe(rows()[30]);
   // Its keyboard ring is the site's, as on the links beside it, not the browser's default one.
-  const css = readFileSync(`${__dirname}/Notifications.module.css`, "utf8");
-  expect(css.match(/(?:^|\n)([^{}]*\.text:focus-visible[^{}]*)\{([^}]*)\}/)?.[2]).toMatch(/outline:\s*2px solid var\(--primary\);[\s\S]*outline-offset:\s*2px/);
+  const css = readCss(`${__dirname}/Notifications.module.css`);
+  expect(css.rule("span.text:focus-visible")).toMatchObject({
+    outline: "2px solid var(--primary)",
+    "outline-offset": "2px",
+  });
 });
 it("lays a service-account sign-in out as in the bell: its title, then its facts in place of the date (owner 2026-11-08, variant Б)", async () => {
   const year = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", year: "numeric" }).format(Date.now());
