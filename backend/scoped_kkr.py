@@ -33,6 +33,7 @@ class Credit:
     evaluation: float | None = None
     effective_completed_at: str | None = None
     frozen_terms: dict | None = None
+    external_task: bool | None = None
 
 
 ANONYMOUS = UserReference(user_id=None, display_name="Обезличенный участник", avatar_url=None)
@@ -202,6 +203,7 @@ def frozen_credits(session, season_id, sources, raw, assignments, *, area, requi
             frozen.get("hours", hours[0] if len(hours) == 1 and unique_assignment else None),
             frozen.get("evaluation"), facts.get("contribution_dates", {}).get(credit_id),
             frozen_terms=facts.get("task_terms", {}).get(assignment.task_id),
+            external_task=frozen.get("external_task"),
         )
 
 
@@ -222,7 +224,8 @@ def participant_refs(session, participants):
 
 
 def task_totals(rows):
+    """External work still counts as a task with hours, but its points go to volunteering."""
     work = [row for row in rows if row.task_id is not None]
     hours = None if any(row.hours is None for row in work) else fsum(row.hours for row in work)
     return dict(task_count=len({row.task_id for row in work}), hours=hours,
-                task_score=fsum(row.score for row in work))
+                task_score=fsum(row.score for row in work if not row.external_task))

@@ -2570,6 +2570,12 @@ export function installMockTransport(
         if (!seasonId || !state.seasons.some(season => season.season_id === seasonId)) return fail(404, "not_found", "Сезон не найден");
         const people = new Map<number | null, BlockKkrPerson>();
         const master = block.master?.user;
+        // The demo only has the current roster, without membership history.
+        const teamIds = new Set([
+          ...block.members.map(member => member.user.user_id),
+          master?.user_id,
+          ...(block.master?.deputy_user_ids ?? []),
+        ]);
         const person = (user: UserRef) => {
           const existing = people.get(user.user_id);
           if (existing) return existing;
@@ -2590,7 +2596,8 @@ export function installMockTransport(
             if (!counted.has(entry.user.user_id)) entry.task_count++;
             counted.add(entry.user.user_id);
             entry.hours = (entry.hours ?? 0) + (row.hours ?? 0);
-            entry.task_score += score;
+            if (entry.user.user_id !== null && teamIds.has(entry.user.user_id)) entry.task_score += score;
+            else entry.volunteer_score += score;
             entry.total_score += score;
             return [{ assignee: entry.user, effective_completed_at: row.effective_completed_at ?? null, hours: row.hours, evaluation: row.evaluation, score }];
           });

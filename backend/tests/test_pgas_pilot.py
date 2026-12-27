@@ -7,7 +7,9 @@ from database import db, EventORM, NotificationORM, PgasEntryORM, UserORM
 from test_service_account import configured, service
 from test_event_workspace import setup_event, ok
 from test_v13_tracker import work
-from test_block_kkr import assess
+from test_v13_season_integrity import close
+from test_block_kkr import assess, assess_guest
+from test_block_hr_access import volunteer
 from pgas_collection import rank, limit
 from pgas_forms import fill
 
@@ -299,6 +301,42 @@ def test_block(client, work, pgas_admin, root):
         )
     )
     assert ok(client.get(path, headers=rh))["signers"] == [["Должность", "Подписант"]]
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_block_roster_includes_positive_task_guests_once(
+    client, work, make_user, superuser, pgas_admin, root, closed
+):
+    guest, mixed, zero, negative = work["outside"], make_user(), make_user(), make_user()
+    sid = work["season"]["season_id"]
+    assess(client, work["task"], work["master"], evaluation=0)
+    task_score = assess_guest(client, work, guest)
+    mixed_task_score = assess_guest(client, work, mixed)
+    assert task_score > 0 and mixed_task_score > 0
+    assert assess_guest(client, work, zero, evaluation=0) == 0
+    assert assess_guest(client, work, negative, evaluation=-1) < 0
+    chair = superuser.headers
+    merit = ok(client.post("/api/merits", headers=chair, json=volunteer(work, mixed)))
+    ledger = ok(client.get("/api/assessments", headers=chair, params={"season_id": sid}))
+    extra = next(r["score"] for r in ledger["items"] if r["merit_id"] == merit["merit_id"])
+    assert extra > 0
+
+    if closed:
+        close(client, work, superuser)
+
+    add_event(work)
+    path = start(client, pgas_admin, sid)["project2"]
+    people = ok(client.get(path, headers=root[1]))["people"]
+    rows = {p["uid"]: p for p in people}
+    assert len(people) == len(rows)
+    assert rows[work["member"].user_id]["source"] == "Участник блока"
+    assert zero.user_id not in rows
+    assert negative.user_id not in rows
+    assert guest.user_id in rows
+    assert rows[guest.user_id]["source"] == "Волонтёр с ККР"
+    assert rows[guest.user_id]["score"] == pytest.approx(task_score)
+    assert rows[mixed.user_id]["source"] == "Волонтёр с ККР"
+    assert rows[mixed.user_id]["score"] == pytest.approx(mixed_task_score + extra)
 
 
 def test_no_root(client, work, pgas_admin):

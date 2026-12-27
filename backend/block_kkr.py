@@ -1,6 +1,7 @@
 """Read-only block KKR from visible paid work and approved season snapshots."""
 
 from collections import defaultdict
+from dataclasses import replace
 from math import fsum
 from typing import Literal
 
@@ -9,6 +10,7 @@ from pydantic import BaseModel
 
 import access
 from auth import get_current_user
+from block_work import BlockWorkRoster
 from database import (
     BlockORM, ContributionORM, MeritORM, RoleAssignmentORM, SeasonORM, UserORM,
     _calculate_master_bonuses_for_session, accounting_participant_id, db,
@@ -77,6 +79,20 @@ def _master_participant_id(session, block):
     return accounting_participant_id(uid) if uid is not None else None
 
 
+def _classify_work(session, block_id, credits, tasks):
+    roster = None
+    for credit in credits:
+        if credit.kind == "block_task" and credit.external_task is None:
+            if roster is None:
+                roster = BlockWorkRoster(session, {block_id})
+            terms = credit.frozen_terms or tasks[credit.task_id]["terms"] or {}
+            external = roster.is_external(
+                block_id, credit.participant_id, credit.effective_completed_at, terms.get("closed_at")
+            )
+            credit = replace(credit, external_task=external)
+        yield credit
+
+
 def summary(block_id, season_id, user_id):
     with db._session() as session:
         name = legacy_name(block_id)
@@ -124,13 +140,13 @@ def summary(block_id, season_id, user_id):
                     # The official aggregate is visible in this block, without its underlying task/roster basis.
                     score = weighted_score(session, season_id, "master_bonus", bonus.block_id, bonus.amount)
                     by_person[bonus.recipient_participant_id].append(Credit(bonus.recipient_participant_id, score, "master_bonus"))
-        for credit in credits:
+        for credit in _classify_work(session, stable_id, credits, tasks):
             by_person[credit.participant_id].append(credit)
         refs = participant_refs(session, by_person)
         people = []
         for person, rows in by_person.items():
             totals = task_totals(rows)
-            volunteers = fsum(row.score for row in rows if row.kind == "block_volunteer")
+            volunteers = fsum(row.score for row in rows if row.kind == "block_volunteer" or row.external_task)
             bonus = fsum(row.score for row in rows if row.kind == "master_bonus")
             deputy = fsum(row.score for row in rows if row.kind == "block_deputy_bonus")
             people.append(dict(user=refs[person], category=None if person == master else membership.get(person),
