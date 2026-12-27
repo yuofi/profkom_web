@@ -5,6 +5,8 @@ from docx import Document
 from docx.shared import Pt
 from docx.oxml import OxmlElement
 
+from errors import InvalidInput
+
 T = Path(__file__).with_name("pgas_templates")
 
 
@@ -66,7 +68,7 @@ def wording(s):
         end = date.fromisoformat(m["end"])
         count = int(s["attendance"])
         if end < start or count < 1:
-            raise ValueError("Проверьте период и число участников мероприятия")
+            raise InvalidInput("Проверьте период и число участников мероприятия")
         period = f"{start:%d.%m.%Y}"
         if end != start:
             period += f" – {end:%d.%m.%Y}"

@@ -3,6 +3,7 @@ from io import BytesIO
 import pytest
 from docx import Document
 
+from errors import InvalidInput
 from pgas_forms import fill, wording
 
 
@@ -40,6 +41,18 @@ def test_combined_single_day_without_subevents():
         meta=dict(start="2026-03-08", end="2026-03-08"),
     )
     assert wording(spec).endswith("08.03.2026 (1 день), в котором приняло участие 100 человек.")
-    spec["meta"]["end"] = "2026-03-07"
-    with pytest.raises(ValueError):
+
+
+@pytest.mark.parametrize(
+    ("end", "attendance"),
+    [("2026-03-07", 100), ("2026-03-08", 0), ("2026-03-08", -1)],
+)
+def test_combined_rejects_reversed_period_or_no_attendees(end, attendance):
+    spec = dict(
+        kind="combined",
+        title="Встреча",
+        attendance=attendance,
+        meta=dict(start="2026-03-08", end=end),
+    )
+    with pytest.raises(InvalidInput, match="Проверьте период и число участников мероприятия"):
         wording(spec)
