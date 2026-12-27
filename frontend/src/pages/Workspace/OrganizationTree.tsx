@@ -104,7 +104,7 @@ export function OrganizationTree({ blocks, leadership, people, viewerId }: Organ
     {shown.length ? <ul className={s.branches} aria-label="Блоки Профкома">{shown.map(({ block, deputies, members }) => {
       const expanded = searching || expandedIds.has(block.block_id), bodyId = `${id}-block-${block.block_id}`;
       const role = viewerRole(block, viewerId);
-      return <li key={block.block_id} className={s.block}>
+      return <li key={block.block_id}>
         <div className={s.blockHeading} data-viewer-role={role}>
           <button type="button" className={s.toggle} aria-label={`${expanded ? "Свернуть" : "Развернуть"} блок ${block.name}`} aria-expanded={expanded} aria-controls={bodyId} disabled={searching} title={searching ? "При поиске найденные блоки раскрыты" : undefined} onClick={() => toggle(block.block_id)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></button>
           <BlockChip block={block} className={matchClass(block.name)} />

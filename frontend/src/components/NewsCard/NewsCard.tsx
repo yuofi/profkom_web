@@ -45,9 +45,7 @@ export const NewsCard = ({
   const { cardVariant, cardText, iconName } = LABELS[variant];
 
   return (
-    <div className={clsx(styles.container, variant === 'important' && styles.borderPrimary, 
-        styles[variant]
-    )}>
+    <div className={clsx(styles.container, styles[variant])}>
       <div className={styles.header}>
         <CardLabel variant={cardVariant} iconName={iconName}>
           {cardText}

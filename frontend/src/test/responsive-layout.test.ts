@@ -167,3 +167,11 @@ it("keeps snow behind the controls and exposes the selected mode in forced color
     "Highlight",
   );
 });
+
+it("uses the palette text color on the surface of a contact card", () => {
+  const card = readCss(`${components}/../ContactChip/Card.module.css`);
+  expect(card.rule(".card")).toMatchObject({
+    "background-color": "var(--surface)",
+    color: "var(--on-surface)",
+  });
+});

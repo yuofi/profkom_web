@@ -20,6 +20,15 @@ it("uses existing CSS module exports for static class names", () => {
     const css = transform({ filename: file, code: readFileSync(file), cssModules: true });
     const names = new Set(Object.keys(css.exports ?? {}));
     classes.set(file, names);
+    for (const { composes } of Object.values(css.exports ?? {})) {
+      for (const ref of composes) {
+        if (ref.type !== "dependency") continue;
+        const target = resolve(dirname(file), ref.specifier);
+        if (!exportsOf(target).has(ref.name)) {
+          missing.push(`${relative(root, file)}: composes ${ref.name} from ${ref.specifier}`);
+        }
+      }
+    }
     return names;
   }
 
