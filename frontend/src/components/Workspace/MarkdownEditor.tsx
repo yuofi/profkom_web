@@ -1,4 +1,4 @@
-import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type Ref } from "react";
 import { MarkdownContent } from "./MarkdownContent";
 import { Glyph } from "./WorkspaceUI";
 import { editorShortcut } from "../../utils/editorShortcuts";
@@ -12,6 +12,7 @@ import type { UserRef } from "../../utils/api/contract";
 
 type Snapshot = { value: string; start: number; end: number };
 export interface MarkdownInsertTools { insert: (source: string) => void }
+type FileHandler = (files: File[], insert: MarkdownInsertTools["insert"]) => void;
 export interface MarkdownEditorHandle { appendBlock: (source: string) => void }
 /** The extension receives an event callback; rendering it never reads the textarea selection. */
 function InsertTools({ render, insert }: { render: (tools: MarkdownInsertTools) => ReactNode; insert: (source: string) => void }) {
@@ -42,20 +43,23 @@ export interface MarkdownEditorProps {
   /** Mounted only while preview is open, so a remote preview does no background work. */
   renderPreview?: () => ReactNode;
   /** Receives images from the active text field. The handler inserts source synchronously. */
-  onImageFiles?: (files: File[], insert: MarkdownInsertTools["insert"]) => void;
+  onImageFiles?: FileHandler;
+  /** Replaces the text field's image drop handler with a single target for the entire frame. */
+  onDropFiles?: FileHandler;
 }
 
 /** The source stays Markdown: inserting a command never rewrites the rest of a document. */
 export function MarkdownEditor({
   value, onChange, ref, label = "Содержимое в Markdown", name, rows = 18,
   context = "material", placeholder, disabled = false, variant = "default", footer, mentionUsers,
-  required, invalid, describedBy, renderInsertTools, renderPreview, onImageFiles, autoLists,
+  required, invalid, describedBy, renderInsertTools, renderPreview, onImageFiles, onDropFiles, autoLists,
 }: MarkdownEditorProps) {
   const input = useRef<HTMLTextAreaElement>(null), fieldId = useId(), Field = variant === "comment" ? "label" : "div";
   const imageInput = useRef<HTMLInputElement>(null);
   const selection = useRef<{ start: number; end: number; scrollTop?: number } | null>(null);
   const imageCaret = useRef<typeof selection.current>(null);
   const handlesImages = !!onImageFiles;
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const beforeInput = useRef<Snapshot | null>(null);
   const lists = useMarkdownLists(value, autoLists);
   const undo = useRef<Snapshot[]>([]);
@@ -187,12 +191,40 @@ export function MarkdownEditor({
     if (input.current) selection.current = { start: input.current.selectionStart, end: input.current.selectionEnd, scrollTop: input.current.scrollTop };
     setPreview(!preview);
   };
+  const dropHandlers = (receive?: FileHandler) => {
+    if (!receive) return;
+    return {
+      onDragOver(event: DragEvent<HTMLElement>) {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = disabled ? "none" : "copy";
+        if (onDropFiles && !disabled) setDraggingFiles(true);
+      },
+      onDragLeave(event: DragEvent<HTMLElement>) {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setDraggingFiles(false);
+      },
+      onDrop(event: DragEvent<HTMLElement>) {
+        setDraggingFiles(false);
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        if (!disabled) receive(Array.from(event.dataTransfer.files), insertSource);
+      },
+    };
+  };
   const previewControl = <EditorTool label={preview ? "Редактирование" : "Предпросмотр"} disabled={false}
     aria-pressed={preview} hint={preview ? "Вернуться к редактированию" : "Просмотр Markdown"} onClick={togglePreview}>
     <Glyph name={preview ? "edit" : "visibility"} />
   </EditorTool>;
   return (
-    <div className={`${editor.editor} ${variant === "comment" ? editor.comment : ""}`} data-markdown-editor={variant}>
+    <div className={`${editor.editor} ${variant === "comment" ? editor.comment : ""}`} data-markdown-editor={variant}
+      data-dragging-files={(draggingFiles && !disabled) || undefined}
+      {...dropHandlers(onDropFiles)}
+    >
       {/* In preview there is no textarea for the caption to name. */}
       {variant !== "comment" && <label htmlFor={preview ? undefined : fieldId} className={editor.caption}>{label}</label>}
       <div className={editor.toolbar} role="toolbar" aria-label="Форматирование Markdown">
@@ -251,16 +283,7 @@ export function MarkdownEditor({
             event.preventDefault();
             if (!disabled) onImageFiles(images, insertSource);
           })}
-          onDragOver={onImageFiles && (event => {
-            if (!event.dataTransfer.types.includes("Files")) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = disabled ? "none" : "copy";
-          })}
-          onDrop={onImageFiles && (event => {
-            if (!event.dataTransfer.files.length) return;
-            event.preventDefault();
-            if (!disabled) onImageFiles(Array.from(event.dataTransfer.files), insertSource);
-          })}
+          {...dropHandlers(onDropFiles ? undefined : onImageFiles)}
           onSelect={handlesImages ? event => {
             const node = event.currentTarget;
             imageCaret.current = { start: node.selectionStart, end: node.selectionEnd, scrollTop: node.scrollTop };
