@@ -10,6 +10,7 @@ import {
   Glyph,
 } from "../../components/Workspace/WorkspaceUI";
 import { ActionForm } from "../../components/Workspace/ActionForm";
+import { UrlSearchInput } from "../../components/Workspace/UrlSearchInput";
 import { workspaceApi } from "../../utils/api/workspace.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import {
@@ -667,7 +668,7 @@ export function CalendarPage() {
         </label>
         <label className={s.field}>
           Поиск
-          <input
+          <UrlSearchInput
             value={filters.q}
             placeholder="Название или ключ задачи"
             onChange={(event) => update("q", event.target.value)}

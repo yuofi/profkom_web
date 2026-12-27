@@ -2,6 +2,7 @@ import { useEffect, useRef, useId, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { TaskQueue } from "../../utils/api/contract";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
+import { UrlSearchInput } from "../../components/Workspace/UrlSearchInput";
 import { Glyph } from "../../components/Workspace/WorkspaceUI";
 import { HoverCard } from "../../components/Workspace/HoverCard";
 import { taskTypeNames, taskPriorityNames } from "./trackerPlanning";
@@ -73,7 +74,7 @@ export function TrackerListToolbar({
             <circle cx="10.5" cy="10.5" r="6.5" />
             <path d="m16 16 5 5" />
           </svg>
-          <input
+          <UrlSearchInput
             type="search"
             aria-label="Поиск задач"
             placeholder="Название или ключ"

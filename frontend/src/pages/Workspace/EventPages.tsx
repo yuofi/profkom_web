@@ -17,6 +17,7 @@ import { Markdown } from "../../components/Workspace/WorkspaceMarkdown";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
 import { ActionForm } from "../../components/Workspace/ActionForm";
+import { UrlSearchInput } from "../../components/Workspace/UrlSearchInput";
 import { text, ids } from "../../components/Workspace/formValues";
 import { eventRoleNames } from "./kkrDisplay";
 import { KkrTabs, KkrTasksTable } from "./KkrTasksTable";
@@ -288,7 +289,7 @@ export function EventsListPage() {
             <path d="m16 16 5 5" />
           </svg>
           <span className={c.srOnly}>Поиск мероприятий</span>
-          <input
+          <UrlSearchInput
             type="search"
             value={search}
             placeholder="Найти мероприятие"

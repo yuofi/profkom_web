@@ -13,6 +13,7 @@ import {
   Glyph,
 } from "../../components/Workspace/WorkspaceUI";
 import { ActionForm } from "../../components/Workspace/ActionForm";
+import { UrlSearchInput } from "../../components/Workspace/UrlSearchInput";
 import { materialsApi } from "../../utils/api/materials.api";
 import { can, useSession } from "../../utils/session";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
@@ -129,7 +130,7 @@ export function MaterialsPage() {
         <div className={s.filters} data-site-tour-anchor="guide-filters">
           <label className={s.field}>
             Поиск
-            <input value={search} onChange={(e) => setSearch(e.target.value)} />
+            <UrlSearchInput value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
           <label className={s.field}>
             Раздел
