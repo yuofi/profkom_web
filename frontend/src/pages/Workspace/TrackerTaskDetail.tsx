@@ -9,7 +9,7 @@ import { TrackerTaskRelations } from "./TrackerTaskRelations";
 import { TeamChip } from "../../components/Workspace/TeamChip";
 import { TrackerHomeLink } from "../../components/Workspace/TrackerHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
-import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ActionForm } from "../../components/Workspace/ActionForm";
@@ -269,7 +269,10 @@ function TaskContent({
   const canChangeStartHere =
     can(task, "edit_own_task_start") &&
     (!hasAccounting || !task.season_id || task.scope.kind === "queue");
-  const descriptionImageIds = inlineImageIds(task.description.body);
+  const descriptionImageIds = useMemo(
+    () => inlineImageIds(task.description.body),
+    [task.description.body],
+  );
   const descriptionFiles = (task.attachments ?? []).filter(
     (file) => !isInlineImage(file) || !descriptionImageIds.has(file.file_id),
   );
