@@ -1,4 +1,4 @@
-@import '../../../styles/vars.css';
+@import "../../../styles/vars.css";
 
 .filtersSection {
   background-color: var(--surface-container-low); /* md-surface-container */
@@ -168,10 +168,7 @@
   cursor: pointer;
 }
 
-.table tbody tr:hover {
-  background-color: var(--surface-container-low); /* md-surface-container */
-}
-
+.table tbody tr:hover,
 .selectedRow {
   background-color: var(--surface-container-low); /* md-surface-container */
 }
