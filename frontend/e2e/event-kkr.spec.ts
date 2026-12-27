@@ -29,12 +29,14 @@ test("ККР по людям — кнопки в шапках мероприят
   });
   for (const path of [parent, child]) {
     await page.goto(path);
-    const tab = page.getByRole("link", { name: "ККР по людям", exact: true });
+    const name = path === parent ? "ККР по людям" : "ККР подмероприятия";
+    const tab = page.getByRole("link", { name, exact: true });
     const actions = page.locator("header").getByRole("group", {
       name: path === parent ? "Действия мероприятия" : "Действия подмероприятия", exact: true,
     });
-    await expect(actions.getByRole("link", { name: "ККР по людям", exact: true })).toBeVisible();
+    await expect(actions.getByRole("link", { name, exact: true })).toBeVisible();
     await expect(tab).toHaveCount(1);
+    await expect(tab).toHaveAttribute("href", path + "/kkr");
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(path === parent ? "event-header.png" : "subevent-header.png") });
