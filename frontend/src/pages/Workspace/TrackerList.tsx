@@ -34,6 +34,13 @@ import { TrackerFavoriteButton } from "./TrackerFavoriteButton";
 import { TrackerCalendar } from "./TrackerCalendar";
 import { TrackerGantt } from "./TrackerGantt";
 import { taskTypeNames, taskPriorityNames } from "./trackerPlanning";
+import { scopeKindNames, trackerFilterChips } from "./trackerFilterChips";
+import {
+  changeTrackerFilter,
+  clearTrackerFilters,
+  firstTrackerPage,
+  trackerDefaults,
+} from "./trackerListParams";
 import { trackerTaskRead } from "./trackerTaskRead";
 import { UserChip } from "../../components/Workspace/UserChip";
 import { publicStatusNames as statusNames } from "./trackerStatus";
@@ -47,43 +54,6 @@ const rowAction =
 function interactive(target: EventTarget | null) {
   return target instanceof Element && !!target.closest(rowAction);
 }
-const optionLabels: Record<string, string> = {
-  mine: "Назначение",
-  status: "Статус",
-  season_id: "Сезон",
-  scope: "Команда",
-  assignee_user_id: "Исполнитель",
-  unfinished: "Незавершённые",
-  overdue: "Просроченные",
-  q: "Поиск",
-  queue_id: "Очередь",
-  task_type: "Тип",
-  priority: "Приоритет",
-  favorite: "Избранное",
-};
-// A bare main list shows unfinished work across all seasons. Explicit selection links keep their own filters.
-const selectionKeys = [
-  "queue_id",
-  "mine",
-  "status",
-  "season_id",
-  "scope_kind",
-  "scope_id",
-  "assignee_user_id",
-  "q",
-  "task_type",
-  "priority",
-  "favorite",
-  "unfinished",
-  "overdue",
-  "cursor",
-];
-const scopeKindNames: Record<string, string> = {
-  block: "блок",
-  subevent: "подмероприятие",
-  event: "мероприятие",
-  chair: "Работа председателя",
-};
 
 function SortHeader({
   label,
@@ -153,12 +123,11 @@ export function TrackerListPage({
   // The same read a queue page starts with the queue (PF-14): one definition, one key.
   const read = trackerTaskRead(params, queueAddress ?? queue?.queue_id, settledSearch);
   const { view, month, zoom, range, cursor, filters } = read;
-  const addUnfinished = !queue && !selectionKeys.some((key) => params.has(key));
-  // Old versions tagged the current-season filter they added to a bare tracker URL.
-  const oldDefaultSeason =
-    !queue && location.state?.sectionDefaults === true && params.has("season_id");
-  const needsDefaults = addUnfinished || oldDefaultSeason;
-  const addSort = view === "list" && (!params.get("sort") || !params.get("order"));
+  const { addUnfinished, oldDefaultSeason, needsDefaults, addSort } = trackerDefaults(params, {
+    inQueue: !!queue,
+    sectionDefaults: location.state?.sectionDefaults === true,
+    view,
+  });
   const pageNumber = Math.max(1, Number(params.get("page")) || 1);
   // Cursors of earlier pages live in this history entry (they survive a reload); the URL
   // keeps the immediately previous cursor so an opened link can still step back once.
@@ -329,26 +298,7 @@ export function TrackerListPage({
   // Inside a team queue every row has that team; shared queues and the main list keep the column.
   const showScope = !queue?.scope;
   const update = (key: string, value: string, replace = false) => {
-    const next = new URLSearchParams(params);
-    if (key === "scope") {
-      next.delete("scope_kind");
-      next.delete("scope_id");
-      if (value) {
-        const [kind, id] = JSON.parse(value) as [string, string];
-        next.set("scope_kind", kind);
-        next.set("scope_id", id);
-      }
-    } else if (queue && key === "unfinished") next.set(key, value || "false");
-    else if (value) next.set(key, value);
-    // Keep an explicit opt-out from the main list's unfinished filter.
-    else if (key === "unfinished") next.set(key, "");
-    else next.delete(key);
-    if (queue && key === "status" && (value === "closed" || value === "cancelled"))
-      next.set("unfinished", "false");
-    next.delete("cursor");
-    next.delete("page");
-    next.delete("prev_cursor");
-    setParams(next, { replace });
+    setParams(changeTrackerFilter(params, key, value, !!queue), { replace });
   };
   const turnPage = (nextCursor: string) => {
     const next = new URLSearchParams(params);
@@ -381,7 +331,7 @@ export function TrackerListPage({
     setParams(next, { state: earlier && before ? { trackerCursors: earlier } : null });
   };
   const changeSort = (sort: string, toggle = false) => {
-    const next = new URLSearchParams(params);
+    const next = firstTrackerPage(params);
     const order =
       toggle && filters.sort === sort
         ? filters.order === "asc"
@@ -392,9 +342,6 @@ export function TrackerListPage({
           : "asc";
     next.set("sort", sort);
     next.set("order", order);
-    next.delete("cursor");
-    next.delete("page");
-    next.delete("prev_cursor");
     setParams(next);
   };
   // Resting on the task's own link counts; on another control of the row (a person's chip,
@@ -416,57 +363,17 @@ export function TrackerListPage({
       navigate(getTaskRoute(task));
     }
   };
-  const active: { key: string; label: string }[] = [];
-  if (!queue && filters.queue_id)
-    active.push({
-      key: "queue_id",
-      label: `Очередь: ${queues.data?.items.find((item) => item.queue_id === filters.queue_id)?.name ?? "выбрана"}`,
-    });
-  if (params.has("mine"))
-    active.push({ key: "mine", label: filters.mine === "true" ? "Мои задачи" : "Все доступные" });
-  if (filters.status)
-    active.push({
-      key: "status",
-      label: `Статус: ${statusNames[filters.status as keyof typeof statusNames] ?? filters.status}`,
-    });
-  if (filters.task_type)
-    active.push({
-      key: "task_type",
-      label: `Тип: ${taskTypeNames[filters.task_type] ?? filters.task_type}`,
-    });
-  if (filters.priority)
-    active.push({
-      key: "priority",
-      label: `Приоритет: ${taskPriorityNames[filters.priority] ?? filters.priority}`,
-    });
-  if (filters.favorite)
-    active.push({
-      key: "favorite",
-      label: filters.favorite === "true" ? "Избранные задачи" : "Неизбранные задачи",
-    });
-  if (filters.q) active.push({ key: "q", label: `Поиск: ${filters.q}` });
-  if (filters.season_id && !oldDefaultSeason)
-    active.push({
-      key: "season_id",
-      label: `Сезон: ${seasons.data?.items.find((item) => item.season_id === filters.season_id)?.title ?? (seasons.isLoading ? "…" : "выбран")}`,
-    });
-  if (filterScope)
-    active.push({
-      key: "scope",
-      label: `Команда: ${filterScope.kind === "chair" ? scopeKindNames.chair : (selectedScope?.title ?? scopeKindNames[filterScope.kind])}`,
-    });
-  if (filters.assignee_user_id) {
-    const person = people.data?.find((item) => String(item.user_id) === filters.assignee_user_id);
-    const label =
-      filters.assignee_user_id === ownAssigneeId
-        ? "Я"
-        : person
-          ? `${person.surname} ${person.name}`
-          : "выбран";
-    active.push({ key: "assignee_user_id", label: `Исполнитель: ${label}` });
-  }
-  if (filters.unfinished === "true") active.push({ key: "unfinished", label: "Незавершённые" });
-  if (filters.overdue === "true") active.push({ key: "overdue", label: "Просроченные" });
+  const active = trackerFilterChips(filters, {
+    inQueue: !!queue,
+    explicitMine: params.has("mine"),
+    oldDefaultSeason,
+    scope: filterScope,
+    scopeTitle: selectedScope?.title,
+    ownAssigneeId,
+    queues,
+    seasons,
+    people,
+  });
   // A queue that takes no new task now keeps «Создать задачу» in place, disabled, with its reason (owner 2026-11-08, В8).
   const refusal =
     queue && can(queue, "create_task") && !queueTakesTasks(queue)
@@ -774,7 +681,7 @@ export function TrackerListPage({
             {filter.label}
             <button
               type="button"
-              aria-label={`Убрать фильтр: ${optionLabels[filter.key]}`}
+              aria-label={filter.removeLabel}
               onClick={() => update(filter.key, "")}
             >
               <Glyph name="close" />
@@ -788,15 +695,7 @@ export function TrackerListPage({
           <button
             type="button"
             className={s.clear}
-            onClick={() => {
-              const next = new URLSearchParams();
-              ["view", "month", "zoom"].forEach((key) => {
-                const value = params.get(key);
-                if (value) next.set(key, value);
-              });
-              if (queue) next.set("unfinished", "false");
-              setParams(next);
-            }}
+            onClick={() => setParams(clearTrackerFilters(params, !!queue))}
           >
             Сбросить все
           </button>
