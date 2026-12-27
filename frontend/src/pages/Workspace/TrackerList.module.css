@@ -186,6 +186,7 @@
 }
 
 .tableWrap {
+  container-type: inline-size;
   width: 100%;
   min-width: 0;
   transition: opacity 0.15s ease;
@@ -407,6 +408,51 @@ a.person:hover {
   }
   .table .colAssignees {
     width: 22%;
+  }
+}
+
+/*
+ * The title gets whatever space is left in the fixed table. When the sidebar opens,
+ * the table can lose almost 300px even as the viewport grows. Keep both sortable dates
+ * and give the title room by compacting the other columns against the table itself.
+ */
+@media (min-width: 769px) {
+  @container (max-width: 940px) {
+    .table th,
+    .table td {
+      padding-inline: 4px;
+    }
+    .table .colKey {
+      width: 120px;
+    }
+    .table .colAssignees {
+      width: 15%;
+    }
+    .table .colScope {
+      width: 8%;
+    }
+  }
+  @container (max-width: 760px) {
+    .table th,
+    .table td {
+      padding-inline: 3px;
+    }
+    .table .colKey,
+    .table .colAssignees {
+      width: 94px;
+    }
+  }
+}
+
+/* A long key and two dates with years can take another 130px at laptop widths. */
+@media (min-width: 1360px) {
+  @container (max-width: 1140px) {
+    .table:is([data-year-deadline], [data-year-updated]) .colAssignees {
+      width: 14%;
+    }
+    .table:is([data-year-deadline], [data-year-updated]) .colScope {
+      width: 8%;
+    }
   }
 }
 /*
