@@ -30,9 +30,15 @@ is read only by the local proxy and the isolated integration test runner.
 npm ci
 npm run dev                 # development server
 npm run lint
+npm run format:check -- src/utils/routes.ts
+npm run lint:readability -- src/utils/routes.ts
 npm run build               # tsc -b and the production build into dist/
 npm test -- --run           # unit tests
 ```
+
+The [readability checks](../backend/TESTING.md#readability-checks) accept a list of files.
+Prettier reports formatting differences. The ESLint review profile adds complexity
+and nesting warnings to the usual checks.
 
 Integration (`npm run test:integration`) and browser checks (`npm run test:e2e`) need a disposable API from `backend/tests/live_api.py`; see [backend/TESTING.md](../backend/TESTING.md). They never use a shared or production server.
 

@@ -53,6 +53,47 @@ resource limits and the isolated compiler. [Journal compiler](tests/test_journal
 and [Journal materials](tests/test_journal_materials.py) cover structured documents,
 worker reuse and restarts, validation and publication. See [Guide embeds](docs/GUIDE_EMBEDS.md).
 
+## Readability checks
+
+Review the files you are changing. The target line width is 100 characters.
+Format checks report differences without rewriting files. A nonzero format
+result on an untouched file can reflect existing formatting. Keep mechanical
+changes separate from changes to behavior.
+
+From `frontend/`, install dependencies with `npm ci` in a fresh checkout.
+Pass one or more paths to the local tools.
+
+```sh
+npm run format:check -- src/pages/Workspace/TrackerList.tsx src/pages/Workspace/TrackerList.module.css
+npm run lint:readability -- src/pages/Workspace/TrackerList.tsx
+```
+
+The review profile keeps the project ESLint rules and adds two warnings for
+application TS and TSX. The regular `npm run lint` and CI stay unchanged.
+For layout tests, use [readCss](../frontend/src/test/cssRules.ts) to inspect
+selectors and declarations within their media or container query. Check
+rendered dimensions and overlaps in a browser when changing styles.
+
+From `backend/`, install Ruff in the development environment separately
+from the application dependencies.
+
+```sh
+python -m pip install -r requirements-dev.txt
+ruff format --check task_roster.py tracker.py
+ruff check --exit-zero task_roster.py tracker.py
+```
+
+The last command is advisory. Omit `--exit-zero` to fail on findings.
+Ruff enables preview for the explicitly selected lint rules only because
+the nesting check (PLR1702) is experimental. The formatter uses stable rules.
+
+Review complexity above 15 (C901 or `complexity`) and nesting deeper than
+four control blocks (PLR1702 or `max-depth`). Check new and worsening cases
+first. Consecutive guards can increase complexity while keeping nesting low.
+ESLint also counts expressions such as optional chaining. Compare a function
+with its prior version using the same tool. Preserve branch order, access
+checks and error responses when simplifying it.
+
 ## Frontend unit tests and build
 
 Run from `frontend/` with Node 24 and dependencies installed through `npm ci`.
