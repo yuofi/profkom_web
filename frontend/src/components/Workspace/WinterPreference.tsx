@@ -79,18 +79,51 @@ export function useWinterMode(): "static" | "snow" | undefined {
   return choice === "off" ? undefined : choice === "reduced" ? "static" : choice;
 }
 
-/** A single viewport-sized layer, independent of the current route and its header. */
+const idleMs = 20_000;
+const activityEvents = ["pointermove", "pointerdown", "keydown", "scroll"] as const;
+
+/** One idle timer for the page and any visible header, independent of React renders. */
 export function PageSnow() {
   const choice = useChoice();
   const layer = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const node = layer.current;
-    if (choice !== "snow" || !node) return;
-    const sync = () => node.toggleAttribute("data-running", !document.hidden);
+    const shell = node?.closest("[data-winter]");
+    if (choice !== "snow" || !node || !shell) return;
+    let timer: number | undefined;
+    let lastActivity = 0;
+    const checkIdle = () => {
+      const remaining = lastActivity + idleMs - performance.now();
+      if (remaining > 0) {
+        timer = window.setTimeout(checkIdle, Math.ceil(remaining));
+        return;
+      }
+      timer = undefined;
+      shell.setAttribute("data-snow-idle", "");
+    };
+    const wake = () => {
+      if (document.hidden) return;
+      lastActivity = performance.now();
+      if (timer !== undefined) return;
+      shell.removeAttribute("data-snow-idle");
+      timer = window.setTimeout(checkIdle, idleMs);
+    };
+    const sync = () => {
+      node.toggleAttribute("data-running", !document.hidden);
+      if (!document.hidden) return wake();
+      window.clearTimeout(timer);
+      timer = undefined;
+    };
     sync();
     document.addEventListener("visibilitychange", sync);
+    for (const event of activityEvents) {
+      document.addEventListener(event, wake, { capture: true, passive: true });
+    }
     return () => {
+      window.clearTimeout(timer);
+      for (const event of activityEvents) document.removeEventListener(event, wake, true);
       document.removeEventListener("visibilitychange", sync);
+      shell.removeAttribute("data-snow-idle");
       node.removeAttribute("data-running");
     };
   }, [choice]);
