@@ -25,7 +25,7 @@ from database import (db, SessionLocal, engine, TaskORM, AssignmentORM, Submissi
 from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict, season_closed
 from read_context import orm_rows, orm_get, cached
 
-from tracker_status import BACKLOG, BACKLOG_STATUSES, STATUSES, TERMINAL_STATUSES, LABELS, assignment_status_as_public, public_status
+from tracker_status import BACKLOG, BACKLOG_STATUSES, STATUSES, TERMINAL_STATUSES, assignment_status_as_public, public_status
 ACTIVE = {"assigned", "in_progress", "help_required", "submitted", "needs_revision"}
 PUBLIC_ACTIVE = {"open", "in_progress", "completed"}
 

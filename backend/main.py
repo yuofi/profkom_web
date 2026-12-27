@@ -15,18 +15,16 @@ from validation import Command
 from datetime import datetime, timezone
 from typing import List, Optional, Union, Literal
 
-from fastapi import FastAPI, HTTPException, Depends, APIRouter, Request, Response, Cookie, Body, Query, status, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Depends, APIRouter, Request, Response, Cookie, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field, field_validator, ConfigDict, model_serializer
 
-from models import Block, ContactInfo, User, PgasEntry, Season, Event, Subevent, Meeting, Leader, ReportSeries, Report, ReportVersion, Notification
+from models import ContactInfo, User, PgasEntry, Season, Event, Subevent, Meeting, Report, ReportVersion
 from database import db, generate_summary_xlsx
 import database as database_module
 
 
 import logging
-import re
-# ── Import the NEW auth module instead of inline helpers ───
 from auth import (
     hash_password,
     verify_password,
@@ -35,8 +33,6 @@ from auth import (
     revoke_refresh_token,
     revoke_all_user_tokens,
     get_current_user,          # replaces old get_current_user
-    get_current_user_optional, # optional auth
-    require_admin,             # replaces old require_admin
     require_superuser,         # replaces old require_superuser
     require_pgas_admin,        # права на раздел ПГАС
     REFRESH_TTL_DAYS,
@@ -2184,8 +2180,8 @@ def transfer_leadership(payload: LeadershipTransferIn, cur: User = Depends(get_c
     )
 
 
-@router.put("/leadership/deputies", response_model=LeadershipOut)
-def set_deputies(payload: LeadershipDeputiesIn, cur: User = Depends(get_current_user)):
+@router.put("/leadership/deputies", response_model=LeadershipOut, name="set_deputies")
+def set_leadership_deputies(payload: LeadershipDeputiesIn, cur: User = Depends(get_current_user)):
     acc_state = getattr(cur, "account_state", "active") or "active"
     if acc_state != "active":
         raise HTTPException(403, "Approved active account required")

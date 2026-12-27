@@ -8,7 +8,7 @@ from pydantic.networks import validate_email
 from fastapi import Depends
 from database import db, UserORM, FileRecordORM, _note_user
 from read_context import orm_get
-from domain_models import ProfileMetadataORM, FormerContactORM, MigrationORM
+from domain_models import ProfileMetadataORM, FormerContactORM
 from auth import get_current_user
 from former_profiles import FORMER_STATES, FormerProfile, profile as former_profile, public_fields
 from models import User

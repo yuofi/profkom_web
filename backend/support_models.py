@@ -1,5 +1,5 @@
 """Private feedback intake and explicitly configured website support."""
-from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, UniqueConstraint
+from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey
 from database import Base
 
 

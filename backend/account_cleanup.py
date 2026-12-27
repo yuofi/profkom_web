@@ -14,7 +14,6 @@ from database import (
     RoleAssignmentORM,
     FileRecordORM,
     NotificationORM,
-    AuditLogORM,
 )
 from domain_models import (
     AccountArchiveORM,

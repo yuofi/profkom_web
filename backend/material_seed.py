@@ -1,9 +1,8 @@
 """Explicit guide-ID mapping and published block placeholders, without role inference."""
 
 import uuid, hashlib, json
-from sqlalchemy import func
 from database import db, GuideORM, BlockORM
-from domain_models import MaterialORM, BlockMetaORM, MigrationORM
+from domain_models import MaterialORM, MigrationORM
 from domain_seed import meta_for, now
 from legacy_markup import to_markdown
 

@@ -3,7 +3,6 @@
 from errors import InvalidInput
 from datetime import datetime, timezone
 import uuid
-from database import db
 from domain_models import ParticipationORM, MembershipORM
 from registration import now
 

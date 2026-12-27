@@ -141,8 +141,8 @@ def permitted(session, fr, uid, write=False):
         own_draft = not meta.archived_at and fr.uploaded_by_user_id == uid and access.allowed(uid, "block.edit", "block", block.name)
         return own_draft if write else meta.avatar_file_id == fr.file_id or own_draft
     if fr.owner_kind == "task":
-        from tracker import metadata, can_work
-        from database import TaskSubmissionORM, SeasonORM
+        from tracker import metadata
+        from database import TaskSubmissionORM
         if fr.owner_id is None:return fr.purpose=="attachment" and fr.uploaded_by_user_id==uid
         task = session.get(TaskORM,fr.owner_id)
         if not task or not db.can_read_task(uid,task,session):return False

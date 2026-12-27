@@ -13,8 +13,7 @@ import re
 import uuid
 
 from sqlalchemy import text
-from database import (db, engine, SessionLocal, TaskORM, TaskTrackerORM, TaskActivityORM,
-    TaskQueueORM, TaskQueueAddressORM, TaskQueueKeyAliasORM, TaskQueueRequestORM, TaskQueueMemberORM, UserORM, BlockORM,
+from database import (db, engine, SessionLocal, TaskORM, TaskTrackerORM, TaskQueueORM, TaskQueueAddressORM, TaskQueueKeyAliasORM, TaskQueueRequestORM, TaskQueueMemberORM, UserORM, BlockORM,
     SubeventORM, EventORM, ContributionORM, AssignmentORM, LeadershipORM, RoleAssignmentORM, _user_to_ref_dc, _note_user)
 from errors import Forbidden, InvalidInput, NotFound, Conflict, revision_conflict
 from read_context import cached, orm_get, prime_get, reusable

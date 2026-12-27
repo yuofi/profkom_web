@@ -11,11 +11,9 @@ from service_account import NOTICE_KINDS, notice_details, notice_text
 from database import (
     db,
     TaskORM,
-    AssignmentORM,
     EventORM,
     SubeventORM,
     MeetingORM,
-    SeasonORM,
     NotificationORM,
     UserORM,
 )
@@ -1019,8 +1017,8 @@ def home(uid, *, watching=False):
     from datetime import time, timedelta
     from tracker import PUBLIC_ACTIVE
     from task_reads import TaskIndex
-    from membership import reviewable_request_count, block_id_for
-    from database import TaskQueueRequestORM, TaskQueueORM, BlockORM
+    from membership import reviewable_request_count
+    from database import TaskQueueRequestORM, TaskQueueORM
     from task_queues import can_read as queue_read
     from domain_models import RegistrationORM
 

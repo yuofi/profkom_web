@@ -5,7 +5,6 @@ advance together when adding or removing a link. Personal favorites do not advan
 either counter.
 """
 from datetime import datetime, timezone
-import json
 import uuid
 
 from sqlalchemy import or_

@@ -1,7 +1,7 @@
 """Immutable approved summaries and atomic scoring corrections."""
 
 from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict
-import json, copy, uuid, math
+import json, uuid, math
 from collections import defaultdict
 from contextvars import ContextVar
 from dataclasses import asdict
@@ -20,7 +20,6 @@ from database import (
     AssignmentORM,
     MeritORM,
     _recalculate_closed_master_bonuses_for_session,
-    _calculate_season_summary_for_session,
 )
 from domain_models import SummaryVersionORM
 from season_coefficients import weighted_score

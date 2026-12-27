@@ -4,7 +4,7 @@ import json, uuid
 from datetime import datetime, timezone, timedelta
 from dataclasses import asdict
 from typing import Literal
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from database import (
     db,
@@ -24,7 +24,7 @@ from domain_models import (
 from auth import get_current_user
 import access
 from models import User
-from registration import Revision, Decision, audit, now, version, fail
+from registration import Revision, Decision, audit, version, fail
 from api_contract import Page
 from read_context import memoized
 from domain_contract import BlockRequest as RequestOut

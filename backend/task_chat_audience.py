@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from bot_models import BotLinkORM
 from database import UserORM
-from domain_models import MembershipORM, ScopeChatAudienceORM as Audience
+from domain_models import MembershipORM
 from errors import Conflict, InvalidInput, revision_conflict
 
 FEATURE = "chat_audiences_v1"

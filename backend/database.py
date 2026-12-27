@@ -50,7 +50,6 @@ from models import (
     Season as SeasonDC,
     SeasonCorrectionResult as SeasonCorrectionResultDC,
     SeasonSummary as SeasonSummaryDC,
-    SessionDC,
     Subevent as SubeventDC,
     Submission as SubmissionDC,
     SummaryRow as SummaryRowDC,
@@ -1252,7 +1251,7 @@ def generate_xlsx(sheets: dict[str, list], *, widths=None) -> bytes:
         wb.append("</sheets></workbook>")
         z.writestr("xl/workbook.xml", "".join(wb))
 
-        for i, (name, rows) in enumerate(sheets.items(), start=1):
+        for i, rows in enumerate(sheets.values(), start=1):
             s = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">']
             if widths:
                 s.append("<cols>")
@@ -5357,15 +5356,6 @@ class Database:
             session.commit()
 
             u = session.get(UserORM, assignment.user_id)
-            display_name = f"Участник {assignment.user_id}"
-            photo_url = None
-            if u and u.contact:
-                parts = [u.contact.surname, u.contact.name, u.contact.patronymic]
-                display_name = " ".join([p for p in parts if p]).strip() or u.contact.kkr_name or display_name
-                photo_url = u.photo_url
-            elif u:
-                photo_url = u.photo_url
-
             user_ref = _user_to_ref_dc(u) or UserRefDC(user_id=None,display_name="Обезличенный участник",avatar_url=None)
             return LeaderDC(
                 role_assignment_id=assignment.role_assignment_id,
@@ -6502,7 +6492,7 @@ class Database:
                 raise Conflict("New assignee already has an active assignment on this task")
 
             before_assignees=[str(row.assignee_user_id) for row in participants(session,t.task_id)]
-            shared_status, was_mixed = shared_meta.status, shared_meta.legacy_mixed_statuses
+            shared_status = shared_meta.status
             now_str = datetime.now(timezone.utc).isoformat()
             old_status = a.status
             a.status = previous_outcome
@@ -7613,14 +7603,6 @@ def _load_leaders_uncached(session: Session, scope_kind: str, scope_id: str, rol
         dep_uids = [d.user_id for d in dep_rows]
         _note_user(r.user_id)
         u = session.get(UserORM, r.user_id)
-        display_name = f"Участник {r.user_id}"
-        photo_url = None
-        if u and u.contact:
-            parts = [u.contact.surname, u.contact.name, u.contact.patronymic]
-            display_name = " ".join([p for p in parts if p]).strip() or u.contact.kkr_name or display_name
-            photo_url = u.photo_url
-        elif u:
-            photo_url = u.photo_url
         user_ref = _user_to_ref_dc(u) or UserRefDC(user_id=None,display_name="Обезличенный участник",avatar_url=None)
         leaders.append(
             LeaderDC(
