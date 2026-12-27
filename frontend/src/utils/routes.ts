@@ -19,7 +19,7 @@ export const getProfilePage = () => "/profile";
 export const getProfileSettingsRoute = () => "/profile/settings";
 export const getContactRoute = (id: number | string) => `/contacts/${encodeURIComponent(id)}`;
 export const pilotPath = (review: boolean, id?: string) =>
-  (review ? "/pgas-test" : "/pgas/collection") + (id ? "/" + encodeURIComponent(id) : "");
+  (review ? "/pgas/review" : "/pgas/collection") + (id ? "/" + encodeURIComponent(id) : "");
 export const getPgasRoute = () => "/pgas";
 
 export const getEventRoute = (id: string) => `/events/${encodeURIComponent(id)}`;

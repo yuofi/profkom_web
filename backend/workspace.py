@@ -472,7 +472,9 @@ class _NotificationBatch:
         user = self._lookup(UserORM, self.uid)
         if not doc or not user:
             return _NotificationTarget(allowed=False)
-        allowed = user.is_service or (not review and user.pgas_admin)
+        from pgas_pilot import can_review, manager
+
+        allowed = can_review(self.session, json.loads(doc.data), self.uid) if review else manager(user)
         return _NotificationTarget("pgas_review" if review else "pgas_pilot", doc.id, allowed)
 
     def _report(self, report_id):

@@ -893,6 +893,9 @@ export function EventPage() {
                   {can(event, "view_event_kkr") && (
                     <RouteLink to={eventRoutes(event).kkr}>ККР по людям</RouteLink>
                   )}
+                  {session && event.leaders.some((l) => l.user.user_id === session.user_id) && (
+                    <RouteLink to={`/pgas/review?scope=${encodeURIComponent(event.event_id)}`}>ПГАС</RouteLink>
+                  )}
                   {can(event, "manage_chat") && (
                     <TaskChatSettingsAction scope={{ kind: "event", id: event.event_id }} />
                   )}
@@ -1011,6 +1014,7 @@ export function EventPage() {
   );
 }
 export function SubeventPage() {
+  const { session } = useSession();
   const { id = "" } = useParams(),
     { perform, refresh } = useWorkspaceActions();
   const query = useQuery({
@@ -1044,6 +1048,9 @@ export function SubeventPage() {
       <RouteLink key="kkr" to={eventRoutes(sub).kkr}>
         ККР подмероприятия
       </RouteLink>
+    ),
+    session && responsibleIds.has(session.user_id) && (
+      <RouteLink key="pgas" to={`/pgas/review?scope=${encodeURIComponent(id)}`}>ПГАС</RouteLink>
     ),
     working && reportsLink && (
       <RouteLink

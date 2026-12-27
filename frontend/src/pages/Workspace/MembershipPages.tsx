@@ -216,6 +216,9 @@ export function BlockPage() {
       {can(b, "view_block_kkr") && (
         <RouteLink to={getBlockKkrRoute(b.block_id)}>ККР блока</RouteLink>
       )}
+      {session && masterId === session.user_id && (
+        <RouteLink to={`/pgas/review?scope=${encodeURIComponent(b.block_id)}`}>ПГАС</RouteLink>
+      )}
       {canOpenSettings && <BlockSettingsAction key={b.block_id} block={b} />}
       {can(b, "create_volunteer_merit") && (
         <RouteLink to={`/merits?source_kind=block_volunteer&scope_id=${encodeURIComponent(id)}`}>

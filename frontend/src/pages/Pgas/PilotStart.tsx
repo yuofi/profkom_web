@@ -86,7 +86,7 @@ export function PilotStart({
           <>
             <div className={s.between}>
               <b>{caption}</b>
-              <span className={s.test}>Тестовый сбор</span>
+              <span className={s.test}>Проверка перед отправкой</span>
             </div>
             {groups.map(({ id, title, documents }) => (
               <section key={id} className={s.package}>
@@ -112,11 +112,15 @@ export function PilotStart({
                 <small>{term.map((o) => o.title).join(" · ")}</small>
               </section>
             )}
-            <p>
-              {groups.some((g) => g.documents[0].kind === "main")
-                ? "Отдельные списки главоргов утверждает администратор ПГАС. Остальные документы на проверку получит только root."
-                : "Документы на проверку получит только root."}
-            </p>
+            <div className={s.stack}>
+              <b>Кто получит уведомления на сайте</b>
+              {groups.some(g => g.documents[0].kind === "combined") &&
+                <p>Единый документ получат только главорги мероприятия.</p>}
+              {groups.some(g => g.documents[0].kind === "main") &&
+                <p>Список главоргов утверждает администратор ПГАС. Документы подмероприятий получат их ответственные.</p>}
+              {(term.length > 0 || groups.some(g => g.documents.some(o => o.kind === "project2"))) &&
+                <p>Документы блоков получат их мастера.</p>}
+            </div>
           </>
         ) : (
           <>
@@ -131,7 +135,7 @@ export function PilotStart({
                   ))}
                 </select>
               </label>
-              <span className={s.test}>Тестовый сбор · без рассылки командам</span>
+              <span className={s.test}>Согласование · 48 часов</span>
             </div>
             {!options.length && <p>В этом сезоне нет команд с подходящими шаблонами.</p>}
             {events.length > 0 && <p>Выберите формат для каждого мероприятия или пропустите его.</p>}
@@ -239,7 +243,7 @@ export function PilotStart({
                 Назад
               </button>
               <button className={s.primary} disabled={!ready || busy} onClick={() => submit(season, keys)}>
-                {busy ? "Собираем…" : "Начать тестовый сбор"}
+                {busy ? "Собираем…" : "Начать сбор и отправить на согласование"}
               </button>
             </div>
           ) : (
