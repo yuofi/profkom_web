@@ -70,7 +70,15 @@ def _leaders(session, current_only=False):
     result = {block.master_user_id}
     master = session.query(RoleAssignmentORM).filter_by(scope_kind="block", scope_id=block.name, role="master", user_id=block.master_user_id).first()
     if master:
-        result.update(row.user_id for row in session.query(RoleAssignmentORM).filter_by(scope_kind="block", scope_id=block.name, role="deputy_master", principal_assignment_id=master.role_assignment_id))
+        result.update(
+            row.user_id
+            for row in session.query(RoleAssignmentORM).filter_by(
+                scope_kind="block",
+                scope_id=block.name,
+                role="deputy_master",
+                principal_assignment_id=master.role_assignment_id,
+            )
+        )
     return {uid for uid in result if _active(session, uid)}
 
 
@@ -104,7 +112,16 @@ def is_support_queue(session, queue):
 def owns_task(session, task_id, uid):
     # This ACL needs existence only; diagnostics and screenshot blobs never need
     # to be materialized just to decide access to a tracker reference.
-    return cached(session,"support.owns_task",(task_id,uid),lambda:bool(_active(session, uid) and session.query(FeedbackORM.report_id).filter_by(task_id=task_id, user_id=uid).first()),copy_result=False)
+    return cached(
+        session,
+        "support.owns_task",
+        (task_id, uid),
+        lambda: bool(
+            _active(session, uid)
+            and session.query(FeedbackORM.report_id).filter_by(task_id=task_id, user_id=uid).first()
+        ),
+        copy_result=False,
+    )
 
 
 def is_support_task(session, task):
@@ -690,10 +707,24 @@ def register_routes(router):
                 first = session.query(FeedbackORM.screenshot.isnot(None)).filter_by(report_id=report.report_id).scalar()
                 if first:
                     screenshot_count = 1 + session.query(FeedbackImageORM.position).filter_by(report_id=report.report_id).count()
-            return dict(**receipt(session, report), can_triage=staff, diagnostics_expired=expired,
-                        diagnostics=json.loads(report.diagnostics_json) if staff and not expired and report.diagnostics_json else None,
-                        has_screenshot=bool(screenshot_count), screenshot_count=screenshot_count,
-                        notes=[dict(note_id=note.note_id, body=note.body, created_at=note.created_at) for note in session.query(SupportNoteORM).filter_by(report_id=report.report_id).order_by(SupportNoteORM.created_at)] if staff else [])
+            return dict(
+                **receipt(session, report),
+                can_triage=staff,
+                diagnostics_expired=expired,
+                diagnostics=json.loads(report.diagnostics_json)
+                if staff and not expired and report.diagnostics_json
+                else None,
+                has_screenshot=bool(screenshot_count),
+                screenshot_count=screenshot_count,
+                notes=[
+                    dict(note_id=note.note_id, body=note.body, created_at=note.created_at)
+                    for note in session.query(SupportNoteORM)
+                    .filter_by(report_id=report.report_id)
+                    .order_by(SupportNoteORM.created_at)
+                ]
+                if staff
+                else [],
+            )
 
     @router.post("/support/tasks/{task_id}/notes")
     def add_note(task_id: str, payload: NoteIn, cur=Depends(get_current_user)):

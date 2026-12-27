@@ -35,13 +35,33 @@ def preview_event(event_id, uid):
         if not season or season.state == "closed":
             raise season_closed("Conflict: source season is closed")
         subs = [row.subevent_id for row in session.query(SubeventORM).filter_by(event_id=event_id)]
-        return dict(object_id=event_id, source_season_id=event.season_id, revision=event.revision,
-            counts=dict(subevents=len(subs),
-                tasks=session.query(TaskORM).filter(~TaskORM.task_id.in_(control_ids)).filter((TaskORM.scope_kind == "subevent") & TaskORM.scope_id.in_(subs) | ((TaskORM.scope_kind == "event") & (TaskORM.scope_id == event_id))).count(),
-                reports=session.query(ReportORM).filter(((ReportORM.owner_kind == "event") & (ReportORM.owner_id == event_id)) |
-                    ((ReportORM.owner_kind == "subevent") & ReportORM.owner_id.in_(subs))).count(),
-                merits=session.query(MeritORM).filter((MeritORM.event_id == event_id) |
-                    ((MeritORM.scope_kind == "subevent") & MeritORM.scope_id.in_(subs))).count()))
+        return dict(
+            object_id=event_id,
+            source_season_id=event.season_id,
+            revision=event.revision,
+            counts=dict(
+                subevents=len(subs),
+                tasks=session.query(TaskORM)
+                .filter(~TaskORM.task_id.in_(control_ids))
+                .filter(
+                    (TaskORM.scope_kind == "subevent") & TaskORM.scope_id.in_(subs)
+                    | ((TaskORM.scope_kind == "event") & (TaskORM.scope_id == event_id))
+                )
+                .count(),
+                reports=session.query(ReportORM)
+                .filter(
+                    ((ReportORM.owner_kind == "event") & (ReportORM.owner_id == event_id))
+                    | ((ReportORM.owner_kind == "subevent") & ReportORM.owner_id.in_(subs))
+                )
+                .count(),
+                merits=session.query(MeritORM)
+                .filter(
+                    (MeritORM.event_id == event_id)
+                    | ((MeritORM.scope_kind == "subevent") & MeritORM.scope_id.in_(subs))
+                )
+                .count(),
+            ),
+        )
 
 
 def correct(kind, id, revision, target_id, reason, uid):

@@ -297,7 +297,17 @@ def vk_on_by_default(session, person):
 
 
 def delivery_category(kind):
-    return "tracker" if kind.startswith("task_") else "applications" if kind.startswith(("registration_", "block_application", "block_request", "block_deletion_")) else "pgas" if kind.startswith("pgas_") else None
+    return (
+        "tracker"
+        if kind.startswith("task_")
+        else "applications"
+        if kind.startswith(
+            ("registration_", "block_application", "block_request", "block_deletion_")
+        )
+        else "pgas"
+        if kind.startswith("pgas_")
+        else None
+    )
 
 
 def collect_delivery_event(session, recipient, kind, payload, event_key, preferences=None, user=None):

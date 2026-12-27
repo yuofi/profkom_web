@@ -98,7 +98,25 @@ def validate_metadata(kind, purpose, name, mime, size):
         "image/jpg": "image/jpeg",
         "application/x-zip-compressed": "application/zip",
     }.get(mime, mime)
-    if canonical=="text/plain" and mime in {"text/markdown","text/x-python","text/x-python-script","application/javascript","text/javascript","application/typescript","text/typescript","application/json","text/yaml","application/yaml","application/toml","text/x-shellscript","text/x-csrc","text/x-c++src","text/x-java-source","text/css"}:mime="text/plain"
+    if canonical == "text/plain" and mime in {
+        "text/markdown",
+        "text/x-python",
+        "text/x-python-script",
+        "application/javascript",
+        "text/javascript",
+        "application/typescript",
+        "text/typescript",
+        "application/json",
+        "text/yaml",
+        "application/yaml",
+        "application/toml",
+        "text/x-shellscript",
+        "text/x-csrc",
+        "text/x-c++src",
+        "text/x-java-source",
+        "text/css",
+    }:
+        mime = "text/plain"
     if not canonical or mime != canonical:
         raise InvalidInput("File type is not allowed")
     if kind in ("avatar", "block") and mime not in ("image/png", "image/jpeg", "image/webp"):

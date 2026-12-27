@@ -298,7 +298,20 @@ def enrich(session, task, result, uid, facts=None):
     result.is_favorite = bool(uid and cached(session,"task.favorite",(task.task_id,uid),lambda:bool(session.get(TaskFavoriteORM, (task.task_id, uid))),copy_result=False))
     result.checklist = [dict(item_id=row.item_id, text=row.text, checked=row.checked) for row in checklist_rows(session, task.task_id)]
     result.links = []
-    for link in orm_rows(session,"task.links",task.task_id,lambda:session.query(TaskLinkORM).filter(or_(TaskLinkORM.source_task_id == task.task_id, TaskLinkORM.target_task_id == task.task_id)).order_by(TaskLinkORM.created_at, TaskLinkORM.link_id).all()):
+    for link in orm_rows(
+        session,
+        "task.links",
+        task.task_id,
+        lambda: session.query(TaskLinkORM)
+        .filter(
+            or_(
+                TaskLinkORM.source_task_id == task.task_id,
+                TaskLinkORM.target_task_id == task.task_id,
+            )
+        )
+        .order_by(TaskLinkORM.created_at, TaskLinkORM.link_id)
+        .all(),
+    ):
         outgoing = link.source_task_id == task.task_id
         other = link.target_task_id if outgoing else link.source_task_id
         ref = task_ref(session, other, uid)
@@ -315,7 +328,15 @@ def enrich(session, task, result, uid, facts=None):
         parent_ref = task_ref(session, result.parent_task["task_id"], uid)
         if parent_ref:
             result.parent_task = hierarchy_ref(parent_ref)
-    for child in orm_rows(session,"task.children",task.task_id,lambda:session.query(TaskTrackerORM).filter_by(parent_task_id=task.task_id).order_by(TaskTrackerORM.queue_id, TaskTrackerORM.queue_number).all()):
+    for child in orm_rows(
+        session,
+        "task.children",
+        task.task_id,
+        lambda: session.query(TaskTrackerORM)
+        .filter_by(parent_task_id=task.task_id)
+        .order_by(TaskTrackerORM.queue_id, TaskTrackerORM.queue_number)
+        .all(),
+    ):
         ref = task_ref(session, child.task_id, uid)
         if ref:
             result.children.append(hierarchy_ref(ref))
