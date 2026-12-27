@@ -253,3 +253,15 @@ it("drops cached picker options on a directory refusal but still allows filterin
     String(createFixtures("chair").session.user_id),
   );
 });
+
+it("starts the task list before looking up the labels of filters in a shared URL", async () => {
+  const list = vi.spyOn(tasksApi, "listPage").mockResolvedValue(firstPage);
+  const scopes = vi.spyOn(tasksApi, "facets");
+  const people = vi.spyOn(directoryApi, "contacts");
+  await open("/tasks?scope_kind=chair&scope_id=chair&assignee_user_id=101");
+  expect(list).toHaveBeenCalledOnce();
+  expect(scopes).toHaveBeenCalledOnce();
+  expect(people).toHaveBeenCalledOnce();
+  expect(list).toHaveBeenCalledBefore(scopes);
+  expect(list).toHaveBeenCalledBefore(people);
+});
