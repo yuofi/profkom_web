@@ -131,6 +131,12 @@
   border-color: var(--primary);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 35%, transparent);
 }
+.comment[data-dragging-files] {
+  border-color: var(--primary);
+  outline: 2px dashed var(--primary);
+  outline-offset: 3px;
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface-container-low));
+}
 .comment .toolbar {
   position: relative;
   box-sizing: border-box;

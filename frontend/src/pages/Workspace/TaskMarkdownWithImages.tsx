@@ -26,7 +26,7 @@ export function TaskInlineImageStatus({
         </p>
       )}
       {images.pending.length > 0 && (
-        <ul className={s.commentUploads} aria-label="Загрузка картинок">
+        <ul className={s.commentUploads} aria-label="Загрузка файлов">
           {images.pending.map(
             (upload) =>
               upload.state !== "ready" && (
@@ -39,7 +39,7 @@ export function TaskInlineImageStatus({
                       className={s.subtleButton}
                       type="button"
                       onClick={() => {
-                        void images.retry(upload.id, upload.file);
+                        void images.retry(upload);
                       }}
                     >
                       Повторить

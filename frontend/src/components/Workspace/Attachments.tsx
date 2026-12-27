@@ -114,6 +114,7 @@ export function AttachmentPicker({
   onChange,
   onBusyChange,
   uploadLabel,
+  availableSlots,
 }: {
   owner_kind: string;
   owner_id?: string;
@@ -123,6 +124,8 @@ export function AttachmentPicker({
   onBusyChange?: (busy: boolean) => void;
   /** The text of the site's button that opens the hidden system file field (default «Прикрепить файлы»). */
   uploadLabel?: string;
+  /** Accounts for files selected outside this picker, including uploads in progress. */
+  availableSlots?: number;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -150,6 +153,11 @@ export function AttachmentPicker({
           onChange={async (event) => {
             const chosen = Array.from(event.target.files ?? []);
             if (!chosen.length) return;
+            if (availableSlots !== undefined && chosen.length > availableSlots) {
+              setError("Можно прикрепить до 100 файлов.");
+              event.target.value = "";
+              return;
+            }
             setError("");
             setBusy(true);
             onBusyChange?.(true);

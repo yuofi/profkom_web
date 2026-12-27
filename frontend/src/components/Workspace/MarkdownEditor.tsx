@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type DragEvent,
   type ReactNode,
   type Ref,
 } from "react";
@@ -22,6 +23,7 @@ type Snapshot = { value: string; start: number; end: number };
 export interface MarkdownInsertTools {
   insert: (source: string) => void;
 }
+type FileHandler = (files: File[], insert: MarkdownInsertTools["insert"]) => void;
 export interface MarkdownEditorHandle {
   appendBlock: (source: string) => void;
 }
@@ -60,7 +62,9 @@ export interface MarkdownEditorProps {
   /** Mounted only while preview is open, so a remote preview does no background work. */
   renderPreview?: () => ReactNode;
   /** Receives images from the active text field. The handler inserts source synchronously. */
-  onImageFiles?: (files: File[], insert: MarkdownInsertTools["insert"]) => void;
+  onImageFiles?: FileHandler;
+  /** Replaces the text field's image drop handler with a single target for the entire frame. */
+  onDropFiles?: FileHandler;
 }
 
 /** The source stays Markdown: inserting a command never rewrites the rest of a document. */
@@ -83,6 +87,7 @@ export function MarkdownEditor({
   renderInsertTools,
   renderPreview,
   onImageFiles,
+  onDropFiles,
   autoLists,
 }: MarkdownEditorProps) {
   const input = useRef<HTMLTextAreaElement>(null),
@@ -92,6 +97,7 @@ export function MarkdownEditor({
   const selection = useRef<{ start: number; end: number; scrollTop?: number } | null>(null);
   const imageCaret = useRef<typeof selection.current>(null);
   const handlesImages = !!onImageFiles;
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const beforeInput = useRef<Snapshot | null>(null);
   const lists = useMarkdownLists(value, autoLists);
   const undo = useRef<Snapshot[]>([]);
@@ -315,6 +321,31 @@ export function MarkdownEditor({
       };
     setPreview(!preview);
   };
+  const dropHandlers = (receive?: FileHandler) => {
+    if (!receive) return;
+    return {
+      onDragOver(event: DragEvent<HTMLElement>) {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = disabled ? "none" : "copy";
+        if (onDropFiles && !disabled) setDraggingFiles(true);
+      },
+      onDragLeave(event: DragEvent<HTMLElement>) {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setDraggingFiles(false);
+      },
+      onDrop(event: DragEvent<HTMLElement>) {
+        setDraggingFiles(false);
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        if (!disabled) receive(Array.from(event.dataTransfer.files), insertSource);
+      },
+    };
+  };
   const previewControl = (
     <EditorTool
       label={preview ? "Редактирование" : "Предпросмотр"}
@@ -330,6 +361,8 @@ export function MarkdownEditor({
     <div
       className={`${editor.editor} ${variant === "comment" ? editor.comment : ""}`}
       data-markdown-editor={variant}
+      data-dragging-files={(draggingFiles && !disabled) || undefined}
+      {...dropHandlers(onDropFiles)}
     >
       {/* In preview there is no textarea for the caption to name. */}
       {variant !== "comment" && (
@@ -609,22 +642,7 @@ export function MarkdownEditor({
                 if (!disabled) onImageFiles(images, insertSource);
               })
             }
-            onDragOver={
-              onImageFiles &&
-              ((event) => {
-                if (!event.dataTransfer.types.includes("Files")) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = disabled ? "none" : "copy";
-              })
-            }
-            onDrop={
-              onImageFiles &&
-              ((event) => {
-                if (!event.dataTransfer.files.length) return;
-                event.preventDefault();
-                if (!disabled) onImageFiles(Array.from(event.dataTransfer.files), insertSource);
-              })
-            }
+            {...dropHandlers(onDropFiles ? undefined : onImageFiles)}
             onSelect={
               handlesImages
                 ? (event) => {
