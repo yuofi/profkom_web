@@ -103,12 +103,15 @@ function validCell(attrs: Attributes) {
   );
 }
 
+function attributeNames(tag: string) {
+  return headings.test(tag) ? ["anchor"] : (attributesByTag.get(tag) ?? []);
+}
+
 function validAttributes(tag: string, attrs: Attributes) {
-  const heading = headings.test(tag);
-  const keys = heading ? ["anchor"] : (attributesByTag.get(tag) ?? []);
+  const keys = attributeNames(tag);
   if (!Object.keys(attrs).every((key) => key === "classes" || keys.includes(key))) return false;
   if (!validClasses(attrs.classes)) return false;
-  if (heading) return typeof attrs.anchor === "string" && anchor.test(attrs.anchor);
+  if (headings.test(tag)) return typeof attrs.anchor === "string" && anchor.test(attrs.anchor);
   switch (tag) {
     case "a":
       return typeof attrs.href === "string" && guideHref(attrs.href);
@@ -126,17 +129,25 @@ function validAttributes(tag: string, attrs: Attributes) {
   }
 }
 
+function hasNodeShape(value: unknown): value is {
+  tag: string;
+  attrs: Attributes;
+  text: string;
+  children: unknown[];
+} {
+  return (
+    object(value) &&
+    Object.keys(value).sort().join() === "attrs,children,tag,text" &&
+    typeof value.tag === "string" &&
+    typeof value.text === "string" &&
+    object(value.attrs) &&
+    Array.isArray(value.children)
+  );
+}
+
 function validNode(value: unknown, depth: number, budget: Budget): value is GuideNode {
-  if (!object(value) || Object.keys(value).sort().join() !== "attrs,children,tag,text")
-    return false;
+  if (!hasNodeShape(value)) return false;
   const { tag, attrs, children, text } = value;
-  if (
-    typeof tag !== "string" ||
-    typeof text !== "string" ||
-    !object(attrs) ||
-    !Array.isArray(children)
-  )
-    return false;
   if (tag === "text") return !children.length && !Object.keys(attrs).length && text.length <= 32768;
   if (!tags.has(tag) || text !== "" || depth > 12 || ++budget.nodes > 1500) return false;
   if (tag === "img" && ++budget.images > 20) return false;
