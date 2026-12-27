@@ -1,21 +1,11 @@
-import { TaskClassificationMenu } from "./TaskClassificationMenu";
+import { useTrackerRowActions } from "./useTrackerRowActions";
 import { EventBreadcrumbs, EventTabs } from "./EventNavigation";
 import { TrackerHomeLink } from "../../components/Workspace/TrackerHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { EntityPicker, type EntityOption } from "../../components/Workspace/EntityPicker";
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type CSSProperties,
-  type MouseEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useId, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useDebouncedValue } from "../../utils/hooks/useDebouncedValue";
 import { Empty, Glyph, QueryState, RouteLink } from "../../components/Workspace/WorkspaceUI";
 import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import { tasksApi } from "../../utils/api/tasks.api";
@@ -23,62 +13,21 @@ import { seasonsApi } from "../../utils/api/seasons.api";
 import { membershipApi } from "../../utils/api/membership.api";
 import { eventsApi } from "../../utils/api/events.api";
 import { directoryApi } from "../../utils/api/directory.api";
-import type { ScopeRef, Task, TaskQueue, UserRef } from "../../utils/api/contract";
+import type { ScopeRef, TaskQueue } from "../../utils/api/contract";
 import { can, isWorkingSession, useSession } from "../../utils/session";
-import { getTaskRoute, getTaskQueuesRoute, getTaskCreateRoute } from "../../utils/routes";
-import { useTaskPrefetch } from "../../utils/routePrefetch";
-import { displayTaskDate, displayDate, shortDate } from "../../utils/dates";
+import { getTaskQueuesRoute, getTaskCreateRoute } from "../../utils/routes";
 import { canRetainData } from "../../utils/api/request";
-import { TaskStatusMenu } from "./TaskStatusMenu";
-import { TrackerFavoriteButton } from "./TrackerFavoriteButton";
 import { TrackerCalendar } from "./TrackerCalendar";
 import { TrackerGantt } from "./TrackerGantt";
 import { taskTypeNames, taskPriorityNames } from "./trackerPlanning";
 import { scopeKindNames, trackerFilterChips } from "./trackerFilterChips";
-import {
-  changeTrackerFilter,
-  clearTrackerFilters,
-  firstTrackerPage,
-  trackerDefaults,
-} from "./trackerListParams";
-import { trackerTaskRead } from "./trackerTaskRead";
-import { UserChip } from "../../components/Workspace/UserChip";
+import { TrackerListTable } from "./TrackerListTable";
+import { useTrackerLocation } from "./useTrackerLocation";
 import { publicStatusNames as statusNames } from "./trackerStatus";
 import { queueCreationNotice, queueCreationShort, queueTakesTasks } from "./queuePlace";
 import { HoverCard } from "../../components/Workspace/HoverCard";
 import w from "../../components/Workspace/Workspace.module.css";
 import s from "./TrackerList.module.css";
-
-const rowAction =
-  "a,button,input,select,textarea,label,summary,dialog,[role='dialog'],[data-row-action]";
-function interactive(target: EventTarget | null) {
-  return target instanceof Element && !!target.closest(rowAction);
-}
-
-function SortHeader({
-  label,
-  className,
-  order,
-  onClick,
-}: {
-  label: string;
-  className: string;
-  order?: string;
-  onClick: () => void;
-}) {
-  return (
-    <th
-      scope="col"
-      className={className}
-      aria-sort={order === "desc" ? "descending" : order === "asc" ? "ascending" : "none"}
-    >
-      <button type="button" onClick={onClick}>
-        {label}
-        <span aria-hidden="true">{order === "desc" ? "↓" : order === "asc" ? "↑" : "↕"}</span>
-      </button>
-    </th>
-  );
-}
 
 export function TrackerListPage({
   queue,
@@ -89,15 +38,13 @@ export function TrackerListPage({
   queueAddress?: string;
   header?: ReactNode;
 }) {
-  const navigate = useNavigate();
   const { session } = useSession();
-  const [params, setParams] = useSearchParams(),
-    location = useLocation();
+  const address = useTrackerLocation(queue, queueAddress);
+  const actions = useTrackerRowActions();
+  const { read, needsDefaults, searchPending, oldDefaultSeason, update, changeSort } = address;
+  const { pageNumber, turnPage, goBack } = address.pagination;
   const filterMenu = useRef<HTMLDetailsElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const search = params.get("q") ?? "",
-    settledSearch = useDebouncedValue(search);
-  const searchPending = search !== settledSearch;
   useEffect(() => {
     const close = (event: PointerEvent) => {
       if (
@@ -120,28 +67,7 @@ export function TrackerListPage({
       document.removeEventListener("keydown", escape);
     };
   }, []);
-  // The same read a queue page starts with the queue (PF-14): one definition, one key.
-  const read = trackerTaskRead(params, queueAddress ?? queue?.queue_id, settledSearch);
   const { view, month, zoom, range, cursor, filters } = read;
-  const { addUnfinished, oldDefaultSeason, needsDefaults, addSort } = trackerDefaults(params, {
-    inQueue: !!queue,
-    sectionDefaults: location.state?.sectionDefaults === true,
-    view,
-  });
-  const pageNumber = Math.max(1, Number(params.get("page")) || 1);
-  // Cursors of earlier pages live in this history entry (they survive a reload); the URL
-  // keeps the immediately previous cursor so an opened link can still step back once.
-  const previousCursor = params.get("prev_cursor") ?? "";
-  const savedCursors = (location.state as { trackerCursors?: unknown } | null)?.trackerCursors;
-  const cursorStack =
-    Array.isArray(savedCursors) &&
-    savedCursors.every((item) => typeof item === "string") &&
-    savedCursors.length === pageNumber - 1 &&
-    (savedCursors.at(-1) ?? "") === previousCursor
-      ? (savedCursors as string[])
-      : pageNumber === 1
-        ? []
-        : null;
   // The previous page stays on screen while the next selection loads; a refused read still has no data.
   const query = useQuery({
     ...read.list,
@@ -180,30 +106,6 @@ export function TrackerListPage({
     queryFn: taskQueuesApi.createAccess,
     enabled: !queue,
   });
-  useEffect(() => {
-    if (!needsDefaults && !addSort) return;
-    const next = new URLSearchParams(params);
-    if (oldDefaultSeason) next.delete("season_id");
-    if (addUnfinished) next.set("unfinished", "true");
-    if (addSort) {
-      next.set("sort", filters.sort);
-      next.set("order", filters.order);
-    }
-    // The bare list with only its defaults is still the section's own page: the stamp stays current (GL-36).
-    const state = addUnfinished && !params.size ? { sectionDefaults: true } : location.state;
-    navigate({ search: `?${next}`, hash: location.hash }, { replace: true, state });
-  }, [
-    needsDefaults,
-    addSort,
-    oldDefaultSeason,
-    addUnfinished,
-    filters.sort,
-    filters.order,
-    params,
-    navigate,
-    location.hash,
-    location.state,
-  ]);
   const seasons = useQuery({
     queryKey: ["seasons"],
     queryFn: seasonsApi.list,
@@ -297,75 +199,9 @@ export function TrackerListPage({
   const scopeValue = filterScope ? JSON.stringify([filterScope.kind, filterScope.id]) : "";
   // Inside a team queue every row has that team; shared queues and the main list keep the column.
   const showScope = !queue?.scope;
-  const update = (key: string, value: string, replace = false) => {
-    setParams(changeTrackerFilter(params, key, value, !!queue), { replace });
-  };
-  const turnPage = (nextCursor: string) => {
-    const next = new URLSearchParams(params);
-    if (queue) next.set("unfinished", filters.unfinished);
-    next.set("sort", filters.sort);
-    next.set("order", filters.order);
-    next.set("cursor", nextCursor);
-    next.set("page", String(pageNumber + 1));
-    if (cursor) next.set("prev_cursor", cursor);
-    else next.delete("prev_cursor");
-    setParams(next, { state: cursorStack ? { trackerCursors: [...cursorStack, cursor] } : null });
-  };
-  const goBack = () => {
-    const next = new URLSearchParams(params),
-      before = cursorStack ? (cursorStack.at(-1) ?? "") : previousCursor;
-    const earlier = cursorStack?.slice(0, -1) ?? null;
-    if (queue) next.set("unfinished", filters.unfinished);
-    next.set("sort", filters.sort);
-    next.set("order", filters.order);
-    if (before) {
-      next.set("cursor", before);
-      next.set("page", String(Math.max(2, pageNumber - 1)));
-      if (earlier?.at(-1)) next.set("prev_cursor", earlier.at(-1)!);
-      else next.delete("prev_cursor");
-    } else {
-      next.delete("cursor");
-      next.delete("page");
-      next.delete("prev_cursor");
-    }
-    setParams(next, { state: earlier && before ? { trackerCursors: earlier } : null });
-  };
-  const changeSort = (sort: string, toggle = false) => {
-    const next = firstTrackerPage(params);
-    const order =
-      toggle && filters.sort === sort
-        ? filters.order === "asc"
-          ? "desc"
-          : "asc"
-        : sort === "updated"
-          ? "desc"
-          : "asc";
-    next.set("sort", sort);
-    next.set("order", order);
-    setParams(next);
-  };
-  // Resting on the task's own link counts; on another control of the row (a person's chip,
-  // the star, the status menu) it is meant for that control and starts nothing.
-  const prefetchTask = useTaskPrefetch(
-    (target) =>
-      interactive(target) && !(target instanceof Element && target.closest('a[href^="/tasks/"]')),
-  );
-  const open = (event: MouseEvent<HTMLTableRowElement>, task: Task) => {
-    if (interactive(event.target) || window.getSelection()?.toString()) return;
-    const route = getTaskRoute(task);
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1)
-      window.open(route, "_blank", "noopener,noreferrer");
-    else if (event.button === 0) navigate(route);
-  };
-  const openKeyboard = (event: KeyboardEvent<HTMLTableRowElement>, task: Task) => {
-    if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) {
-      event.preventDefault();
-      navigate(getTaskRoute(task));
-    }
-  };
   const active = trackerFilterChips(filters, {
     inQueue: !!queue,
-    explicitMine: params.has("mine"),
+    explicitMine: address.mine !== null,
     oldDefaultSeason,
     scope: filterScope,
     scopeTitle: selectedScope?.title,
@@ -467,7 +303,7 @@ export function TrackerListPage({
               Назначение
               <select
                 aria-label="Назначение"
-                value={params.get("mine") ?? ""}
+                value={address.mine ?? ""}
                 onChange={(event) => update("mine", event.target.value)}
               >
                 <option value="">Без фильтра</option>
@@ -692,11 +528,7 @@ export function TrackerListPage({
           <span className={s.filterHint}>Показаны все доступные вам задачи</span>
         )}
         {active.length > 1 && !(filters.season_id && seasons.isLoading) && (
-          <button
-            type="button"
-            className={s.clear}
-            onClick={() => setParams(clearTrackerFilters(params, !!queue))}
-          >
+          <button type="button" className={s.clear} onClick={address.clear}>
             Сбросить все
           </button>
         )}
@@ -729,120 +561,14 @@ export function TrackerListPage({
             onZoom={(value) => update("zoom", value)}
           />
         ) : tasks.length ? (
-          <div className={s.tableWrap} aria-busy={listBusy || undefined}>
-            <table className={s.table} aria-label="Список задач" {...columnFit(tasks)}>
-              <thead>
-                <tr>
-                  <th scope="col" className={s.colKey}>
-                    Ключ
-                  </th>
-                  <th scope="col">Задача</th>
-                  <th scope="col" className={s.colAssignees}>
-                    Исполнители
-                  </th>
-                  <th scope="col" className={s.colStatus}>
-                    Статус
-                  </th>
-                  <SortHeader
-                    label="Дедлайн"
-                    className={s.colDeadline}
-                    order={filters.sort === "deadline" ? filters.order : undefined}
-                    onClick={() => changeSort("deadline", true)}
-                  />
-                  {showScope && (
-                    <th scope="col" className={s.colScope}>
-                      Команда
-                    </th>
-                  )}
-                  <SortHeader
-                    label="Обновлено"
-                    className={s.colUpdated}
-                    order={filters.sort === "updated" ? filters.order : undefined}
-                    onClick={() => changeSort("updated", true)}
-                  />
-                </tr>
-              </thead>
-              <tbody>
-                {tasks.map((task) => (
-                  <tr
-                    key={task.task_id}
-                    tabIndex={0}
-                    aria-label={`Открыть задачу ${task.task_key ?? task.title}`}
-                    {...prefetchTask(task.task_id)}
-                    onClick={(event) => open(event, task)}
-                    onAuxClick={(event) => open(event, task)}
-                    onKeyDown={(event) => openKeyboard(event, task)}
-                  >
-                    <td className={s.key} data-label="Ключ">
-                      <div className={s.keyRow}>
-                        <div className={s.classificationControls}>
-                          <TaskClassificationMenu task={task} field="task_type" iconOnly />
-                          <TaskClassificationMenu task={task} field="priority" iconOnly />
-                        </div>
-                        <span className={s.keyName}>
-                          <span className={s.keyText}>{task.task_key ?? "Задача"}</span>
-                          <TrackerFavoriteButton task={task} compact />
-                        </span>
-                      </div>
-                    </td>
-                    <td className={s.taskTitle}>
-                      <Link to={getTaskRoute(task)}>{task.title}</Link>
-                    </td>
-                    <td className={s.assignees} data-label="Исполнители">
-                      <Assignees
-                        people={
-                          task.assignees ??
-                          task.assignments.map((assignment) => assignment.assignee)
-                        }
-                      />
-                    </td>
-                    <td className={s.status} data-label="Статус">
-                      <TaskStatusMenu
-                        task={task}
-                        onClosed={(saved) => {
-                          if (can(saved, "view_assessment_inputs"))
-                            navigate(`${getTaskRoute(saved)}?kkr=1`);
-                        }}
-                      />
-                    </td>
-                    <td className={s.deadline} data-label="Дедлайн">
-                      {task.deadline_at ? (
-                        <>
-                          <span className={s.cellLabel}>Дедлайн: </span>
-                          <ListDate
-                            value={task.deadline_at}
-                            label="Дедлайн"
-                            allDay={task.deadline_all_day}
-                          />
-                        </>
-                      ) : (
-                        <span>Без дедлайна</span>
-                      )}
-                    </td>
-                    {showScope && (
-                      <td className={s.scope} data-label="Команда">
-                        <span title={task.scope_title ?? undefined}>
-                          {task.scope_title ??
-                            (task.scope.kind === "block"
-                              ? "Блок"
-                              : task.scope.kind === "subevent"
-                                ? "Подмероприятие"
-                                : "Очередь")}
-                        </span>
-                      </td>
-                    )}
-                    <td className={s.updated} data-label="Обновлено">
-                      {task.updated_at ? (
-                        <ListDate value={task.updated_at} label="Обновлено" />
-                      ) : (
-                        "Нет данных"
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <TrackerListTable
+            actions={actions}
+            tasks={tasks}
+            listBusy={listBusy}
+            showScope={showScope}
+            filters={filters}
+            changeSort={changeSort}
+          />
         ) : (
           <Empty>
             Подходящих задач нет. Измените фильтры или создайте задачу на странице своей команды.
@@ -905,44 +631,5 @@ function RefusedCreate({ queue, reason }: { queue: TaskQueue; reason: string }) 
         {queueCreationShort(queue)}
       </span>
     </>
-  );
-}
-/** One line per row (D-02): the first person stays visible, the rest are named in one accessible counter beside them;
- *  the task page lists everyone, and a tap on the counter opens it as the rest of the row does. */
-function Assignees({ people }: { people: UserRef[] }) {
-  const [first] = people,
-    rest = people.slice(1),
-    names = rest.map((person) => person.display_name).join(", ");
-  return (
-    <div>
-      {first && <UserChip user={first} />}
-      {rest.length > 0 && (
-        <span className={s.morePeople} title={`Ещё: ${names}`}>
-          +{rest.length}
-          <span className={w.visuallyHidden}> — ещё исполнители: {names}</span>
-        </span>
-      )}
-    </div>
-  );
-}
-/** At a laptop width the key row and a date with its year stay on one line (owner 2026-11-09): the key column grows with
- *  the longest key on the page, and a date column that shows a year somewhere is as wide as such a date (the CSS). */
-function columnFit(tasks: Task[]) {
-  const longest = Math.max(0, ...tasks.map((task) => [...(task.task_key ?? "Задача")].length));
-  const year = (value?: string | null) => !!value && shortDate(value) === displayDate(value);
-  return {
-    style: { "--key-chars": longest } as CSSProperties,
-    "data-year-deadline": tasks.some((task) => year(task.deadline_at)) || undefined,
-    "data-year-updated": tasks.some((task) => year(task.updated_at)) || undefined,
-  };
-}
-/** A list date without the current year (D-02); the tooltip keeps the full date and what it is. */
-function ListDate({ value, label, allDay }: { value: string; label: string; allDay?: boolean }) {
-  const full = displayTaskDate(value, allDay),
-    text = allDay ? full : shortDate(value);
-  return (
-    <time dateTime={value} title={`${label}: ${full}`} data-full={text === full || undefined}>
-      {text}
-    </time>
   );
 }
