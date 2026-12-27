@@ -37,12 +37,8 @@ def own_event(uid, event_id):
     )
 
 
-def participation(uid, *, shortcuts=False):
-    """Actual personal teams, independent of global management permissions.
-
-    The home page needs names and the actor's roles, never the full team rosters.
-    Blocks continue between seasons; events belong to every non-closed season.
-    """
+def _personal_blocks(session, uid, scopes):
+    from block_lifecycle import archived_identities
     from database import BlockORM
     from membership import block_id_for
 
@@ -53,65 +49,107 @@ def participation(uid, *, shortcuts=False):
         (access.BLOCK_HR, "block_hr"),
     )
     blocks = []
+    archived = archived_identities(session)
+    for block in session.query(BlockORM).order_by(BlockORM.name):
+        if block.name in archived:
+            continue
+        relations = access.scope_relations(uid, "block", block.name)
+        if access.BLOCK_MASTER in relations:
+            relations = relations - {access.BLOCK_MEMBER}
+        roles = [name for relation, name in block_roles if relation in relations]
+        if roles:
+            block_id = block_id_for(block.name)
+            blocks.append(dict(block_id=block_id, name=block.name, roles=roles))
+            scopes["block", block.name] = dict(team_id=block_id)
+    return blocks
+
+
+def _personal_subevent_roles(uid, subevent_id):
+    """Only direct child roles count here. Legacy leaders can also be listed as organizers."""
+    relations = access.scope_relations(uid, "subevent", subevent_id)
+    if access.SUB_LEADER in relations:
+        relations = relations - {access.ORGANIZER}
+    subevent_roles = (
+        (access.SUB_LEADER, "subevent_leader"),
+        (access.SUB_DEPUTY, "subevent_deputy"),
+        (access.ORGANIZER, "organizer"),
+        (access.SUBEVENT_HR, "subevent_hr"),
+    )
+    return [name for relation, name in subevent_roles if relation in relations]
+
+
+def _personal_events(session, uid, scopes):
+    children = {}
+    for subevent in session.query(SubeventORM):
+        children.setdefault(subevent.event_id, []).append(subevent)
+
     events = []
+    ordered = sorted(
+        session.query(EventORM), key=lambda item: (item.title.casefold(), item.event_id)
+    )
+    for event in ordered:
+        if not live(event.season_id):
+            continue
+        relations = access.scope_relations(uid, "event", event.event_id)
+        roles = []
+        if access.EVENT_LEADER in relations:
+            roles.append("event_leader")
+        if access.EVENT_DEPUTY in relations:
+            roles.append("event_deputy")
+        if roles:
+            scopes["event", event.event_id] = dict(team_id=event.event_id)
+
+        # A role appears once per event, in the order of the first matching child.
+        for child in sorted(children.get(event.event_id, []), key=lambda row: row.title.casefold()):
+            child_roles = _personal_subevent_roles(uid, child.subevent_id)
+            if not child_roles:
+                continue
+            scopes["subevent", child.subevent_id] = dict(
+                team_id=event.event_id, subevent_id=child.subevent_id, title=child.title
+            )
+            for role in child_roles:
+                if role not in roles:
+                    roles.append(role)
+
+        if roles:
+            events.append(
+                dict(
+                    event_id=event.event_id,
+                    title=event.title,
+                    season_id=event.season_id,
+                    roles=roles,
+                )
+            )
+    return events
+
+
+def _team_shortcuts(session, uid, scopes):
+    from task_queues import team_queues
+
+    queues = team_queues(session, uid, scopes)
+    links = []
+    for (kind, key), data in scopes.items():
+        visible = queues.get((kind, key), [])
+        kkr = access.allowed(uid, f"{kind}.kkr.view", kind, key)
+        tasks = kind == "event" and access.allowed(uid, "task.view", kind, key)
+        if visible or kkr or tasks:
+            links.append(dict(**data, kind=kind, queues=visible, kkr=kkr, tasks=tasks))
+    return links
+
+
+def participation(uid, *, shortcuts=False):
+    """Personal team identities and direct roles, independent of global permissions.
+
+    Blocks continue between seasons. Only events in non-closed seasons are included.
+    Keep shortcut scopes in the same order as the compact rows, without loading rosters.
+    """
     scopes = {}
     with db._session() as session:
-        from block_lifecycle import archived_identities
-        archived = archived_identities(session)
-        for block in session.query(BlockORM).order_by(BlockORM.name):
-            if block.name in archived: continue
-            relations = access.scope_relations(uid, "block", block.name)
-            roles = [name for relation, name in block_roles if relation in relations
-                     and (relation != access.BLOCK_MEMBER or access.BLOCK_MASTER not in relations)]
-            if roles:
-                block_id = block_id_for(block.name)
-                blocks.append(dict(block_id=block_id, name=block.name, roles=roles))
-                scopes["block", block.name] = dict(team_id=block_id)
-        children = {}
-        for subevent in session.query(SubeventORM):
-            children.setdefault(subevent.event_id, []).append(subevent)
-        # This projection uses only identity, name and the actor's central
-        # relations; leadership cards and their user profiles are not needed.
-        for event in sorted(session.query(EventORM), key=lambda item: (item.title.casefold(), item.event_id)):
-            if not live(event.season_id):
-                continue
-            relations = access.scope_relations(uid, "event", event.event_id)
-            roles = []
-            if access.EVENT_LEADER in relations:
-                roles.append("event_leader")
-            if access.EVENT_DEPUTY in relations:
-                roles.append("event_deputy")
-            if roles:
-                scopes["event", event.event_id] = dict(team_id=event.event_id)
-            for subevent in sorted(children.get(event.event_id, []), key=lambda sub: sub.title.casefold()):
-                sub_relations = access.scope_relations(uid, "subevent", subevent.subevent_id)
-                if sub_relations & (access.SUB_LEADS | {access.ORGANIZER, access.SUBEVENT_HR}):
-                    scopes["subevent", subevent.subevent_id] = dict(team_id=event.event_id,
-                        subevent_id=subevent.subevent_id, title=subevent.title)
-                if access.SUB_LEADER in sub_relations:
-                    sub_relations = sub_relations - {access.ORGANIZER}
-                for relation, name in (
-                    (access.SUB_LEADER, "subevent_leader"),
-                    (access.SUB_DEPUTY, "subevent_deputy"),
-                    (access.ORGANIZER, "organizer"),
-                    (access.SUBEVENT_HR, "subevent_hr"),
-                ):
-                    if relation in sub_relations and name not in roles:
-                        roles.append(name)
-            if roles:
-                events.append(dict(event_id=event.event_id, title=event.title, season_id=event.season_id, roles=roles))
+        blocks = _personal_blocks(session, uid, scopes)
+        events = _personal_events(session, uid, scopes)
         result = dict(blocks=blocks, events=events)
         if shortcuts and scopes:
-            from task_queues import team_queues
-            queues = team_queues(session, uid, scopes)
-            links = []
-            for (kind, key), data in scopes.items():
-                visible = queues.get((kind, key), [])
-                kkr = access.allowed(uid, f"{kind}.kkr.view", kind, key)
-                tasks = kind == "event" and access.allowed(uid, "task.view", kind, key)
-                if visible or kkr or tasks:
-                    links.append(dict(**data, kind=kind, queues=visible, kkr=kkr, tasks=tasks))
-            result["shortcuts"] = links
+            result["shortcuts"] = _team_shortcuts(session, uid, scopes)
         return result
 
 
@@ -720,112 +758,238 @@ def dashboard(uid):
         )
 
 
-def calendar(uid, start, end, *, mine=True, watching=False, kind=None, season_id=None,
-             block_id=None, event_id=None, queue_id=None, status=None, q="", _task_entries=None):
-    """Exact half-open overlap, with source ACL applied before every filter.
+@dataclass(frozen=True, slots=True)
+class _CalendarFilters:
+    uid: int
+    lower: datetime
+    upper: datetime
+    mine: bool
+    watching: bool
+    kind: str | None
+    season_id: str | None
+    block_name: str | None
+    event_id: str | None
+    queue_id: str | None
+    status: str | None
+    needle: str
 
-    Announcements are public to approved accounts; meetings and tracker data retain
-    their working permissions. A discoverable child never grants its queue or files.
-    """
-    from datetime import timedelta
-    from event_workspace import schedule
-    from membership import scope_out, legacy_name
-    from tracker import PUBLIC_ACTIVE, public_status
-    from read_context import reusable
-    from validation import task_time
-
-    lower, upper = dt(start), dt(end)
-    needle = q.strip().casefold()
-    wanted_block = legacy_name(block_id) if block_id else None
-    result = []
-
-    def in_window(starts, ends=None, all_day=False):
+    def in_window(self, starts, ends=None, all_day=False):
+        """Half-open overlap for intervals and lower-inclusive membership for points."""
         if not starts:
             return False
         first = dt(starts)
         last = dt(ends) if ends else first
         if all_day:
             last += timedelta(days=1)
-        return first < upper and (last > lower if last > first else first >= lower)
+        return first < self.upper and (last > self.lower if last > first else first >= self.lower)
 
-    def relevant(sid):
-        return sid == season_id if season_id else live(sid)
+    def relevant(self, season_id):
+        return season_id == self.season_id if self.season_id else live(season_id)
 
-    def accept(item):
-        if kind and item["kind"] != kind:
-            return
-        if needle and needle not in (item["title"] + " " + item.get("task_key", "")).casefold():
-            return
-        if in_window(item["starts_at"], item.get("ends_at"), item.get("all_day", False)):
-            result.append(item)
+    def matches_text(self, title, task_key=""):
+        return self.needle in (title + " " + task_key).casefold()
 
+    def accepts(self, item):
+        if self.kind and item["kind"] != self.kind:
+            return False
+        if self.needle and not self.matches_text(item["title"], item.get("task_key", "")):
+            return False
+        return self.in_window(item["starts_at"], item.get("ends_at"), item.get("all_day", False))
+
+    def matches_task(self, task, index):
+        from tracker import PUBLIC_ACTIVE, public_status
+
+        if not task.deadline_at:
+            return False
+        # An explicit season can be closed. Otherwise reuse the index's season snapshot.
+        if index is not None and not self.season_id:
+            if not index.live(task):
+                return False
+        elif not self.relevant(task.season_id):
+            return False
+
+        if self.mine and self.uid not in task.assignee_ids:
+            if not self.watching or self.uid not in task.watcher_ids:
+                return False
+        if self.status:
+            if task.status != public_status(self.status):
+                return False
+        elif task.status not in PUBLIC_ACTIVE:
+            return False
+
+        if self.block_name and (task.scope.kind != "block" or task.scope.id != self.block_name):
+            return False
+        if self.queue_id and (not task.queue or task.queue["queue_id"] != self.queue_id):
+            return False
+        if self.needle and not self.matches_text(task.title, task.task_key):
+            return False
+        return self.in_window(_calendar_deadline(task), all_day=task.deadline_all_day)
+
+
+def _calendar_deadline(task):
+    from validation import task_time
+
+    return task_time(task.deadline_at, all_day=True) if task.deadline_all_day else task.deadline_at
+
+
+def _calendar_task_item(task, event_id):
+    from membership import scope_out
+
+    return dict(
+        id="task-" + task.task_id,
+        season_id=task.season_id,
+        kind="task_deadline",
+        title=task.title,
+        task_key=task.task_key,
+        starts_at=_calendar_deadline(task),
+        ends_at=None,
+        all_day=task.deadline_all_day,
+        target=dict(kind="task", id=task.task_id),
+        scope=scope_out(task.scope),
+        queue=task.queue,
+        status=task.status,
+        event_id=event_id,
+    )
+
+
+def _calendar_items(session, filters, task_entries):
+    """Project deadlines, then meetings and announcements in the same database session."""
+    if filters.kind is None or filters.kind == "task_deadline":
+        from task_reads import TaskIndex
+
+        # Home supplies its already authorized selection, including an empty selection.
+        index = TaskIndex(session, filters.uid) if task_entries is None else None
+        candidates = index.entries if index is not None else task_entries
+        selected = [task for task in candidates if filters.matches_task(task, index)]
+        if index is not None:
+            selected = index.readable(selected)
+
+        for task in selected:
+            scope = task.scope
+            child = session.get(SubeventORM, scope.id) if scope.kind == "subevent" else None
+            event_id = scope.id if scope.kind == "event" else None
+            if child:
+                event_id = child.event_id
+            if filters.event_id and event_id != filters.event_id:
+                continue
+            yield _calendar_task_item(task, event_id)
+
+    if filters.block_name is not None or filters.queue_id:
+        return
+
+    for meeting in session.query(MeetingORM):
+        child = (
+            session.get(SubeventORM, meeting.owner_id) if meeting.owner_kind == "subevent" else None
+        )
+        if meeting.owner_kind == "event":
+            event = session.get(EventORM, meeting.owner_id)
+        else:
+            event = session.get(EventORM, child.event_id) if child else None
+        if (
+            not event
+            or not filters.relevant(event.season_id)
+            or not meeting_read(filters.uid, meeting)
+        ):
+            continue
+        if filters.event_id and event.event_id != filters.event_id:
+            continue
+        yield dict(
+            id="meeting-" + meeting.meeting_id,
+            season_id=event.season_id,
+            kind="meeting",
+            title=meeting.title,
+            starts_at=meeting.starts_at,
+            ends_at=None,
+            all_day=False,
+            target=dict(kind=meeting.owner_kind, id=meeting.owner_id),
+            event_id=event.event_id,
+        )
+    yield from _calendar_events(session, filters)
+
+
+def _calendar_events(session, filters):
+    from event_workspace import schedule
+    from read_context import reusable
+
+    events = session.query(EventORM).all()
+    children = _calendar_children(session, events)
+    for event in events:
+        if not filters.relevant(event.season_id):
+            continue
+        if filters.event_id and event.event_id != filters.event_id:
+            continue
+        if filters.mine and not own_event(filters.uid, event.event_id):
+            continue
+        yield dict(
+            id="event-" + event.event_id,
+            season_id=event.season_id,
+            kind="event",
+            title=event.title,
+            **schedule(session, "event", event),
+            target=dict(kind="event", id=event.event_id),
+            event_id=event.event_id,
+        )
+
+        if children is not None and reusable(session):
+            rows = children.get(event.event_id, [])
+        else:
+            rows = session.query(SubeventORM).filter_by(event_id=event.event_id)
+        for sub in rows:
+            if filters.mine:
+                relations = access.scope_relations(filters.uid, "subevent", sub.subevent_id)
+                if not relations & (
+                    access.EVENT_LEADS | access.SUB_LEADS | {access.ORGANIZER, access.SUBEVENT_HR}
+                ):
+                    continue
+            yield dict(
+                id="subevent-" + sub.subevent_id,
+                season_id=event.season_id,
+                kind="event",
+                title=sub.title,
+                **schedule(session, "subevent", sub),
+                target=dict(kind="subevent", id=sub.subevent_id),
+                event_id=event.event_id,
+            )
+
+
+def calendar(
+    uid,
+    start,
+    end,
+    *,
+    mine=True,
+    watching=False,
+    kind=None,
+    season_id=None,
+    block_id=None,
+    event_id=None,
+    queue_id=None,
+    status=None,
+    q="",
+    _task_entries=None,
+):
+    """Public announcements never confer access to meetings or tracker data."""
+    from membership import legacy_name
+
+    lower, upper = dt(start), dt(end)
+    needle = q.strip().casefold()
+    filters = _CalendarFilters(
+        uid=uid,
+        lower=lower,
+        upper=upper,
+        mine=mine,
+        watching=watching,
+        kind=kind,
+        season_id=season_id,
+        block_name=legacy_name(block_id) if block_id else None,
+        event_id=event_id,
+        queue_id=queue_id,
+        status=status,
+        needle=needle,
+    )
     with db._session() as session:
-        if kind is None or kind == "task_deadline":
-            from task_reads import TaskIndex
-            index = TaskIndex(session, uid) if _task_entries is None else None
-            candidates = index.entries if index is not None else _task_entries
-            selected = []
-            for task in candidates:
-                if not task.deadline_at or not (task.season_id == season_id if season_id else
-                        index.live(task) if index is not None else live(task.season_id)):
-                    continue
-                if mine and not (uid in task.assignee_ids or watching and uid in task.watcher_ids):
-                    continue
-                if status and task.status != public_status(status) or not status and task.status not in PUBLIC_ACTIVE:
-                    continue
-                if wanted_block and (task.scope.kind != "block" or task.scope.id != wanted_block):
-                    continue
-                if queue_id and (not task.queue or task.queue["queue_id"] != queue_id):
-                    continue
-                if needle and needle not in (task.title + " " + task.task_key).casefold():
-                    continue
-                calendar_start = task_time(task.deadline_at, all_day=True) if task.deadline_all_day else task.deadline_at
-                if not in_window(calendar_start, all_day=task.deadline_all_day):
-                    continue
-                selected.append(task)
-            if index is not None:
-                selected = index.readable(selected)
-            for task in selected:
-                sub = session.get(SubeventORM, task.scope.id) if task.scope.kind == "subevent" else None
-                task_event_id = sub.event_id if sub else task.scope.id if task.scope.kind == "event" else None
-                if event_id and task_event_id != event_id:
-                    continue
-                accept(dict(id="task-" + task.task_id, season_id=task.season_id, kind="task_deadline",
-                            title=task.title, task_key=task.task_key,
-                            starts_at=task_time(task.deadline_at, all_day=True) if task.deadline_all_day else task.deadline_at,
-                            ends_at=None, all_day=task.deadline_all_day, target=dict(kind="task", id=task.task_id),
-                            scope=scope_out(task.scope), queue=task.queue, status=task.status,
-                            event_id=task_event_id))
-        if not block_id and not queue_id:
-            for meeting in session.query(MeetingORM):
-                sub = session.get(SubeventORM, meeting.owner_id) if meeting.owner_kind == "subevent" else None
-                event = session.get(EventORM, meeting.owner_id if meeting.owner_kind == "event" else sub.event_id) if meeting.owner_kind == "event" or sub else None
-                if not event or not relevant(event.season_id) or not meeting_read(uid, meeting):
-                    continue
-                if event_id and event.event_id != event_id:
-                    continue
-                accept(dict(id="meeting-" + meeting.meeting_id, season_id=event.season_id, kind="meeting",
-                            title=meeting.title, starts_at=meeting.starts_at, ends_at=None, all_day=False,
-                            target=dict(kind=meeting.owner_kind, id=meeting.owner_id), event_id=event.event_id))
-            events = session.query(EventORM).all()
-            children = _calendar_children(session, events)
-            for event in events:
-                if not relevant(event.season_id) or event_id and event.event_id != event_id:
-                    continue
-                if mine and not own_event(uid, event.event_id):
-                    continue
-                accept(dict(id="event-" + event.event_id, season_id=event.season_id, kind="event",
-                            title=event.title, **schedule(session, "event", event),
-                            target=dict(kind="event", id=event.event_id), event_id=event.event_id))
-                rows = children.get(event.event_id, []) if children is not None and reusable(session) else \
-                    session.query(SubeventORM).filter_by(event_id=event.event_id)
-                for sub in rows:
-                    if mine and not (access.scope_relations(uid, "subevent", sub.subevent_id) &
-                                     (access.EVENT_LEADS | access.SUB_LEADS | {access.ORGANIZER, access.SUBEVENT_HR})):
-                        continue
-                    accept(dict(id="subevent-" + sub.subevent_id, season_id=event.season_id, kind="event",
-                                title=sub.title, **schedule(session, "subevent", sub),
-                                target=dict(kind="subevent", id=sub.subevent_id), event_id=event.event_id))
+        items = _calendar_items(session, filters, _task_entries)
+        result = [item for item in items if filters.accepts(item)]
     return sorted(result, key=lambda item: (dt(item["starts_at"]), item["id"]))
 
 
