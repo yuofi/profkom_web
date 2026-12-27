@@ -113,6 +113,8 @@ def test_assignment_only_reader_can_change_only_own_role(client,work):
     removed = client.post(path+'/unwatch',headers=outsider.headers,json={'expected_revision':watched.json()['revision']})
     assert removed.status_code == 200, removed.text
     assert removed.json()['watchers'] == []
+    # Leaving the watcher list must not revoke the earlier assignment grant.
+    assert client.get(path, headers=outsider.headers).status_code == 200
 
 
 def test_watchers_are_persisted_get_comments_and_migration_twice_is_nondestructive(client,work,superuser):
