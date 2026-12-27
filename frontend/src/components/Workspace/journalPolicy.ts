@@ -72,6 +72,190 @@ function markdown(body: string, sections: Set<string>, refs: References, legacy 
   return valid;
 }
 
+type Fields = Record<string, unknown>;
+type CheckBody = (value: unknown) => boolean;
+
+function validId(id: unknown, used: Set<string>): id is string {
+  return typeof id === "string" && identifier.test(id) && !used.has(id);
+}
+
+// Collect anchors first so the introduction and early blocks can link to later sections.
+function collectSections(sections: unknown[]) {
+  const anchors = new Set<string>();
+  const groups: unknown[][] = [];
+  let blockCount = 0;
+  for (const section of sections) {
+    if (
+      !object(section) ||
+      !keys(section, "id label title blocks") ||
+      !validId(section.id, anchors) ||
+      !text(section.label, 120) ||
+      !text(section.title, 240, true) ||
+      !list(section.blocks, 1, 20)
+    )
+      return null;
+    blockCount += section.blocks.length;
+    if (blockCount > 60) return null;
+    anchors.add(section.id);
+    groups.push(section.blocks);
+  }
+  return { anchors, groups };
+}
+
+function checkImage(item: Fields, refs: References): boolean {
+  if (
+    typeof item.file_id !== "string" ||
+    !fileId.test(item.file_id) ||
+    !text(item.alt, 240, true) ||
+    !text(item.caption, 240) ||
+    !integer(item.width, 1, 4096) ||
+    !integer(item.height, 1, 4096)
+  )
+    return false;
+  refs.files.add(item.file_id);
+  refs.images.add(item.file_id);
+  refs.imageCount++;
+  return true;
+}
+
+function validCover(cover: unknown, refs: References): boolean {
+  if (cover === null) return true;
+  if (!object(cover)) return false;
+  if (cover.kind === "poster") {
+    return (
+      keys(cover, "kind eyebrow title caption tone") &&
+      text(cover.eyebrow, 120) &&
+      text(cover.title, 240, true) &&
+      text(cover.caption, 240) &&
+      typeof cover.tone === "string" &&
+      ["yellow", "mint", "peach", "sky", "lilac"].includes(cover.tone)
+    );
+  }
+  return (
+    cover.kind === "image" &&
+    keys(cover, "kind file_id alt caption width height") &&
+    checkImage(cover, refs)
+  );
+}
+
+function validNote(block: Fields, body: CheckBody): boolean {
+  return (
+    keys(block, "id type tone title body") &&
+    typeof block.tone === "string" &&
+    ["neutral", "info", "success", "warning"].includes(block.tone) &&
+    text(block.title, 240) &&
+    body(block.body)
+  );
+}
+
+function validComparison(block: Fields, body: CheckBody): boolean {
+  return (
+    keys(block, "id type before_label before after_label after") &&
+    text(block.before_label, 120, true) &&
+    text(block.after_label, 120, true) &&
+    body(block.before) &&
+    body(block.after)
+  );
+}
+
+function validFacts(block: Fields, body: CheckBody): boolean {
+  return (
+    keys(block, "id type items") &&
+    list(block.items, 2, 4) &&
+    block.items.every(
+      (item) =>
+        object(item) && keys(item, "label body") && text(item.label, 120, true) && body(item.body),
+    )
+  );
+}
+
+function validSteps(block: Fields, body: CheckBody): boolean {
+  return (
+    keys(block, "id type items") &&
+    list(block.items, 2, 6) &&
+    block.items.every(
+      (item) =>
+        object(item) &&
+        keys(item, "role title body") &&
+        text(item.role, 120) &&
+        text(item.title, 240, true) &&
+        body(item.body),
+    )
+  );
+}
+
+function validSwitcher(block: Fields, body: CheckBody): boolean {
+  if (
+    !keys(block, "id type title options") ||
+    !text(block.title, 240, true) ||
+    !list(block.options, 2, 4)
+  )
+    return false;
+  const options = new Set<string>();
+  for (const option of block.options) {
+    if (
+      !object(option) ||
+      !keys(option, "id label body") ||
+      !validId(option.id, options) ||
+      !text(option.label, 120, true) ||
+      !body(option.body)
+    )
+      return false;
+    options.add(option.id);
+  }
+  return true;
+}
+
+function validLegacy(block: Fields): boolean {
+  return (
+    keys(block, "id type body") &&
+    text(block.body, 128 * 1024) &&
+    byteLength(block.body) <= 128 * 1024
+  );
+}
+
+function validBlock(block: Fields, body: CheckBody, refs: References): boolean {
+  switch (block.type) {
+    case "text":
+      return keys(block, "id type body") && body(block.body);
+    case "note":
+      return validNote(block, body);
+    case "comparison":
+      return validComparison(block, body);
+    case "facts":
+      return validFacts(block, body);
+    case "steps":
+      return validSteps(block, body);
+    case "image":
+      return (
+        keys(block, "id type file_id alt caption width height collapsed") &&
+        typeof block.collapsed === "boolean" &&
+        checkImage(block, refs)
+      );
+    case "disclosure":
+      return keys(block, "id type title body") && text(block.title, 240, true) && body(block.body);
+    case "switcher":
+      return validSwitcher(block, body);
+    case "legacy":
+      return validLegacy(block);
+    default:
+      return false;
+  }
+}
+
+function validBlocks(groups: unknown[][], anchors: Set<string>, refs: References): boolean {
+  // Block ids share the section namespace but are not link targets.
+  const ids = new Set(anchors);
+  const body = (value: unknown) => text(value, 8192) && markdown(value, anchors, refs);
+  for (const blocks of groups) {
+    for (const block of blocks) {
+      if (!object(block) || !validId(block.id, ids) || !validBlock(block, body, refs)) return false;
+      ids.add(block.id);
+    }
+  }
+  return true;
+}
+
 function validateDocument(value: unknown, refs: References): value is JournalDocument {
   if (
     !object(value) ||
@@ -82,176 +266,14 @@ function validateDocument(value: unknown, refs: References): value is JournalDoc
     !list(value.sections, 1, 20)
   )
     return false;
-  const sections = new Set<string>(),
-    ids = new Set<string>();
-  for (const section of value.sections) {
-    if (
-      !object(section) ||
-      !keys(section, "id label title blocks") ||
-      typeof section.id !== "string" ||
-      !identifier.test(section.id) ||
-      ids.has(section.id) ||
-      !text(section.label, 120) ||
-      !text(section.title, 240, true) ||
-      !list(section.blocks, 1, 20)
-    )
-      return false;
-    sections.add(section.id);
-    ids.add(section.id);
-  }
-  const image = (item: Record<string, unknown>) => {
-    if (
-      typeof item.file_id !== "string" ||
-      !fileId.test(item.file_id) ||
-      !text(item.alt, 240, true) ||
-      !text(item.caption, 240) ||
-      !integer(item.width, 1, 4096) ||
-      !integer(item.height, 1, 4096)
-    )
-      return false;
-    refs.files.add(item.file_id);
-    refs.images.add(item.file_id);
-    refs.imageCount++;
-    return true;
-  };
-  const body = (value: unknown) => text(value, 8192) && markdown(value, sections, refs);
-  if (!markdown(value.intro, sections, refs)) return false;
-  if (value.cover !== null) {
-    const cover = value.cover;
-    if (!object(cover)) return false;
-    if (cover.kind === "poster") {
-      if (
-        !keys(cover, "kind eyebrow title caption tone") ||
-        !text(cover.eyebrow, 120) ||
-        !text(cover.title, 240, true) ||
-        !text(cover.caption, 240) ||
-        !["yellow", "mint", "peach", "sky", "lilac"].includes(String(cover.tone))
-      )
-        return false;
-    } else if (
-      cover.kind !== "image" ||
-      !keys(cover, "kind file_id alt caption width height") ||
-      !image(cover)
-    )
-      return false;
-  }
-  let count = 0;
-  for (const section of value.sections as Record<string, unknown>[]) {
-    for (const block of section.blocks as unknown[]) {
-      if (
-        !object(block) ||
-        typeof block.id !== "string" ||
-        !identifier.test(block.id) ||
-        ids.has(block.id) ||
-        ++count > 60
-      )
-        return false;
-      ids.add(block.id);
-      switch (block.type) {
-        case "text":
-          if (!keys(block, "id type body") || !body(block.body)) return false;
-          break;
-        case "note":
-          if (
-            !keys(block, "id type tone title body") ||
-            !["neutral", "info", "success", "warning"].includes(String(block.tone)) ||
-            !text(block.title, 240) ||
-            !body(block.body)
-          )
-            return false;
-          break;
-        case "comparison":
-          if (
-            !keys(block, "id type before_label before after_label after") ||
-            !text(block.before_label, 120, true) ||
-            !text(block.after_label, 120, true) ||
-            !body(block.before) ||
-            !body(block.after)
-          )
-            return false;
-          break;
-        case "facts":
-          if (
-            !keys(block, "id type items") ||
-            !list(block.items, 2, 4) ||
-            !block.items.every(
-              (item) =>
-                object(item) &&
-                keys(item, "label body") &&
-                text(item.label, 120, true) &&
-                body(item.body),
-            )
-          )
-            return false;
-          break;
-        case "steps":
-          if (
-            !keys(block, "id type items") ||
-            !list(block.items, 2, 6) ||
-            !block.items.every(
-              (item) =>
-                object(item) &&
-                keys(item, "role title body") &&
-                text(item.role, 120) &&
-                text(item.title, 240, true) &&
-                body(item.body),
-            )
-          )
-            return false;
-          break;
-        case "image":
-          if (
-            !keys(block, "id type file_id alt caption width height collapsed") ||
-            typeof block.collapsed !== "boolean" ||
-            !image(block)
-          )
-            return false;
-          break;
-        case "disclosure":
-          if (
-            !keys(block, "id type title body") ||
-            !text(block.title, 240, true) ||
-            !body(block.body)
-          )
-            return false;
-          break;
-        case "switcher": {
-          if (
-            !keys(block, "id type title options") ||
-            !text(block.title, 240, true) ||
-            !list(block.options, 2, 4)
-          )
-            return false;
-          const options = new Set<string>();
-          for (const option of block.options) {
-            if (
-              !object(option) ||
-              !keys(option, "id label body") ||
-              typeof option.id !== "string" ||
-              !identifier.test(option.id) ||
-              options.has(option.id) ||
-              !text(option.label, 120, true) ||
-              !body(option.body)
-            )
-              return false;
-            options.add(option.id);
-          }
-          break;
-        }
-        case "legacy":
-          if (
-            !keys(block, "id type body") ||
-            !text(block.body, 128 * 1024) ||
-            byteLength(block.body) > 128 * 1024
-          )
-            return false;
-          break;
-        default:
-          return false;
-      }
-    }
-  }
-  return refs.imageCount <= 20;
+  const sections = collectSections(value.sections);
+  return (
+    sections !== null &&
+    markdown(value.intro, sections.anchors, refs) &&
+    validCover(value.cover, refs) &&
+    validBlocks(sections.groups, sections.anchors, refs) &&
+    refs.imageCount <= 20
+  );
 }
 
 export function validJournalDocument(value: unknown): value is JournalDocument {
