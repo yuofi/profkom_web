@@ -113,3 +113,57 @@ it("keeps the team and action visible on the phone view of unresolved tasks", ()
   expect(tasks.rule(".table td.scope", phone)).toMatchObject({ display: "block", "grid-row": "3" });
   expect(tasks.rule(".action", phone)["grid-row"]).toBe(tasks.rule(".deadline", phone)["grid-row"]);
 });
+
+it("keeps the document title, period and file actions in separate rows on a phone", () => {
+  const documents = readCss(`${pages}/../Pgas/PgasPage.module.css`);
+  const compact = "@media (max-width: 600px)";
+  expect(documents.rule(".tableWrap .table", compact)["min-width"]).toBe("0");
+  expect(documents.rule(".tableWrap .table .titleCell", compact)["grid-row"]).toBe("1");
+  expect(documents.rule(".periodTd", compact)["grid-row"]).toBe("2");
+  expect(documents.rule(".fileCell", compact)["grid-column"]).toBe("1 / 3");
+  expect(documents.rule(".actionCell", compact)["grid-column"]).toBe("3");
+});
+
+it("keeps KKR row labels when the table header is visually hidden", () => {
+  const summary = readCss(`${pages}/KkrSummary.module.css`);
+  const compact = "@media (max-width: 670px)";
+  expect(summary.rule(".taskTable thead", compact)["clip-path"]).toBe("inset(50%)");
+  expect(summary.rule(".taskTable tbody th:first-child", compact)["grid-column"]).toBe("1 / -1");
+  expect(summary.rule(".taskTable td::before", compact).content).toBe("attr(data-label)");
+});
+
+it("keeps long contact lists scrollable and stacks export controls on phones", () => {
+  const dialog = readCss(`${pages}/ContactExport.module.css`);
+  const compact = "@media (max-width: 540px)";
+  expect(dialog.rule(".list").overflow).toBe("auto");
+  expect(dialog.rule(".columns", compact)[columns]).toBe("1fr 1fr");
+  expect(dialog.rule(".body > button", compact).width).toBe("100%");
+  expect(dialog.rule(".people summary span", compact).float).toBe("none");
+});
+
+it("keeps long tour content scrollable and dialog actions accessible on narrow screens", () => {
+  const tour = readCss(`${components}/SiteTour.module.css`);
+  const changes = readCss(`${components}/UnsavedChanges.module.css`);
+  const compact = "@media (max-width: 480px)";
+  expect(tour.rule(".panelBody")).toMatchObject({ "min-height": "0", overflow: "auto" });
+  expect(tour.rule(".complete .actions button", compact).width).toBe("100%");
+  expect(changes.rule(".actions", compact)["flex-direction"]).toBe("column");
+  expect(changes.rule(".actions button", compact).width).toBe("100%");
+});
+
+it("keeps snow behind the controls and exposes the selected mode in forced colors", () => {
+  const winter = readCss(`${components}/WinterPreference.module.css`);
+  const highContrast = "@media (forced-colors: active)";
+  expect(winter.rule(".snow", "@media screen")).toMatchObject({
+    "pointer-events": "none",
+    "z-index": "-1",
+  });
+  const running = winter.rules.filter((rule) => rule.declarations.animation);
+  expect(running.map((rule) => rule.scope)).toEqual([
+    "@media screen and (prefers-reduced-motion: no-preference)",
+  ]);
+  expect(winter.rule(".snow", highContrast).display).toBe("none");
+  expect(winter.rule('.group button[aria-pressed="true"]', highContrast).outline).toContain(
+    "Highlight",
+  );
+});
