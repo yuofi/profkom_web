@@ -247,7 +247,11 @@ const PgasArchive = ({pilot}: {pilot: boolean}) => {
         )
       }
     >
-      {pilot && <Link className={s.button} to={pilotPath(false)}>← Вернуться к сбору</Link>}
+      {pilot && (
+        <Link className={`${s.button} ${styles.backToCollection}`} to={pilotPath(false)}>
+          ← Вернуться к сбору
+        </Link>
+      )}
       <title>ПГАС | Профком ВМК</title>
       <details className={`${s.details} ${s.filterDetails}`} open={filtersOpen} onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
       <summary>Фильтры{activeFilters > 0 && ` · ${activeFilters}`}</summary>
