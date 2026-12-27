@@ -166,6 +166,82 @@
   margin-top: 5px;
 }
 
+.personal {
+  container-type: inline-size;
+}
+.personalCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(50%);
+  align-items: center;
+  gap: 12px 20px;
+  padding: 18px 22px;
+  background: var(--surface-container);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 36%, transparent);
+  border-radius: var(--radius-large);
+  line-height: 1.4;
+}
+.personalCard b {
+  font-size: 1.125rem;
+}
+.personalCard small {
+  margin-top: 6px;
+  color: var(--on-background);
+  font-size: 0.9375rem;
+}
+a.personalCard {
+  grid-template-columns: minmax(0, 1fr) auto 24px;
+}
+a.personalCard:hover,
+a.personalCard:focus-visible {
+  background: var(--surface-container-high);
+  border-color: var(--primary);
+}
+a.personalCard:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+.reviewArrow {
+  transform: rotate(-90deg);
+}
+.reviewStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--accent-mint);
+  font-weight: 500;
+}
+.reviewStatus[data-state="review"] {
+  color: var(--accent-peach);
+}
+.reviewStatus time {
+  display: inline-block;
+}
+.personalCard button {
+  white-space: normal;
+  min-width: 0;
+}
+@container (max-width: 680px) {
+  .personalCard,
+  a.personalCard {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 16px;
+    gap: 12px 8px;
+  }
+  .reviewArrow {
+    grid-area: 1 / 2;
+  }
+  .reviewStatus,
+  .personalCard button {
+    grid-column: 1 / -1;
+    justify-self: start;
+    max-width: 100%;
+    font-size: 0.875rem;
+  }
+}
+
 .doc,
 .head,
 .member {
