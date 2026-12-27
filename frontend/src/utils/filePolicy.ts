@@ -59,6 +59,8 @@ const formats: Record<string, string> = {
   zip: "application/zip",
   ...Object.fromEntries([...textExtensions].map((ext) => [ext, "text/plain"])),
 };
+const taskFormats: Record<string, string> = { ...formats, html: "text/plain" };
+const formatsFor = (kind: string) => (kind === "task" ? taskFormats : formats);
 const aliases: Record<string, string> = {
   "image/jpg": "image/jpeg",
   "application/x-zip-compressed": "application/zip",
@@ -69,7 +71,7 @@ export function fileExtensions(kind: string) {
     ? ["png", "jpg", "jpeg", "webp"]
     : kind === "pgas"
       ? ["pdf", "doc", "docx", "png", "jpg", "jpeg"]
-      : Object.keys(formats);
+      : Object.keys(formatsFor(kind));
 }
 export const fileAccept = (kind: string) =>
   fileExtensions(kind)
@@ -84,7 +86,7 @@ export function fileMetadata(kind: string, file: { name: string; type: string; s
   if (!file.name || /[/\\]/.test(file.name) || [...file.name].some((c) => c.charCodeAt(0) < 32))
     fail("недопустимое имя файла");
   const ext = file.name.includes(".") ? file.name.split(".").at(-1)!.toLowerCase() : "";
-  const canonical = formats[ext];
+  const canonical = formatsFor(kind)[ext];
   if (!canonical || !fileExtensions(kind).includes(ext)) fail("неподдерживаемый формат файла");
   const raw = file.type.trim().toLowerCase();
   const textSource =
@@ -92,8 +94,11 @@ export function fileMetadata(kind: string, file: { name: string; type: string; s
     (raw.startsWith("text/") ||
       textApplicationMimes.has(raw) ||
       (ext === "ts" && raw === "video/mp2t"));
+  const htmlSource = ext === "html" && raw === "text/html";
   const mime =
-    !raw || raw === "application/octet-stream" || textSource ? canonical : (aliases[raw] ?? raw);
+    !raw || raw === "application/octet-stream" || textSource || htmlSource
+      ? canonical
+      : (aliases[raw] ?? raw);
   if (mime !== canonical) fail("тип файла не соответствует расширению");
   const limit = fileLimitMiB(kind);
   if (!Number.isInteger(file.size) || file.size <= 0 || file.size > limit * 1024 * 1024)

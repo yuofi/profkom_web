@@ -189,10 +189,15 @@ def test_hr_deputy_reads_all_private_queues_without_reports_or_kkr_rights(client
     assert client.get('/api/tasks/'+t['task_id'],headers=deputy.headers).status_code==404
 
 
-def test_draft_code_file_owned_until_create_then_queue_acl(client,work,mock_s3):
+@pytest.mark.parametrize("name,mime,data", [
+    ("example.py", "text/x-python", 'print("синтетический пример")\n'.encode()),
+    ("example.html", "text/html", '<!doctype html><p>Синтетический пример</p>'.encode()),
+])
+def test_draft_code_file_owned_until_create_then_queue_acl(client,work,mock_s3,name,mime,data):
     w=work;actor=w['outside'];q=legacy_queue(client,actor,'CODE',True)
-    data='print("синтетический пример")\n'.encode()
-    r=client.post('/api/files/upload-intents',headers=actor.headers,json={'owner_kind':'task','purpose':'attachment','name':'example.py','mime_type':'text/x-python','size_bytes':len(data)})
+    r = client.post('/api/files/upload-intents', headers=actor.headers, json=dict(
+        owner_kind='task', purpose='attachment', name=name, mime_type=mime, size_bytes=len(data),
+    ))
     assert r.status_code==200,r.text;fid=r.json()['file_id'];mock_s3['objects']['private/'+fid]=(data,'text/plain')
     assert client.post('/api/files/'+fid+'/complete',headers=actor.headers,json={}).status_code==200
     assert client.get('/api/files/'+fid+'/content',headers=w['member'].headers).status_code==404
