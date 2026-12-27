@@ -63,3 +63,53 @@ it("collapses a journal cover when its container is narrow, even on a wide scree
   expect(guide.rule(".hero", narrow)[columns]).toBe("minmax(0, 1fr)");
   expect(guide.rule(".poster", narrow).transform).toBe("none");
 });
+
+it("replaces the fixed sidebar with the mobile menu on narrow screens", () => {
+  const layout = readCss(`${components}/WorkspaceLayout.module.css`);
+  const narrow = "@media (max-width: 960px)";
+  expect(layout.rule(".mobile").display).toBe("none");
+  expect(layout.rule(".shell", narrow)[columns]).toBe("1fr");
+  expect(layout.rule(".sidebar > .nav", narrow).display).toBe("none");
+  expect(layout.rule(".mobile", narrow).display).toBe("block");
+  expect(layout.rule(".mobile:not([open]) > .nav", narrow).display).toBe("none");
+});
+
+it("places task parameters before submission and keeps one cancel action on phones", () => {
+  const create = readCss(`${pages}/TaskCreateForm.module.css`);
+  const tablet = "@media (max-width: 900px)";
+  const narrow = "@media (max-width: 520px)";
+  expect(create.rule(".workspace", tablet)[columns]).toBe("minmax(0, 1fr)");
+  expect(create.rule(".parameters", tablet)["grid-row"]).toBe("2");
+  expect(create.rule(".submit", tablet)["grid-row"]).toBe("3");
+  expect(create.rule(".parameters", narrow)[columns]).toBe("minmax(0, 1fr)");
+  expect(create.rule(".submit .bottomCancel").display).toBe("none");
+  expect(create.rule(".headerCancel", narrow).display).toBe("none");
+  expect(create.rule(".submit .bottomCancel", narrow).display).toBe("inline-flex");
+});
+
+it("labels assessment inputs within each row when the column header disappears", () => {
+  const people = readCss(`${components}/KkrExecutors.module.css`);
+  const compact = "@container (max-width: 829px)";
+  expect(people.rule(".mobileLabel").display).toBe("none");
+  expect(people.rule(".head", compact).display).toBe("none");
+  expect(people.rule(".mobileLabel", compact).display).toBe("block");
+  const panel = readCss(`${components}/AssessmentPanel.module.css`);
+  expect(panel.rule(".templateField", phone)["max-width"]).toBe("none");
+});
+
+it("stacks calendar filters and the event sidebar below their tablet layouts", () => {
+  const calendar = readCss(`${pages}/calendar.module.css`);
+  const events = readCss(`${pages}/EventCatalogue.module.css`);
+  const twoColumns = "repeat(2, minmax(0, 1fr))";
+  expect(calendar.rule(".filterGrid", "@media (max-width: 1200px)")[columns]).toBe(twoColumns);
+  expect(calendar.rule(".filterGrid", "@media (max-width: 600px)")[columns]).toBe("minmax(0, 1fr)");
+  expect(events.rule(".sidebar", "@media (max-width: 800px)")[columns]).toBe(twoColumns);
+  expect(events.rule(".sidebar", "@media (max-width: 520px)")[columns]).toBe("minmax(0, 1fr)");
+});
+
+it("keeps the team and action visible on the phone view of unresolved tasks", () => {
+  const tasks = readCss(`${pages}/UnresolvedPage.module.css`);
+  expect(tasks.rule(".table td.scope", "@media (max-width: 1100px)").display).toBe("none");
+  expect(tasks.rule(".table td.scope", phone)).toMatchObject({ display: "block", "grid-row": "3" });
+  expect(tasks.rule(".action", phone)["grid-row"]).toBe(tasks.rule(".deadline", phone)["grid-row"]);
+});
