@@ -19,6 +19,38 @@ def esc(text):
     return re.sub(r"([\\`*_[\]])", r"\\\1", text)
 
 
+_SKIPPED_TAGS = {"script", "style", "iframe", "object"}
+_INLINE_MARKERS = {
+    "strong": "**",
+    "b": "**",
+    "em": "*",
+    "i": "*",
+    "s": "~~",
+    "del": "~~",
+}
+_PARAGRAPHS = ("p", "div", "section")
+_HEADINGS = {f"h{level}": "\n\n" + "#" * level + " " for level in range(1, 7)}
+
+# Only tags that always emit the same text belong here. Lists, tables, links
+# and code need the surrounding parser state.
+_OPEN_MARKERS = {
+    **_INLINE_MARKERS,
+    **_HEADINGS,
+    **dict.fromkeys(_PARAGRAPHS, "\n\n"),
+    "br": "  \n",
+    "blockquote": "\n\n> ",
+}
+_CLOSE_MARKERS = {
+    **_INLINE_MARKERS,
+    **dict.fromkeys((*_PARAGRAPHS, *_HEADINGS, "blockquote"), "\n\n"),
+    "li": "\n",
+}
+
+
+def _markdown_target(value):
+    return value.replace(" ", "%20").replace(")", "\\)")
+
+
 class Converter(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -31,59 +63,51 @@ class Converter(HTMLParser):
         self.table_header = False
         self.in_cell = False
 
+    def _start_list_item(self):
+        bullet = "- "
+        if self.lists:
+            current = self.lists[-1]
+            current[1] += 1
+            if current[0] == "ol":
+                bullet = f"{current[1]}. "
+        indent = "  " * max(0, len(self.lists) - 1)
+        self.out.append("\n" + indent + bullet)
+
+    def _start_link(self, href):
+        # Even an ignored link must consume its own end tag.
+        self.stack.append(href if safe_link(href) else None)
+        if self.stack[-1]:
+            self.out.append("[")
+
+    def _image(self, attrs):
+        src = attrs.get("src")
+        if safe_link(src):
+            alt = esc(attrs.get("alt") or "")
+            self.out.append(f"![{alt}]({_markdown_target(src)})")
+
     def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        if tag in ("script", "style", "iframe", "object"):
+        if tag in _SKIPPED_TAGS:
             self.skip += 1
             return
         if self.skip:
             return
-        if tag in ("p", "div", "section"):
-            self.out.append("\n\n")
-        elif tag in ("strong", "b"):
-            self.out.append("**")
-        elif tag in ("em", "i"):
-            self.out.append("*")
-        elif tag in ("s", "del"):
-            self.out.append("~~")
-        elif tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
-            self.out.append("\n\n" + "#" * int(tag[1]) + " ")
-        elif tag == "br":
-            self.out.append("  \n")
+
+        if tag in _OPEN_MARKERS:
+            self.out.append(_OPEN_MARKERS[tag])
         elif tag in ("ul", "ol"):
             self.lists.append([tag, 0])
             self.out.append("\n")
         elif tag == "li":
-            if self.lists:
-                self.lists[-1][1] += 1
-            bullet = (
-                f"{self.lists[-1][1]}. "
-                if self.lists and self.lists[-1][0] == "ol"
-                else "- "
-            )
-            self.out.append("\n" + "  " * max(0, len(self.lists) - 1) + bullet)
-        elif tag == "blockquote":
-            self.out.append("\n\n> ")
+            self._start_list_item()
         elif tag == "pre":
             self.pre = True
             self.out.append("\n\n```\n")
         elif tag == "code" and not self.pre:
             self.out.append("`")
         elif tag == "a":
-            href = attrs.get("href", "")
-            self.stack.append(href if safe_link(href) else None)
-            if self.stack[-1]:
-                self.out.append("[")
+            self._start_link(dict(attrs).get("href"))
         elif tag == "img":
-            src = attrs.get("src", "")
-            if safe_link(src):
-                self.out.append(
-                    "!["
-                    + esc(attrs.get("alt") or "")
-                    + "]("
-                    + src.replace(" ", "%20").replace(")", "\\)")
-                    + ")"
-                )
+            self._image(dict(attrs))
         elif tag == "table":
             self.table_header = False
         elif tag == "tr":
@@ -94,27 +118,18 @@ class Converter(HTMLParser):
             self.in_cell = True
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style", "iframe", "object"):
+        if tag in _SKIPPED_TAGS:
             self.skip = max(0, self.skip - 1)
             return
         if self.skip:
             return
-        if tag in ("p", "div", "section", "h1", "h2", "h3", "h4", "h5", "h6"):
-            self.out.append("\n\n")
-        elif tag in ("strong", "b"):
-            self.out.append("**")
-        elif tag in ("em", "i"):
-            self.out.append("*")
-        elif tag in ("s", "del"):
-            self.out.append("~~")
+
+        if tag in _CLOSE_MARKERS:
+            self.out.append(_CLOSE_MARKERS[tag])
         elif tag in ("ul", "ol"):
             if self.lists:
                 self.lists.pop()
             self.out.append("\n")
-        elif tag == "li":
-            self.out.append("\n")
-        elif tag == "blockquote":
-            self.out.append("\n\n")
         elif tag == "code" and not self.pre:
             self.out.append("`")
         elif tag == "pre":
@@ -123,9 +138,7 @@ class Converter(HTMLParser):
         elif tag == "a" and self.stack:
             href = self.stack.pop()
             if href:
-                self.out.append(
-                    "](" + href.replace(" ", "%20").replace(")", "\\)") + ")"
-                )
+                self.out.append(f"]({_markdown_target(href)})")
         elif tag in ("td", "th"):
             self.in_cell = False
             self.out.append(" | ")
