@@ -20,6 +20,7 @@ import {
   mountWorkspace,
   settle,
   submit,
+  waitForPage,
 } from "../../test/workspace";
 import { CorrectionsPage, MeritForm } from "./MeritPages";
 import { criteriaKeys, criteriaLabels } from "../../utils/kkrCriteria";
@@ -376,15 +377,28 @@ it.each(["assessment_inputs", "task_inputs", "merit"])("holds record and summary
 });
 
 it("preserves input and never reports success when the server rejects a correction with 422", async () => {
-  await openCorrections("task_inputs");
+  const { id } = await openCorrections("task_inputs");
   const container = page!.container;
+  const save = getByRole(container, "button", { name: "Сохранить" });
   await change(field(container, "reason"), "Проверка ошибки");
+  expect(save.matches(":disabled")).toBe(true);
+  await change(field(container, "deadline"), "2026-10-25T19:00");
+  expect(save.matches(":enabled")).toBe(true);
   mock.adapter.resetHandlers();
   mock.adapter.onPost(/summary\/correct$/).reply(422, {
     detail: { code: "invalid_input", message: "Сервер отклонил дату" },
   });
-  await submit(container.querySelector("form")!);
+  await act(async () => save.click());
+  await waitForPage(page!);
+  const posts = mock.adapter.history.post.filter((r) => r.url?.endsWith("/summary/correct"));
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0].data)).toMatchObject({
+    reason: "Проверка ошибки",
+    changes: [{ kind: "task_inputs", id, values: { deadline_at: "2026-10-25T16:00:00.000Z" } }],
+  });
+  expect(getByRole(container, "alert").textContent).toContain("Проверьте введённые данные");
   expect(container.textContent).toContain("Сервер отклонил дату");
+  expect(field(container, "deadline").value).toBe("2026-10-25T19:00");
   expect(field(container, "reason").value).toBe("Проверка ошибки");
   expect(container.textContent).not.toContain("Изменения сохранены");
 });
