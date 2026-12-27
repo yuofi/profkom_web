@@ -192,6 +192,6 @@ it("keeps the phone variants of the leader rows and the member rows (D-04, D-05)
   expect(block.rule(".leadership", phone)["grid-template-columns"]).toBe("minmax(0, 1fr)");
   expect(block.rule(".members .member.member", phone)["flex-wrap"]).toBe("nowrap");
   // The removal question is never squeezed beside the name.
-  const confirming = '.members .member.member:has(> form [role="alert"])';
+  const confirming = '.members .member.member:has([role="alert"])';
   expect(block.rule(confirming, phone)["flex-wrap"]).toBe("wrap");
 });
