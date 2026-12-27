@@ -155,6 +155,22 @@ const removals = (fields: Field[], values: Values) =>
         .map((v) => f.options?.find((o) => o.value === v)?.label ?? v);
     });
 
+type ChangeRequirement = string[] | ((values: Values) => unknown);
+
+function matchesSavedFields(
+  requirement: ChangeRequirement | undefined,
+  saved: Values,
+  current: Values,
+) {
+  if (!requirement) return false;
+  if (typeof requirement === "function") {
+    return JSON.stringify(requirement(current)) === JSON.stringify(requirement(saved));
+  }
+  return requirement.every(
+    (name) => JSON.stringify(current[name] ?? saved[name]) === JSON.stringify(saved[name]),
+  );
+}
+
 export function ActionForm({
   title,
   fields,
@@ -227,7 +243,7 @@ export function ActionForm({
    * Saving is offered only once one of these fields differs from its saved value (A-ROL-12),
    * or once what the function derives from the values differs from what it derives from the saved ones.
    */
-  changeRequired?: string[] | ((values: Values) => unknown);
+  changeRequired?: ChangeRequirement;
   /** The look of the submit: the main action, a minor one, or one that takes something away. */
   variant?: "primary" | "quiet" | "danger";
   /** Source text or attachments edited outside Formik. */
@@ -485,14 +501,7 @@ export function ActionForm({
   // A changed external state (an applied template) is a change too, even when the field values match.
   const unchanged =
     externalValue === externalBaseline &&
-    (typeof changeRequired === "function"
-      ? JSON.stringify(changeRequired(currentValues)) ===
-        JSON.stringify(changeRequired(initialValues))
-      : !!changeRequired?.every(
-          (name) =>
-            JSON.stringify(form.values[name] ?? initialValues[name]) ===
-            JSON.stringify(initialValues[name]),
-        ));
+    matchesSavedFields(changeRequired, initialValues, currentValues);
 
   // Advancing a step needs no change. Answering a question still needs a valid draft.
   const fieldsDisabled = form.isSubmitting || refreshing || disabled || externalBusy;
