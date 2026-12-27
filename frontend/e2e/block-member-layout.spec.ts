@@ -64,6 +64,12 @@ test("block member actions stay legible with or without removal", async ({
   await page.route("**/api/**", (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
+    if (pathname === "/api/profile/me/collection" && request.method() === "POST") {
+      return route.fulfill({ json: { earned: {}, visible: [], found: [], read: [], goals: {}, scores: {} } });
+    }
+    if (pathname === `/api/profiles/${f.user.user_id}/achievements` && request.method() === "GET") {
+      return route.fulfill({ json: { items: [] } });
+    }
     const json = responses[pathname];
     if (json && request.method() === "GET") return route.fulfill({ json });
     unexpected.push(`${request.method()} ${pathname}`);

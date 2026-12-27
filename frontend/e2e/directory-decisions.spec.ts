@@ -88,6 +88,8 @@ test("contact searches stay in POST bodies and only opening a profile reads cont
       "/session": fixture.session, "/profile/me": fixture.profile,
       "/blocks": [], "/contacts": cards,
       "/participants/categories": { items: cards.map(c => ({ user_id: c.user_id, category: "activist", revision: 1, capabilities: [] })) },
+      "/profiles/8101/collection": { earned: {}, visible: [] },
+      "/profile/me/collection": { earned: {}, visible: [], found: [], read: [], goals: {}, scores: {} },
       "/participants/8101/participation": { blocks: [], events: [] },
       "/leadership": { chair: null, deputies: [], revision: 1, capabilities: [] },
       "/notifications/unread-count": { count: 0 },

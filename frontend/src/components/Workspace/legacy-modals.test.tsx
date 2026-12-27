@@ -42,7 +42,7 @@ it("the password window is a modal dialog that Escape closes back to its opener"
 it("the PGAS upload window names every missing field at once and closes on Escape", async () => {
   vi.spyOn(pgasApi, "getAll").mockResolvedValue([]);
   const create = vi.spyOn(pgasApi, "create");
-  page = await mountWorkspace(<PgasPage />); await waitForPage(page);
+  page = await mountWorkspace(<PgasPage />, { path: "/pgas?archive" }); await waitForPage(page);
   const dialog = await open(button(page.container, "Загрузить файл"));
   expect(shown).toEqual([dialog]);
   expect(dialog.querySelector("[required]")).toBeNull();

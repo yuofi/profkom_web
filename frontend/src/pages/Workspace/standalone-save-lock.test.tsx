@@ -84,7 +84,7 @@ it.each([false, true])("PGAS locks its file picker, fields and dismissal while a
   vi.spyOn(uploads, "uploadFile").mockResolvedValue("file:local-synthetic-file");
   const pending = deferred();
   const save = vi.spyOn(pgasApi, "create").mockImplementation(async (data) => { await pending.promise; if (fails) throw Error("Синтетический сбой сохранения"); return pgasResponse(data); });
-  page = await mountWorkspace(<PgasPage />); await waitForPage(page);
+  page = await mountWorkspace(<PgasPage />, { path: "/pgas?archive" }); await waitForPage(page);
   await click(page.container, "Загрузить файл");
   const modal = page.container.querySelector("dialog")!;
   await change(field(modal, "title"), "Документ А");
