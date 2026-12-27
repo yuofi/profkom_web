@@ -60,7 +60,9 @@
 }
 
 @media (max-width: 768px) {
-  .saveBar { padding-inline-end: 76px; }
+  .saveBar {
+    padding-inline-end: 76px;
+  }
 }
 
 .saveError {
@@ -70,7 +72,7 @@
 /* Modal */
 /* A native modal <dialog> (GL-41): Escape, focus and the inert page come from the browser. */
 .modalContent::backdrop {
-  background: rgba(0,0,0,0.6);
+  background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(4px);
 }
 
@@ -82,7 +84,7 @@
   border: 1px solid color-mix(in srgb, var(--surface-variant) 70%, transparent);
   border-radius: var(--radius-large);
   padding: 24px;
-  box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1);
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
   box-sizing: border-box;
 }
 
@@ -137,4 +139,3 @@
 .cancelBtn:hover {
   background: rgba(255, 255, 255, 0.1);
 }
-

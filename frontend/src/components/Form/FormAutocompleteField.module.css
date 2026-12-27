@@ -28,5 +28,9 @@
 }
 
 .optionItem:hover {
-  background-color: color-mix(in srgb, var(--on-surface) var(--hover-opacity), var(--surface-container));
+  background-color: color-mix(
+    in srgb,
+    var(--on-surface) var(--hover-opacity),
+    var(--surface-container)
+  );
 }

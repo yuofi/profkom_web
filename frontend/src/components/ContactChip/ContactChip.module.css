@@ -28,7 +28,10 @@
   composes: cardTags from "./Card.module.css";
 }
 
-/* Modal Styles: a native modal <dialog> (GL-41) — Escape, focus and the inert page come from the browser. */
+/*
+ * Modal Styles: a native modal <dialog> (GL-41) — Escape, focus and the inert page come from the
+ * browser.
+ */
 .modalContent::backdrop {
   background-color: rgba(0, 0, 0, 0.7);
 }
@@ -47,8 +50,14 @@
 }
 
 @keyframes modalAppear {
-  from { opacity: 0; transform: translateY(20px) scale(0.95); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .modalHeader {

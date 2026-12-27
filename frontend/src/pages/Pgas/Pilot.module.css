@@ -57,6 +57,7 @@
 .pilot :is(input, select):focus-visible {
   outline: 2px solid var(--primary);
 }
+
 .stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -81,6 +82,7 @@
 .end {
   justify-content: flex-end;
 }
+
 .tabs {
   gap: 20px;
 }
@@ -104,6 +106,7 @@
   padding: 2px 7px;
   margin: 0;
 }
+
 .test,
 .chip {
   font-size: 14px;
@@ -118,6 +121,7 @@
   background: color-mix(in srgb, var(--primary) 10%, transparent);
   color: var(--primary);
 }
+
 .signers,
 .panel,
 .empty {
@@ -138,6 +142,7 @@
   color: var(--dim);
   margin-top: 5px;
 }
+
 .doc,
 .head,
 .member {
@@ -164,6 +169,7 @@
 .option:hover {
   background: var(--surface-container);
 }
+
 .marker,
 .avatar,
 .icon {
@@ -186,6 +192,7 @@
 .member:nth-child(3n + 1) .avatar {
   color: var(--accent-lilac);
 }
+
 .status {
   color: var(--accent-mint);
 }
@@ -195,6 +202,7 @@
 .status[data-state="signing"] {
   color: var(--accent-sky);
 }
+
 .head,
 .member {
   grid-template-columns: minmax(0, 2fr) minmax(70px, 0.55fr) 1fr minmax(162px, 1fr) 36px;
@@ -211,6 +219,7 @@
 .initial {
   color: var(--outline-variant);
 }
+
 .pilot select[data-role] {
   width: 100%;
   background: color-mix(in srgb, currentColor 8%, var(--surface-container-low));
@@ -260,6 +269,7 @@
 .pilot .link:hover {
   text-decoration: underline;
 }
+
 .dialog {
   color: var(--on-surface);
   border: 1px solid var(--stroke);
@@ -281,6 +291,7 @@
   padding-bottom: 10px;
   border-bottom: 1px solid var(--stroke);
 }
+
 .sticky {
   position: sticky;
   bottom: -24px;
@@ -305,6 +316,7 @@
   margin-left: auto;
   text-align: right;
 }
+
 .sign,
 .grid {
   display: grid;
@@ -315,6 +327,7 @@
 .grid {
   grid-template-columns: 1fr 1fr;
 }
+
 .paper {
   background: white;
   color: #1b1b1b;
@@ -332,6 +345,7 @@
 .paper section p {
   margin-block: 3px;
 }
+
 @media (max-width: 850px) {
   .head,
   .initial {
@@ -455,6 +469,7 @@
   margin-top: 8px;
   color: var(--dim);
 }
+
 .formats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -505,22 +520,53 @@
 .pilot .period select {
   width: auto;
 }
+
 .contents {
   margin-top: 8px;
   line-height: 1.4;
 }
-.contents p + p { margin-top: 8px; }
-.contents small { margin-top: 0; }
+.contents p + p {
+  margin-top: 8px;
+}
+.contents small {
+  margin-top: 0;
+}
+
 @media (max-width: 600px) {
-  .package { padding: 10px 12px; }
-  .formats { grid-template-columns: 1fr; gap: 7px; }
-  .formats button { padding: 9px; }
-  .pilot .period { width: 100%; }
-  .pilot .period select { flex: 1; }
-  .package .between { gap: 4px; }
-  .package h3 { font-size: 16px; }
-  .package .link { font-size: 14px; }
-  .sticky > .primary { width: 100%; }
-  .pilot .sticky { gap: 6px; padding: 10px 0; }
-  .sticky .row { width: 100%; justify-content: space-between; }
+  .package {
+    padding: 10px 12px;
+  }
+  .formats {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+  .formats button {
+    padding: 9px;
+  }
+  .pilot .period {
+    width: 100%;
+  }
+  .pilot .period select {
+    flex: 1;
+  }
+  .package .between {
+    gap: 4px;
+  }
+  .package h3 {
+    font-size: 16px;
+  }
+  .package .link {
+    font-size: 14px;
+  }
+  .sticky > .primary {
+    width: 100%;
+  }
+  .pilot .sticky {
+    gap: 6px;
+    padding: 10px 0;
+  }
+  .sticky .row {
+    width: 100%;
+    justify-content: space-between;
+  }
 }

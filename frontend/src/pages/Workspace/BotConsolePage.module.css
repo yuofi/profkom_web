@@ -10,10 +10,12 @@
 .block > * {
   margin: 0;
 }
+
 /* The rows of a card's list of facts are the shared ones; numbers keep their width. */
 .facts dd {
   font-variant-numeric: tabular-nums;
 }
+
 /* Records of the log as the bot wrote them: monospace, one line each, scrolled in place. */
 .log {
   box-sizing: border-box;
@@ -39,6 +41,7 @@
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
+
 /* What became of a command the reader started or opened. */
 .result {
   display: grid;
@@ -51,6 +54,7 @@
 .result > p {
   margin: 0;
 }
+
 /* Waiting for the bot or the server (owner, 2026-11-05): a small ring in the section's
    colour before the words; without motion for those who asked for less. */
 .waiting {
@@ -70,11 +74,16 @@
   animation: spin 0.8s linear infinite;
 }
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spinner { animation: none; }
+  .spinner {
+    animation: none;
+  }
 }
+
 /* The body of a history or an error row: the whole width of the row. */
 .entry {
   display: grid;
@@ -85,6 +94,7 @@
 .entry > * {
   margin: 0;
 }
+
 /* The title and the state of a row on one line. */
 .head {
   display: flex;

@@ -1,7 +1,6 @@
 @import "../../styles/vars.css";
 
 .filterPanel {
-  /* border: 2px solid var(--tertiary); */
   background-color: color-mix(in srgb, var(--surface), white 5%);
   border-radius: var(--radius-medium);
   padding: 24px;
@@ -67,7 +66,6 @@
   flex: 1;
   background-color: var(--surface);
   color: white;
-  /* border: 1px solid var(--surface-variant); */
   padding: 8px 12px;
   border-radius: var(--radius-small);
   outline: none;
@@ -119,8 +117,14 @@
 }
 
 @keyframes slideIn {
-  from { opacity: 0; transform: translateX(10px); }
-  to { opacity: 1; transform: translateX(0); }
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .filterInfo {
