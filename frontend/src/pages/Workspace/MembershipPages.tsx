@@ -357,7 +357,7 @@ export function BlockPage() {
                             : "Активист"}
                         </Badge>
                       </span>
-                      <div className={s.row}>
+                      <div className={`${s.row} ${m.memberActions}`}>
                       {can(b, "edit_member_category") && item.user.user_id != null &&
                         <button type="button" className={s.button} aria-label={`Изменить категорию: ${item.user.display_name}`}
                           onClick={() => setCategoryMember(item.user.user_id)}>Категория</button>}

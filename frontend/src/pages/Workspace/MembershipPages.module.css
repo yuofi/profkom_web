@@ -289,7 +289,7 @@
     border-top: 1px solid color-mix(in srgb, var(--outline-variant) 28%, transparent);
     padding-top: 14px;
   }
-  /* A member's row: the name over the badge, «Убрать» kept at the right. */
+  /* Keep the actions at their natural width. A long name can wrap beside them. */
   .members .member.member {
     flex-wrap: nowrap;
     gap: 8px;
@@ -299,15 +299,34 @@
     min-width: 0;
     gap: 4px 8px;
   }
-  .member > form {
+  .memberActions.memberActions {
     flex: 0 0 auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .memberActions button[type="submit"] {
+    width: 100%;
   }
   /* The removal's question takes the whole row. */
-  .members .member.member:has(> form [role="alert"]) {
+  .members .member.member:has([role="alert"]) {
     flex-wrap: wrap;
   }
-  .member:has(> form [role="alert"]) > form {
+  .memberActions:has([role="alert"]) {
     flex: 1 1 100%;
+  }
+  .memberActions [role="alert"] button {
+    color: inherit;
+    border-color: currentColor;
+  }
+}
+@media (max-width: 360px) {
+  .members .member.member {
+    flex-wrap: wrap;
+  }
+  .memberActions.memberActions {
+    flex: 1 1 100%;
+    flex-direction: row;
   }
 }
 
