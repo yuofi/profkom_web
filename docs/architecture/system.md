@@ -19,7 +19,7 @@ flowchart LR
 | Слой | Ответственность и исходники |
 | --- | --- |
 | Frontend | React 19, TypeScript, Vite; маршруты и экраны в `frontend/src`, маршрутизатор и lazy-модули, TanStack Query, Formik/Zod, CSS Modules и общие токены |
-| HTTP-контракт | `/api` в [main.py](../../backend/main.py), доменные маршруты, Pydantic; frontend DTO в [contract.ts](../../frontend/src/utils/api/contract.ts), клиенты `*.api.ts`; OpenAPI на `/openapi.json`. Служебный `/api/bot/v1` бота HereBot — отдельный роутер со своим токеном ([BOT_API](../../backend/docs/BOT_API.md)) |
+| [HTTP-контракт](http.md) | `/api` в [main.py](../../backend/main.py), доменные маршруты, Pydantic; frontend DTO в [contract.ts](../../frontend/src/utils/api/contract.ts), клиенты `*.api.ts`; OpenAPI на самом FastAPI по пути `/openapi.json`. Служебный `/api/bot/v1` бота HereBot — отдельный роутер со своим токеном ([BOT_API](../../backend/docs/BOT_API.md)) |
 | Браузерная сессия | [browser_sessions.py](../../backend/browser_sessions.py) и [auth.py](../../backend/auth.py). Обычный браузер работает через один origin. Вход по паролю или VK ID создаёт отзывную серверную сессию с cookie `__Host-profkom_session` (`Secure`, `HttpOnly`, `SameSite=Lax`). |
 | Права | [access.py](../../backend/access.py): центральная политика и отношения; доменные проверки уточняют доступ к очереди, задаче, файлу и закрытым данным; UI получает `capabilities` |
 | Домен и данные | [database.py](../../backend/database.py), [domain_models.py](../../backend/domain_models.py), внутренние dataclass в [models.py](../../backend/models.py); доменные сервисы используют одну общую базу |
@@ -50,10 +50,15 @@ flowchart LR
 HereBot забирает задания из очереди через служебный API. Интеграция
 обрабатывает привязку, уведомления, рассылки и анонсы задач в VK-беседах.
 Готовность каналов зависит от настроек и состояния привязки. Сайт хранит
-статусы доставки и проверяет доступ к целям. См. [контракт HereBot](../../backend/docs/BOT_API.md).
+статусы доставки и проверяет доступ к целям личных уведомлений. У рассылки
+аудитория фиксируется при отправке. У объявления в беседу есть дополнительные
+проверки привязки и состава. См. [сценарии доставки](../product/workspace.md#уведомления-и-доставка),
+[служебные операции](../../backend/docs/BOT_API.md#служебные-операции)
+и [протокол бесед](../../backend/docs/TASK_CHAT_ANNOUNCEMENTS.md).
 
-Связь с ботом HereBot включает строка `BOT_API_TOKEN_SHA256` в `backend/.env` — SHA-256
-служебного токена бота, при смене токена два значения через запятую. Без неё `/api/bot/v1`
-отвечает 404 ([BOT_API](../../backend/docs/BOT_API.md)). С ней привязка VK через бота — шаг
-регистрации; `BOT_VK_URL` — диалог с ботом, `BOT_LINK_DEADLINE` — срок, после которого
-действующий аккаунт без рабочей привязки закрыт до неё.
+Для включения интеграции используют настройку `BOT_API_TOKEN_SHA256` с SHA-256
+служебного токена бота. При ротации допустимы два значения через запятую. Без неё `/api/bot/v1`
+отвечает 404 ([BOT_API](../../backend/docs/BOT_API.md)). При включённой
+интеграции привязка бота нужна для одобрения регистрации. Адрес диалога
+задаёт `BOT_VK_URL`. После заданного `BOT_LINK_DEADLINE` действующий участник
+без рабочей привязки должен завершить её, чтобы вернуться в рабочие разделы.

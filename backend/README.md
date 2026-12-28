@@ -1,30 +1,74 @@
-# Profkom Web backend — API 1.3
+# Backend Profkom Web
 
-[Документация](../docs/README.md) · [Тематические контракты](docs/README.md) · [Архитектура приложения](../docs/architecture/system.md)
+[Общая документация](../docs/README.md) · [Продукт](../docs/product/README.md) ·
+[Контракты](docs/README.md) · [Проверки](TESTING.md)
 
-FastAPI/Pydantic 2, SQLAlchemy 2 and SQLite. Run commands from `backend/`: modules use flat imports. All application routes are under `/api`; current schemas and security requirements are served at `/openapi.json` and `/docs`.
+FastAPI и Pydantic 2 описывают HTTP-интерфейс. SQLAlchemy 2 работает с SQLite.
+Запускайте команды из `backend/`. Модули используют прямые импорты, а выбор
+файла настроек зависит от рабочего каталога.
 
-Use Python 3.12, install `requirements.txt` in a virtual environment, configure environment variables from `.env.example`, then run `uvicorn main:app --host 127.0.0.1 --port 8000`. Set an explicit `DATABASE_PATH`; use a disposable path for development/tests. Production requires `APP_ENV=production` and a unique `JWT_SECRET_KEY` of at least 32 characters. Set `FRONTEND_URL` to the actual frontend origin. The Docker image sets production mode; Compose injects `backend/.env` at runtime. Secret files are excluded from the image.
+## Локальная проверка
 
-Working content requires an active approved account. Pending and rejected accounts can read, edit and resubmit their own registration. Browser login uses `/api/auth/browser/*` and a revocable server session carried by the `Secure`, `HttpOnly` cookie `__Host-profkom_session`. Browser mutations verify the configured origin and bind to the active session context. Archive, password changes and logout-all revoke sessions. Legacy JWT and refresh routes are available only in local modes with compatibility enabled.
+Подготовьте Python 3.12 и окружение с зависимостями из [requirements.txt](requirements.txt).
+В чистой копии с настроенным Python 3.12 можно начать со следующей проверки.
 
-VK identities use the verified provider subject. A VK login whose ID an unlinked current account names in its saved link answers 409 `vk_link_required`. After a successful VK login, accounts without a chosen avatar may import the verified photo in the background. See [browser session rollout](../docs/operations/BROWSER_SESSION_RELEASE.md) and [VK avatar import](docs/VK_AVATAR.md).
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pytest tests/test_api_contract.py tests/test_browser_sessions.py -q
+```
 
-Roles are explicit assignments: chair/deputies, block master/deputies, event and subevent leaders/deputies, organizers, per-material editors and the site-wide grants of the HereBot bot (`scope_kind = "site"`: bot maintainers, broadcast senders). Legacy admin/super_user/events_roles values are retained as data and do not grant domain rights. PGAS permission remains separate. Backend object checks are authoritative; capabilities project the same permissions for the frontend.
+[Тестовое окружение](tests/conftest.py) подготавливает одноразовую SQLite и
+подмены внешних сервисов. Для работы интерфейса с настоящими обработчиками
+используйте [tests/live_api.py](tests/live_api.py) с новой временной базой,
+точным origin браузера и свободным портом на loopback. У HTTP-набора Vitest
+и Playwright разные условия запуска, см. [TESTING.md](TESTING.md).
 
-The domain includes versioned seasons and parallel open/planned work; scoped tasks/submissions/help/reviews and historical input corrections; source-specific KKR and frozen summary versions; immutable master-bonus bases; report drafts/publication/versions and saved closed-season editors; meetings, notifications, dashboard/calendar; two-stage block requests; participation intervals/categories; material publication and legacy guide mapping; contacts, local avatars and account retention.
+Для отдельного локального процесса приложения задайте изолированный
+`DATABASE_PATH` **до импорта** модулей, укажите локальный `FRONTEND_URL`
+и проверьте настройки в [settings.py](settings.py). Образец конфигурации
+покрывает только часть параметров. Команда `uvicorn main:app --host 127.0.0.1 --port 8000`
+сама не подготавливает синтетические данные и заглушки провайдеров.
 
-Related domain writes commit atomically. SQLite write serialization, revisions and unique indexes protect competing transitions. Commands that compile guide content or call a provider can manage their own transaction boundaries. Schema additions run during startup and are idempotent. Migration refuses conflicting existing rows. The default SQLite journal is DELETE. `SQLITE_JOURNAL_MODE=WAL` opts into WAL with synchronous=FULL. Use SQLite Backup API for a consistent snapshot and follow the [deployment procedure](../DEPLOY.md).
+## Где менять поведение
 
-`BOT_API_TOKEN_SHA256` enables the HereBot service router `/api/bot/v1` with a separate service token. With that integration enabled, VK bot linking is part of registration. `BOT_VK_URL` is the bot's dialog URL. The optional `BOT_LINK_DEADLINE` is an ISO 8601 timestamp with an offset and gates access for active accounts without a working link. See [BOT_API](docs/BOT_API.md).
+| Задача | Откуда начать |
+| --- | --- |
+| Добавить или изменить маршрут | [main.py](main.py), подключённые роутеры, [HTTP и ошибки](../docs/architecture/http.md) |
+| Проверить сессию, активность и доступ к рабочим разделам | [auth.py](auth.py), [browser_sessions.py](browser_sessions.py), [регистрация](docs/REGISTRATION_DECISIONS.md) |
+| Проверить право в конкретной команде | [access.py](access.py), [продуктовые правила](../docs/product/access.md) и доменная проверка объекта |
+| Разобрать получение задач или видимость очереди | [task_reads.py](task_reads.py), [task_queues.py](task_queues.py), [tracker.py](tracker.py) |
+| Изменить сезон, отчёты или итоговую оценку | [Мероприятия](docs/EVENTS.md), [запись ККР](docs/KKR_ACCOUNTING.md), [аналитика](docs/SEASON_ANALYTICS.md) |
+| Проверить выдачу файла или публикацию материала | [Файлы](docs/FILES.md), [материалы](docs/MATERIALS.md), [компилятор вставок](docs/GUIDE_EMBEDS.md) |
+| Разобрать личную доставку или отправку в беседу | [HereBot](docs/BOT_API.md), [объявления](docs/TASK_CHAT_ANNOUNCEMENTS.md) |
+| Поменять формат данных | [database.py](database.py), [domain_models.py](domain_models.py), [models.py](models.py), [миграция](docs/MIGRATION_V13.md) |
 
-Files use contextual private upload intents, signed PUT and actual-object size/MIME/signature checks on complete. A file is read through `GET /api/files/{id}/content`: access is checked on every request, then nginx fetches the bytes by `X-Accel-Redirect` to its internal `/_storage` (without nginx the backend streams them), so no storage link reaches the browser. Draft material/report attachments stay private. The unscoped `/upload/presigned-url` writer is deprecated and returns 409. Existing guide/PGAS IDs are preserved; `scripts/adopt_legacy_files.py` turns old uploads of the public bucket into file records with their own key and rewrites texts to `file:<id>`. The bucket becomes private at the cutover ([DEPLOY.md](../docs/archive/operations/DEPLOY_20261025.md)).
+На FastAPI доступны `/openapi.json` и `/docs`. Для проверки реальных полей
+ответа сопоставьте обработчик, тест и клиент в [frontend](../frontend/src/utils/api/).
+При изменении прав сверяйте и команду, и выдачу `capabilities`. Чтение объекта,
+изменение его публичных полей и доступ к оценкам проверяются отдельно.
+Идентификация по VK ID, импорт [аватара](docs/VK_AVATAR.md) и привязка
+личных сообщений к HereBot — разные процессы.
 
-- [Deployment and rollback](../DEPLOY.md)
-- [Migration rehearsal and explicit ID mapping](docs/MIGRATION_V13.md)
-- [Account archive and scheduled retention](docs/ACCOUNT_RETENTION.md)
-- [Additional API contracts and legacy adapters](docs/API_V13_ADDITIONS.md)
-- [Testing](TESTING.md)
-- [Historical implementation audit](../docs/archive/backend/CONTINUATION_AUDIT_2026-10-18.md)
+## Запись и сохранность
 
-A fresh empty installation may bootstrap its initial chair from explicitly configured ADMIN_NAME/ADMIN_PASSWORD. Existing installations require an operator mapping by user ID. Startup never resets an existing password or infers privileges from a name. No deployment, real VK/S3 calls, or production-data migration is performed by unit tests.
+Связанные изменения выполняйте в одной транзакции. Проверяйте версии
+до записи и тестируйте отказ в последнем элементе пакета. Команды с
+компиляцией документов и обращениями к провайдерам могут управлять границами
+транзакции самостоятельно. См. [чтение и запись](docs/READ_PROJECTIONS.md).
+
+При запуске применяются повторяемые миграции SQLite. Проверяйте новую схему
+и обновление прежней схемы на синтетических данных. Для журнала по умолчанию
+используется DELETE. WAL с `synchronous=FULL` включается отдельно.
+Согласованную копию снимают через SQLite Backup API, см. [порядок поставки](../DEPLOY.md).
+
+[Контейнер](entrypoint.sh) запускает [начальное наполнение](scripts/preset_db.py)
+перед запуском API. В пустой установке для создания председателя необходимы
+явные настройки начальной учётной записи. Для существующей базы используют
+сопоставление по идентификатору. Совпадение имени не даёт прав и не служит
+основанием для сброса пароля.
+
+Рабочие настройки передаются при запуске. Для production нужны в том числе
+уникальный `JWT_SECRET_KEY` длиной от 32 символов, `VK_CLIENT_ID` для приложения
+сайта и разрешённый HTTPS origin. Сверьте [сессии](../docs/operations/BROWSER_SESSION_RELEASE.md)
+и [интеграцию с ботом](docs/BOT_API.md) перед изменением конфигурации.

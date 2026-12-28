@@ -1,27 +1,73 @@
-# Automatic queue ownership recovery
+# Team queue ownership
 
-A queue keeps its current owner while that account is active, approved and still
-has underlying read access. Ownership grants private-queue read, but never bypasses
-the block/subevent scope ACL. Losing a leadership role alone is not a transfer if
-the person still reads the scope through another valid membership or role.
+[Product rules](../../docs/product/tracker.md#очереди-и-доступ) ·
+[Queue permissions](../task_queues.py) · [Recovery](../queue_ownership.py) ·
+[Logical deletion](QUEUE_DELETION.md)
 
-When the owner is archived, banned, purged or loses scope access, the next owner is:
+## Initial and explicit ownership
 
-1. The block's actual `master_user_id`, only for a block-scoped queue.
-2. The actual `master_user_id` of a configured `is_hr` block.
-3. The current `Leadership.chair_user_id`.
+The same team leads own the default queue and every additional queue for that
+team, including private ones. Creating a queue grants no separate ownership.
 
-Candidates must themselves be active, approved and able to read the underlying
-scope after ownership is assigned. Duplicate candidates are skipped. Independent
-and subevent queues skip the block-master tier. Deputies, legacy admin/super_user
-flags, names and FIO matching are never fallback identities.
+| Scope | Owners |
+| --- | --- |
+| `block` | Current block master |
+| `event` | All principals assigned `event_leader` for this event |
+| `subevent` | All principals assigned `subevent_leader` for this subevent |
+| `chair` | Current chair |
 
-If no candidate exists, the unavailable historic owner ID is retained. No arbitrary
-person receives the queue, and the old owner gets no management bypass. Readable
-queue DTOs expose `owner_unavailable: true`; locked catalogue projections do not
-reveal this field, the owner, scope or transfer details. A later real leadership or
-account change can recover the queue. Restoring a former owner after a completed
-transfer never automatically returns ownership.
+The server resolves the set through `queue_ownership.owner_ids`. Each owner
+can access a private team queue, manage access requests and receive request
+notifications. [Task access](../tracker_collaboration.py) and the
+[fallback for an unavailable task author](../tracker.py) also use the full set.
+A deputy, parent event lead or former master may have separate access.
+None of these roles alone makes them an owner.
+
+When a requester becomes an owner, the pending access request is cancelled
+in the ownership transaction, including when a second principal joins.
+The cancellation increments the request revision and creates no personal grant.
+Previously approved grants remain independent of ownership.
+
+For a readable queue, `owners` lists all current owners in ascending user ID
+order. The API's `owner` and the stored `TaskQueue.owner_user_id` represent
+the first entry for compatibility. A change to another principal can alter the
+set without changing the representative. Locked catalogue rows omit these fields.
+
+`POST /api/task-queues` uses `_default_owner`, as does automatic creation of
+the default queue. Explicit creation without a candidate fails with 422
+`queue_owner_required`. On creation and on `PATCH /api/task-queues/{queue_id}`,
+an optional `owner_user_id` must already be a team owner. Selecting an unrelated
+person fails with 422 `queue_owner_managed`. The service account may operate
+the queue but cannot own it.
+
+Only a legacy independent queue (`scope_kind=queue`) allows manual transfer
+through PATCH with `expected_revision` and `owner_user_id`. The owner or
+service account can assign an active eligible person. The transfer records the
+actor and `automatic=false` in the audit. Control and support queues have
+their own management commands.
+
+## Choosing a successor
+
+Candidates must be active, unblocked human accounts. A new team principal
+replaces the former owner even if the latter remains a team member or still
+has a personal grant. Changing private visibility leaves the owners intact.
+
+1. Use the team's current principals. An archived block can keep its own
+   master for historical queues. An independent queue keeps its eligible owner.
+2. With no eligible principal, use the master of a non-archived `is_hr` block,
+   considering such blocks in name order.
+3. If there is no eligible HR master, use the current chair.
+4. With no candidate, clear `owner_user_id`. The readable projection has
+   `owners: []`, `owner: null` and `owner_unavailable: true`. A later appointment
+   resolves the vacancy. Former owners keep only independently granted access.
+
+For the [connected support queues](../support.py) `WEBSUPPORT` and
+`ACHIEVEMENTS`, use the master of the active block named exactly `IT`,
+then the chair. The owner has staff access to both queues for the duration
+of the appointment. The configured support block still determines its own
+staff and who may delegate staff access. With neither eligible owner,
+connecting support fails with `support_owner_required`. Existing inboxes
+hold new feedback pending until a successor is available for the retry worker.
 
 ## Atomicity and history
 
@@ -33,31 +79,32 @@ queue halfway through archive. Final flush and identity expiration make current
 ACL checks observe the same transaction, including bulk commands that deliberately
 did not synchronize their ORM identity map.
 
-The commit-time recheck covers only the queues a change can affect: queues owned by
-the changed accounts, memberships and roles' users, the changed queues themselves
-and queues of the changed scopes (block master/HR masters/chair are the successor
-candidates). Block name or HR flag, block creation/deletion, leadership, subevent
-deletion or event move, scope deletion, ORM bulk UPDATE/DELETE and any unknown
-change still recheck every queue. Material-editor role rows (`scope_kind ==
-"material"`) cannot own or recover a queue and are not marked.
+The check includes queues of the affected scopes and accounts, including
+non-representative event leads and both support queues. Changes to global
+candidates, HR status, block archival, support configuration or staff, and
+bulk updates can require a full scan. Material and site grants alone do not
+affect ownership.
 
-A transfer changes only `TaskQueue.owner_user_id` and its queue revision, plus one
-private AuditLog record containing IDs, automatic/manual marker and recovery tier.
+An automatic change of the stored representative, including clearing it,
+increments the queue revision once and creates a private AuditLog record
+containing IDs, the automatic marker and recovery tier.
 The real triggering actor is used when available; actor ID 0 represents a system
-startup repair. Existing session access_revision already fingerprints queue owner
-and revision, so both old and new clients invalidate private caches. Membership,
+startup repair. The session access_revision fingerprints the queue representative, revision
+and full set of event and subevent principals. A change to a second leader also
+invalidates private caches. Membership,
 roles, grants, task workflow, roster, private inputs, KKR, dates, contributions and
 immutable summaries are not changed by recovery. Any failure rolls back the owner,
 audit and triggering account/membership command together.
 
-`reconcile_existing()` performs one idempotent startup repair of old invalid or
-ownerless rows after schema migration. It does not infer historical dates or
+`reconcile_existing()` performs one idempotent startup reconciliation of existing
+queues after schema migration. It does not infer historical dates or
 actors. GET handlers only project current availability and never repair or write
 ownership. Out-of-band raw SQL should use the normal domain commands or an explicit
 repair during a separately authorized maintenance operation; it is not silently
 repaired on a subsequent GET.
 
-No new table, endpoint or background/external service is required. Existing
-owner-only PATCH can still explicitly transfer an available queue; it also records
-the actual actor in AuditLog. Automatic recovery is an exception for unavailable
-ownership, not a new management permission for all queue readers.
+[Ownership tests](../tests/test_queue_ownership.py) cover master replacement,
+private queues, missing successors, archived HR blocks, rollback, bulk updates
+and read-only GETs. [API tests](../tests/test_tracker_iteration.py) cover
+attempts to assign an unrelated owner. [Deletion tests](../tests/test_queue_deletion.py) verify that
+the remaining requests and grants can still be managed after removal.

@@ -1,15 +1,49 @@
 # Rehearsing API 1.3 migration
 
-Work on a SQLite-backup copy first. Copy a database only with SQLite's backup API (DEPLOY.md): with `SQLITE_JOURNAL_MODE=WAL` the application keeps it in WAL mode (PB-31), and a plain file copy can miss committed transactions that are still in `-wal`, for example after the API was killed. Keep the original and record its SHA-256. Import-time schema additions are idempotent; duplicate planned/current seasons, role assignments, contributions or final reports stop the integrity-index installation instead of silently deleting rows.
+This procedure is for an installation that still needs the old API 1.3
+identity and storage mapping. A new or already migrated installation follows
+the [normal setup](../README.md). Use synthetic data for local rehearsals.
+Treat copies, candidate mappings, reports and reviews as private. Keep them
+outside Git, logs and chat. The candidate can contain personal identifiers
+even when it contains no credentials.
+
+Use [SQLite's backup API](../../DEPLOY.md#3-подготовить-резервную-копию-и-откат)
+to create a consistent copy. With `SQLITE_JOURNAL_MODE=WAL`, committed data
+can remain in `-wal` after an interruption. Keep the original and record its
+SHA-256. Use **distinct absolute paths** for the database, mapping, review
+and each report. Import-time schema changes are additive. Duplicate
+planned/current seasons, role assignments, contributions or final reports
+can prevent integrity indexes from being installed. Resolve the cause on
+a copy before retrying.
 
 ```sh
 cd backend
 python scripts/migrate_v13.py --database /absolute/copy.db --report /absolute/dry-run.json
 python scripts/mapping_candidate.py --database /absolute/copy.db --out /absolute/ids.json --review /absolute/review.json
-python scripts/migrate_v13.py --database /absolute/copy.db --apply --mapping /absolute/ids.json --report /absolute/mapped.json
 ```
 
-Dry-run and the candidate use `mode=ro` and do not import the app; on a WAL database they may leave an empty `-wal` and `-shm` next to it. The report and the review file record `source_sha256`, the database file as `sha256sum` prints it, read before the script opens the database, and `source_wal_bytes`, the size of its `-wal` at that moment. Compare the hash with the one recorded for the copy. A non-zero `source_wal_bytes` means committed transactions may still wait in `-wal` (the API was killed or still runs), and the hash describes only the file: stop the API cleanly or work on a backup-API copy. Scripts close their read-only connections themselves, so an apply in WAL leaves only the database file. Apply imports the app, which keeps the rollback journal unless `SQLITE_JOURNAL_MODE=WAL` switches the database to WAL (see [database backup and rollback](../../DEPLOY.md#3-подготовить-резервную-копию-и-откат)), runs the existing additive startup migrations, then the mapping, and records counts, quick_check, stable block IDs and the sections below. Repeat apply on the same copy and verify counts/source text hashes, IDs and accounting: a repeat only adds the audit record of the repeated mapping. Rollback means restoring the whole backup and matching application version, not trying to drop individual columns.
+Review and correct the candidate before applying it to the disposable copy.
+Keep distinct reports for each run.
+
+```sh
+python scripts/migrate_v13.py --database /absolute/copy.db --apply --mapping /absolute/ids.json --report /absolute/mapped.json
+python scripts/migrate_v13.py --database /absolute/copy.db --apply --mapping /absolute/ids.json --report /absolute/repeated.json
+```
+
+- [Dry run](../scripts/migrate_v13.py) and [candidate generation](../scripts/mapping_candidate.py)
+  open SQLite with `mode=ro` without importing the app. A WAL database may
+  still acquire empty `-wal` and `-shm` files. Compare `source_sha256` with the
+  hash of the copy before the script ran. If `source_wal_bytes` is nonzero,
+  that hash covers only part of the database. Start from a backup-API copy.
+- Dry run with `--mapping` reports the supplied `mapping_fields`. It does
+  not execute the validation inside `apply_mapping`. Rehearse `--apply`
+  on the disposable copy. It imports the application, runs startup
+  migrations and then applies the supplied mapping.
+- Compare `before.integrity` and `after.integrity` (both `ok`), table counts,
+  stable IDs and `unresolved` on both runs. Check original text hashes and
+  accounting separately. The report does not include per-document hashes.
+  A repeated mapping can add its audit record. Rollback restores the whole
+  backup and matching application version.
 
 ## The report
 
@@ -22,17 +56,19 @@ Dry-run and the candidate use `mode=ro` and do not import the app; on a WAL data
   - `incomplete_user_ids`: `users` rows without contacts; they become `pending` and get no participation interval.
   - `ambiguous_vk_copy`: accounts with signs of the old VK login whose photo is the bucket object. The old VK login copied the VK photo there, an own upload looks the same.
   - `without_documented_participation`: approved accounts whose participation is only observed from the migration.
-- `applied_mapping` — the mapping of this run, IDs only.
+- `applied_mapping` — the supplied mapping for this run with category reasons
+  removed. Participation dates, category values and community URLs can still
+  appear. The full mapping is recorded in the migration audit.
 - `categories` — the categories by the rule below (dry-run: the plan).
 - `guides` — blocks with an own guide and blocks with a placeholder.
-- `schema` — columns and indexes of the current code the database lacks; empty after a complete migration.
+- `schema` — columns and indexes missing after apply. The dry run does not include this section. Require no remaining schema gaps before switching.
 - `migrations` — what each step recorded when it ran.
 
-Open the site only when `unresolved` is empty or its rest is accepted by the owner. For release 1 the owner accepted: `unmapped_blocks` (masters, deputies and HR curators are assigned by hand after the release, УВ-1), `without_documented_participation` (tenure is not invented, decision 36) and `ambiguous_vk_copy` as far as the operator does not reset photos (decision 34).
+Open the site only when `unresolved` is empty or its rest is accepted by the owner. The following exceptions were specific to release 1 and need a fresh decision for a different installation. The owner accepted `unmapped_blocks` (masters, deputies and HR curators are assigned by hand after the release, УВ-1), `without_documented_participation` (tenure is not invented, decision 36) and `ambiguous_vk_copy` as far as the operator does not reset photos (decision 34).
 
 ## The mapping
 
-An explicit, secret-free mapping file can contain:
+Use this example only to check the shape. Replace every synthetic ID with a reviewed value and omit inapplicable keys.
 
 ```json
 {
@@ -40,53 +76,127 @@ An explicit, secret-free mapping file can contain:
   "deputy_chair_user_ids": [456],
   "hr_block_id": "stable-block-uuid-from-the-first-report",
   "block_masters": [{"block_id": "stable-block-uuid", "user_id": 789}],
-  "vk_identities": [{"vk_user_id": "verified-numeric-vk-id", "user_id": 123}],
+  "block_communities": [{"block_id": "stable-block-uuid", "community_url": "https://vk.com/example"}],
+  "vk_identities": [{"vk_user_id": "123456", "user_id": 123}],
   "participation_intervals": [{"user_id": 123, "started_at": "2026-01-01T00:00:00Z", "ended_at": null}],
   "categories": [{"user_id": 123, "category": "junior", "reason": "Joined this season"}],
   "reset_avatars": [123]
 }
 ```
 
-`scripts/mapping_candidate.py` writes a candidate with what the data proves unambiguously: the only legacy `super_user` as chair (АВ-16, a temporary chair), the only block named HR, and the VK ID the old VK login saved for an account without a password. Its review file lists the rest: accounts without a VK ID, shared or conflicting VK IDs, pending accounts. Check every entry before use: the saved link is what the old site wrote, not a proof of ownership of the VK account.
+The candidate proposes a chair if the previous system had only one
+`super_user` and there is no chair, a single matching HR block if missing,
+and unambiguous VK identifiers saved by the old login for accounts without
+a password. Check ownership before use. Review accounts without a VK ID,
+shared or conflicting VK IDs and pending registrations individually.
 
-Use verified IDs and documented historical dates. Unknown dates stay unknown and do not earn historical tenure. The migration observes an approved account and its current memberships from the migration onward (`memberships.observed_since`, joined_at stays null); a roster row of an account approved later is observed from the approval. Earlier tenure requires documented operator input. Names, emails, old admin/super_user flags and events_roles never produce new domain roles. Existing saved master_user_id is a trusted explicit mapping. Existing pgas_admin remains a separate PGAS permission. A VK identity may be mapped to a pending account too: the old VK login created accounts before their approval. Never match FIO or email automatically.
+- Confirm the chair before setting deputies. An existing different chair
+  requires the normal transfer command. `hr_block_id` selects one HR block.
+  `block_masters` uses stable block and active user IDs. `pgas_admin` remains
+  independent of these roles.
+- `block_communities` accepts an existing block ID and an explicit HTTPS
+  address on `vk.com` or `vk.ru` with a path, no credentials, query or
+  fragment. The script refreshes placeholder materials after mapping.
+- `vk_identities` requires a positive numeric VK ID. A pending account is
+  eligible, a banned, archived or purged account is ineligible. A conflicting
+  link aborts the mapping. Never infer ownership from a name or email.
+- A newly observed approved account and its current memberships count from
+  migration onward (`memberships.observed_since`, unknown `joined_at`).
+  A pending account's roster row counts from approval. Earlier tenure
+  requires documented `participation_intervals`. An end date must follow
+  the start. Identical intervals are skipped. Overlaps are refused except
+  when moving the start of the single open, migration-observed interval earlier.
 
 A VK login whose VK ID a current account names in its saved link, while no account holds that identity, answers 409 (`vk_link_required`) and creates no second account until the identity is mapped. A VK ID that no account names signs in as a new pending application, as before.
 
-Categories (decision 36): the approved accounts of the old site, which called all of them activists, become `activist`; the others stay `junior`. Only the accounts that got the default of the new `users.category` column change, each with an audit record. Memberships of a confirmed roster become `member` («Участник» of the block); rows of pending accounts stay `junior`. `categories` in the mapping corrects a person, with a reason in the audit log.
+Approved accounts receiving the newly added category column default move
+to `activist` with an audit record. Other accounts stay `junior`. Memberships
+on a confirmed roster become `member`. Pending rows stay `junior`. A manual
+`categories` item requires `junior` or `activist` and a nonblank reason.
 
-`reset_avatars` (decision 34) replaces a possibly copied VK photo by the standard avatar: the saved link is cleared, an adopted file of that old key is detached, a photo chosen since then stays. The bucket object is not deleted.
+`reset_avatars` clears the saved photo link and detaches an adopted file with
+the same old storage key. A different selected file stays in place. The
+storage object is retained.
 
-A fresh, empty installation may create one initial chair from explicitly configured ADMIN_NAME/ADMIN_PASSWORD (minimum 12 characters). Startup never resets passwords and never elevates an existing account by matching the configured email. Existing installations must map the initial chair by ID. Guide seeds preserve existing titles/content and create mapped materials.
+[Initial setup](../scripts/preset_db.py) can create one chair only on an
+empty installation with configured `ADMIN_NAME` and `ADMIN_PASSWORD`
+(minimum 12 characters). It preserves existing accounts, passwords and
+guide contents. Map an existing initial chair by ID.
 
-Migration preserves old guide IDs/texts/PGAS references. New materials use canonical Markdown and explicit guide_id-to-material_id mapping. Existing owned photos stay; VK URLs become a local preset without fetching images. Closed summaries retain frozen categories/rosters/bonus recipients; later corrections create immutable versions.
-
-After copy rehearsal: run backend regression, local HTTP/frontend integration, confirm `/session` capabilities and object access, test private S3 PUT/HEAD/GET and bucket CORS in the deployment environment, and verify VK provider credentials. Those external checks and deployment itself are separate operator actions. Retention scheduling is described in ACCOUNT_RETENTION.md.
+Check original guide IDs and texts, [material mapping](MATERIALS.md#старые-идентификаторы-и-скрытые-объекты),
+PGAS references, adopted photos and frozen categories, rosters and bonus
+recipients in closed summaries. Run [local regression and HTTP checks](../TESTING.md)
+against synthetic data, including `/session` capabilities and object access.
+Use mocks for storage and VK. Real provider checks and rollout require
+separate authorization. See also [account retention](ACCOUNT_RETENTION.md).
 
 ## Order for the database of 6eb9dea
 
 1. Stop the old API, back up the database with the backup API, record its SHA-256.
-2. Dry-run and candidate on the copy; review the candidate and the review file.
-3. Apply with the reviewed mapping, then apply again; compare the reports.
-4. `repair_storage_links.py --apply`, `adopt_legacy_files.py` (dry-run, then `--apply`), `seal_completed_files.py --apply` (calls the storage).
-5. Check `unresolved` and `schema`, start the new API.
+2. Generate and review the dry run, candidate and review file on the copy.
+3. Apply the reviewed mapping twice and compare the reports.
+4. Rehearse the link repair, adoption and sealing steps below, each with a read-only check first.
+5. Check `unresolved` and `schema`. Switching the API and touching real storage require a separate release decision.
+
+## Перенос прежних ссылок
+
+Сначала завершите сопоставление базы. На одноразовой копии из `backend/`
+проверьте [ремонт ссылок](../scripts/repair_storage_links.py) и затем
+[перенос загрузок](../scripts/adopt_legacy_files.py). Для каждого скрипта
+сначала запустите команду без `--apply`. После проверки счётчиков добавьте
+`--apply` к этой же команде. Убедитесь повторным запуском, что не осталось
+новых замен. Оба скрипта работают с БД без запросов к хранилищу.
+
+```sh
+python scripts/repair_storage_links.py --database /absolute/copy.db
+python scripts/adopt_legacy_files.py --database /absolute/copy.db
+```
+
+- Ремонт возвращает ссылкам на собственные завершённые вложения материалов
+  вид `file:<id>` и убирает подпись у прежних публичных загрузок. При
+  обычном сохранении [адаптер](../legacy_files.py) также узнаёт собственный
+  адрес `/api/files/<id>/content`. Новую ссылку в бакет, которой не было
+  в опубликованном тексте, добавлять нельзя. Компилятор журнала проверяет
+  JSON отдельно.
+- Перенос обрабатывает старые URL аватаров, общего архива ПГАС, материалов
+  и их гайдов. Создаётся завершённая файловая запись с исходным
+  `storage_key`, без копирования объекта. Её размер в БД равен нулю,
+  тип выводится по расширению. Для аватара заполняется
+  `profile_metadata.avatar_file_id`, остальные ссылки заменяются на
+  `file:<id>`. Ключи `private/`, `sealed/` и неизвестные ключи только
+  подсчитываются. Их нельзя автоматически считать публичными.
+- Замена URL в БД сама не отзывает доступ по прежним публичным адресам.
+  Режим доступа хранилища проверяется отдельно в рамках разрешённой
+  поставки.
 
 ## Completed files cutover
 
-Uploads now use `private/file_id` only as staging; served bytes are create-only
+Uploads use `private/file_id` only as staging. Served bytes are create-only
 `sealed/file_id` objects. Before opening an upgraded installation, stop the old
 API and seal all completed records with `scripts/seal_completed_files.py`.
 This avoids leaving old publications mutable until their first new read.
 
 `python scripts/seal_completed_files.py --database /explicit/copy.db` is a
-read-only count/quick_check: no application import, schema writes or storage
-calls. Rehearse apply against synthetic data/storage first. With separately
-approved target environment and backups, `--apply` seals completed objects;
-failures abort visibly, rerunning preserves already sealed objects. Verify
+read-only count and quick check. It skips application import, schema writes
+and storage calls. Rehearse apply against synthetic data/storage first. With separately
+approved target environment and backups, `--apply` seals completed objects.
+Each verified record is committed separately. Failures abort visibly
+and a retry preserves already sealed objects. The dry run counts all completed
+records. Apply skips adopted records with `storage_key` and counts checked
+records, including those already sealed. Verify
 conditional PutObject support before cutover. File IDs and SQLite schema stay
-unchanged. Lazy sealing on read remains a compatibility fallback; it cannot
+unchanged. Lazy sealing on read remains a compatibility fallback. It cannot
 recover a historical overwrite before the first seal. Previously issued URLs
-retain their provider TTL; they are never reused by the upgraded file API.
+retain their provider TTL. The upgraded file API never reuses them.
 
 Running against real storage/data is a separate approved operator action. This
 project's local checks exercise only the synthetic database and storage doubles.
+
+## Regression checks
+
+[Source schema and mapping](../tests/test_v13_migration_6eb9dea.py) ·
+[Concurrency](../tests/test_v13_migration_concurrency.py) ·
+[Link repair](../tests/test_storage_links.py) ·
+[Adoption](../tests/test_file_delivery.py) ·
+[Sealing](../tests/test_file_seal_cutover.py) ·
+[File access](FILES.md)

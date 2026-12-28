@@ -1,16 +1,24 @@
 # Profiles, manual achievements and KKR templates
 
-`profile_features_models.py` registers additive tables before `Base.metadata.create_all`.
-`profile_features.py` owns the HTTP commands and `anonymize(session, uid, old_pid, new_pid)`
-retention callback. It never dispatches external messages or provider requests.
+[Product rules](../../docs/product/accounts.md#профиль-фото-и-достижения) ·
+[Account cleanup](ACCOUNT_RETENTION.md) · [Schemas](../profile_features_models.py) ·
+[Commands and retention callback](../profile_features.py)
+
+All paths below are relative to `/api`. The profile module writes delivery
+references in the current transaction. It makes no provider requests.
 
 ## Profile editor
 
 GET/PATCH `/profile/me/editor` keeps contact fields and an optional avatar choice in
-one request transaction. The expected revision and fingerprint both protect the saved
-baseline, including changes made through compatible older contact/avatar APIs. An
-invalid avatar or contact command rolls everything back. Presets and completed owned
-avatar files are accepted; replaced files are retired through the object-deletion queue.
+one transaction. Return `revision` and `fingerprint` from GET in the PATCH
+body as `expected_revision` and `expected_fingerprint`. Either mismatch returns
+409 `revision_conflict`. This includes changes made through older contact and avatar
+APIs. A partial `profile` object accepts the [profile fields](REGISTRATION_DECISIONS.md#вход-и-поля-анкеты).
+In particular, `gender` may be omitted. An explicit value must be `female` or
+`male`. The [profile form](../../frontend/src/pages/ProfileEditPage/ProfileEditPage.tsx)
+requires a choice. The completion prompt skips the editor and service accounts.
+An invalid avatar or contact command rolls everything back. Presets and completed owned
+avatar files are accepted. Replaced files are retired through the object-deletion queue.
 DELETE `/profile/me/avatar-drafts/{id}` can discard only the actor's unused avatar.
 It cannot remove somebody else's file or the current bound avatar.
 
@@ -29,11 +37,47 @@ view instead. It shows the selected avatar, name, Telegram, VK and non-revoked
 award snapshots. The original profile URL still works. Activity, private notes,
 revocation history and new grants are unavailable. See [retention](ACCOUNT_RETENTION.md).
 
+## Directory and export
+
+[Directory queries](../directory.py) restrict contacts to active, unblocked
+personal accounts with `in_profcom=true`. No query parameter can widen this
+set. The same restriction applies to email lists, export and the legacy
+`GET /profile/{id}` contact view. The actor can still read their own profile
+through `GET /profile/me`.
+
+The block filter accepts IDs or names and includes current masters even
+when they have no ordinary membership. The same selection applies to
+the list, filtered search and email queries. Archived blocks are excluded.
+
+`GET /accounts/candidates` returns only `user_id`, `surname`, `name` and
+`photo_url`. It includes other active, unblocked personal accounts only for
+`account.pick_nonmembers` (chair, deputies, active team leads and deputies).
+Ordinary callers see the same people as the directory. A picker result never
+substitutes for the target check in the command.
+
+| Operation | Returned data and selection |
+| --- | --- |
+| `POST /contacts/filter`, `GET /contacts` without `user_id` | `ContactSummary` contains ID, name components, group, block names, Profkom membership and photo. Search terms may match phone, email, Telegram and VK. The POST filter can match funding and gender, including `unspecified`, without returning either field |
+| `GET /contacts?user_id=…` | Contact details include location, phone, email, Telegram, VK and funding. Gender is absent. `GET /profile/me` and the owner's editor include it |
+| `GET /contacts/emails` | Sorted distinct nonempty email addresses from the selected contacts |
+| `POST /contacts/export` | Explicit field selection from `name`, `group_number`, `blocks`, `email`, `tg`, `vk`. Every selected ID must still be a visible Profkom member |
+
+The [export command](../contact_export.py) accepts 1–5000 unique IDs and unique
+fields in the requested order. `copy` accepts one column and skips empty values.
+`xlsx` keeps the column and row order. An unavailable person rejects the entire
+export with 409 `contact_selection_changed`. Block names include blocks led by
+the person and exclude archived blocks. Telegram and VK handles are formatted
+for copying. Both responses use `private, no-store`. Filtering by gender or
+funding can identify a matching person even though the fields are omitted from
+the summary and the exported columns.
+
 ## Manual achievements
 
 The catalogue has an explicit global/block/event scope and a finite local-icon set.
 The central `achievement.manage` policy grants chair/deputies and HR master global
-management, plus actual block masters/event heads in their own scopes. Their deputies
+management, plus actual block masters/event heads in their own scopes.
+Block archive and season close end the respective local rights. Closing
+the event itself while its season is ongoing preserves them. Their deputies
 do not acquire this extra permission. Any current manager of the scope may issue
 an active award, regardless of who created it. This includes the new master after
 a block leadership transfer. Any active approved account may receive the award,
@@ -44,75 +88,41 @@ snapshot. Repeated issues are independent. Catalogue editing or archival never c
 past grants. Revocation is versioned, keeps grant/event history and does not affect KKR.
 Active awards and safe issue/revocation facts are public to approved members. Service
 notes and revocation reasons are visible only to the recipient and current scope award
-managers. UserRefs resolve against current account identity; event JSON stores no names.
+managers. UserRefs resolve against current account identity. Event JSON stores no names.
 
 ## Notification preferences and delivery outside the site
 
-The owner stores an independent email/Telegram/VK choice for tracker changes, new or
-approved applications, and PGAS documents. Defaults are all off; the first VK link of an
-account through the bot turns VK on for tracker and applications (owner, 2026-11-04). PUT
-requires the saved preference revision. GET and PUT also answer `channels`: email and
-Telegram are `not_connected`, VK is `ready`, `link_required` or `not_connected` (see
-[BOT_API](BOT_API.md), stage 3).
+`GET /profile/me/notification-preferences` returns the preference version and
+`channels`. The matching PUT sends `expected_revision` and the full preference
+set for tracker changes, applications and PGAS. The first VK link turns on VK
+for the first two categories only. A later link preserves the saved choice.
 
-`collect_delivery_event(session, recipient, kind, payload, event_key)` receives already
-authorized internal recipients. It stores only source kind/ID, channel/category/key and
-state, deduplicated by recipient+event key+channel. No titles, message bodies, addresses,
-provider credentials or task data are copied. Notifications emitted through
-`notifications.emit` call it in the same transaction. Other owning modules call the same
-helper for their events. Email and Telegram rows stay `not_connected`: no sender is
-installed for them, and a future adapter must call `delivery_event_allowed` immediately
-before attempting delivery. With the HereBot integration on the VK row is the bot's queue
-(`pending` while the recipient's VK takes the community's messages, no row otherwise); the
-bot's poll rechecks the account, the preference and the bell's access for each recipient at
-hand-out and builds the text from the bell's own wording ([BOT_API](BOT_API.md),
-«Уведомления через бота»).
+VK reports `ready`, `link_required` or `not_connected`. Direct email and Telegram
+channels remain `not_connected`. The [UI](../../frontend/src/components/Workspace/NotificationPreferences.tsx)
+preserves legacy Telegram flags on save. Forwarding to Telegram is configured
+through the bot separately. The [bot contract](BOT_API.md#уведомления-через-бота-этап-3)
+describes the queue and final access check. The PGAS category covers archive
+entries. [Team review notices](PGAS_PILOT.md#проверка) stay on the site.
 
 ## KKR templates
 
-Personal templates remain owner-only; team templates use current original KKR scope
-permissions. They never grant access to a team, assignment, recipient or private field.
-Values include a work title/description, hours, evaluation and the KKR criteria flags
-(`database.KKR_CRITERIA_TABLE`). The DTO and prepare answer exactly the table's keys
-(`profile_features.template_values`): a stored template that lacks one reads it as false,
-and a key the table does not name is dropped.
-GET/list, versioned edit/archive, copying and prepare all preserve ownership/scope.
-The DTO names `author` (`owner_user_id`) and `updated_by` (`updated_by_user_id`, set on
-create and every PATCH) as user refs; there is no creation date in it. The column is
-added idempotently at startup and backfilled from the latest template audit actor, or
-the owner when a template has no audit row; an anonymized actor leaves it NULL.
+[Template usage](KKR_ACCOUNTING.md#входные-факты-и-шаблоны) is checked in
+the final accounting transaction. Template permissions do not grant rights
+to view participants or work. The DTO exposes `author` and `updated_by`
+as references. The stored editor ID is initialized from the last audit actor,
+or the owner if there is no audit history. An anonymized actor stays null.
 
-Prepare only copies values to the current editor; dates, recipients and correction
-reasons stay under user control. Assignment preparation changes only hours/evaluation,
-never public task text/status. Saving still uses normal merit/assessment commands and
-their complete existing validations, dates, season rules and self-rating restrictions.
-
-The optional `template_selection: {template_id, revision}` accompanies the final save.
-`capture_template_use(session, actor, selection, target_kind, target_id, actual_values)`
-rechecks template visibility, archive state, revision and target scope inside that same
-transaction. It stores the frozen template version/values and actual saved values in
-`kkr_template_uses`. A stale/inaccessible/foreign-team template rolls back the complete
-command. Later template edits cannot recalculate or rewrite the saved work. Closed
-season corrections use the same callback through their owning correction service.
-
-Such a refusal names the template, not the record, so the client can offer the same
-save without `template_selection`: `template_unavailable` (404, missing or no longer
-visible), `template_archived` (409), `template_changed` (409, edited after prepare) and
-`template_scope_mismatch` (422). Prepare itself keeps the template's own 404 and
-`revision_conflict`. Pickers offer only templates the target scope accepts: personal,
-global, the same team, and for a subevent also its event.
-
-Retention nulls explicit actor/owner/grantee identity fields, transfers grant participant
-identity, removes personal preferences/delivery state and leaves personal templates
-personal even after their owner is gone. Known recipient ID slots in use snapshots are
-anonymized precisely; numeric values and template version snapshots remain intact.
+The retention callback removes personal preferences and delivery events,
+clears private grant notes, replaces typed participant references in use
+snapshots and preserves numeric values and template versions. Personal
+templates whose owner has been cleared remain inaccessible.
 
 ## Verification
 
 `tests/test_profile_features.py` exercises real HTTP permissions, versions, snapshots,
 rollback, public history, atomic avatar replacement/discard and retention. Frontend
 `profile-features.test.tsx` covers preference categories, role privacy, safe template
-draft application and cache revocation; the avatar regression checks common Save.
+draft application and cache revocation. The avatar regression checks common Save.
 `profile-features.integration.test.tsx` drives the actual profile/award/assessment UI
 against a disposable nonce-guarded localhost API with synthetic accounts and storage.
 
@@ -126,28 +136,46 @@ frontend flag and then the API flag. Keep the table for previously earned badges
 Run `ACHIEVEMENT_PILOT=1 pytest tests/test_achievement_pilot.py` and repeat without
 the flag to check that the endpoint is absent.
 
-POST /profile/me/collection refreshes the caller's one-time automatic awards on
-entry, profile visits and guide or discovery actions. The pilot dates awards at
-first detection. It counts distinct closed ordinary tasks with accepted assignments
-(1/50/100 completed, 1/25 delegated to other people), closed bug tickets (1/10),
-distinct started seasons intersecting participation intervals (9/12), current or
-historical leadership, the VK link and three general guides. The pilot recognises
-the three published material IDs and checks reader access independently of ownership. Guide completion,
-discovery and browser time zone are user-reported. No privileges or points depend on them.
+The API registers [collection routes](../achievement_pilot.py) only while enabled.
+The [browser flag](../../frontend/src/utils/api/collection.api.ts) controls the
+UI independently. Demo mode outside tests also displays the collection.
+Disabling the UI or API does not delete earned badges or existing tickets.
+[Account cleanup](ACCOUNT_RETENTION.md#three-year-cleanup) removes reading and
+discovery history whenever the table exists, including with the API flag off.
+Earned badges, their order and the owner's hidden selection are retained.
 
-GET /profiles/{user_id}/collection applies the directory ACL. Others receive only
-visible earned badges. The shelf shows the first ten. The full view also keeps
-the separate manual grants, history and management. POST /profile/me/collection/ideas
-uses the rate-limited feedback outbox and a UUID retry key. Only this endpoint
-sets the stored kind `achievement`. The [Ачивка] prefix is a display label.
-Public /feedback still accepts only bug and feature. Each channel retries only
-when its own queue is connected. Existing tickets and their addresses stay put.
+`POST /profile/me/collection` awards a badge once, dated at first detection.
+A GET or `reorder` cannot grant an award. Reordering requires every currently
+visible key exactly once. `hide`, `show` and `pin` only accept earned keys.
+`GET /profiles/{user_id}/collection` returns progress, reading and discovery
+history to the owner. Other readers receive only visible awards and their dates.
+[Linked former profiles](ACCOUNT_RETENTION.md#what-directory-readers-see)
+also expose only the saved public selection.
 
-Provision the private IT queue once with `support.provision_ideas_queue(service_id)`
-using the active service account. It records a separate binding in support_config
-(2 for ACHIEVEMENTS, 1 for WEBSUPPORT) and refuses an occupied key or alias.
-Both queues retain the support staff access checks. Set
-`ACHIEVEMENT_IDEAS_ASSIGNEE_USER_ID` to an active member of that staff for ideas.
-`SUPPORT_DEFAULT_ASSIGNEE_USER_ID` only handles website reports. Both assignments
-require an active service account. The personal list includes both queues, while
-the staff /support/reports list covers website feedback only.
+- Closed ordinary tasks with accepted assignments count once per task. The
+  thresholds are 1, 50 and 100 completed, or 1 and 25 delegated to another person.
+  Feedback tickets do not count as ordinary tasks. Closed `bug` reports by the
+  user count separately at 1 and 10, regardless of who closed them.
+- Started, non-planned seasons intersecting participation intervals count at
+  9 and 12 distinct seasons. Leadership uses activity history. A working
+  bot link counts when `bot_link_state` is `ok`.
+- Guide actions require one of the configured published guides and current
+  reading access. Completing the introductory tour also marks the site guide.
+  Reading, discovery and the browser time zone are user-reported. No privileges
+  or accounting points depend on them.
+
+`POST /profile/me/collection/ideas` submits `title`, `body` and a UUID `token`.
+The 100-character title and 2,000-character description limits also apply
+to pending idea edits through `PATCH /feedback/{report_id}`.
+It can save a pending suggestion before the queue exists. Provision the private
+IT queue with `support.provision_ideas_queue(service_id)` using an active service
+account. An active IT block is required. Its master owns the queue, with
+the chair as fallback. The command records a
+separate binding and refuses an occupied key or alias. Repeating it on a valid
+binding returns the existing queue ID. For staff access, retries, assignment
+settings and visibility see [feedback queues](../../docs/architecture/tracker.md#обращения-и-предложения-ачивок).
+
+[Directory tests](../tests/test_v13_directory.py) ·
+[Export and gender](../tests/test_contact_export.py) ·
+[Collection tests](../tests/test_achievement_pilot.py) ·
+[Visibility and routing](../tests/test_website_support.py)
