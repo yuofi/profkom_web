@@ -52,6 +52,7 @@ export interface AccountingRow extends AccountingScore {
   excluded: boolean;
   comment: string | null;
   effective_completed_at: string | null;
+  completion_overridden?: boolean;
   revision: number;
   is_current: boolean;
 }
@@ -117,21 +118,22 @@ export interface ReminderTiming {
   last_sent_at: string | null;
   next_allowed_at: string | null;
 }
+interface KkrControlTask {
+  task_id: string;
+  task_key: string | null;
+  task_type: "task" | "epic";
+  title: string;
+}
 export interface KkrControl {
   control_id: string;
-  open_tasks: { task_id: string; task_key: string | null; title: string }[];
+  open_tasks: KkrControlTask[];
   title: string;
   source_kind: string;
   source_id: string;
   status: string;
   responsibles: UserRef[];
   missing_count: number;
-  missing_tasks: {
-    task_id: string;
-    title: string;
-    task_key: string | null;
-    missing_assignees: UserRef[];
-  }[];
+  missing_tasks: (KkrControlTask & { missing_assignees: UserRef[] })[];
 }
 export interface EventKkrPerson {
   user: UserRef;

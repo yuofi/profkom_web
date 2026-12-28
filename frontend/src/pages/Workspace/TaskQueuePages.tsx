@@ -11,17 +11,14 @@ import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { directoryApi } from "../../utils/api/directory.api";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
 import { ActionForm } from "../../components/Workspace/ActionForm";
-import { useScopeMembers } from "../../components/Workspace/ScopeMembers";
 import { text, number } from "../../components/Workspace/formValues";
 import { Empty, QueryState, RouteLink } from "../../components/Workspace/WorkspaceUI";
 import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import type {
-  ScopeRef,
   TaskQueue,
   TaskQueueAccessRequest,
   TaskQueueCatalog,
   TaskQueueSeason,
-  UserRef,
 } from "../../utils/api/contract";
 import { normalizeApiError } from "../../utils/api/request";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
@@ -70,8 +67,11 @@ export function TaskQueuesPage() {
       window.open(path, "_blank", "noopener,noreferrer");
     else if (event.button === 0) navigate(path);
   };
-  // A locked queue that cannot be requested (KKR control, support) has no page to open.
-  const closed = (queue: TaskQueue) => queue.access === "locked" && !queue.can_request_access;
+  // An existing request can be viewed or cancelled even when a new one cannot be made.
+  const closed = (queue: TaskQueue) =>
+    queue.access === "locked" &&
+    (isReservedQueue(queue.key) ||
+      (!queue.can_request_access && queue.access_request_status !== "pending"));
   const keyboard = (event: KeyboardEvent<HTMLTableRowElement>, queue: TaskQueue) => {
     if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) {
       event.preventDefault();
@@ -177,9 +177,9 @@ export function TaskQueuesPage() {
                     )}
                   </td>
                   <td data-label="Владелец очереди">
-                    {queue.access === "granted" && queue.owner ? (
+                    {queue.access === "granted" && queueOwners(queue).length > 0 ? (
                       <span>
-                        <UserChip user={queue.owner} />
+                        {queueOwners(queue).map(user => <UserChip key={user.user_id} user={user} />)}
                         {queue.owner_unavailable && (
                           <small className={w.muted}> · Ожидает передачи</small>
                         )}
@@ -381,9 +381,12 @@ function QueueHeader({ queue }: { queue: TaskQueue }) {
                 ? "Для участников команды"
                 : "Для всех активных пользователей"}
           </p>
-          {queue.owner && (
+          {queueOwners(queue).length > 0 && (
             <div className={s.facts}>
-              <Owner user={queue.owner} />
+              <div className={s.owner}>
+                <small>{queueOwners(queue).length > 1 ? "Владельцы очереди" : "Владелец очереди"}</small>
+                {queueOwners(queue).map(user => <UserChip key={user.user_id} user={user} />)}
+              </div>
             </div>
           )}
         </div>
@@ -454,13 +457,8 @@ function QueueDelete({ queue }: { queue: TaskQueue }) {
     </section>
   );
 }
-function Owner({ user }: { user: UserRef }) {
-  return (
-    <div className={s.owner}>
-      <small>Владелец очереди</small>
-      <UserChip user={user} />
-    </div>
-  );
+function queueOwners(queue: TaskQueue) {
+  return queue.owners ?? (queue.owner ? [queue.owner] : []);
 }
 /** A Latin capital first, then capitals or digits (owner 2026-11-08, В9); the server checks the same and the reserved keys. */
 const QUEUE_KEY = /^[A-Z][A-Z0-9]{0,31}$/;
@@ -470,7 +468,7 @@ function QueueCreateForm({ catalog }: { catalog: TaskQueueCatalog }) {
   const scopes = catalog.create_scopes ?? [];
   return (
     <>
-      <p className={w.muted}>Вы станете владельцем очереди своей команды.</p>
+      <p className={w.muted}>Владельцами очереди станут руководители выбранной команды. Это относится и к закрытым очередям.</p>
       <ActionForm
         fields={[
           { name: "name", label: "Название очереди", required: true },
@@ -536,18 +534,10 @@ function QueueCreateForm({ catalog }: { catalog: TaskQueueCatalog }) {
   );
 }
 function QueueEditor({ queue }: { queue: TaskQueue }) {
-  return queue.scope && ["block", "subevent"].includes(queue.scope.kind) ? (
-    <ScopedQueueEditor queue={queue} scope={queue.scope} />
+  return queue.scope ? (
+    <QueueEditForm queue={queue} people={[]} />
   ) : (
     <IndependentQueueEditor queue={queue} />
-  );
-}
-function ScopedQueueEditor({ queue, scope }: { queue: TaskQueue; scope: ScopeRef }) {
-  const members = useScopeMembers(scope);
-  return (
-    <QueryState loading={members.loading} error={members.error}>
-      <QueueEditForm queue={queue} people={members.options} />
-    </QueryState>
   );
 }
 function IndependentQueueEditor({ queue }: { queue: TaskQueue }) {
@@ -591,15 +581,15 @@ function QueueEditForm({ queue, people }: { queue: TaskQueue; people: EntityOpti
       title="Параметры очереди"
       fields={[
         { name: "name", label: "Название очереди", value: queue.name, required: true },
-        {
+        ...(queue.scope ? [] : [{
           name: "owner",
           label: "Владелец очереди",
-          type: "select",
-          entity: "person",
+          type: "select" as const,
+          entity: "person" as const,
           value: String(queue.owner?.user_id ?? ""),
           required: true,
           options,
-        },
+        }]),
         {
           name: "visibility",
           label: "Доступ к очереди",
@@ -625,7 +615,7 @@ function QueueEditForm({ queue, people }: { queue: TaskQueue; people: EntityOpti
           taskQueuesApi.update(queue.queue_id, {
             expected_revision: expectedRevision!,
             name: text(values, "name").trim(),
-            owner_user_id: number(values, "owner"),
+            ...(queue.scope ? {} : { owner_user_id: number(values, "owner") }),
             is_private: text(values, "visibility") === "private",
           }),
         );

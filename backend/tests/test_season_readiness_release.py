@@ -5,6 +5,48 @@ from test_v13_tracker import work
 from test_v13_season_integrity import accept, close
 
 
+def test_chair_can_edit_through_summary_with_a_recorded_reason(client, superuser, make_user):
+    headers = superuser.headers
+    member = make_user()
+    now = datetime.now(timezone.utc)
+    season = client.post("/api/seasons", headers=headers, json={
+        "title": "Сезон", "type": "winter_spring",
+        "starts_at": now.isoformat(), "ends_at": (now + timedelta(days=10)).isoformat(),
+    }).json()
+    sid = season["season_id"]
+    path = f"/api/seasons/{sid}"
+    for action in ("open", "begin-summary", "close"):
+        assert "edit_season" in season["capabilities"]
+        rename = {"expected_revision": season["revision"], "title": "Весна"}
+        for extra in ({}, {"reason": "  "}):
+            assert client.patch(path, headers=headers, json={**rename, **extra}).status_code == 422
+        assert client.get(path, headers=headers).json() == season
+        if action == "close":
+            assert season["state"] == "summarizing"
+            assert "edit_season" not in client.get(path, headers=member.headers).json()["capabilities"]
+            payload = {**rename, "reason": "  Перенос окончания  ",
+                       "ends_at": (now + timedelta(days=15)).isoformat()}
+            assert client.patch(path, headers=member.headers, json=payload).status_code == 403
+            updated = client.patch(path, headers=headers, json=payload)
+            assert updated.status_code == 200, updated.text
+            season = updated.json()
+            assert season["title"] == "Весна" and season["state"] == "summarizing"
+            assert datetime.fromisoformat(season["ends_at"]) == now + timedelta(days=15)
+            assert season["revision"] == payload["expected_revision"] + 1
+            with db._session() as session:
+                latest = session.query(AuditLogORM).filter_by(target_kind="season", target_id=sid).order_by(AuditLogORM.id.desc()).first()
+                assert latest.reason == "Перенос окончания"
+        result = client.post(f"{path}/{action}", headers=headers, json={"expected_revision": season["revision"]})
+        assert result.status_code == 200, result.text
+        season = result.json() if action != "close" else result.json()["season"]
+    assert "edit_season" not in season["capabilities"]
+    denied = client.patch(path, headers=headers, json={
+        "expected_revision": season["revision"], "title": "Другое название", "reason": "Переименование",
+    })
+    assert denied.status_code == 409 and denied.json()["detail"]["code"] == "season_closed"
+    assert client.get(path, headers=headers).json() == season
+
+
 def test_readiness_is_read_only_and_matches_actual_close_blockers(client, work, superuser):
     sid = work["season"]["season_id"]
     with db._session() as session:

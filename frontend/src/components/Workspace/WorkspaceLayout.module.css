@@ -7,6 +7,15 @@
   margin: auto;
   padding: 28px;
 }
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* The page and header inherit one clock and pause together. */
+  .shell[data-winter="snow"] {
+    --snow-cycle: 12s;
+  }
+  .shell[data-snow-idle] {
+    --snow-play-state: paused;
+  }
+}
 .sidebar {
   position: sticky;
   top: 24px;

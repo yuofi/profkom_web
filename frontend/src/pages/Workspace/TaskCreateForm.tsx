@@ -38,7 +38,7 @@ import {
   type UserRef,
 } from "../../utils/api/contract";
 import { can, useSession } from "../../utils/session";
-import { toTaskDateUtc, displayDate } from "../../utils/dates";
+import { toTaskDateUtc, displayDate, seasonLimit } from "../../utils/dates";
 import { userMessage } from "../../utils/api/messages";
 import { canRetainData, normalizeApiError } from "../../utils/api/request";
 import {
@@ -247,6 +247,8 @@ function TaskCreationEditor({
     [body, setBody] = useState("");
   const [deadline, setDeadline] = useState(""),
     [deadlineError, setDeadlineError] = useState("");
+  const [historicalStart, setHistoricalStart] = useState(""),
+    [startAllDay, setStartAllDay] = useState(false);
   const [deadlineAllDay, setDeadlineAllDay] = useState(false),
     [pastDeadline, setPastDeadline] = useState(false);
   const [season, setSeason] = useState(() =>
@@ -374,6 +376,7 @@ function TaskCreationEditor({
       taskChatApi.context(selectedQueue?.queue_id, creationScope, assignees.map(Number), true),
     enabled: !backlog && (queueReady || !!fallback),
   });
+  const availableChat = chatContext.data?.available ? chatContext.data : undefined;
   // Queue availability is authoritative; block work may begin without a season.
   const creationNotice = queue ? queueCreationNotice(queue) : null;
   const previousSeason = useRef<string | undefined>(undefined),
@@ -470,7 +473,7 @@ function TaskCreationEditor({
   const seasonEnd = seasons.find((item) => item.season_id === seasonId)?.ends_at;
   // A season past its end but not closed yet allows no deadline; min above max would only confuse.
   const [openedAt] = useState(() => Date.now()),
-    seasonEnded = !!seasonEnd && Date.parse(seasonEnd) < openedAt;
+    seasonEnded = !!seasonEnd && seasonLimit(seasonEnd) < openedAt;
   const chooseAssignees = (value: string[]) => {
     setAssignees(value);
     setWatchers((previous) => previous.filter((id) => !value.includes(id)));
@@ -494,6 +497,8 @@ function TaskCreationEditor({
     deadline,
     deadlineAllDay,
     pastDeadline,
+    historicalStart,
+    startAllDay,
     season,
     assignees,
     watchers,
@@ -567,8 +572,12 @@ function TaskCreationEditor({
           if (!title.trim()) throw Error("Введите название задачи");
           const deadlineAt = backlog ? null : toTaskDateUtc(deadline, deadlineAllDay, true),
             planned = planningPayload(planning);
+          const startAt = backdating ? toTaskDateUtc(historicalStart, startAllDay) : null;
+          if (backdating && !startAt) throw Error("Укажите начало работы");
           if (backdating && (!deadlineAt || Date.parse(deadlineAt) >= Date.now()))
             throw Error("Укажите прошедший дедлайн");
+          if (startAt && deadlineAt && Date.parse(startAt) > Date.parse(deadlineAt))
+            throw Error("Начало работы должно быть не позже дедлайна");
           if (checklist.some((item) => !item.text.trim()))
             throw Error("Заполните каждый пункт чеклиста");
           const selectedSeason = seasons.find((item) => item.season_id === seasonId);
@@ -587,19 +596,16 @@ function TaskCreationEditor({
           if (!session) throw Error("Войдите в аккаунт");
           if (
             chatEnabled &&
-            (chatContext.isFetching ||
-              chatContext.error ||
-              !chatContext.data?.available ||
-              !chatContext.data.binding)
+            (chatContext.isFetching || chatContext.error || !availableChat?.binding)
           )
             throw Error(
               "Проверьте доступность чата или выключите рассылку, чтобы создать задачу без сообщения.",
             );
-          if (chatEnabled && chatChoice.bindingRevision !== chatContext.data?.binding?.revision)
+          if (chatEnabled && chatChoice.bindingRevision !== availableChat?.binding?.revision)
             throw Error(
               "Привязка чата изменилась. Выключите и снова включите рассылку после проверки нового чата.",
             );
-          const chatView = chatEnabled ? chatContext.data : undefined;
+          const chatView = chatEnabled ? availableChat : undefined;
           const audience = chatView?.audience;
           if (chatEnabled && chatChoice.audienceRequired && !audience)
             throw Error("Список участников недоступен. Проверьте чат или выключите рассылку.");
@@ -640,7 +646,9 @@ function TaskCreationEditor({
               description: richText(images.body),
               deadline_at: deadlineAt,
               ...(deadlineAt && deadlineAllDay ? { deadline_all_day: true } : {}),
-              ...(backdating ? { historical_entry: true } : {}),
+              ...(startAt
+                ? { historical_entry: true, starts_at: startAt, starts_all_day: startAllDay }
+                : {}),
               ...planned,
               checklist: checklistPayload(checklist),
               ...(backlog
@@ -875,6 +883,22 @@ function TaskCreationEditor({
                         Указать прошедший дедлайн
                       </label>
                     )}
+                    {backdating && (
+                      <TaskDateField
+                        name="starts_at"
+                        label="Начало работы, МСК"
+                        value={historicalStart}
+                        allDay={startAllDay}
+                        min={seasons.find((item) => item.season_id === seasonId)?.starts_at}
+                        max={toTaskDateUtc(deadline, deadlineAllDay, true) ?? seasonEnd}
+                        required
+                        disabled={saving}
+                        onChange={(value, allDay) => {
+                          setHistoricalStart(value);
+                          setStartAllDay(allDay);
+                        }}
+                      />
+                    )}
                     <TaskDateField
                       name="deadline"
                       label="Дедлайн, МСК"
@@ -936,11 +960,11 @@ function TaskCreationEditor({
                     enabled={chatEnabled}
                     onChange={(value) =>
                       setChatChoice(
-                        value && chatContext.data?.binding
+                        value && availableChat?.binding
                           ? {
                               place: chatPlace,
-                              bindingRevision: chatContext.data.binding.revision,
-                              audienceRequired: !!chatContext.data.audience,
+                              bindingRevision: availableChat.binding.revision,
+                              audienceRequired: !!availableChat.audience,
                             }
                           : null,
                       )
@@ -951,7 +975,8 @@ function TaskCreationEditor({
                       setChatChoice((current) => (current ? { ...current, audience } : null))
                     }
                     title={title}
-                    teamTitle={queue?.name ?? fallback?.title ?? "Команда"}
+                    teamTitle={queue?.scope_title ?? queue?.name ?? fallback?.title ?? "Команда"}
+                    deadline={deadline}
                     assignees={(assignablePeople ?? selfChoice).filter((person) =>
                       assignees.includes(String(person.user_id)),
                     )}

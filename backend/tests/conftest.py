@@ -374,7 +374,8 @@ def user_factory() -> Callable[..., Actor]:
         super_user: bool = False,
         pgas_admin: bool = False,
         banned: bool = False,
-        in_profcom: bool = False,
+        # Approved accounts join Profkom on approval. Model non-members explicitly.
+        in_profcom: bool = True,
         budget: bool = True,
         photo_url: Optional[str] = None,
         phone: str = "",
@@ -457,7 +458,7 @@ def user(make_user) -> Actor:
 @pytest.fixture
 def admin(make_user) -> Actor:
     """admin=True, super_user=False."""
-    return make_user(admin=True, name="Админ", surname="Админов")
+    return make_user(admin=True, in_profcom=False, name="Админ", surname="Админов")
 
 
 @pytest.fixture
@@ -631,3 +632,13 @@ def expired_refresh_token() -> Callable[[int], str]:
         return token
 
     return _make
+
+
+def admit_to_block(block_id, *user_ids):
+    """Prepare approved members for tests of a later command such as deputy assignment."""
+    from database import db
+    from membership import set_membership
+
+    with db.atomic(), db._session() as session:
+        for uid in user_ids:
+            set_membership(session, uid, block_id, True, None, "Synthetic approved membership")

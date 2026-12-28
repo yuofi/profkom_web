@@ -86,7 +86,7 @@ def test_season_states_and_input(org):
     period = dict(starts_at=stamp(400), ends_at=stamp(500))
     cases = [
         ("POST", f"/seasons/{cur['season_id']}/open", {"expected_revision": cur["revision"]}, 409, "conflict"),
-        ("PATCH", f"/seasons/{cur['season_id']}", {"expected_revision": BAD, "title": "x"}, 409, "revision_conflict"),
+        ("PATCH", f"/seasons/{cur['season_id']}", {"expected_revision": BAD, "title": "x", "reason": "Rename"}, 409, "revision_conflict"),
         ("POST", "/seasons", dict(period, title="Второй", type="winter_spring"), 409, "planned_exists"),
         ("POST", "/seasons", dict(period, title="Без типа"), 422, "validation_error"),
         ("POST", "/seasons", dict(period, title="Лето", type="summer"), 422, "validation_error"),
@@ -99,14 +99,14 @@ def test_season_states_and_input(org):
     assert org.req("GET", f"/seasons/{cur['season_id']}")["revision"] == cur["revision"]
 
 
-def test_closed_season_refuses_by_role_and_by_state(org):
+def test_closed_season_freezes_event_commands_before_revision_check(org):
     task = org.req("GET", f"/tasks/{org.ids['task_closed']}")
     body = {"expected_revision": task["revision"], "title": "Нельзя"}
     assert refused(org, "resp1", "PATCH", f"/tasks/{org.ids['task_closed']}", body)[:2] == (403, "forbidden")
     leader = org.req("GET", f"/events/{org.ids['past_event']}")["leaders"][0]
     status, code, _ = refused(org, "chair", "PUT", f"/role-assignments/{leader['role_assignment_id']}/deputies",
                               {"user_ids": [], "expected_revision": leader["revision"]})
-    assert (status, code) == (409, "season_closed")
+    assert (status, code) == (403, "forbidden")
     assert org.req("GET", f"/tasks/{org.ids['task_closed']}")["revision"] == task["revision"]
 
 

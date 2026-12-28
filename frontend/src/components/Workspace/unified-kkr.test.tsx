@@ -77,13 +77,34 @@ it('explains a late zero, previews and saves only the corrected executor with a 
 });
 it('allows viewing a corrected day without granting a date editor to other assessors', async () => {
  const seed = fixture();
- seed.assignments[0] = {...seed.assignments[0],evaluation:1,effective_completed_at:'2026-10-13T21:00:00Z'};
+ seed.completion_at = '2026-10-14T03:30:00Z';
+ seed.assignments[0] = {...seed.assignments[0],evaluation:1,effective_completed_at:'2026-10-13T21:00:00Z',completion_overridden:true};
  await mount(seed);
  expect(executors()!.textContent).toMatch(/Выполнено 14\sокт/);
+ expect(executors()!.textContent).toContain('дата указана вручную');
  expect(buttons('Исправить дату')).toBeUndefined();
 });
+it('sends an explicit correction to the automatic Moscow day only for the edited assignee', async () => {
+ const seed = fixture();
+ seed.completion_at = '2026-10-25T22:15:00Z';
+ seed.capabilities.push('edit_assessment_completion');
+ seed.assignments = seed.assignments.map((row,index) => ({...row,evaluation:1,
+  effective_completed_at:index ? seed.completion_at! : '2026-10-23T21:00:00Z', completion_overridden:index === 0}));
+ const preview = vi.spyOn(kkrApi,'previewBatch').mockResolvedValue({assignments:[]});
+ await mount(seed);
+ await click('Исправить дату');
+ const date = executors()!.querySelector<HTMLInputElement>('input[type="date"]')!;
+ await change(date,'2026-10-26');
+ await waitForPage(page!,()=>preview.mock.calls.length > 0);
+ const rows = preview.mock.calls.at(-1)![1].assignments;
+ expect(rows[0].effective_completed_at).toBe('2026-10-25T21:00:00.000Z');
+ expect(rows[1]).not.toHaveProperty('effective_completed_at');
+ await change(date,'2026-10-24');
+ expect(page!.container.querySelector('[name="completion_reason"]')).toBeNull();
+});
 it('lets any KKR editor preview and save both dates and scores together with a reason', async () => {
- const data={...fixture(), starts_at:'2026-10-19T07:00:00Z', deadline_at:'2026-10-22T10:00:00Z'};
+ const data={...fixture(), starts_at:'2026-10-19T07:00:00Z', deadline_at:'2026-10-22T10:00:00Z', completion_at:'2026-10-21T07:00:00Z'};
+ data.capabilities.push('edit_assessment_completion');
  const preview=vi.spyOn(kkrApi,'previewBatch').mockResolvedValue({assignments:[]});
  const save=vi.spyOn(kkrApi,'saveBatch').mockImplementation(async(_id, command)=>({
   ...data,...command.dates,revision:3, public_revision:5,
@@ -100,7 +121,9 @@ it('lets any KKR editor preview and save both dates and scores together with a r
  await change(deadline,'2020-01-01T09:59');
  expect(buttons('Сохранить ККР').disabled).toBe(true);
  await change(deadline,'2020-01-01T10:00');
+ expect(form.textContent).toMatch(/Дата выполнения по умолчанию — 21\sокт/);
  await waitForPage(page!,()=>!!preview.mock.calls.at(-1)?.[1].dates);
+ expect(form.textContent).toMatch(/Дата выполнения по умолчанию — 21\sокт/);
  const reason=form.querySelector<HTMLTextAreaElement>('[name="completion_reason"]')!;
  await change(reason,'  ');
  await submit(form);
@@ -114,6 +137,7 @@ it('lets any KKR editor preview and save both dates and scores together with a r
          deadline_at:'2020-01-01T07:00:00.000Z', deadline_all_day:false},
  });
  expect(preview.mock.calls.at(-1)![1].dates).toEqual(save.mock.calls[0][1].dates);
+ expect(save.mock.calls[0][1].assignments.every(row => !('effective_completed_at' in row))).toBe(true);
  expect(form.querySelector('[name="completion_reason"]')).toBeNull();
 });
 it('keeps the public author action for viewers without accounting edit rights', async () => {

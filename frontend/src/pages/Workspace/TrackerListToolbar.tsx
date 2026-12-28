@@ -210,11 +210,12 @@ function FilterFields({
     <>
       <FilterSelect
         label="Назначение"
-        value={address.mine ?? ""}
+        value={filters.watching ? "watching" : (address.mine ?? "")}
         onChange={(value) => update("mine", value)}
       >
         <option value="">Без фильтра</option>
         <option value="true">Мои задачи</option>
+        <option value="watching">Мои и наблюдаемые</option>
         <option value="false">Все доступные</option>
       </FilterSelect>
       <FilterSelect
@@ -244,10 +245,11 @@ function FilterFields({
       </FilterSelect>
       <FilterSelect
         label="Сезон"
-        value={filters.season_id}
+        value={filters.live_only ? "__live__" : filters.season_id}
         onChange={(value) => update("season_id", value)}
       >
         <option value="">Все сезоны</option>
+        <option value="__live__">Без закрытых сезонов</option>
         {seasonOptions?.map((item) => (
           <option key={item.season_id} value={item.season_id}>
             {item.title}

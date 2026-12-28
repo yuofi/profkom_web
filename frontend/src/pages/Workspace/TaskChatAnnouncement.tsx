@@ -30,14 +30,26 @@ const reasons: Record<string, string> = {
   not_in_chat: "Бот или выбранный участник отсутствует в чате. Проверьте состав беседы.",
   recipient_missing: "Не все исполнители присутствуют в чате. Добавьте их в беседу перед повтором.",
   binding_changed: "Чат команды изменился. Сообщение в прежний чат больше не отправляется.",
+  block_archived: "Рассылка недоступна для архивного блока.",
+  event_closed: "Рассылка остановлена при закрытии мероприятия.",
+  vk_delivery_unconfirmed:
+    "VK не подтвердил доставку. Проверьте беседу — сообщение могло дойти. Повторная отправка недоступна.",
   expired: "Срок отправки этого сообщения истёк.",
   chat_too_large: "В чате слишком много участников для одной рассылки.",
   chat_unavailable: "Боту недоступен чат. Проверьте его права в настройках.",
   chat_audience_unavailable:
     "Бот ещё не обновил состав беседы. Проверьте чат позже или создайте задачу без сообщения.",
 };
+
+// TaskDateField supplies a Moscow date or local date and time, independent of the browser zone.
+function previewDeadline(value: string) {
+  const [day, time] = value.split("T");
+  const date = day.split("-").reverse().join(".");
+  return time ? `${date} в ${time} МСК` : `${date}, до конца дня МСК`;
+}
+
 export function TaskChatToggle({
-  context,
+  context: response,
   loading,
   error,
   retry,
@@ -45,6 +57,7 @@ export function TaskChatToggle({
   onChange,
   title,
   teamTitle,
+  deadline,
   assignees,
   selection,
   onSelect,
@@ -59,12 +72,14 @@ export function TaskChatToggle({
   onChange: (enabled: boolean) => void;
   title: string;
   teamTitle: string;
+  deadline?: string;
   assignees: UserRef[];
   disabled?: boolean;
   selection?: ChatAudienceChoice;
   onSelect?: (selection: ChatAudienceChoice) => void;
   audienceRequired?: boolean;
 }) {
+  const context = response && "can_manage" in response && response.can_manage ? response : undefined;
   const ready = !!context?.available && !!context.binding && !loading && !error;
   const selected = context?.recipient_mode === "assignees";
   const names = assignees.map((person) => person.display_name).join(", ");
@@ -79,8 +94,8 @@ export function TaskChatToggle({
       : context.scope.kind === "event"
         ? getEventRoute(context.scope.id)
         : null);
-  const reason = context?.reason
-    ? (reasons[context.reason] ?? "Рассылка для этой задачи сейчас недоступна.")
+  const reason = response?.reason
+    ? (reasons[response.reason] ?? "Рассылка для этой задачи сейчас недоступна.")
     : "К этой команде ещё не привязан чат.";
   const audience = context?.audience;
   const mode = selection?.mode ?? context?.recipient_mode ?? "all";
@@ -122,7 +137,7 @@ export function TaskChatToggle({
         </>
       ) : (
         <>
-          <p className={s.chat}>{context?.binding?.title || "Чат не подключён"}</p>
+          {context && <p className={s.chat}>{context.binding?.title || "Чат не подключён"}</p>}
           {!ready ? (
             <>
               <p className={s.note}>{reason}</p>
@@ -161,6 +176,7 @@ export function TaskChatToggle({
                 <div className={s.message}>
                   <span>Новая задача · {teamTitle}</span>
                   <strong>{title.trim() || "Название задачи"}</strong>
+                  {deadline && <span>Срок: {previewDeadline(deadline)}</span>}
                   <span>{previewRecipients}</span>
                   <span className={s.link}>Открыть задачу →</span>
                 </div>

@@ -57,6 +57,15 @@ it("shows a missing-season badge and first assignment to a capable ordinary edit
   await change(field(page.container, "season_id"), seasons[0].season_id);await submit(page.container.querySelector("form")!);await waitForPage(page);
   expect(update).toHaveBeenCalledExactlyOnceWith(task.task_id, { expected_revision: 7, season_id: seasons[0].season_id });expect(page.container.querySelector("dialog")).toBeNull();
 });
+it("shows a seasonless backlog without requiring a season for closure", async () => {
+  vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: fixture().seasons, next_cursor: null });
+  const task: Task = { ...missingTask(), task_type: "backlog", status: "open", allowed_statuses: ["closed"] };
+  page = await mountWorkspace(<dl><TaskSeasonParameter task={task} /></dl>);
+  await waitForPage(page);
+  expect(page.container.textContent).toContain("Без сезона");
+  expect(page.container.textContent).not.toContain("Укажите сезон до закрытия");
+  expect(page.container.querySelector("button")?.textContent).toContain("Указать сезон");
+});
 it("does not offer initial assignment without the task capability", async () => {
   vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: fixture().seasons, next_cursor: null });
   page = await mountWorkspace(<dl><TaskSeasonParameter task={{ ...missingTask(), capabilities: [] }} /></dl>);await waitForPage(page);
@@ -114,6 +123,20 @@ it("offers the block lead only the immediate successor and sends the reason with
     object_kind: "block_task", object_id: task.task_id, expected_revision: 7, target_season_id: "next", reason: "Продолжаем работу",
   });
   expect(page.container.querySelector("dialog")).toBeNull();
+});
+
+it("explains how credited work changes when moving only the season", async () => {
+  const source = fixture().seasons[0];
+  const next = { ...source, season_id: "next", title: "Следующий", state: "open" as const };
+  const task = { ...missingTask(), season_id: source.season_id };
+  vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: [source, next], next_cursor: null });
+  const session = { ...fixture().session, capabilities: ["correct_season"] };
+  page = await mountWorkspace(<dl><TaskSeasonParameter task={task} /></dl>, { session });
+  await waitForPage(page);
+  await click("Изменить сезон");
+  expect(page.container.querySelector("dialog")?.textContent).toContain(
+    "Часы, оценки, даты и критерии сохранятся. Баллы ККР сразу пересчитаются",
+  );
 });
 
 it("hides transfer from ordinary readers of a seasonal block ticket", async () => {

@@ -8,6 +8,8 @@ from database import db, ContributionORM, MeritORM, FileRecordORM
 from domain_models import ProfileMetadataORM, ScopeTenureORM
 from models import Block
 from profile_features_models import AchievementGrantORM, NotificationDeliveryEventORM, KkrTemplateUseORM, KkrTemplateORM
+from test_block_lifecycle import group, scheduled, lifecycle, date  # noqa: F401
+from test_v13_reports import _advance, series  # noqa: F401
 
 
 def ok(response):
@@ -53,7 +55,7 @@ def test_awards_repeat_have_immutable_snapshot_and_revoke_history(client, superu
 
 def test_award_current_managers_can_grant_across_teams_and_after_master_transfer(client, superuser, make_user):
     master, member, outsider, deputy = [make_user() for _ in range(4)]
-    db.create_block(Block(name="Owned", master="", arr_of_human=[member.user_id]))
+    db.create_block(Block(name="Owned", master="", arr_of_human=[member.user_id, deputy.user_id]))
     db.set_block_leader("Owned", master.user_id)
     card = ok(request(client, superuser, "get", "/blocks/Owned"))
     leader = card["master"]
@@ -87,6 +89,38 @@ def test_award_current_managers_can_grant_across_teams_and_after_master_transfer
     )))
     assert "grant_achievement" not in archived["capabilities"]
     assert request(client, outsider, "post", grant_path, {**grant_data, "expected_revision": archived["revision"]}).status_code == 409
+
+
+def check_archived_awards(client, previous, managers, scope, award):
+    url = f"/achievements/{award['achievement_id']}/grant"
+    payload = dict(expected_revision=award["revision"], user_id=previous.user_id)
+    assert request(client, previous, "post", "/achievements", dict(title="New", **scope)).status_code == 403
+    assert request(client, previous, "post", url, payload).status_code == 403
+    context = ok(request(client, previous, "get", "/profile/me/features-context"))
+    assert scope["scope_id"] not in [row["id"] for row in context["award_scopes"]]
+    for manager in managers:
+        assert definition(client, manager, **scope)["scope"]["id"] == scope["scope_id"]
+        assert ok(request(client, manager, "post", url, payload))["grant_id"]
+
+
+def test_block_awards_after_archive(client, group, make_user, make_hr):
+    hr, _ = make_hr(block_name="HR")
+    master = make_user()
+    card = group["block"]
+    db.set_block_leader(card["name"], master.user_id)
+    scope = dict(scope_kind="block", scope_id=card["block_id"])
+    award = definition(client, master, **scope)
+    pending = scheduled(client, group, card)
+    assert lifecycle.process_due(date(pending["deletion_request"]["delete_after"]))["executed"] == 1
+    check_archived_awards(client, master, [group["chair"], group["deputy"], hr], scope, award)
+
+
+def test_event_awards_after_season_close(client, superuser, series, make_hr):
+    hr, _ = make_hr(block_name="HR")
+    scope = dict(scope_kind="event", scope_id=series["event"]["event_id"])
+    award = definition(client, series["head"], **scope)
+    _advance(client, superuser, series["past"], "begin-summary", "close")
+    check_archived_awards(client, series["head"], [superuser, hr], scope, award)
 
 
 def test_global_awards_follow_achievement_manage_not_the_summary_readers(client, superuser, make_user):

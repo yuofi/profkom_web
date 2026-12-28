@@ -2,7 +2,7 @@ import { api } from "./index";
 import type { PilotDoc, PilotRow, PilotRegistry, PilotSigners, PilotAction } from "./types";
 const base = "/pgas-pilot";
 const url = (id: string) => base + "/" + encodeURIComponent(id);
-const revisions = (rows: PilotRow[]) => Object.fromEntries(rows.map((d) => [d.id, d.revision]));
+const revisions = (rows: Pick<PilotRow, "id" | "revision">[]) => Object.fromEntries(rows.map((d) => [d.id, d.revision]));
 export const pilotApi = {
   personal: async () => {
     type Entry = Pick<PilotRow, "id" | "title" | "kind" | "season" | "section" | "started">;
@@ -11,8 +11,13 @@ export const pilotApi = {
       reviews: (Entry & { scope: string; due: string; status: "review" | "approved" })[];
     }>(base + "/personal")).data;
   },
-  discard: async (d: PilotRow) => {
-    await api.post(url(d.id), { action: "discard", revision: d.revision });
+  discard: async (rows: Pick<PilotRow, "id" | "revision">[]) => {
+    const [first] = rows;
+    await api.post(url(first.id), {
+      action: "discard",
+      revision: first.revision,
+      documents: revisions(rows),
+    });
   },
   registry: async (season: string) =>
     (await api.get<PilotRegistry>(base, { params: season ? { season } : {} })).data,

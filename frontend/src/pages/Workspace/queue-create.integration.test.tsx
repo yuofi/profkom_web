@@ -15,7 +15,7 @@ import { getProfilePage } from "../../utils/routes";
 let page: Awaited<ReturnType<typeof mountWorkspace>> | undefined;
 afterEach(async () => { await page?.cleanup();page = undefined;vi.restoreAllMocks(); });
 
-it("creates a queue from catalog metadata with its creator as owner and assigns its key to tasks", async () => {
+it("creates a queue from catalog metadata with its team leader as owner and assigns its key to tasks", async () => {
   const owner = await liveParticipant("queue-create-owner");
   const session = await liveLogin();
   const seasons = (await seasonsApi.list()).items;
@@ -26,7 +26,8 @@ it("creates a queue from catalog metadata with its creator as owner and assigns 
   }
   const event = await eventsApi.create({ season_id: season.season_id, title: "Создание очередей через интерфейс", description: richText() });
   const team = await eventsApi.createSubevent(event.event_id, { title: `Команда очередей ${crypto.randomUUID()}`, description: richText() });
-  await eventsApi.organizers(team.subevent_id, [owner.user_id], { expected_revision: team.revision });
+  const leaders = await eventsApi.leaders("subevents", team.subevent_id, [session.user_id], { expected_revision: team.revision });
+  await eventsApi.organizers(team.subevent_id, [owner.user_id], { expected_revision: leaders.revision });
   const catalogScope = (await taskQueuesApi.catalog()).create_scopes?.find(scope => scope.kind === "subevent" && scope.id === team.subevent_id);
   expect(catalogScope).toMatchObject({ kind: "subevent", id: team.subevent_id, title: team.title });
 

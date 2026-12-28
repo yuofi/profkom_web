@@ -430,6 +430,7 @@ class SeasonSummary:
 @dataclass
 class Comment:
     comment_id: str
+    revision: int
     task_id: str
     author: UserRef
     content: RichText

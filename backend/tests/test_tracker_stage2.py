@@ -123,26 +123,24 @@ def test_invalid_combined_edit_rolls_back_title_revision_and_history(client, wor
     assert snapshot() == before
 
 
-def test_checklist_editor_preserves_ids_order_and_reader_can_only_toggle(client, work):
+def test_checklist_editors_preserve_ids_order_and_revision(client, work):
     task = current(client, work);before = private()
     response = update(client, task, work['master'], checklist=[{'text': 'Первый'}, {'text': 'Второй'}])
     assert response.status_code == 200, response.text
     task = response.json();first, second_item = task['checklist']
     assert 'edit_task_checklist' in task['capabilities'] and 'edit_task_metadata' in task['capabilities']
-    response = update(client, task, work['master'], checklist=[{**second_item, 'checked': True}, {**first, 'text': 'Первый изменён'}])
+    response = update(client, task, work['member'], checklist=[{**second_item, 'checked': True}, {**first, 'text': 'Первый изменён'}])
     assert response.status_code == 200, response.text
     changed = response.json();assert changed['checklist'] == [{**second_item, 'checked': True}, {**first, 'text': 'Первый изменён'}]
-    assert update(client, changed, work['member'], starts_at=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat()).status_code == 403
     assert update(client, task, work['master'], checklist=[]).status_code == 409
     assert private() == before
-    assert update(client,changed,work['member'],checklist=[]).status_code==403
-    response = update(client, changed, work['master'], checklist=[changed['checklist'][0]])
+    response = update(client, changed, work['member'], checklist=[changed['checklist'][0]])
     assert response.status_code == 200 and len(response.json()['checklist']) == 1
     history = client.get('/api/tasks/' + task['task_id'] + '/history', headers=work['member'].headers).json()['items']
     assert any(c['field'] == 'checklist' and '- [x] Второй' in c['after'] for e in history for c in e['changes'])
 
 
-def test_checklist_rejects_duplicate_foreign_ids_and_reader_without_edit(client, work):
+def test_checklist_rejects_duplicate_foreign_ids_and_outsider(client, work):
     a = second(client, work, checklist=[{'text': 'A'}]);b = second(client, work, checklist=[{'text': 'B'}])
     for items in ([b['checklist'][0]], [a['checklist'][0], a['checklist'][0]]):
         before = snapshot();r = update(client, a, work['master'], checklist=items)
@@ -189,12 +187,13 @@ def test_links_inverse_revision_history_cycle_and_private_isolation(client, work
     assert b['task_id'] not in json.dumps(history)
 
 
-def test_assignee_can_create_subtask_and_add_links_with_existing_read_access(client, work):
+def test_assignee_can_create_subtask_and_manage_links_with_existing_read_access(client, work):
     reader, outsider = work['member'], work['outside']
     parent = current(client, work, reader)
     assert parent['assignees'][0]['user_id'] == reader.user_id
     assert {'create_subtask', 'add_task_links'} <= set(parent['capabilities'])
-    assert not {'edit_task', 'manage_task_links', 'edit_assessment_inputs'} & set(parent['capabilities'])
+    assert {'edit_task', 'manage_task_links'} <= set(parent['capabilities'])
+    assert 'edit_assessment_inputs' not in parent['capabilities']
     child_body = dict(title='Подзадача исполнителя', parent_task_id=parent['task_id'],
                       queue_id=parent['queue']['queue_id'], season_id=parent['season_id'])
     assert client.post('/api/tasks', headers=outsider.headers, json=child_body).status_code == 403
@@ -217,7 +216,8 @@ def test_assignee_can_create_subtask_and_add_links_with_existing_read_access(cli
     updated = current(client, work, reader, other['task_id'])
     assert updated['links'][0]['task']['task_id'] == parent['task_id']
     assert client.request('DELETE', f"/api/tasks/{parent['task_id']}/links/{updated['links'][0]['link_id']}",
-                          headers=reader.headers, json={'expected_revision': linked.json()['revision']}).status_code == 403
+                          headers=reader.headers, json={'expected_revision': linked.json()['revision']}).status_code == 200
+    assert current(client, work, reader, other['task_id'])['links'] == []
     assert private() == before
 
 
@@ -239,6 +239,44 @@ def test_task_only_access_allows_links_without_opening_the_parent_queue(client, 
     response = client.post('/api/tasks', headers=actor.headers, json=dict(title='Подзадача',
         queue_id=queue['queue_id'], season_id=parent['season_id'], parent_task_id=parent['task_id']))
     assert response.status_code == 403
+
+
+def test_invited_watcher_edits_only_visible_tasks_and_changes_epic_membership(client, work):
+    author, guest = work['master'], work['outside']
+    queue = make_queue(client, work, 'INVITED', True)
+    task = create_in(client, work, queue, assignees=[])
+    epic = create_in(client, work, queue, task_type='epic', assignees=[])
+
+    def share(card):
+        response = client.post(f"/api/tasks/{card['task_id']}/watchers/{guest.user_id}/add",
+                               headers=author.headers, json={'expected_revision': card['revision']})
+        assert response.status_code == 200
+        return current(client, work, guest, card['task_id'])
+
+    view = share(task)
+    assert not view['queue']['readable']
+    assert {'edit_task', 'attach_task_file', 'manage_task_links'} <= set(view['capabilities'])
+    assert {'move_task', 'edit_assessment_inputs', 'manage_task_access', 'create_subtask'}.isdisjoint(view['capabilities'])
+    before = private()
+    edited = update(client, view, guest, title='Общая работа', description='План', priority='high',
+                    checklist=[{'text': 'Подготовить'}])
+    assert edited.status_code == 200
+    task = edited.json()
+    assert task['revision'] == view['revision'] + 1 and task['title'] == 'Общая работа'
+    assert task['description']['body'] == 'План' and task['checklist'][0]['text'] == 'Подготовить'
+    assert link(client, task, guest, epic, 'epic').status_code == 404
+    assert update(client, epic, guest, title='Нет доступа').status_code == 404
+
+    epic = share(epic)
+    linked = link(client, task, guest, epic, 'epic')
+    assert linked.status_code == 200
+    task = linked.json()
+    assert task['links'][0]['kind'] == 'epic'
+    changed = client.patch(f"/api/tasks/{task['task_id']}/relations", headers=guest.headers,
+        json={'expected_revision': task['revision'], 'target_task_id': epic['task_id'],
+              'relation': 'link', 'link_id': task['links'][0]['link_id'], 'kind': 'related'})
+    assert changed.status_code == 200 and changed.json()['links'][0]['kind'] == 'related'
+    assert private() == before
 
 
 def test_related_is_symmetric_idempotent_and_can_be_deleted_from_either_edited_endpoint(client, work):
@@ -268,6 +306,11 @@ def test_revocation_masks_links_children_favorites_and_history(client, work):
         headers=work['master'].headers, json={'expected_revision': grant['revision']})
     assert response.status_code == 200
     source = current(client, work, work['member']);assert source['links'] == source['children'] == []
+    link_id = current(client, work)['links'][0]['link_id']
+    removed = client.request('DELETE', f"/api/tasks/{source['task_id']}/links/{link_id}",
+                             headers=work['member'].headers, json={'expected_revision':source['revision']})
+    assert removed.status_code == 404
+    assert current(client, work)['links'][0]['link_id'] == link_id
     history = client.get('/api/tasks/' + source['task_id'] + '/history', headers=work['member'].headers).json()
     text = json.dumps(history, ensure_ascii=False)
     assert hidden['task_id'] not in text and hidden['title'] not in text and hidden['task_key'] not in text

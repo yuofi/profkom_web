@@ -34,6 +34,8 @@ function Registry() {
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("");
   const [batch, setBatch] = useState("");
+  // Keep the exact selection the administrator saw, including other tabs and filtered rows.
+  const [discardRows, setDiscardRows] = useState<Pick<PilotRow, "id" | "revision">[]>([]);
   const [pending, setPending] = useState<PilotRow[]>([]);
   const navigate = useNavigate(),
     client = useQueryClient();
@@ -45,6 +47,11 @@ function Registry() {
   });
   const run = useMutation({
     mutationFn: async (fn: () => Promise<unknown>) => fn(),
+    onError: async () => {
+      if (modal === "discard" || modal === "finish") {
+        await client.invalidateQueries({ queryKey: ["pgas-pilot"] });
+      }
+    },
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ["pgas-pilot"] });
       open("");
@@ -211,7 +218,7 @@ function Registry() {
                   <button
                     className={s.link}
                     onClick={() => {
-                      setBatch(b);
+                      setDiscardRows(docs.filter((d) => d.batch === b).map(({ id, revision }) => ({ id, revision })));
                       show("discard");
                     }}
                   >
@@ -344,7 +351,7 @@ function Registry() {
         {modal === "discard" && (
           <Dialog close={close} title="Удалить весь сбор?" error={run.error}>
             <p>
-              Будут удалены все документы этого запуска ({docs.filter((d) => d.batch === batch).length}),
+              Будут удалены все документы этого запуска ({discardRows.length}),
               включая загруженные файлы и уведомления о согласовании. Восстановить их будет нельзя.
             </p>
             <div className={s.end}>
@@ -353,8 +360,8 @@ function Registry() {
               </button>
               <button
                 className={s.primary}
-                disabled={run.isPending}
-                onClick={() => run.mutate(() => pilotApi.discard(docs.find((d) => d.batch === batch)!))}
+                disabled={run.isPending || run.isError}
+                onClick={() => run.mutate(() => pilotApi.discard(discardRows))}
               >
                 Удалить сбор
               </button>

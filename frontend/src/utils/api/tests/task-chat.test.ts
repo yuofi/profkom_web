@@ -18,6 +18,13 @@ it("serializes only the selected queue/scope and intended recipients into the co
   expect(mock.history.get[1].params).toEqual({ scope_kind: "event", scope_id: "event-1" });
   expect(wireIssues("TaskChatContext", { ...context, binding: { ...binding, access_token: "must-never-be-returned" } })).not.toEqual([]);
 });
+it("accepts a refusal with only its reason and rejects a leaked binding", async () => {
+  mock = new MockAdapter(api);
+  mock.onGet("/tasks/chat-context").reply(200, { available: false, reason: "forbidden" });
+  const result = await taskChatApi.context("queue-1", scope, [], true);
+  expect(wireIssues("TaskChatContext", result)).toEqual([]);
+  expect(wireIssues("TaskChatContext", { ...result, binding })).not.toEqual([]);
+});
 it("uses revision-checked settings writes and accepts a null revoked binding", async () => {
   mock = new MockAdapter(api);
   const settings = { scope, revision: 4, binding, capabilities: ["manage_chat", "link_chat", "unlink_chat"] };

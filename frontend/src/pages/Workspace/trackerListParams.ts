@@ -3,6 +3,7 @@
 const selectionKeys = [
   "queue_id",
   "mine",
+  "live_only",
   "status",
   "season_id",
   "scope_kind",
@@ -49,7 +50,17 @@ export function changeTrackerFilter(
   inQueue: boolean,
 ) {
   const next = firstTrackerPage(params);
-  if (key === "scope") {
+  if (key === "mine") {
+    next.delete("watching");
+    if (value === "watching") next.set("watching", "true");
+    if (value) next.set("mine", value === "watching" ? "true" : value);
+    else next.delete("mine");
+  } else if (key === "season_id") {
+    next.delete("live_only");
+    next.delete("season_id");
+    if (value === "__live__") next.set("live_only", "true");
+    else if (value) next.set("season_id", value);
+  } else if (key === "scope") {
     next.delete("scope_kind");
     next.delete("scope_id");
     if (value) {
@@ -62,7 +73,7 @@ export function changeTrackerFilter(
     next.set(key, value || (inQueue ? "false" : ""));
   } else if (value) next.set(key, value);
   else next.delete(key);
-  if (inQueue && key === "status" && (value === "closed" || value === "cancelled")) {
+  if (key === "status" && (value === "closed" || value === "cancelled")) {
     next.set("unfinished", "false");
   }
   return next;

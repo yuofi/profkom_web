@@ -63,8 +63,12 @@ def test_personal_shortcuts_only_readable_queues_and_kkr(client, work, superuser
         link, = body["shortcuts"]
         assert link["team_id"] == work["block"]["block_id"]
         assert link["kkr"] == (role == "master")
-        assert {q["key"] for q in link["queues"]} == {base["key"], other["key"]}
-        assert private["key"] not in str(body)
+        expected = {base["key"], other["key"]}
+        if role == "master":
+            expected.add(private["key"])
+        else:
+            assert private["key"] not in str(body)
+        assert {q["key"] for q in link["queues"]} == expected
     public = client.get(f"/api/participants/{work['master'].user_id}/participation", headers=work["member"].headers)
     assert public.status_code == 200 and "shortcuts" not in public.json()
 

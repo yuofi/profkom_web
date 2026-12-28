@@ -9,6 +9,8 @@ export function queueCreationNotice(
   if (!creation || creation.available) return null;
   const tail = "новые задачи в этой очереди создать нельзя.";
   switch (creation.reason) {
+    case "event_closed":
+      return "Мероприятие закрыто. Новые задачи в этой очереди создать нельзя.";
     case "season_summarizing":
       return `${season ? `Сезон «${season}»` : "Сезон мероприятия"} подводит итоги — ${tail}`;
     case "season_closed":
@@ -31,6 +33,7 @@ export const queueTakesTasks = (queue: Pick<TaskQueue, "task_creation">) =>
 const SHORT_REASONS: Record<NonNullable<TaskQueueCreation["reason"]>, string> = {
   season_summarizing: "сезон подводит итоги",
   season_closed: "сезон закрыт",
+  event_closed: "мероприятие закрыто",
   no_open_season: "нет открытого сезона",
   no_season: "нет сезона",
   team_missing: "команда недоступна",

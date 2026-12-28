@@ -5,7 +5,7 @@ import type {
   ChatAudience,
   ChatAudienceMember,
   ChatAudienceMode,
-  TaskChatContext,
+  ManagedTaskChatContext,
 } from "../../utils/api/taskChat.types";
 import {
   audienceMembers,
@@ -119,7 +119,7 @@ export function TaskChatAudience({
   onSelect,
   disabled,
 }: {
-  context: TaskChatContext;
+  context: ManagedTaskChatContext;
   audience: ChatAudience;
   selection?: ChatAudienceChoice;
   onSelect: (selection: ChatAudienceChoice) => void;

@@ -52,7 +52,7 @@ def test_comment_with_the_same_key_is_added_once(client, work):
     assert changed.status_code == 409 and changed.json()["detail"]["code"] == "duplicate_request_key"
     assert client.post(f"/api/tasks/{tid}/comments", headers=work["master"].headers, json=payload).status_code == 409
     # The key is accepted only on create; an edit keeps its own contract.
-    edit = client.patch(f"/api/comments/{first.json()['comment_id']}", headers=member.headers, json={"content": "Правка", "idempotency_key": key})
+    edit = client.patch(f"/api/comments/{first.json()['comment_id']}", headers=member.headers, json={"content": "Правка", "expected_revision": first.json()["revision"], "idempotency_key": key})
     assert edit.status_code == 422
     assert count(CommentORM, task_id=tid) == 1
 

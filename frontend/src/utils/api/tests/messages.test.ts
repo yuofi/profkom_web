@@ -58,8 +58,14 @@ describe("userMessage (FIX_PLAN 2.13)", () => {
   });
   it("names the work that keeps a season from ending earlier", () => {
     expect(userMessage(new ApiError("Cannot shorten season before task deadline", 422, "season_shorter_than_tasks", { subject: "Работа" })))
-      .toBe("Сезон нельзя закончить раньше срока «Работа». Перенесите этот срок или выберите более позднее окончание.");
+      .toBe("«Работа» выходит за новый срок окончания сезона. Проверьте даты или выберите более позднее окончание сезона.");
     expect(userMessage(new ApiError("Cannot shorten", 422, "season_shorter_than_tasks"))).toBe(ERROR_TEXTS.season_shorter_than_tasks);
+  });
+
+  it("names the subevent blocking the transfer and provides a fallback", () => {
+    const text = userMessage(new ApiError("Subevent dates exceed target season", 422, "subevent_season_dates", { subject: "Лекции" }));
+    expect(text).toContain("Подмероприятие «Лекции»");
+    expect(userMessage(new ApiError("Dates", 422, "subevent_season_dates"))).toBe(ERROR_TEXTS.subevent_season_dates);
   });
 
   it("keeps the client's own Russian text and hides a client defect", () => {

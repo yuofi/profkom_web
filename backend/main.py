@@ -445,7 +445,7 @@ class SeasonPatchIn(Command):
     title: Optional[str] = None
     starts_at: Optional[str] = None
     ends_at: Optional[str] = None
-    reason: Optional[str] = None
+    reason: str
 
 
 class SeasonRevisionIn(Command):
@@ -550,6 +550,7 @@ class SubeventPatchIn(Command):
 
 class SubeventOut(BaseModel):
     event_title: str = ""
+    event_closed: bool = False
     starts_at: Optional[str] = None
     ends_at: Optional[str] = None
     all_day: bool = False
@@ -585,15 +586,16 @@ class BlockLeaderIn(Command):
 
 
 class MeetingIn(Command):
-    expected_revision: Optional[int] = None
+    expected_revision: Optional[int] = Field(default=None, ge=1, strict=True)
+    expected_meeting_id: Optional[str] = Field(default=None, min_length=1)
     title: str
     starts_at: str
     join_url: str
 
 
 class MeetingDeleteIn(Command):
-    """Optional for older clients; when sent, a changed announcement is refused with 409."""
-    expected_revision: Optional[int] = None
+    expected_revision: int = Field(ge=1, strict=True)
+    expected_meeting_id: str = Field(min_length=1)
 
 
 class MeetingOut(BaseModel):
@@ -721,6 +723,15 @@ class TaskRosterIn(Command):
 
 class TaskMoveIn(TaskRosterIn):
     queue_id: str
+    reason: str | None = None
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def optional_reason(cls, value):
+        # A blank optional field is missing. Only a change of season requires it.
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 class TaskMoveTargetOut(BaseModel):
@@ -729,6 +740,7 @@ class TaskMoveTargetOut(BaseModel):
     name: str
     scope_title: str | None
     season_title: str | None
+    requires_reason: bool
 
 
 class TaskResultIn(Command):
@@ -1247,6 +1259,10 @@ class CommentCreateIn(CommentIn):
         return None if value is None else canonical_key(value)
 
 
+class CommentEditIn(CommentIn):
+    expected_revision: int = Field(ge=1, strict=True)
+
+
 class CommentChecklistIn(Command):
     expected_body: str = Field(max_length=1000000, description="The comment body the mark was made on; another current body is 409 comment_changed.")
     offset: int = Field(ge=0, le=2000000, description="Position of the [ ]/[x] mark in the body, in UTF-16 code units (a JavaScript string index).")
@@ -1255,6 +1271,7 @@ class CommentChecklistIn(Command):
 
 class CommentOut(BaseModel):
     comment_id: str
+    revision: int
     task_id: str
     author: UserRefOut
     content: RichTextSchema
@@ -1759,7 +1776,8 @@ def get_profile(user_id: int, cur: User = Depends(get_current_user)):
     user = db.get_user(user_id)
     contact = db.get_contact(user_id)
     # A row without contacts is no participant: the same answer as a missing one (A-DIR-16).
-    if not user or user.account_state!="active" or not contact or user.is_service:
+    if (not user or user.account_state != "active" or user.banned or not contact
+            or not contact.in_profcom or user.is_service):
         raise HTTPException(404, "User not found")
     return ProfileOut(
         **{
@@ -2463,6 +2481,7 @@ def _to_merit_out(m) -> MeritOut:
 def _to_comment_out(c, mentioned_users=None) -> CommentOut:
     return CommentOut(
         comment_id=c.comment_id,
+        revision=c.revision,
         task_id=c.task_id,
         author=_to_user_ref_out(c.author),
         content=RichTextSchema(format=c.content.format, body=c.content.body),
@@ -2977,18 +2996,18 @@ def set_event_meeting(event_id: str, payload: MeetingIn, cur: User = Depends(get
         raise HTTPException(404, "Event not found")
     if not access.allowed(cur.user_id, "event.meeting.edit", "event", event_id):
         raise HTTPException(403, "Forbidden")
-    m = db.set_meeting("event", event_id, payload.title, payload.starts_at, payload.join_url, payload.expected_revision)
+    m = db.set_meeting("event", event_id, payload.title, payload.starts_at, payload.join_url, payload.expected_revision, payload.expected_meeting_id)
     return _to_meeting_out(m)
 
 
 @router.delete("/events/{event_id}/meeting")
-def delete_event_meeting(event_id: str, payload: Optional[MeetingDeleteIn] = None, cur: User = Depends(get_current_user)):
+def delete_event_meeting(event_id: str, payload: MeetingDeleteIn, cur: User = Depends(get_current_user)):
     ev = db.get_event(event_id)
     if not ev:
         raise HTTPException(404, "Event not found")
     if not access.allowed(cur.user_id, "event.meeting.edit", "event", event_id):
         raise HTTPException(403, "Forbidden")
-    db.delete_meeting("event", event_id, payload.expected_revision if payload else None)
+    db.delete_meeting("event", event_id, payload.expected_revision, payload.expected_meeting_id)
     return {"status": "deleted"}
 
 
@@ -3045,18 +3064,18 @@ def set_subevent_meeting(subevent_id: str, payload: MeetingIn, cur: User = Depen
         raise HTTPException(404, "Subevent not found")
     if not access.allowed(cur.user_id, "subevent.meeting.edit", "subevent", subevent_id):
         raise HTTPException(403, "Forbidden")
-    m = db.set_meeting("subevent", subevent_id, payload.title, payload.starts_at, payload.join_url, payload.expected_revision)
+    m = db.set_meeting("subevent", subevent_id, payload.title, payload.starts_at, payload.join_url, payload.expected_revision, payload.expected_meeting_id)
     return _to_meeting_out(m)
 
 
 @router.delete("/subevents/{subevent_id}/meeting")
-def delete_subevent_meeting(subevent_id: str, payload: Optional[MeetingDeleteIn] = None, cur: User = Depends(get_current_user)):
+def delete_subevent_meeting(subevent_id: str, payload: MeetingDeleteIn, cur: User = Depends(get_current_user)):
     sub = db.get_subevent(subevent_id)
     if not sub:
         raise HTTPException(404, "Subevent not found")
     if not access.allowed(cur.user_id, "subevent.meeting.edit", "subevent", subevent_id):
         raise HTTPException(403, "Forbidden")
-    db.delete_meeting("subevent", subevent_id, payload.expected_revision if payload else None)
+    db.delete_meeting("subevent", subevent_id, payload.expected_revision, payload.expected_meeting_id)
     return {"status": "deleted"}
 
 
@@ -3224,6 +3243,8 @@ def list_tasks(
     scope_kind: Optional[Literal["block", "subevent", "event", "chair"]] = None,
     scope_id: Optional[str] = None,
     mine: bool = False,
+    watching: bool = False,
+    live_only: bool = False,
     status: Optional[Literal["open", "in_progress", "completed", "closed", "assigned", "help_required", "submitted", "accepted", "needs_revision", "not_completed", "cancelled"]] = None,
     q: str = Query("", max_length=200),
     unfinished: bool = False,
@@ -3246,7 +3267,7 @@ def list_tasks(
     # include_facets=false omits scopes/assignees; GET /tasks/facets returns them alone.
     # exclude_kkr_control=true leaves out managed KKR control epics, which keep no accounting of their own.
     return task_page(cur.user_id, queue_id=queue_id,season_id=season_id, scope_kind=scope_kind,
-        scope_id=scope_id, mine=mine, status=status, q=q, unfinished=unfinished,
+        scope_id=scope_id, mine=mine, watching=watching, live_only=live_only, status=status, q=q, unfinished=unfinished,
         overdue=overdue, assignee_user_id=assignee_user_id, sort=sort, order=order,
         task_type=task_type,priority=priority,favorite=favorite,date_from=date_from,date_to=date_to,
         cursor=cursor, limit=limit, converter=_to_task_public_out, include_facets=include_facets,
@@ -3305,7 +3326,7 @@ def task_move_targets(task_id: str, cur: User = Depends(get_current_user)):
 @router.post("/tasks/{task_id}/move", response_model=TaskPublicOut)
 def move_task(task_id: str, payload: TaskMoveIn, cur: User = Depends(get_current_user)):
     from task_moves import move
-    result = _to_task_public_out(move(task_id, cur.user_id, payload.queue_id, payload.expected_revision))
+    result = _to_task_public_out(move(task_id, cur.user_id, payload.queue_id, payload.expected_revision, payload.reason))
     result.chat_announcement = task_chat.task_summary(task_id, cur.user_id)
     return result
 
@@ -3841,10 +3862,12 @@ def create_task_comment(task_id: str, payload: CommentCreateIn, cur: User = Depe
 
 
 @router.patch("/comments/{comment_id}", response_model=CommentOut)
-def patch_comment(comment_id: str, payload: CommentIn, cur: User = Depends(get_current_user)):
+def patch_comment(comment_id: str, payload: CommentEditIn, cur: User = Depends(get_current_user)):
     with db.atomic():
         c = db.patch_comment(
             comment_id=comment_id,
+            expected_revision=payload.expected_revision,
+            mentioned_user_ids=tuple(payload.mentioned_user_ids),
             content={"format":"markdown","body":_to_rich_text_body(payload.content)},
             user_id=cur.user_id,
             file_ids=payload.file_ids,

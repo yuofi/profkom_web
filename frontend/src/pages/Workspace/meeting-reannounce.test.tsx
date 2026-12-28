@@ -46,3 +46,26 @@ it("a removed meeting can be announced again after own edits of the old one (EV-
   await announce("Новый созвон, уточнено");
   expect(mock.state.meetings.find(item => item.owner_id === event.event_id)!.revision).toBe(2);
 });
+
+it("a stale edit cannot replace another announcement with the same revision", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const event = mock.state.events[0];
+  mock.state.meetings = mock.state.meetings.filter(item => item.owner_id !== event.event_id);
+  page = await mountWorkspace(
+    <Routes><Route path="/meetings/:kind/:id" element={<MeetingPage />} /></Routes>,
+    { path: `/meetings/event/${event.event_id}` },
+  );
+  await waitForPage(page, () => text().includes("Созвон пока не назначен."));
+  await announce("Первая встреча");
+  const form = announceForm();
+  await change(field(form, "title"), "Черновик");
+  const first = mock.state.meetings.find(item => item.owner_id === event.event_id)!;
+  const replacement = { ...first, meeting_id: "replacement", title: "Новая встреча" };
+  mock.state.meetings = mock.state.meetings.map(item => item === first ? replacement : item);
+  await submit(form);
+  await waitForPage(page, () => text().includes("Новая встреча") || !!alert());
+  expect(mock.state.meetings.find(item => item.owner_id === event.event_id)).toMatchObject({
+    meeting_id: "replacement", revision: 1, title: "Новая встреча",
+  });
+  expect(field(announceForm(), "title").value).toBe("Черновик");
+});

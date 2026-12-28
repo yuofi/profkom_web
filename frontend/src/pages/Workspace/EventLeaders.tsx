@@ -6,18 +6,22 @@ import { Glyph, Loading } from "../../components/Workspace/WorkspaceUI";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { ids } from "../../components/Workspace/formValues";
 import { eventsApi } from "../../utils/api/events.api";
-import type { Leader } from "../../utils/api/contract";
+import type { Leader, UserRef } from "../../utils/api/contract";
 import { can } from "../../utils/session";
 import { usePeopleOptions, useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
 import s from "../../components/Workspace/Workspace.module.css";
 import e from "./EventEditor.module.css";
 
-/** One leader's deputies; the command carries the leader's own revision. The directory loads with the form. */
-export function DeputiesForm({ leader, onSaved }: { leader: Leader; onSaved?: () => void }) {
-  const people = usePeopleOptions({ includeNonMembers: true }),
+/** Block deputies must already be members. Event leaders may select other active accounts. */
+export function DeputiesForm({ leader, members, onSaved }: { leader: Leader; members?: UserRef[]; onSaved?: () => void }) {
+  const people = usePeopleOptions({ includeNonMembers: true, enabled: !members }),
     { perform, refresh } = useWorkspaceActions();
-  if (people.isLoading) return <Loading />;
+  if (!members && people.isLoading) return <Loading />;
+  const options = members
+    ? members.filter(user => user.user_id !== null)
+        .map(user => ({ value: String(user.user_id), label: user.display_name, user }))
+    : people.options;
   return (
     <ActionForm
       revision={leader.revision}
@@ -28,7 +32,7 @@ export function DeputiesForm({ leader, onSaved }: { leader: Leader; onSaved?: ()
           label: "До двух заместителей",
           type: "multi",
           value: leader.deputy_user_ids.map(String),
-          options: people.options.filter((p) => p.value !== String(leader.user.user_id)),
+          options: options.filter((p) => p.value !== String(leader.user.user_id)),
         },
       ]}
       onSubmit={async (values, revision) => {

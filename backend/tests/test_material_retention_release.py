@@ -34,7 +34,7 @@ def test_trash_timestamp_restore_and_legacy_unknown_never_expire(client, superus
         assert session.get(MaterialORM, mid)
 
 
-def test_exact_calendar_anniversary_and_expired_restore_refused(client, superuser):
+def test_anniversary_enables_purge_but_restore_remains_possible_until_purged(client, superuser):
     assert expires_at('2024-02-29T14:00:00Z') == datetime(2025, 2, 28, 14, tzinfo=timezone.utc)
     mid = material(client, superuser)
     with db._session() as session:
@@ -44,7 +44,11 @@ def test_exact_calendar_anniversary_and_expired_restore_refused(client, superuse
         session.commit()
     assert purge_expired(datetime(2025, 2, 28, 13, 59, tzinfo=timezone.utc))['material_ids'] == []
     assert purge_expired(datetime(2025, 2, 28, 14, tzinfo=timezone.utc))['material_ids'] == [mid]
-    assert client.post('/api/materials/' + mid + '/restore', headers=superuser.headers, json=dict(expected_revision=revision)).status_code == 404
+    restored = client.post('/api/materials/' + mid + '/restore', headers=superuser.headers,
+                           json=dict(expected_revision=revision))
+    assert restored.status_code == 200
+    assert purge_expired(dry_run=False)['material_ids'] == []
+    assert client.get('/api/materials/' + mid, headers=superuser.headers).status_code == 200
 
 
 def test_a_legacy_avatar_reference_prevents_queuing_its_shared_material_object(client, superuser, make_user):
@@ -77,6 +81,8 @@ def test_purge_is_atomic_metadata_and_queue_preserves_shared_bytes_and_legacy_no
         assert session.query(ObjectDeletionORM).count() == 0
     purge_expired(dry_run=False)
     purge_expired(dry_run=False)
+    assert client.post('/api/materials/' + mid + '/restore', headers=superuser.headers,
+                       json=dict(expected_revision=3)).status_code == 404
     with db._session() as session:
         assert session.get(MaterialORM, mid) is None and session.get(GuideORM, gid) is None
         assert session.get(FileRecordORM, 'file-owned') is None and session.get(FileRecordORM, 'file-shared')

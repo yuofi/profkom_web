@@ -41,10 +41,16 @@ export function TaskSeasonParameter({ task }: { task: Task }) {
     enabled: correctionAllowed && task.scope.kind === "subevent",
   });
   const season = seasons.data?.items.find((item) => item.season_id === task.season_id);
+  const eventLocked = season?.state === "closed" || can(subevent.data, "event_read_only");
+  const seasonHint = season?.state === "closed"
+    ? "Сезон закрыт. Перенести мероприятие и его задачи нельзя."
+    : can(subevent.data, "event_read_only")
+      ? "Чтобы изменить сезон, сначала откройте мероприятие снова."
+      : SUBEVENT_SEASON_HINT;
   // The hint is the links' tooltip (D-03); it stays their description and shows on a touch screen.
   const hint =
     correctionAllowed && task.scope.kind === "subevent"
-      ? { title: SUBEVENT_SEASON_HINT, "aria-describedby": hintId }
+      ? { title: seasonHint, "aria-describedby": hintId }
       : {};
   return (
     <div>
@@ -54,7 +60,7 @@ export function TaskSeasonParameter({ task }: { task: Task }) {
           <Link to={getSeasonRoute(task.season_id)} {...hint}>
             {season?.title ?? "Открыть сезон"}
           </Link>
-        ) : task.scope.kind === "block" ? (
+        ) : task.scope.kind === "block" && task.task_type !== "backlog" ? (
           <span className={s.missingSeason}>Укажите сезон до закрытия</span>
         ) : (
           <span>Без сезона</span>
@@ -76,12 +82,12 @@ export function TaskSeasonParameter({ task }: { task: Task }) {
         {correctionAllowed && task.scope.kind === "subevent" && (
           <div className={s.seasonContext}>
             <p id={hintId} className={s.seasonHint}>
-              {SUBEVENT_SEASON_HINT}
+              {seasonHint}
             </p>
             <QueryState loading={subevent.isLoading} error={subevent.error}>
               {subevent.data && (
                 <Link to={getEventRoute(subevent.data.event_id)} {...hint}>
-                  Изменить сезон мероприятия
+                  {eventLocked ? "К мероприятию" : "Изменить сезон мероприятия"}
                 </Link>
               )}
             </QueryState>

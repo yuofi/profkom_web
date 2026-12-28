@@ -1,6 +1,9 @@
+import { moscowInput, seasonLimit, toTaskDateUtc } from "../utils/dates";
+import { meritDateError } from "../utils/meritDates";
 import { isFeedbackQueue, isReservedQueue } from "../utils/feedbackQueues";
 /** Development/test transport. Synthetic state is discarded on reload; no KKR calculations. */
 import { guideCollection } from "./guideCollection";
+import { KKR_GUIDE_MATERIAL_ID, kkrPracticeRoles } from "../components/Workspace/siteTourLaunch";
 import { publicStatus } from "../pages/Workspace/trackerStatus";
 import axios, { type AxiosRequestConfig } from "axios";
 import MockAdapter from "axios-mock-adapter";
@@ -13,7 +16,7 @@ import { meritJournalMock } from "./meritJournal";
 import { blockLifecycleMock } from "./blockLifecycle";
 import { normalizeTelegram, normalizeVk, registrationFieldsSchema } from "../utils/contactFields";
 import { criteriaFactors, criteriaKeys } from "../utils/kkrCriteria";
-import type { BlockKkr, BlockKkrPerson } from "../utils/api/kkr.api";
+import type { AccountingSave, BlockKkr, BlockKkrPerson } from "../utils/api/kkr.api";
 import {
   emptyCriteria,
   richText,
@@ -94,6 +97,22 @@ const publicSubmission = (text: unknown) =>
     ? (text as ReturnType<typeof richText>)
     : richText(String(text ?? ""));
 
+const afterEnd = (end: string, ...dates: (string | null | undefined)[]) =>
+  dates.some(date => date && Date.parse(date) > seasonLimit(end));
+
+const savedMeritIssue = (merits: Merit[], season: Pick<Season, "starts_at" | "ends_at">) => {
+  const outside = merits.find(merit => meritDateError(merit, season));
+  if (outside) return fail(422, "merit_season_dates", "Проверьте даты работы", { subject: outside.title });
+};
+
+const eventAfterEnd = (end: string, event: Event | Subevent) => {
+  const last = event.ends_at ?? event.starts_at;
+  const finish = event.all_day && last
+    ? toTaskDateUtc(moscowInput(last).slice(0, 10), true, true)
+    : event.ends_at;
+  return afterEnd(end, event.starts_at, finish);
+};
+
 export function installMockTransport(
   role: MockRole = "organizer",
   options: {
@@ -107,12 +126,12 @@ export function installMockTransport(
   const state = createFixtures(role);
   const blockLifecycle = blockLifecycleMock(state, role);
   const blockRequestIntake = { paused: false, revision: 1, can_manage: role === "hr" };
-  const commentMentionIds = (body: string) => {
+  const commentLinks = (body: string) => {
     const prose = body.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, "").replace(/^(?: {4}|\t).*$/gm, "").replace(/(`+)[\s\S]*?\1(?!`)/g, "");
-    return new Set([...prose.matchAll(/(?<!!|\\)\[(?:\\.|[^\]\\\n])*\]\(\/contacts\/([1-9][0-9]*)\)/g)].map(match => Number(match[1])));
+    return [...prose.matchAll(/(?<!!|\\)\[(?:\\.|[^\]\\\n])*\]\(\/contacts\/([1-9][0-9]*)\)/g)];
   };
   const commentMentions = (body: string) => {
-    const ids = commentMentionIds(body);
+    const ids = new Set(commentLinks(body).map(match => Number(match[1])));
     return clone(state.people.filter(person => person.user_id !== null && ids.has(person.user_id)));
   };
   /** A comment as the reader sees it. Like tracker.can_comment on the server: every reader of its
@@ -169,6 +188,7 @@ export function installMockTransport(
     return result;
   };
   const accountingComments = new Map<string, string>();
+  const historicalTasks = new Set<string>();
   const taskInputs = new Map<string, TaskInputs>([
     [state.inputs.task_id, state.inputs],
   ]);
@@ -177,10 +197,14 @@ export function installMockTransport(
   const materialChair = () => state.chair || role === "chair-deputy" || state.session.service_account;
   const leadsTeam = (leader: Block["master"]) =>
     leader?.user.user_id === state.session.user_id || !!leader?.deputy_user_ids.includes(state.session.user_id);
+  const activeEvent = (event: Event) =>
+    state.seasons.some((season) => season.season_id === event.season_id && season.state !== "closed");
   const readsLeadershipMaterials = () => materialChair() ||
     state.blocks.some(block => !block.archived_at && leadsTeam(block.master)) ||
-    state.events.some(event => event.leaders.some(leadsTeam)) ||
-    state.subevents.some(subevent => subevent.leaders.some(leadsTeam));
+    state.events.some(event => activeEvent(event) && (
+      event.leaders.some(leadsTeam) ||
+      state.subevents.some(sub => sub.event_id === event.event_id && sub.leaders.some(leadsTeam))
+    ));
   const materialOwner = (material: Material) => state.blocks.find(block => block.block_id === material.owner_block_id);
   const materialCapabilities = (material: Material) => {
     const assigned = material.editor_user_ids?.includes(state.session.user_id);
@@ -188,7 +212,7 @@ export function installMockTransport(
     const owner = materialOwner(material);
     const leadsOwner = !!owner && !owner.archived_at && leadsTeam(owner.master);
     if (material.audience === "leadership" && !readsLeadershipMaterials() ||
-        guide && !materialChair() && !leadsOwner && !assigned) {
+        guide && !materialChair() && (owner?.archived_at || (!leadsOwner && !assigned))) {
       return material.capabilities.filter(capability => !materialWriteCapabilities.includes(capability));
     }
     if (leadsOwner || assigned) {
@@ -199,10 +223,12 @@ export function installMockTransport(
   const readsMaterial = (material: Material) => {
     if (materialCapabilities(material).includes("edit_material")) return true;
     if (!material.published_content) return !!materialChair();
+    if (material.material_id === KKR_GUIDE_MATERIAL_ID && kkrPracticeRoles(state.session).length) return true;
     if (material.audience === "leadership") return readsLeadershipMaterials();
     if (material.kind !== "guide" || !material.owner_block_id || material.audience === "everyone") return true;
     const owner = materialOwner(material);
-    return !!(materialChair() || owner?.members.some(member => member.user.user_id === state.session.user_id));
+    return !!(materialChair() || leadsTeam(owner?.master ?? null) ||
+      owner?.members.some(member => member.user.user_id === state.session.user_id));
   };
   const snapshot = (r: Report): ReportVersion => ({
     report_id: r.report_id,
@@ -250,13 +276,15 @@ export function installMockTransport(
       },
     ]),
   );
-  // The chair archives everybody except the chair (PE-01: a per-target capability).
-  const categoryRead = (item: { user_id: number; capabilities: string[] }) => ({ ...clone(item), capabilities: [...item.capabilities, ...(state.chair && item.user_id !== leadership.chair.user_id ? ["archive_account"] : [])] });
+  const canArchive = (uid: number) => state.session.capabilities.includes("archive_account")
+    && uid !== leadership.chair.user_id
+    && (state.chair || (uid !== state.session.user_id && !leadership.deputies.some(person => person.user_id === uid)));
+  const categoryRead = (item: { user_id: number; capabilities: string[] }) => ({ ...clone(item), capabilities: [...item.capabilities, ...(canArchive(item.user_id) ? ["archive_account"] : [])] });
   const queueApplication = {
     ...clone(state.registration),
     user_id: 105,
     status: "pending" as typeof state.registration.status,
-    capabilities: ["reset_registration_limit"],
+    capabilities: ["approve_registration", "reject_registration", "reset_registration_limit"],
     fields: { ...clone(state.registration.fields), patronymic: null, no_patronymic: true },
     // A ready application: the applicant has linked the bot (stage 2).
     bot_link: { state: "ok" as BotLinkState, vk_user_id: mockVkId(105) } as typeof state.registration.bot_link,
@@ -363,6 +391,22 @@ export function installMockTransport(
           : []),
     ];
   };
+  const isProfcomMember = (uid: number | null) =>
+    uid === state.session.user_id ? state.profile.in_profcom : true;
+  const approveOpenRequest = (blockId: string, uid: number, stage: "manual" | "master_assignment") => {
+    const pending = state.requests.find(r => r.block_id === blockId && r.user.user_id === uid &&
+      (r.state === "pending_hr" || r.state === "pending_block"));
+    if (!pending) return;
+    pending.state = "approved";
+    pending.revision++;
+    pending.capabilities = [];
+    pending.substitute_available_at = null;
+    pending.decided_at = options.now ?? mockNow;
+    const actor = state.session.service_account
+      ? { user_id: null, display_name: "Сервисный аккаунт", avatar_url: null }
+      : clone(state.user);
+    pending.approvals.push({ stage, actor, at: pending.decided_at, substitute: false });
+  };
   const visibleReport = (report: Report) => {
     const r = clone(report);
     r.owner_title = (report.owner_kind === "event" ? state.events.find(event => event.event_id === report.owner_id)?.title : state.subevents.find(sub => sub.subevent_id === report.owner_id)?.title) ?? "";
@@ -386,7 +430,45 @@ export function installMockTransport(
               l.deputy_user_ids.includes(state.session.user_id),
           )),
     );
+  const chairTeam = role === "chair" || role === "chair-deputy";
+  const seasonClosed = (event: Event) => state.seasons.some(s => s.season_id === event.season_id && s.state === "closed");
+  const eventFor = (scope: { kind: string; id: string }) => {
+    const id = scope.kind === "event" ? scope.id : scope.kind === "subevent"
+      ? state.subevents.find(sub => sub.subevent_id === scope.id)?.event_id : undefined;
+    return id ? state.events.find(event => event.event_id === id) : undefined;
+  };
+  const closedEvent = () => fail(403, "forbidden", "Мероприятие закрыто");
+  const duplicateSeries = () => fail(409, "subevent_series_used", "Серия уже занята");
+  const parentOf = (item: Event | Subevent) =>
+    "season_id" in item ? item : state.events.find(event => event.event_id === item.event_id);
+  const eventView = <T extends Event | Subevent>(source: T): T => {
+    const item = clone(source);
+    const event = parentOf(item);
+    if (!event) return item;
+    const archived = seasonClosed(event);
+    if ("subevent_id" in item) item.event_closed = !!event.is_closed;
+    if (archived) item.capabilities = item.capabilities.filter(c => c === "view_event_kkr");
+    else {
+      if (item.capabilities.includes("create_task") && !item.capabilities.includes("view_tasks"))
+        item.capabilities.push("view_tasks");
+      if (event.is_closed) {
+        const restricted = ["create_task", "create_subevent"];
+        restricted.push("edit_meeting", "delete_meeting", "manage_chat", "edit_event", "edit_subevent", "manage_leaders", "manage_deputies",
+          "manage_organizers", "assign_subevent_hr", "create_volunteer_merit", "create_head_merit");
+        item.capabilities = [...item.capabilities.filter(c => !restricted.includes(c)), "event_read_only"];
+      }
+      if (chairTeam && "season_id" in item && item.capabilities.some(c => c === "close_event" || c === "reopen_event")) {
+        item.capabilities = item.capabilities.filter(c => c !== "close_event" && c !== "reopen_event");
+        item.capabilities.push(event.is_closed ? "reopen_event" : "close_event");
+      }
+    }
+    if (archived || event.is_closed) {
+      for (const leader of item.leaders) leader.capabilities = leader.capabilities.filter(c => c !== "manage_deputies");
+    }
+    return item;
+  };
   const publicSubevent = (sub: Subevent): Subevent => {
+    sub = eventView(sub);
     const working = readsSubevent(sub.subevent_id) || sub.hr?.user_id === state.session.user_id;
     return { ...clone(sub), event_title: state.events.find(event => event.event_id === sub.event_id)?.title ?? "", starts_at: sub.starts_at ?? null, ends_at: sub.ends_at ?? null,
       announcement: sub.announcement ?? richText(""), all_day: sub.all_day ?? false, working_access: working,
@@ -435,12 +517,15 @@ export function installMockTransport(
     const eventLead = (id: string) => state.events.some(event => event.event_id === id && leads(event.leaders));
     return [
       ...(all ? [{ kind: "chair" as const, id: "chair", title: "Председатель" }] : []),
-      ...state.events.filter(event => all || leads(event.leaders)).map(event => ({ kind: "event" as const, id: event.event_id, title: event.title })),
+      ...state.events.filter(event => !event.is_closed && !seasonClosed(event) && (all || leads(event.leaders))).map(event => ({ kind: "event" as const, id: event.event_id, title: event.title })),
       ...state.blocks.filter(block => !block.archived_at && (all || block.master && leads([block.master]))).map(block => ({ kind: "block" as const, id: block.block_id, title: block.name })),
-      ...state.subevents.filter(subevent => all || leads(subevent.leaders) || eventLead(subevent.event_id)).map(subevent => ({ kind: "subevent" as const, id: subevent.subevent_id, title: subevent.title })),
+      ...state.subevents.filter(sub => state.events.some(event => event.event_id === sub.event_id && !event.is_closed && !seasonClosed(event))
+        && (all || leads(sub.leaders) || eventLead(sub.event_id))).map(sub => ({ kind: "subevent" as const, id: sub.subevent_id, title: sub.title })),
     ];
   };
-  const readsQueue = (queue: TaskQueue) => trackerAdmin || queue.owner?.user_id === state.session.user_id || queueRequests.some(r => r.queue_id === queue.queue_id && r.user.user_id === state.session.user_id && r.status === "approved") || (!queue.scope || readsScopeTask({ scope: queue.scope } as Task)) && !queue.is_private;
+  const ownsQueue = (queue?: TaskQueue, uid = state.session.user_id) =>
+    !!queue && (queue.owners?.some(person => person.user_id === uid) ?? (queue.owner?.user_id === uid));
+  const readsQueue = (queue: TaskQueue) => trackerAdmin || ownsQueue(queue) || queueRequests.some(r => r.queue_id === queue.queue_id && r.user.user_id === state.session.user_id && r.status === "approved") || (!queue.scope || readsScopeTask({ scope: queue.scope } as Task)) && !queue.is_private;
   const readsTask = (task: Task) => !!taskGrants.get(task.task_id)?.has(state.session.user_id) || (task.queue && state.queues.some(q => q.queue_id === task.queue!.queue_id) ? readsQueue(state.queues.find(q => q.queue_id === task.queue!.queue_id)!) : trackerAdmin || readsScopeTask(task));
   /** The queue's team, its event season and the creation rule of POST /tasks (owner 2026-11-08, В8). */
   const queuePlace = (queue: TaskQueue): Pick<TaskQueue, "scope_title" | "season" | "task_creation"> => {
@@ -454,14 +539,29 @@ export function installMockTransport(
     const event = state.events.find(item => item.event_id === (scope.kind === "event" ? scope.id : sub?.event_id)), season = state.seasons.find(item => item.season_id === event?.season_id);
     const title = scope.kind === "event" ? event?.title : sub?.title;
     if (!title || !season) return place(title ?? null, null, "team_missing");
-    return place(title, { season_id: season.season_id, title: season.title, state: season.state }, season.state === "summarizing" ? "season_summarizing" : season.state === "closed" ? "season_closed" : null);
+    return place(title, { season_id: season.season_id, title: season.title, state: season.state },
+      season.state === "closed" ? "season_closed" : event?.is_closed ? "event_closed"
+        : season.state === "summarizing" ? "season_summarizing" : null);
   };
   const visibleQueue = (queue: TaskQueue, includeAssignable = true): TaskQueue => {
     const own = queueRequests.filter(r => r.queue_id === queue.queue_id && r.user.user_id === state.session.user_id).at(-1);
     const access_request_status = own?.status === "revoked" ? null : own?.status ?? null;
-    if (!readsQueue(queue)) return { queue_id: queue.queue_id, name: queue.name, key: queue.key, access: "locked", capabilities: access_request_status === "pending" ? ["cancel_queue_access_request"] : [], can_request_access: access_request_status !== "pending", access_request_status, access_request_id: own?.request_id ?? null, access_request_revision: own?.revision ?? null };
+    const frozen = queue.scope && eventFor(queue.scope)?.is_closed;
+    if (!readsQueue(queue)) return { queue_id: queue.queue_id, name: queue.name, key: queue.key, access: "locked", capabilities: !frozen && access_request_status === "pending" ? ["cancel_queue_access_request"] : [], can_request_access: !frozen && access_request_status !== "pending", access_request_status, access_request_id: own?.request_id ?? null, access_request_revision: own?.revision ?? null };
     const result: TaskQueue = { ...clone(queue), access: "granted", can_request_access: false, access_request_status, capabilities: [...new Set([...queue.capabilities, "create_task"])], ...((state.manager || queue.key === "TRAIN") && queue.scope ? { assignable_users: clone(state.people), capabilities: [...new Set([...queue.capabilities, "create_task", "assign_task_others"])] } : {}), ...queuePlace(queue) };
-    if (!includeAssignable) delete result.assignable_users;
+    if (queue.owners && !isFeedbackQueue(queue.key) && queue.key !== "KKR") {
+      const managed = result.capabilities.filter(cap => cap !== "manage_queue" && cap !== "view_queue_requests");
+      result.capabilities = ownsQueue(queue) ? [...managed, "manage_queue", "view_queue_requests"] : managed;
+    }
+    if (isFeedbackQueue(queue.key)) {
+      result.capabilities = result.capabilities.filter(cap => cap !== "create_task" && cap !== "assign_task_others");
+      delete result.assignable_users;
+    } else if (!includeAssignable) delete result.assignable_users;
+    if (frozen) {
+      result.capabilities = result.capabilities.filter(cap => cap === "view_queue_requests");
+      result.task_creation = null;
+      delete result.assignable_users;
+    }
     return result;
   };
   /** The refusal of a queue the reader may not open: its read and its task list say the same. */
@@ -475,7 +575,69 @@ export function installMockTransport(
       ? ["transfer_chair", "manage_chair_deputies"]
       : [],
   };
+  function teamOwners(kind: string, scopeId: string) {
+    if (kind === "chair") return [leadership.chair];
+    const master = kind === "block" && state.blocks.find(block => block.block_id === scopeId)?.master;
+    if (master) return [master.user];
+    const leaders = kind === "subevent"
+      ? state.subevents.find(item => item.subevent_id === scopeId)?.leaders
+      : state.events.find(item => kind === "event" && item.event_id === scopeId)?.leaders;
+    if (leaders?.length) return leaders.map(row => row.user).sort((a, b) => Number(a.user_id) - Number(b.user_id));
+    return [state.blocks.find(block => block.is_hr && !block.archived_at && block.master)?.master?.user ?? leadership.chair];
+  }
+  function syncTeamOwners(kind?: string, scopeId?: string) {
+    for (const queue of state.queues) {
+      const scope = queue.scope;
+      if (!scope || isFeedbackQueue(queue.key) || queue.key === "KKR") continue;
+      if (kind && (scope.kind !== kind || (scopeId && scope.id !== scopeId))) continue;
+      const owners = teamOwners(scope.kind, scope.id);
+      if (owners[0].user_id !== queue.owner?.user_id) queue.revision = (queue.revision ?? 1) + 1;
+      queue.owners = clone(owners);
+      queue.owner = queue.owners[0];
+    }
+  }
   const id = (prefix: string) => `${prefix}-${++sequence}`;
+  const mentionSources = new Map<string, Set<string>>();
+  function syncMentions(task: Task, comment: Comment, recipients: number[], body?: string) {
+    const linked = new Map<string, number>();
+    if (body !== undefined) {
+      for (const [token] of commentLinks(body)) linked.set(token, (linked.get(token) ?? 0) + 1);
+    }
+    const removed = new Set<number>();
+    for (const [token, uid] of commentLinks(comment.content.body)) {
+      const remaining = linked.get(token) ?? 0;
+      if (remaining === 0) removed.add(Number(uid));
+      else linked.set(token, remaining - 1);
+    }
+    const retained = new Set(commentLinks(comment.content.body).map(match => Number(match[1])));
+    for (const row of mentionRequests) {
+      if (row.task_id !== task.task_id || row.status !== "pending") continue;
+      const sources = mentionSources.get(row.request_id), uid = row.target?.user_id;
+      if (!sources?.has(comment.comment_id) || !uid || recipients.includes(uid)) continue;
+      if (body === comment.content.body || (body !== undefined && retained.has(uid) && !removed.has(uid))) continue;
+      sources.delete(comment.comment_id);
+      if (row.comment_id !== comment.comment_id) continue;
+      row.revision++;
+      const next = sources.values().next().value;
+      if (next) row.comment_id = next;
+      else { row.status = "cancelled"; row.capabilities = []; }
+    }
+    for (const uid of new Set(recipients)) {
+      if (taskGrants.get(task.task_id)?.has(uid)) continue;
+      let row = mentionRequests.find(entry => entry.task_id === task.task_id && entry.target?.user_id === uid && entry.status === "pending");
+      if (!row) {
+        row = {
+          request_id: id("mention"), task_id: task.task_id, task_key: task.task_key ?? null,
+          target: clone(state.people.find(person => person.user_id === uid)!), requested_by: clone(state.user),
+          comment_id: comment.comment_id, status: "pending", created_at: mockNow, revision: 1,
+          capabilities: ["approve_task_mention", "reject_task_mention"],
+        };
+        mentionRequests.push(row);
+        mentionSources.set(row.request_id, new Set());
+      }
+      mentionSources.get(row.request_id)!.add(comment.comment_id);
+    }
+  }
   const changed = <T extends { revision: number }>(item: T) => {
     item.revision++;
     return [200, clone(item)] as Reply;
@@ -512,6 +674,10 @@ export function installMockTransport(
     for (const owner of owners) if (!state.reports.some(report => report.owner_kind === owner.kind && report.owner_id === owner.id && report.kind === "final" && report.state === "published")) blockers.push({ kind: "missing_final_report", owner_kind: owner.kind, owner_id: owner.id, title: owner.title, subject: owner.title });
     return blockers;
   };
+  const liveSeason = (id?: string | null) => !id || state.seasons.some(season => season.season_id === id && season.state !== "closed");
+  const personalTask = (task: Task, watching: boolean) =>
+    (task.assignees ?? task.assignments.map(row => row.assignee)).some(person => person.user_id === state.session.user_id) ||
+    (watching && !!task.watchers?.some(person => person.user_id === state.session.user_id));
   const filter = <T extends { season_id?: string | null }>(items: T[], url: URL) =>
     url.searchParams.get("season_id")
       ? items.filter((x) => x.season_id === url.searchParams.get("season_id"))
@@ -519,15 +685,25 @@ export function installMockTransport(
   // Like the server: a reader without a manager's rights reads the merits of the scopes where a role grants `view_merits`.
   const readsMerit = (merit: Merit) => !!state.session.assignments?.some((a) => a.capabilities?.includes("view_merits") && (a.scope_kind === "event" ? merit.event_id === a.scope_id : merit.scope?.kind === a.scope_kind && merit.scope.id === a.scope_id));
   const meritJournal = meritJournalMock(state, () => state.manager ? state.merits : state.merits.filter(readsMerit));
+  const meritIssue = (merit: Merit) => {
+    const season = state.seasons.find(s => s.season_id === merit.season_id);
+    if (!season) return fail(404, "not_found", "Сезон недоступен");
+    if (!merit.recipients?.length) return fail(422, "invalid_input", "Укажите получателей");
+    const issue = meritDateError(merit, season);
+    if (issue) return fail(422, issue, "Проверьте даты работы");
+  };
 
   const taskHistory = new Map<string, TaskHistoryEvent[]>();
-  const practiceScore = (task:Task, flags:TaskInputs["criteria"], hours:number|null, grade:number|null, excluded:boolean) => {
+  const overriddenCompletions = new Set<string>();
+  const moscowDay = (dt: string) => Math.floor((Date.parse(dt) + 10800000) / 86400000);
+  const pendingWork = (task: Task) => ["open", "in_progress"].includes(publicStatus(task.status ?? task.assignments[0]?.status));
+  const overdueTask = (task: Task, now: number) => pendingWork(task)
+    && task.deadline_at != null && Date.parse(task.deadline_at) < now;
+  const practiceScore = (task:Task, flags:TaskInputs["criteria"], hours:number|null, grade:number|null, excluded:boolean, completed:string|null) => {
     if (excluded || hours==null || grade==null) return null;
-    const day=(dt:string)=>Math.floor((Date.parse(dt)+10800000)/86400000);
     const due=task.deadline_at;
-    const days=due ? Math.max(1,day(due)-day(task.starts_at??task.created_at??mockNow)+1) : 1;
-    const completed=workCompletedAt(task);
-    const late=due&&completed ? Math.max(0,day(completed)-day(due)) : 0;
+    const days=due ? Math.max(1,moscowDay(due)-moscowDay(task.starts_at??task.created_at??mockNow)+1) : 1;
+    const late=due&&completed ? Math.max(0,moscowDay(completed)-moscowDay(due)) : 0;
     const multiplier=criteriaKeys.reduce((n,k)=>flags[k]?n*criteriaFactors[k]:n,1);
     return Math.round(100*hours*grade*multiplier*(due?1+1/Math.sqrt(days):1)*(grade>0?Math.max(0,1-late/3):1))/100;
   };
@@ -535,36 +711,47 @@ export function installMockTransport(
     if (!task.closed_at) return null;
     const closedAt = Date.parse(task.closed_at);
     const dates = (taskHistory.get(task.task_id) ?? []).filter(entry =>
-      entry.kind === "status_changed" && entry.to_status === "completed" && Date.parse(entry.created_at) <= closedAt)
+      entry.kind === "status_changed" && ["completed", "submitted"].includes(entry.to_status ?? "") && Date.parse(entry.created_at) <= closedAt)
       .map(entry => entry.created_at);
-    if (task.deadline_at) dates.push(task.deadline_at);
     return dates.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? task.closed_at;
   };
   const rememberTask = (task: Task, kind: string, description: string, from?: AssignmentStatus | TaskPublicStatus, to?: AssignmentStatus | TaskPublicStatus, changes?: TaskHistoryChange[]) => {
     const events = taskHistory.get(task.task_id) ?? [];
-    events.push({ event_id: id("task-event"), kind, description, created_at: mockNow, actor: clone(state.user), from_status: from, to_status: to, changes });
-    taskHistory.set(task.task_id, events);task.updated_at = mockNow;
+    events.push({ event_id: id("task-event"), kind, description, created_at: options.now ?? mockNow, actor: clone(state.user), from_status: from, to_status: to, changes });
+    taskHistory.set(task.task_id, events);task.updated_at = options.now ?? mockNow;
   };
   const taskFiles = (ids: unknown): FileRef[] => ((ids as string[]) ?? []).map(fileId => files.get(fileId)).filter(file => !!file).map(file => ({ file_id: file!.file_id, name: file!.name, mime_type: file!.mime_type, size_bytes: file!.size_bytes }));
   const personalFavorites = new Map<number, Set<string>>([[state.session.user_id, new Set(state.tasks.filter(task => task.is_favorite).map(task => task.task_id))]]);
   const taskLinks: { link_id: string; source: string; target: string; kind: "related" | "blocks" | "epic" }[] = [];
   const linkHistoryTargets = new Map<string, string>();
   const assignmentGrants = new Map<string, Set<number>>();
-  const publicTaskWritable = (task: Task) => task.scope.kind === "queue" || state.seasons.find(season => season.season_id === task.season_id)?.state !== "closed" || state.chair || role === "chair-deputy";
+  const publicTaskWritable = (task: Task, supportRelation = false) => {
+    if (state.session.account_state !== "active" || !readsTask(task)) return false;
+    const queue = state.queues.find(item => item.queue_id === task.queue?.queue_id);
+    const closed = state.seasons.some(season => season.season_id === task.season_id && season.state === "closed");
+    const key = queue?.key ?? task.queue?.key;
+    if (key === "KKR") return false;
+    // TODO(read-only): distinguish readers once viewing-only grants exist.
+    if (!closed && !isFeedbackQueue(key) && !supportRelation) return true;
+    const uid = state.session.user_id;
+    // The demo has no staff registry. Creating a request is not a staff grant.
+    if (isFeedbackQueue(key) && !state.session.service_account && !ownsQueue(queue, uid)) return false;
+    if (queue?.is_private && !readsQueue(queue) && assignmentGrants.get(task.task_id)?.has(uid)) return false;
+    if (state.global || !closed && role === "hr-deputy") return true;
+    if (closed && task.scope.kind !== "queue") return false;
+    return task.created_by?.user_id === uid || ownsQueue(queue, uid) || !closed && state.manager;
+  };
   const hydrateTask = (task: Task) => {
     task.status=publicStatus(task.status);
-    task.capabilities = task.capabilities.filter(cap => cap !== "assign_season");
-    if (task.scope.kind === "block" && !task.season_id && (task.capabilities.includes("edit_task") || task.created_by?.user_id === state.session.user_id)) task.capabilities.push("assign_season");
     task.task_type ??= "task";task.priority ??= "normal";task.starts_at ??= null;task.checklist ??= [];
     task.is_favorite = personalFavorites.get(state.session.user_id)?.has(task.task_id) ?? false;
-    if (role === "hr" || role === "hr-deputy") {
-      task.capabilities = task.capabilities.filter(cap => !["edit_task", "edit_task_description", "attach_task_file"].includes(cap));
-      const closed = state.seasons.find(season => season.season_id === task.season_id)?.state === "closed";
-      const queueOwner = state.queues.find(queue => queue.queue_id === (task.queue?.queue_id ?? task.scope.id))?.owner?.user_id;
-      const independentOwner = task.scope.kind === "queue" && (task.created_by?.user_id === state.session.user_id || queueOwner === state.session.user_id);
-      if (state.session.account_state === "active" && readsTask(task) && (!closed || independentOwner)) task.capabilities.push("edit_task", "edit_task_description", "attach_task_file");
+    task.capabilities = task.capabilities.filter(cap => !["edit_task", "edit_task_description", "attach_task_file", "assign_season", "edit_task_metadata", "add_task_links", "manage_task_links", "create_subtask", "edit_task_checklist", "change_task_type", "change_task_priority", "toggle_task_checklist", "assign_task_participants", "add_task_watcher", "remove_task_watcher", "remove_task_assignee", "remove_self_task_assignee"].includes(cap));
+    const editor = publicTaskWritable(task);
+    if (editor) {
+      task.capabilities.push("edit_task", "edit_task_description", "attach_task_file", "edit_task_metadata",
+        "manage_task_links", "change_task_type", "change_task_priority", "edit_task_checklist");
+      if (task.scope.kind === "block" && !task.season_id) task.capabilities.push("assign_season");
     }
-    task.capabilities = task.capabilities.filter(cap => !["edit_task_metadata", "add_task_links", "manage_task_links", "create_subtask", "edit_task_checklist", "change_task_type", "change_task_priority", "toggle_task_checklist", "assign_task_participants", "add_task_watcher", "remove_task_watcher", "remove_task_assignee", "remove_self_task_assignee"].includes(cap));
     if (state.session.account_state === "active" && readsTask(task)) {
       task.capabilities.push("toggle_task_checklist");
       const assignee = !!task.assignees?.some(person => person.user_id === state.session.user_id);
@@ -573,28 +760,23 @@ export function installMockTransport(
       const queue = state.queues.find(item => item.queue_id === task.queue?.queue_id);
       const queueAccess = !!queue && readsQueue(queue);
       const assignmentOnly = assignmentGrants.get(task.task_id)?.has(state.session.user_id) && !queueAccess;
+      const supportTask = isFeedbackQueue(task.queue?.key);
       if (task.queue?.key !== "KKR") {
         if (assignee) task.capabilities.push("remove_self_task_assignee");
-        const editor = publicTaskWritable(task) && task.capabilities.includes("edit_task");
-        if (!assignmentOnly && (editor || participant && season?.state !== "closed" && (!isFeedbackQueue(queue?.key) || queueAccess))) {
+        const managesRoster = season?.state !== "closed" && !supportTask ||
+          !assignmentOnly && (editor || participant && queueAccess && season?.state !== "closed");
+        if (managesRoster) {
           task.capabilities.push("add_task_watcher", "remove_task_watcher");
           if (task.assignees?.length) task.capabilities.push("remove_task_assignee");
           if (task.status !== "cancelled") task.capabilities.push("assign_task_participants");
         }
       }
-      const supportTask = isFeedbackQueue(task.queue?.key);
       if (task.queue?.key !== "KKR" && season?.state !== "closed" && (!supportTask || queueAccess && assignee)) {
         task.capabilities.push("add_task_links");
         if (!supportTask && queue && !queue.deleted_at && readsQueue(queue) && queuePlace(queue).task_creation?.available
           && (task.scope.kind === "block" || season?.state === "open" || season?.state === "planned" && task.scope.kind !== "chair"))
           task.capabilities.push("create_subtask");
       }
-    }
-    if (publicTaskWritable(task)) {
-      if (task.capabilities.includes("edit_task")) {
-        task.capabilities.push("edit_task_metadata", "manage_task_links", "change_task_type", "change_task_priority");
-      }
-      if (task.capabilities.includes("edit_task_description") || task.capabilities.includes("edit_task")) task.capabilities.push("edit_task_checklist");
     }
     if (task.task_type === "backlog") {
       task.capabilities = task.capabilities.filter(cap => !["join_task", "start_task", "take_task", "resume_task", "request_task_help", "assign_task_participants", "submit_task_result", "view_assessment_inputs", "edit_assessment_inputs", "review_task", "create_subtask", "change_task_type"].includes(cap));
@@ -611,13 +793,53 @@ export function installMockTransport(
   };
   const movable = (task: Task) => !!task.queue && !isReservedQueue(task.queue.key)
     && state.seasons.find(season => season.season_id === task.season_id)?.state !== "closed"
-    && (task.capabilities.includes("edit_task") || task.created_by?.user_id === state.session.user_id);
-  const moveTargets = (task: Task) => state.queues.filter(queue => queue.queue_id !== task.queue?.queue_id &&
-    readsQueue(queue) && queuePlace(queue).task_creation?.available);
+    && publicTaskWritable(task);
+  const moveTargets = (task: Task) => state.queues.flatMap(queue => {
+    if (queue.queue_id === task.queue?.queue_id || queue.deleted_at || !readsQueue(queue)) return [];
+    const place = queuePlace(queue);
+    if (!place.task_creation?.available) return [];
+    const current = state.seasons.find(item => item.season_id === task.season_id);
+    let season = place.season ? state.seasons.find(item => item.season_id === place.season?.season_id) : current;
+    if (!queue.scope || queue.scope.kind === "chair") {
+      const suitable = (item: Season) => item.state === "open" || (!queue.scope && item.state === "planned");
+      season ??= state.seasons.find(item => item.is_current && suitable(item)) ?? state.seasons.find(suitable);
+      if (!season || !suitable(season)) return [];
+    }
+    const requires_reason = !!task.season_id && season?.season_id !== task.season_id;
+    if (requires_reason) {
+      if (!season || season.state === "planned" || season.state === "closed") return [];
+      const canCarry = task.scope.kind === "block" && task.capabilities.includes("carry_task_forward")
+        && season.previous_season_id === task.season_id;
+      if (!state.session.capabilities.includes("correct_season") && !canCarry) return [];
+    }
+    if (season && season.season_id !== task.season_id && afterEnd(season.ends_at, task.starts_at, task.deadline_at)) return [];
+    return [{ queue, season, scope_title: place.scope_title, requires_reason }];
+  });
+  const resetMovedAccounting = (task: Task) => {
+    const inputs = taskInputs.get(task.task_id);
+    if (inputs) {
+      inputs.criteria = emptyCriteria();
+      inputs.public_revision = task.revision;
+      inputs.revision++;
+    }
+    for (const assignment of task.assignments) {
+      assignment.status = "assigned";
+      assignment.review_note = null;
+      assignment.revision++;
+      accountingComments.delete(assignment.assignment_id);
+      overriddenCompletions.delete(assignment.assignment_id);
+      const row = state.assessments.find(item => item.assignment_id === assignment.assignment_id);
+      if (!row) continue;
+      row.hours = row.evaluation = row.effective_completed_at = null;
+      row.workflow_status = assignment.status;
+      row.workflow_revision = assignment.revision;
+      row.revision++;
+    }
+  };
   const taskRef = (task: Task): TrackerTaskRef => ({ task_id: task.task_id, task_key: task.task_key ?? "Задача", title: task.title, status: publicStatus(task.status), task_type: task.task_type ?? "task", starts_at: task.starts_at ?? null, deadline_at: task.deadline_at });
   const hierarchyEditable = (task: Task, other: Task) =>
     ![task, other].some(item => item.queue?.key === "KKR") &&
-    [task, other].some(item => publicTaskWritable(item) && item.capabilities.includes("edit_task"));
+    (publicTaskWritable(task, isFeedbackQueue(other.queue?.key)) || publicTaskWritable(other, isFeedbackQueue(task.queue?.key)));
   const ownStartEditable = (task: Task) => state.session.account_state === "active"
     && task.created_by?.user_id === state.session.user_id && task.task_type !== "backlog"
     && !isReservedQueue(task.queue?.key ?? "") && readsTask(task);
@@ -640,9 +862,11 @@ export function installMockTransport(
     const inverse = { related: "related", blocks: "blocked_by", epic: "epic_member" } as const;
     result.links = taskLinks.filter(link => link.source === task.task_id || link.target === task.task_id).flatMap(link => {
       const outward = link.source === task.task_id, other = state.tasks.find(item => item.task_id === (outward ? link.target : link.source));
-      return other && readsTask(other) ? [{ link_id: link.link_id, kind: outward ? link.kind : inverse[link.kind], task: taskRef(other) }] : [];
+      return other && readsTask(other) ? [{ link_id: link.link_id, kind: outward ? link.kind : inverse[link.kind],
+        task: { ...taskRef(other), can_manage_relation: publicTaskWritable(task, isFeedbackQueue(other.queue?.key)) } }] : [];
     });
-    const closer = (task.created_by?.user_id ?? state.queues.find(queue => queue.queue_id === task.queue?.queue_id)?.owner?.user_id) === state.session.user_id;
+    const closer = task.created_by?.user_id != null ? task.created_by.user_id === state.session.user_id
+      : ownsQueue(state.queues.find(queue => queue.queue_id === task.queue?.queue_id));
     result.allowed_statuses ??= !result.capabilities.includes("change_task_status") ? [] : closer ? ["open", "in_progress", "completed", "closed", "cancelled"] : ["closed","cancelled"].includes(publicStatus(task.status)) ? [] : ["open", "in_progress", "completed"];
     if (result.allowed_statuses.includes("open") && !result.allowed_statuses.includes("closed") && canCloseTeamTask(task)) result.allowed_statuses.push("closed");
     if (task.task_type === "backlog") result.allowed_statuses = result.allowed_statuses.filter(status => status !== "in_progress" && status !== "completed");
@@ -650,6 +874,10 @@ export function installMockTransport(
     if (ownStartEditable(task)) result.capabilities.push("edit_own_task_start");
     if (publicStatus(task.status) === "cancelled") {
       result.capabilities = result.capabilities.filter(cap => !["view_assessment_inputs","edit_assessment_inputs","review_task","join_task","take_task"].includes(cap));
+    }
+    if (result.capabilities.includes("view_assessment_inputs") && task.scope.kind !== "queue" && task.queue?.key !== "KKR"
+      && (taskInputs.get(task.task_id) ?? state.inputs).capabilities.includes("edit_assessment_dates")) {
+      result.capabilities.push("edit_assessment_dates");
     }
     return result;
   };
@@ -671,6 +899,8 @@ export function installMockTransport(
     if (starts !== null && (typeof starts !== "string" || !Number.isFinite(Date.parse(starts)) || Date.parse(starts) > Date.parse(task?.deadline_at ?? String(data.deadline_at)))) return { error: fail(422, "invalid_input", "Проверьте плановую дату начала") };
     if (task && ((type === "backlog") !== (task.task_type === "backlog"))) return { error: fail(422, "invalid_input", "Тип «Бэклог» выбирается при создании") };
     if (type === "backlog" && (data.deadline_at || starts || data.starts_all_day || data.deadline_all_day || data.historical_entry || (data.assignees as unknown[] | undefined)?.length || data.chat_announcement)) return { error: fail(422, "invalid_input", "У бэклога нет плановых дат и исполнителей") };
+    if (data.historical_entry && (!starts || !data.deadline_at || Date.parse(String(data.deadline_at)) >= Date.now()))
+      return { error: fail(422, "invalid_historical_dates", "Укажите начало работы и прошедший дедлайн") };
     if (task && taskLinks.some(link => link.kind === "epic" && (link.source === task.task_id && type !== "task" || link.target === task.task_id && type !== "epic"))) return { error: fail(422, "task_type_conflict", "Тип несовместим с существующими связями") };
     const checklist = "checklist" in data ? checklistValue(data.checklist, task?.checklist) : { value: task?.checklist ?? [] };if (checklist.error) return { error: checklist.error };
     return { value: { task_type: type as Task["task_type"], priority: priority as Task["priority"], starts_at: starts as string | null, starts_all_day: !!starts && ("starts_at" in data ? data.starts_all_day === true : !!task?.starts_all_day), checklist: checklist.value } };
@@ -713,18 +943,28 @@ export function installMockTransport(
     if (!["open", "in_progress", "completed", "closed", "assigned", "help_required", "submitted", "accepted", "needs_revision", "not_completed", "cancelled"].includes(String(data.status))) return fail(422, "invalid_input", "Неизвестный статус");
     if (mismatch(data, task)) return conflict();
     const current = publicStatus(task.status), next = publicStatus(data.status as AssignmentStatus|TaskPublicStatus);
-    const author=task.created_by?.user_id;const owner=state.queues.find(q=>q.queue_id===task.queue?.queue_id)?.owner?.user_id;
+    const author=task.created_by?.user_id;const owning = ownsQueue(state.queues.find(q=>q.queue_id===task.queue?.queue_id));
     const closing = next === "closed" && current !== "closed" && current !== "cancelled" && canCloseTeamTask(task);
-    if (!closing && [current,next].some(status => status === "closed" || status === "cancelled") && state.session.user_id!==(author??owner)) return denied();
+    if (!closing && [current,next].some(status => status === "closed" || status === "cancelled") && (author != null ? state.session.user_id !== author : !owning)) return denied();
     if (task.task_type === "backlog" && ["in_progress", "completed"].includes(next)) return denied();
     if (next === "closed" && task.task_type !== "backlog" && task.scope.kind === "block" && !task.season_id) {
       const error = initialSeasonError(task, data.season_id);if (error) return error;
       task.season_id = String(data.season_id);
     } else if ("season_id" in data) return fail(409, "task_season_correction_required", "Используйте исправление сезона");
-    if(next==="closed"&&current!=="closed")task.closed_at=mockNow;
+    if(next==="closed"&&current!=="closed")task.closed_at=options.now ?? mockNow;
     if(next==="cancelled")task.closed_at=null;
     task.status = next;task.revision++;task.assignments.forEach(a => { a.status = assignmentStatus(next);a.revision++; });refreshTake(task);
-    rememberTask(task, "status_changed", "Изменён рабочий статус задачи", current, next);
+    if (current !== next) rememberTask(task, "status_changed", "Изменён рабочий статус задачи", current, next);
+    if (next === "closed" && current !== "closed" && !state.seasons.some(season => season.season_id === task.season_id && season.state === "closed")) {
+      const completed = workCompletedAt(task);
+      for (const { assignment_id } of task.assignments) {
+        const row = state.assessments.find(item => item.assignment_id === assignment_id);
+        if (row && (row.evaluation != null || row.effective_completed_at) && !overriddenCompletions.has(assignment_id) && row.effective_completed_at !== completed) {
+          row.effective_completed_at = completed;
+          row.revision++;
+        }
+      }
+    }
     return [200, visibleTask(task)];
   };
 
@@ -857,16 +1097,20 @@ export function installMockTransport(
       if (method === "patch") Object.assign(state.profile, data);
       return [200, clone(state.profile)];
     }
-    if (path === "/contacts" || path === "/contacts/filter" || path === "/contacts/export") {
+    if (path === "/contacts" || path === "/contacts/filter" || path === "/contacts/export" || path === "/accounts/candidates") {
+      const candidates = path === "/accounts/candidates";
+      const fullChoice = candidates && (state.manager || role === "it" || role === "hr-deputy" || state.session.service_account);
       const byId = path === "/contacts" && url.searchParams.has("user_id");
       const normalize = (text: string) => text.toLowerCase().replaceAll("ё", "е");
       const terms = normalize(String(data?.q ?? "")).split(/\s+/).filter(Boolean);
       const rows = state.people
         .filter((p) => !state.archived.some((a) => a.user_id === p.user_id))
+        .filter((p) => fullChoice || isProfcomMember(p.user_id))
         .filter((p) => !byId || String(p.user_id) === url.searchParams.get("user_id"))
         .map((p) => ({
           ...state.profile,
           user_id: p.user_id,
+          in_profcom: isProfcomMember(p.user_id),
           name: p.display_name.split(" ")[0],
           surname: p.display_name.split(" ")[1],
           kkr_name: p.display_name,
@@ -880,6 +1124,8 @@ export function installMockTransport(
           const fields = normalize([p.surname, p.name, p.patronymic, p.group_number, p.email, p.phone, p.tg, p.vk].join(" "));
           return terms.every(term => fields.includes(term.replace(/^@/, "")));
         });
+      if (candidates) return [200, rows.map(({ user_id, surname, name, photo_url }) =>
+        ({ user_id, surname, name, photo_url }))];
       if (path === "/contacts/export") {
         const ids = data.user_ids as number[];
         const selected = ids.map(id => rows.find(p => p.user_id === id && p.in_profcom));
@@ -902,7 +1148,7 @@ export function installMockTransport(
     if (path === "/contacts/emails")
       return [
         200,
-        { emails: state.people.map((p) => `member${p.user_id}@example.com`) },
+        { emails: state.people.filter(p => isProfcomMember(p.user_id) && !state.archived.some(a => a.user_id === p.user_id)).map((p) => `member${p.user_id}@example.com`) },
       ];
     if (path === "/leadership") return [200, clone(leadership)];
     if (path === "/pgas-admins")
@@ -923,6 +1169,7 @@ export function installMockTransport(
     if (path === "/leadership/transfer") {
       if (!state.chair) return denied();
       if (mismatch(data, leadership)) return conflict();
+      if (!isProfcomMember(Number(data.new_chair_user_id))) return fail(409, "profcom_membership_required", "Нужно членство в Профкоме");
       state.session.capabilities = [];
       state.session.assignments = [];
       state.chair = false;
@@ -946,6 +1193,7 @@ export function installMockTransport(
         revision: leadership.revision + 1,
         capabilities: [],
       };
+      syncTeamOwners("chair");
       return [200, clone(leadership)];
     }
     if (path === "/leadership/deputies") {
@@ -953,6 +1201,7 @@ export function installMockTransport(
       if (mismatch(data, leadership)) return conflict();
       if ((data.user_ids as number[]).length > 3)
         return fail(422, "deputy_limit", "At most 3 deputies allowed", { limit: 3 });
+      if ((data.user_ids as number[]).some(uid => !isProfcomMember(uid))) return fail(409, "profcom_membership_required", "Нужно членство в Профкоме");
       leadership.deputies = state.people.filter((p) =>
         (data.user_ids as number[]).includes(p.user_id!),
       );
@@ -1000,9 +1249,20 @@ export function installMockTransport(
         if (!kkrGlobal()) return denied();
         const participantId = url.searchParams.get("participant_id"), blockId = url.searchParams.get("block_id");
         const summary = summaries.get(season.season_id)!;
-        const rows = summary.rows.filter(row => (!participantId || row.participant_id === participantId) && (!blockId || row.blocks.some(block => block.block_id === blockId)));
         const closed = season.state === "closed";
-        const kkr = rows.reduce((sum, row) => sum + row.total_score, 0);
+        const blockKinds = ["block_task", "block_volunteer", "master_bonus", "block_deputy_bonus"];
+        const selectedRows = (input: typeof summary) =>
+          input.rows.filter(row => !participantId || row.participant_id === participantId);
+        const selectedSources = (input: typeof summary) =>
+          selectedRows(input).flatMap(row => row.source_scores).filter(source =>
+            !blockId || (blockKinds.includes(source.source_kind) && source.source_id === blockId));
+        const scoreFor = (id: string) => {
+          const input = summaries.get(id);
+          return input ? selectedSources(input).reduce((sum, source) => sum + source.score, 0) : null;
+        };
+        const rows = selectedRows(summary);
+        const sources = selectedSources(summary);
+        const kkr = scoreFor(season.season_id);
         const selectedUsers = new Set(rows.map(row => row.user.user_id));
         const accepted = state.tasks.filter(task => task.season_id === season.season_id && task.scope.kind !== "queue").flatMap(task => task.assignments.map(assignment => ({ task, assignment, inputs: state.assessments.find(input => input.assignment_id === assignment.assignment_id) }))).filter(item => selectedUsers.has(item.assignment.assignee.user_id) && item.inputs?.workflow_status === "accepted" && (!blockId || item.task.scope.kind === "block" && item.task.scope.id === blockId));
         const completed = new Set(accepted.map(item => item.task.task_id)).size, hours = accepted.reduce((sum, item) => sum + (item.inputs?.hours ?? 0), 0);
@@ -1012,10 +1272,10 @@ export function installMockTransport(
           season: { season_id: season.season_id, title: season.title, state: season.state, starts_at: season.starts_at, ends_at: season.ends_at }, as_of: options.now ?? mockNow, basis,
           filters: { participant_id: participantId, block_id: blockId }, participants: summary.rows.map(row => ({ participant_id: row.participant_id, user: row.user })),
           blocks: [...new Map(summary.rows.flatMap(row => row.blocks).map(block => [block.block_id, block])).values()], totals, weekly: [],
-          unallocated: { ...totals, contribution_count: rows.reduce((sum, row) => sum + row.source_scores.length, 0) },
-          source_breakdown: rows.flatMap(row => row.source_scores).map(source => ({ source_kind: source.source_kind, kkr: source.score, contribution_count: 1 })),
-          season_comparison: state.seasons.map(item => ({ season_id: item.season_id, title: item.title, state: item.state, starts_at: item.starts_at, ends_at: item.ends_at, basis: { kind: item.state === "closed" ? "approved_snapshot" : "current_ledger", version: item.state === "closed" ? summaries.get(item.season_id)?.version ?? 1 : null, approved_at: item.state === "closed" ? item.ends_at : null }, totals: item.season_id === season.season_id ? totals : { completed_tasks: null, credited_hours: null, kkr: summaries.get(item.season_id)?.rows.filter(row => !participantId || row.participant_id === participantId).reduce((sum, row) => sum + row.total_score, 0) ?? null } })),
-          coverage: { accepted_assignments: closed ? null : accepted.length, missing_hours_assignments: closed ? null : 0, undated_accepted_assignments: closed ? null : accepted.length, undated_contributions: rows.reduce((sum, row) => sum + row.source_scores.length, 0), notes: ["Синтетические тестовые данные: даты распределения по неделям не заданы."] },
+          unallocated: { ...totals, contribution_count: sources.length },
+          source_breakdown: sources.map(source => ({ source_kind: source.source_kind, kkr: source.score, contribution_count: 1 })),
+          season_comparison: state.seasons.map(item => ({ season_id: item.season_id, title: item.title, state: item.state, starts_at: item.starts_at, ends_at: item.ends_at, basis: { kind: item.state === "closed" ? "approved_snapshot" : "current_ledger", version: item.state === "closed" ? summaries.get(item.season_id)?.version ?? 1 : null, approved_at: item.state === "closed" ? item.ends_at : null }, totals: item.season_id === season.season_id ? totals : { completed_tasks: null, credited_hours: null, kkr: scoreFor(item.season_id) } })),
+          coverage: { accepted_assignments: closed ? null : accepted.length, missing_hours_assignments: closed ? null : 0, undated_accepted_assignments: closed ? null : accepted.length, undated_contributions: sources.length, notes: ["Синтетические тестовые данные: даты распределения по неделям не заданы."] },
         };
         return [200, clone(analytics)];
       }
@@ -1093,6 +1353,11 @@ export function installMockTransport(
             return conflict();
           const refused = changes.map((c) => profileFeatures.checkTemplate((c.values as Body).template_selection)).find(Boolean);
           if (refused) return refused;
+          for (const change of changes) {
+            if (change.kind !== "merit") continue;
+            const issue = meritIssue({ ...(recordFor(change) as Merit), ...change.values });
+            if (issue) return issue;
+          }
           changes.forEach((c) => {
             const a = recordFor(c)!;
             const values = { ...(c.values as Body) };delete values.template_selection;
@@ -1170,6 +1435,12 @@ export function installMockTransport(
             blockers,
           });
         season.state = "closed";
+        for (const event of state.events) {
+          if (event.season_id !== season.season_id || event.is_closed) continue;
+          event.is_closed = true;
+          event.closed_at = mockNow;
+          event.revision++;
+        }
         season.is_current = false;
         season.capabilities = [];
         const summary = summaries.get(season.season_id)!;
@@ -1188,28 +1459,72 @@ export function installMockTransport(
         season.capabilities = ["begin_summary", "edit_season"];
       } else if (parts[2] === "begin-summary") {
         season.state = "summarizing";
-        season.capabilities = ["close_season"];
-      } else Object.assign(season, data);
+        season.capabilities = ["close_season", "edit_season"];
+      } else if (method === "patch" && parts.length === 2) {
+        if (season.state === "closed") return fail(409, "season_closed", "Сезон закрыт");
+        if (typeof data.reason !== "string" || !data.reason.trim())
+          return fail(422, "invalid_input", "Укажите основание изменения сезона");
+        const start = typeof data.starts_at === "string" ? data.starts_at : season.starts_at;
+        const end = typeof data.ends_at === "string" ? data.ends_at : season.ends_at;
+        const shortened = seasonLimit(end) < seasonLimit(season.ends_at);
+        if (shortened) {
+          const events = state.events.filter(event => event.season_id === season.season_id);
+          const late = state.tasks.find(t => t.season_id === season.season_id && afterEnd(end, t.starts_at, t.deadline_at))
+            ?? events.find(event => eventAfterEnd(end, event))
+            ?? state.subevents.find(sub => events.some(event => event.event_id === sub.event_id)
+              && eventAfterEnd(end, sub));
+          if (late) return fail(422, "season_shorter_than_tasks", "Работа выходит за конец сезона", { subject: late.title });
+        }
+        if (shortened || Date.parse(start) > Date.parse(season.starts_at)) {
+          const issue = savedMeritIssue(state.merits.filter(m => m.season_id === season.season_id),
+            { starts_at: start, ends_at: end });
+          if (issue) return issue;
+        }
+        if (typeof data.title === "string") season.title = data.title;
+        if (typeof data.starts_at === "string") season.starts_at = data.starts_at;
+        season.ends_at = end;
+      }
       return changed(season);
     }
     if (path === "/season-corrections") {
       if (!state.session.capabilities.includes("correct_season"))
         return denied();
+      const target = state.seasons.find(s => s.season_id === data.target_season_id);
+      if (!target || target.state === "closed") return conflict();
+      if (data.object_kind === "merit") {
+        const merit = state.merits.find(m => m.merit_id === data.object_id);
+        if (!merit || mismatch(data, merit)) return conflict();
+        const source = state.seasons.find(s => s.season_id === merit.season_id);
+        if (!source || source.state === "closed") return conflict();
+        if (target === source || target.state === "planned" ||
+            !["chair_merit", "block_volunteer"].includes(merit.source_kind))
+          return fail(422, "invalid_input", "Проверьте сезон и вид работы");
+        const issue = savedMeritIssue([merit], target);
+        if (issue) return issue;
+        merit.season_id = target.season_id;
+        merit.revision++;
+        return [200, { object_kind: "merit", object_id: merit.merit_id, source_season_id: source.season_id,
+          target_season_id: target.season_id, revision: merit.revision }];
+      }
       const event = state.events.find((e) => e.event_id === data.object_id);
       if (!event || mismatch(data, event)) return conflict();
-      if (
-        state.seasons.find((s) => s.season_id === event.season_id)?.state ===
-          "closed" ||
-        state.seasons.find((s) => s.season_id === data.target_season_id)
-          ?.state === "closed"
-      )
-        return conflict();
+      if (event.is_closed) return closedEvent();
+      if (state.seasons.find(s => s.season_id === event.season_id)?.state === "closed") return conflict();
+      if (eventAfterEnd(target.ends_at, event))
+        return fail(422, "invalid_input", "Мероприятие выходит за конец сезона");
+      const late = state.subevents.find(sub => sub.event_id === event.event_id &&
+        eventAfterEnd(target.ends_at, sub));
+      if (late) return fail(422, "subevent_season_dates", "Проверьте даты подмероприятия", { subject: late.title });
       const source = event.season_id;
-      event.season_id = String(data.target_season_id);
-      event.revision++;
       const subs = state.subevents
         .filter((s) => s.event_id === event.event_id)
         .map((s) => s.subevent_id);
+      const merits = state.merits.filter(m => m.event_id === event.event_id ||
+        (m.scope?.kind === "subevent" && subs.includes(m.scope.id)));
+      const issue = savedMeritIssue(merits, target);
+      if (issue) return issue;
+      event.season_id = target.season_id;
+      event.revision++;
       state.tasks
         .filter((t) => t.scope.kind === "subevent" && subs.includes(t.scope.id))
         .forEach((t) => {
@@ -1222,15 +1537,10 @@ export function installMockTransport(
         .forEach((r) => {
           r.season_id = event.season_id;
         });
-      state.merits
-        .filter(
-          (m) =>
-            m.event_id === event.event_id ||
-            (m.scope?.kind === "subevent" && subs.includes(m.scope.id)),
-        )
-        .forEach((m) => {
-          m.season_id = event.season_id;
-        });
+      for (const merit of merits) {
+        merit.season_id = event.season_id;
+        merit.revision++;
+      }
       return [
         200,
         {
@@ -1249,7 +1559,7 @@ export function installMockTransport(
             ? []
             : clone(
                 filter(state.events, url),  // event cards are visible to everyone (УВ-3)
-              ).map(event => withDeputies(event, url)),
+              ).map(event => withDeputies(eventView(event), url)),
         );
       if (!state.session.capabilities.includes("create_event")) return denied();
       // As on the server: an existing series must be an event series.
@@ -1266,6 +1576,9 @@ export function installMockTransport(
         revision: 1,
         capabilities: state.events[0]?.capabilities ?? [],
       };
+      const season = state.seasons.find(entry => entry.season_id === event.season_id);
+      if (season && eventAfterEnd(season.ends_at, event))
+        return fail(422, "invalid_input", "Мероприятие выходит за конец сезона");
       state.events.push(event);
       return [201, clone(event)];
     }
@@ -1275,6 +1588,23 @@ export function installMockTransport(
         ? state.events.find((e) => e.event_id === parts[1])
         : state.subevents.find((s) => s.subevent_id === parts[1]);
       if (!item) return fail(404, "not_found", "Мероприятие недоступно");
+      if ("season_id" in item && method === "post" && (parts[2] === "close" || parts[2] === "reopen")) {
+        if (role !== "chair" && role !== "chair-deputy") return denied();
+        if (state.seasons.find(s => s.season_id === item.season_id)?.state === "closed")
+          return fail(409, "season_closed", "Сезон закрыт");
+        if (mismatch(data, item)) return conflict();
+        const closed = parts[2] === "close";
+        if (!!item.is_closed === closed) return [200, eventView(item)];
+        item.is_closed = closed;
+        item.closed_at = closed ? mockNow : null;
+        item.revision++;
+        return [200, eventView(item)];
+      }
+      const ownerEvent = parentOf(item);
+      if (method !== "get" && (parts.length === 2 || ["hr", "leaders", "organizers", "meeting"].includes(parts[2]))) {
+        if (ownerEvent && seasonClosed(ownerEvent)) return fail(409, "season_closed", "Сезон закрыт");
+        if (ownerEvent?.is_closed) return denied();
+      }
       // Unreadable reads answer as missing ones (A-SEC-6); commands are refused.
       const hidden = () => (method === "get" ? fail(404, "not_found", "Объект недоступен") : denied());
       if (!isEvent && parts.length === 2 && method === "get") {
@@ -1295,7 +1625,12 @@ export function installMockTransport(
         );
         if (method === "get") return [200, clone(meeting ?? null)];
         if (!item.capabilities.includes("edit_meeting")) return denied();
-        if (meeting && mismatch(data, meeting)) return conflict();
+        if (method === "delete" && (!data.expected_meeting_id || !data.expected_revision))
+          return fail(422, "invalid_input", "Укажите объявление и его версию");
+        if (meeting && (data.expected_revision !== meeting.revision || data.expected_meeting_id !== meeting.meeting_id))
+          return conflict();
+        if (!meeting && method === "put" && (data.expected_meeting_id != null || data.expected_revision != null))
+          return conflict();
         if (method === "delete") {
           state.meetings = state.meetings.filter((m) => m !== meeting);
           return [200, {}];
@@ -1328,6 +1663,9 @@ export function installMockTransport(
         if (!state.manager) return denied();
         // As on the server: an existing series must be a child series of the parent's.
         const parent = state.events.find((e) => e.event_id === parts[1]);
+        if (parent?.is_closed) return closedEvent();
+        if (data.report_series_id && state.subevents.some(x => x.event_id === parts[1] && x.report_series_id === data.report_series_id))
+          return duplicateSeries();
         const parentSeries = parent?.report_series_id;
         if (data.report_series_id && !state.subevents.some((x) => x.report_series_id === data.report_series_id
           && state.events.find((e) => e.event_id === x.event_id)?.report_series_id === parentSeries))
@@ -1346,20 +1684,28 @@ export function installMockTransport(
           revision: 1,
           capabilities: state.subevents[0]?.capabilities ?? [],
         };
+        const season = state.seasons.find(entry => entry.season_id === parent?.season_id);
+        if (season && eventAfterEnd(season.ends_at, sub))
+          return fail(422, "invalid_input", "Подмероприятие выходит за конец сезона");
         state.subevents.push(sub);
         state.queues.push({ queue_id: id("queue"), key, name: String(data.queue_name || `Задачи команды ${sub.title}`),
           access: "granted", capabilities: [], scope: {kind: "subevent", id: sub.subevent_id},
           can_request_access: false, access_request_status: null,
-          owner: responsible ?? parent?.leaders[0]?.user ?? null, revision: 1 });
+          owner: teamOwners("subevent", sub.subevent_id)[0], revision: 1 });
+        syncTeamOwners("subevent", sub.subevent_id);
         return [201, clone(sub)];
       }
       if (isEvent && parts[2] === "copy") {
         if (!state.session.capabilities.includes("create_event"))
           return denied();
+        const series = state.subevents.filter(s => s.event_id === parts[1]).map(s => s.report_series_id).filter(Boolean);
+        if (new Set(series).size !== series.length) return duplicateSeries();
         const event = {
           ...clone(item as Event),
           ...data,
           event_id: id("event"),
+          is_closed: false,
+          closed_at: null,
           leaders: [],
           revision: 1,
         } as Event;
@@ -1377,7 +1723,7 @@ export function installMockTransport(
         state.subevents.push(...subs);
         return [200, { event: clone(event), subevents: clone(subs) }];
       }
-      if (method === "get") return [200, withDeputies(clone(item), url)];
+      if (method === "get") return [200, withDeputies(eventView(item), url)];
       if (!state.manager) return denied();
       if (mismatch(data, item)) return conflict();
       if (parts[2] === "leaders") {
@@ -1400,13 +1746,20 @@ export function installMockTransport(
               capabilities: ["manage_deputies"],
             },
         );
+        syncTeamOwners(isEvent ? "event" : "subevent", parts[1]);
       } else if (parts[2] === "organizers" && "subevent_id" in item) {
         const selected = data.user_ids as number[];
         if (item.leaders.some(leader => leader.user.user_id !== null && selected.includes(leader.user.user_id))) {
           return fail(409, "active_subevent_leader", "Действующий ответственный уже руководит подмероприятием");
         }
         item.organizer_user_ids = selected;
-      } else Object.assign(item, data);
+      } else {
+        const season = state.seasons.find(entry => entry.season_id === ownerEvent?.season_id);
+        if (season && ["starts_at", "ends_at", "all_day"].some(key => key in data)
+          && eventAfterEnd(season.ends_at, { ...item, ...data }))
+          return fail(422, "invalid_input", "Период выходит за конец сезона");
+        Object.assign(item, data);
+      }
       return changed(item);
     }
     if (parts[0] === "role-assignments") {
@@ -1416,9 +1769,15 @@ export function installMockTransport(
         )
         .find((l) => l.role_assignment_id === parts[1]);
       if (!leader || !state.manager) return denied();
+      const owner = [...state.events, ...state.subevents].find(item => item.leaders.includes(leader));
+      if (owner && !eventView(owner).leaders.find(l => l.role_assignment_id === parts[1])?.capabilities.includes("manage_deputies"))
+        return denied();
       if (mismatch(data, leader)) return conflict();
       if ((data.user_ids as number[]).length > 2)
         return fail(422, "deputy_limit", "At most 2 deputies allowed per leader", { limit: 2 });
+      const block = state.blocks.find(item => item.master === leader);
+      if (block && (data.user_ids as number[]).some(uid => !block.members.some(m => m.user.user_id === uid)))
+        return fail(409, "block_membership_required", "Сначала нужно вступить в блок");
       leader.deputy_user_ids = data.user_ids as number[];
       return changed(leader);
     }
@@ -1470,19 +1829,22 @@ export function installMockTransport(
         if (state.session.account_state !== "active") return denied();
         const scope = data.scope as Record<string, unknown> | null | undefined;
         if (!scope || Object.keys(scope).some(key => !["kind", "id"].includes(key)) || !["block", "event", "subevent", "chair"].includes(String(scope.kind)) || typeof scope.id !== "string") return fail(422, "validation_error", "Требуется точный контекст команды");
+        if (eventFor({ kind: String(scope.kind), id: scope.id })?.is_closed) return closedEvent();
         if (!queueCreateScopes().some(item => item.kind === scope.kind && item.id === scope.id)) return denied();
         if (!/^[A-Z][A-Z0-9]{0,31}$/.test(String(data.key))) return fail(422, "validation_error", "Проверьте ключ очереди");
         if (data.key === "KKR") return fail(409, "control_queue_conflict", "Ключ KKR зарезервирован");
         if (isFeedbackQueue(data.key) || state.queues.some(q => q.key === data.key)) return fail(409, "queue_key_conflict", "Ключ очереди уже занят");
-        const owner = data.owner_user_id === undefined ? state.user : state.people.find(p => p.user_id === Number(data.owner_user_id));
-        if (!owner || owner.user_id !== state.session.user_id) return denied();
-        const queue: TaskQueue = { queue_id: id("queue"), name: String(data.name), key: String(data.key), scope: data.scope ? clone(data.scope) as TaskQueue["scope"] : null, owner: clone(owner), is_private: !!data.is_private, revision: 1, created_at: mockNow, access: "granted", can_request_access: false, access_request_status: null, capabilities: ["create_task", ...(owner.user_id === state.session.user_id ? ["manage_queue", "view_queue_requests"] : [])] };
+        const owners = teamOwners(String(scope.kind), scope.id);
+        const owner = owners[0];
+        const manages = owners.some(row => row.user_id === state.session.user_id);
+        if (data.owner_user_id !== undefined && !owners.some(row => row.user_id === data.owner_user_id)) return denied();
+        const queue: TaskQueue = { queue_id: id("queue"), name: String(data.name), key: String(data.key), scope: data.scope ? clone(data.scope) as TaskQueue["scope"] : null, owner: clone(owner), owners: clone(owners), is_private: !!data.is_private, revision: 1, created_at: mockNow, access: "granted", can_request_access: false, access_request_status: null, capabilities: ["create_task", ...(manages ? ["manage_queue", "view_queue_requests"] : [])] };
         state.queues.push(queue);return [200, visibleQueue(queue)];
       }
       const readQueue = parts.length === 2 && method === "get";
       const queue = state.queues.find(q => q.queue_id === parts[1] || (readQueue && q.key === parts[1]));
       if (!queue) return fail(404, "not_found", "Очередь недоступна");
-      const owns = queue.owner?.user_id === state.session.user_id;
+      const owns = ownsQueue(queue);
       if (parts[2] === "access-requests") {
         if (parts.length === 3 && method === "get") return owns ? list(clone(queueRequests.filter(r => r.queue_id === queue.queue_id))) : denied();
         if (parts.length === 3) {
@@ -1498,7 +1860,7 @@ export function installMockTransport(
         if (!owns) return denied();
         const item = queueRequests.find(r => r.request_id === parts[3] && r.queue_id === queue.queue_id);
         if (!item) return fail(404, "not_found", "Запрос недоступен");
-        if (mismatch(data, item)) return conflict();
+        if (mismatch(data, item) || item.status !== "pending") return conflict();
         item.status = parts[4] === "approve" ? "approved" : "rejected";item.capabilities = [];return changed(item);
       }
       if (parts[2] === "members") {
@@ -1512,9 +1874,11 @@ export function installMockTransport(
       if (method === "get") return [200, visibleQueue(queue)];
       if (!owns) return denied();
       if (mismatch(data, { revision: queue.revision! })) return conflict();
+      if (queue.scope && data.owner_user_id !== undefined && !ownsQueue(queue, Number(data.owner_user_id)))
+        return fail(422, "queue_owner_managed", "Владельцы очереди определяются руководством команды");
       if (typeof data.name === "string") queue.name = data.name;
       if (typeof data.is_private === "boolean") queue.is_private = data.is_private;
-      if (data.owner_user_id !== undefined) queue.owner = state.people.find(p => p.user_id === Number(data.owner_user_id)) ?? queue.owner;
+      if (!queue.scope && data.owner_user_id !== undefined) queue.owner = state.people.find(p => p.user_id === Number(data.owner_user_id)) ?? queue.owner;
       queue.revision!++;return [200, visibleQueue(queue)];
     }
     if (path === "/tasks/facets" && method === "get") return [200, taskFacets()];
@@ -1522,11 +1886,25 @@ export function installMockTransport(
     // creation remains usable; the full binding flow is covered by local API/e2e tests.
     if (path === "/tasks/chat-context" && method === "get") {
       const queue = state.queues.find(item => item.queue_id === url.searchParams.get("queue_id"));
-      if (url.searchParams.has("queue_id") && !queue) return fail(404, "not_found", "Очередь недоступна");
-      if (queue && !readsQueue(queue)) return queueRefusal(queue);
+      if (url.searchParams.has("queue_id") && (!queue || queue.deleted_at || !readsQueue(queue)))
+        return fail(404, "not_found", "Очередь недоступна");
+      if (queue && (queue.is_private || ["WEBSUPPORT", "KKR"].includes(queue.key)))
+        return [200, { available: false, reason: "private_queue" }];
       const kind = queue ? queue.scope?.kind : url.searchParams.get("scope_kind"), id = queue ? queue.scope?.id : url.searchParams.get("scope_id");
-      const scope = (kind === "block" || kind === "event") && id ? { kind, id } : null;
-      return [200, { scope, binding: null, available: false, reason: queue?.is_private ? "private_queue" : scope ? "no_chat" : "unsupported_scope", can_manage: false, bot_online: false, recipient_mode: url.searchParams.get("assignee_user_ids") ? "assignees" : "all", missing_vk_user_ids: [] }];
+      if (kind !== "block" && kind !== "event") return [200, { available: false, reason: "unsupported_scope" }];
+      const block = kind === "block" && state.blocks.find(item => item.block_id === id);
+      const event = kind === "event" && state.events.find(item => item.event_id === id);
+      const uid = state.session.user_id;
+      const manager = state.chair || role === "chair-deputy" || state.session.service_account
+        || (block && block.master?.user.user_id === uid) || (event && event.leaders.some(leader => leader.user.user_id === uid));
+      if (!id || (!block && !event) || (!queue && !manager && !trackerAdmin &&
+          !(event ? readsEvent(id) : readsScopeTask({ scope: { kind, id } } as Task))))
+        return fail(404, "not_found", "Команда недоступна");
+      if (block && block.archived_at) return [200, { available: false, reason: "block_archived" }];
+      if (!manager) return [200, { available: false, reason: "forbidden" }];
+      const closed = event && (event.closed_at || !liveSeason(event.season_id));
+      return [200, { scope: { kind, id }, binding: null, available: false, reason: closed ? "event_closed" : "no_chat",
+        can_manage: true, bot_online: false, recipient_mode: url.searchParams.get("assignee_user_ids") ? "assignees" : "all", missing_vk_user_ids: [] }];
     }
     if (path === "/tasks") {
       if (method === "get") {
@@ -1544,17 +1922,15 @@ export function installMockTransport(
             (t) => t.scope.id === url.searchParams.get("scope_id"),
           );
         if (url.searchParams.get("mine") === "true")
-          tasks = tasks.filter((t) =>
-            t.assignments.some(
-              (a) => a.assignee.user_id === state.session.user_id,
-            ),
-          );
+          tasks = tasks.filter(task => personalTask(task, url.searchParams.get("watching") === "true"));
+        if (url.searchParams.get("live_only") === "true")
+          tasks = tasks.filter(task => liveSeason(task.season_id));
         if (url.searchParams.get("status")) tasks = tasks.filter(t => (t.status ?? t.assignments[0]?.status) === url.searchParams.get("status"));
         const query = (url.searchParams.get("q") ?? "").toLowerCase();
         if (query) tasks = tasks.filter(t => `${t.title} ${t.task_key ?? ""} ${t.description.body}`.toLowerCase().includes(query));
         const unfinished = (task: Task) => !["closed", "cancelled"].includes(publicStatus(task.status));
         if (url.searchParams.get("unfinished") === "true") tasks = tasks.filter(unfinished);
-        if (url.searchParams.get("overdue") === "true") tasks = tasks.filter(t => t.deadline_at !== null && t.deadline_at < (options.now ?? mockNow) && unfinished(t));
+        if (url.searchParams.get("overdue") === "true") tasks = tasks.filter(task => overdueTask(task, Date.parse(options.now ?? mockNow)));
         if (url.searchParams.get("assignee_user_id")) tasks = tasks.filter(t => t.assignments.some(a => a.assignee.user_id === Number(url.searchParams.get("assignee_user_id"))));
         if (url.searchParams.has("task_type") && !["task", "backlog", "epic"].includes(url.searchParams.get("task_type")!)) return fail(422, "invalid_input", "Неизвестный тип задачи");
         if (url.searchParams.has("priority") && !["low", "normal", "high", "urgent"].includes(url.searchParams.get("priority")!)) return fail(422, "invalid_input", "Неизвестный приоритет");
@@ -1587,9 +1963,11 @@ export function installMockTransport(
       const stage2 = stage2Patch(data);if (stage2.error) return stage2.error;
       const selectedQueue = state.queues.find(q => q.queue_id === data.queue_id);
       if (selectedQueue ? !readsQueue(selectedQueue) : !data.scope || !(trackerAdmin || readsScopeTask({ scope: data.scope } as Task))) return denied();
+      if (isFeedbackQueue(selectedQueue?.key)) return denied();
       if (!state.manager && selectedQueue?.key !== "TRAIN" && ((data.assignees ?? []) as { user_id: number }[]).some(a => a.user_id !== state.session.user_id)) return denied();
       const chosenScope: Task["scope"] = selectedQueue?.scope ?? (selectedQueue ? { kind: "queue", id: selectedQueue.queue_id } : clone(data.scope) as Task["scope"]);
       if (selectedQueue && queuePlace(selectedQueue).task_creation?.available === false) return fail(409, queuePlace(selectedQueue).task_creation!.reason!, "Очередь не принимает задачи");
+      if (eventFor(chosenScope)?.is_closed) return closedEvent();
       if (!data.season_id && chosenScope.kind !== "block") return fail(422, "task_season_required", "Укажите сезон");
       const task: Task = {
         season_id: data.season_id ? String(data.season_id) : null,
@@ -1645,9 +2023,10 @@ export function installMockTransport(
         if (canonical === "epic" && taskLinks.some(link => link.kind === "epic" && link.source === source.task_id)) return fail(409, "task_epic_conflict", "У задачи уже есть эпик");
         newLink = { link_id: id("task-link"), source: source.task_id, target: target.task_id, kind: canonical };
       }
+      if (data.historical_entry) historicalTasks.add(task.task_id);
       if (task.task_type !== "backlog") taskInputs.set(task.task_id, {
         task_id: task.task_id,
-        assigned_at: mockNow,
+        assigned_at: data.historical_entry ? task.starts_at! : mockNow,
         starts_at: task.starts_at ?? null,
         starts_all_day: !!task.starts_all_day,
         deadline_at: task.deadline_at,
@@ -1668,7 +2047,8 @@ export function installMockTransport(
           capabilities: inputsCaps(),
         }),
       );
-      const queue = state.queues.find(q => q.queue_id === data.queue_id || (!data.queue_id && q.scope?.id === task.scope.id && q.scope?.kind === task.scope.kind));
+      const queue = selectedQueue ?? (!data.queue_id && state.queues.find(q =>
+        !isReservedQueue(q.key) && q.scope?.id === task.scope.id && q.scope?.kind === task.scope.kind));
       if (queue) { task.queue = { queue_id: queue.queue_id, name: queue.name, key: queue.key };task.task_key = nextQueueKey(queue); }
       if (typeof data.parent_task_id === "string") { const parent = state.tasks.find(t => t.task_id === data.parent_task_id);if (parent) { task.parent_task_id = parent.task_id;task.parent_task = { task_id: parent.task_id, task_key: parent.task_key!, title: parent.title }; } }
       task.assignees = task.assignments.map(a => a.assignee);task.watchers = ((data.watcher_user_ids ?? []) as number[]).map(uid => state.people.find(p => p.user_id === uid)!).filter(Boolean);task.attachments = taskFiles(data.file_ids);refreshRoster(task);
@@ -1690,27 +2070,31 @@ export function installMockTransport(
       if (parts[2] === "move-targets" || parts[2] === "move") {
         if (!movable(task)) return denied();
         const destinations = moveTargets(task);
-        if (method === "get") return [200, destinations.map(queue => ({
+        if (method === "get") return [200, destinations.map(({queue, season, scope_title, requires_reason}) => ({
           queue_id: queue.queue_id, key: queue.key, name: queue.name,
-          scope_title: queuePlace(queue).scope_title, season_title: queuePlace(queue).season?.title ?? null,
+          scope_title, season_title: season?.title ?? null, requires_reason,
         }))];
         if (mismatch(data, task)) return conflict();
-        const target = destinations.find(queue => queue.queue_id === data.queue_id);
-        if (!target) return fail(404, "not_found", "Очередь недоступна");
+        const destination = destinations.find(item => item.queue.queue_id === data.queue_id);
+        if (!destination) return fail(404, "not_found", "Очередь недоступна");
+        if (destination.requires_reason && (typeof data.reason !== "string" || !data.reason.trim()))
+          return fail(422, "task_move_reason_required", "Укажите причину смены сезона");
+        const target = destination.queue;
         const previousQueue = task.queue?.name;
         if (task.task_key) taskAliases.set(task.task_key, task.task_id);
         task.task_key = nextQueueKey(target);
         task.queue = { queue_id: target.queue_id, key: target.key, name: target.name };
         task.scope = target.scope ?? { kind: "queue", id: target.queue_id };
-        task.scope_title = queuePlace(target).scope_title ?? target.name;
-        task.season_id = queuePlace(target).season?.season_id ?? task.season_id;
+        task.scope_title = destination.scope_title ?? target.name;
+        task.season_id = destination.season?.season_id ?? null;
         task.revision++;
+        resetMovedAccounting(task);
         rememberTask(task, "task_moved", "Задача перенесена в другую очередь", undefined, undefined,
           [{field: "queue_id", label: "Очередь", before: previousQueue ?? null, after: target.name}]);
         return [200, visibleTask(task)];
       }
       const taskQueue = state.queues.find(queue => queue.queue_id === task.queue?.queue_id);
-      const managesAccess = task.created_by?.user_id === state.session.user_id || taskQueue?.owner?.user_id === state.session.user_id;
+      const managesAccess = task.created_by?.user_id === state.session.user_id || ownsQueue(taskQueue);
       const mayInviteAssignee = () => {
         if (isReservedQueue(taskQueue?.key)) return false;
         if (managesAccess) return true;
@@ -1722,7 +2106,7 @@ export function installMockTransport(
       };
       const candidateReads = (uid: number | null) => {
         if (!uid) return false;
-        if (uid === state.session.user_id || uid === task.created_by?.user_id || uid === taskQueue?.owner?.user_id || taskGrants.get(task.task_id)?.has(uid)
+        if (uid === state.session.user_id || uid === task.created_by?.user_id || ownsQueue(taskQueue, uid) || taskGrants.get(task.task_id)?.has(uid)
           || queueRequests.some(item => item.queue_id === taskQueue?.queue_id && item.user.user_id === uid && item.status === "approved")) return true;
         if (taskQueue?.is_private) return false;
         const block = state.blocks.find(item => item.block_id === task.scope.id);
@@ -1761,34 +2145,67 @@ export function installMockTransport(
         const inputs = taskInputs.get(task.task_id) ?? { ...clone(state.inputs), task_id: task.task_id, deadline_at: task.deadline_at };
         const assessments = task.assignments.map(assignment => ({ assignment, inputs: state.assessments.find(row => row.assignment_id === assignment.assignment_id)! }));
         const closed = state.seasons.find(season => season.season_id === task.season_id)?.state === "closed";
-        let completedAt = workCompletedAt(task);
+        const completedAt = workCompletedAt(task);
+        const capabilities = [...inputs.capabilities];
+        const historical = historicalTasks.has(task.task_id);
+        const canCorrect = !historical && task.closed_at && capabilities.includes("edit_assessment_inputs") &&
+          (closed ? state.global : kkrGlobal()
+            || task.scope.kind === "block" && state.blocks.some(block => block.block_id === task.scope.id &&
+              (leadsTeam(block.master) || block.hr?.user_id === state.session.user_id))
+            || task.scope.kind === "subevent" && state.subevents.some(sub => sub.subevent_id === task.scope.id && sub.hr?.user_id === state.session.user_id));
+        if (canCorrect) capabilities.push("edit_assessment_completion");
         const preview = method === "post" && parts[3] === "preview";
         if (method === "put" || preview) {
           if (!inputs.capabilities.includes("edit_assessment_inputs")) return denied();
           if (data.expected_public_revision !== task.revision || data.expected_revision !== inputs.revision) return conflict();
-          const given = data.assignments as { assignment_id: string; expected_revision: number; hours: number | null; evaluation: -1 | 0 | 1 | 1.5 | null; excluded: boolean; comment?: string | null }[];
+          const given = data.assignments as AccountingSave["assignments"];
           if (!Array.isArray(given) || given.length !== assessments.length || new Set(given.map(row => row.assignment_id)).size !== assessments.length) return conflict();
+          const updated = { ...task, ...data.dates as AccountingSave["dates"] };
+          const issue = updated.starts_at ?? task.created_at ?? inputs.assigned_at;
+          const completions = new Map<string, string | null>();
           for (const value of given) {
             const row = assessments.find(item => item.assignment.assignment_id === value.assignment_id);
             if (!row || value.expected_revision !== row.inputs.revision) return conflict();
             if (!preview && !value.excluded && demoScore(value.hours, value.evaluation) === null) return fail(422,"missing_assessment","Заполните часы и оценки");
+            const date = value.effective_completed_at;
+            if (historical) {
+              const actual = date ?? row.inputs.effective_completed_at;
+              if (!preview && !value.excluded && [1, 1.5].includes(value.evaluation ?? 0)) {
+                if (!actual) return fail(422, "historical_completion_required", "Укажите дату выполнения");
+                if (!(Date.parse(inputs.assigned_at) <= Date.parse(actual) && Date.parse(actual) <= Date.parse(task.closed_at ?? mockNow)))
+                  return fail(422, "invalid_historical_dates", "Проверьте дату выполнения");
+              }
+              completions.set(value.assignment_id, actual ?? null);
+              continue;
+            }
+            if (date != null) {
+              if (!canCorrect) return denied();
+              if (!Number.isFinite(Date.parse(date)) || moscowDay(date) < moscowDay(issue) || moscowDay(date) > moscowDay(task.closed_at!) ||
+                  !preview && (value.excluded || ![1, 1.5].includes(value.evaluation ?? 0)))
+                return fail(422, "invalid_completion_date", "Проверьте дату выполнения и оценку");
+              if (!preview && !String(data.reason ?? "").trim())
+                return fail(422, "completion_reason_required", "Укажите причину исправления даты");
+            }
+            const existing = row.inputs.effective_completed_at;
+            completions.set(value.assignment_id, date ?? (overriddenCompletions.has(value.assignment_id) ? existing : completedAt ?? existing));
           }
           if (preview) {
-            const updated={...task,...(data.dates as Partial<Task>)};
-            return [200, { completion_at:workCompletedAt(updated), assignments: given.map(value => ({ assignment_id: value.assignment_id, score: practiceScore(updated,data.criteria as TaskInputs["criteria"],value.hours,value.evaluation,value.excluded) })) }];
+            return [200, { completion_at: completedAt, assignments: given.map(value => ({
+              assignment_id: value.assignment_id,
+              score: practiceScore(updated, data.criteria as TaskInputs["criteria"], value.hours, value.evaluation,
+                value.excluded, completions.get(value.assignment_id) ?? null),
+            })) }];
           }
           if ((closed || data.dates) && !String(data.reason ?? '').trim()) return fail(422,"invalid_input","Укажите причину исправления");
           const refused = profileFeatures.checkTemplate(data.template_selection);
           if (refused) return refused;
           if (data.dates) {
-            const updated = {...task,...data.dates as Partial<Pick<Task, 'starts_at'|'deadline_at'|'starts_all_day'|'deadline_all_day'>>};
             if (updated.deadline_at && Date.parse(updated.starts_at ?? updated.created_at!) > Date.parse(updated.deadline_at))
               return fail(422,"task_start_after_deadline","Дедлайн не может быть раньше даты начала.");
             Object.assign(task,data.dates);
             Object.assign(inputs,data.dates);
             inputs.public_revision = ++task.revision;
             inputs.revision++;
-            completedAt = workCompletedAt(task);
           }
           if (JSON.stringify(inputs.criteria) !== JSON.stringify(data.criteria)) { inputs.criteria = clone(data.criteria) as TaskInputs["criteria"]; inputs.revision++; }
           for (const value of given) {
@@ -1801,15 +2218,19 @@ export function installMockTransport(
             row.inputs.hours = value.hours;
             row.inputs.evaluation = value.excluded ? null : value.evaluation;
             row.inputs.workflow_status = value.excluded ? "cancelled" : value.evaluation! > 0 ? "accepted" : "not_completed";
-            row.inputs.effective_completed_at = completedAt ?? row.inputs.effective_completed_at;
+            if (!value.excluded) {
+              if (!historical && value.effective_completed_at != null) overriddenCompletions.add(value.assignment_id);
+              row.inputs.effective_completed_at = completions.get(value.assignment_id) ?? null;
+            }
             row.inputs.revision++;
           }
           taskInputs.set(task.task_id, inputs);
         }
-        return [200, { task_id: task.task_id, public_revision: task.revision, revision: inputs.revision, criteria: clone(inputs.criteria), closed_at: task.closed_at ?? null, season_closed: closed, assigned_at: inputs.assigned_at, created_at: task.created_at, starts_at: task.starts_at, starts_all_day: task.starts_all_day, deadline_all_day: task.deadline_all_day, deadline_at: task.deadline_at, completion_at: completedAt, capabilities: clone(inputs.capabilities), assignments: assessments.map(({ assignment, inputs: row }) => ({
+        return [200, { task_id: task.task_id, public_revision: task.revision, revision: inputs.revision, criteria: clone(inputs.criteria), closed_at: task.closed_at ?? null, season_closed: closed, historical_entry: historical, assigned_at: inputs.assigned_at, created_at: task.created_at, starts_at: task.starts_at, starts_all_day: task.starts_all_day, deadline_all_day: task.deadline_all_day, deadline_at: task.deadline_at, completion_at: completedAt, completion_min: task.starts_at ?? task.created_at, capabilities, assignments: assessments.map(({ assignment, inputs: row }) => ({
           assignment_id: assignment.assignment_id, assignee: clone(assignment.assignee), hours: row.hours, evaluation: row.evaluation, excluded: row.workflow_status === "cancelled",
           comment: accountingComments.get(assignment.assignment_id) ?? null,
-          score: practiceScore(task,inputs.criteria,row.hours,row.evaluation,row.workflow_status === "cancelled"),
+          score: practiceScore(task,inputs.criteria,row.hours,row.evaluation,row.workflow_status === "cancelled",row.effective_completed_at ?? completedAt),
+          completion_overridden: overriddenCompletions.has(assignment.assignment_id),
           effective_completed_at: row.effective_completed_at, revision: row.revision, is_current: true,
         })) }];
       }
@@ -1848,17 +2269,19 @@ export function installMockTransport(
           const at = taskLinks.findIndex(link => link.link_id === parts[3] && (link.source === task.task_id || link.target === task.task_id));
           if (at < 0) return fail(404, "not_found", "Связь недоступна");
           const link = taskLinks[at], other = state.tasks.find(item => item.task_id === (link.source === task.task_id ? link.target : link.source));if (!other || !readsTask(other)) return fail(404, "not_found", "Связь недоступна");
+          if (!publicTaskWritable(task, isFeedbackQueue(other.queue?.key))) return denied();
           taskLinks.splice(at, 1);task.revision++;other.revision++;rememberLink(task, other, false);rememberLink(other, task, false);return [200, visibleTask(task)];
         }
         if (parts.length !== 3 || !replacing && method !== "post") return fail(404, "not_found", "Действие недоступно");
         const extra = extraInputs(data, replacing ? ["target_task_id", "kind", "relation", "link_id"] : ["target_task_id", "kind"]);if (extra) return extra;
         const other = state.tasks.find(item => item.task_id === data.target_task_id && readsTask(item));
         if (!other) return fail(404, "not_found", "Задача недоступна");
+        const relationEditor = publicTaskWritable(task, isFeedbackQueue(other.queue?.key));
         let previousIndex = -1;
         let previousChild: Task | undefined;
         if (replacing) {
           if (data.relation === "link") {
-            if (!editor) return denied();
+            if (!relationEditor) return denied();
             previousIndex = taskLinks.findIndex(link => link.link_id === data.link_id &&
               (link.source === task.task_id && link.target === other.task_id || link.source === other.task_id && link.target === task.task_id));
             if (previousIndex < 0) return fail(404, "not_found", "Связь недоступна");
@@ -1877,12 +2300,12 @@ export function installMockTransport(
         if (replacing && data.kind === null) { removePrevious();return [200, visibleTask(task)]; }
         const supportQueue = state.queues.find(queue => isFeedbackQueue(queue.key) && [task.queue?.queue_id, other.queue?.queue_id].includes(queue.queue_id));
         const supportReference = data.kind === "related" && supportQueue && readsQueue(supportQueue);
-        if (isFeedbackQueue(other.queue?.key) && !editor && !previousChild && !supportReference) return denied();
+        if (isFeedbackQueue(other.queue?.key) && !relationEditor && !previousChild && !supportReference) return denied();
         if (other.task_id === task.task_id || other.season_id !== task.season_id && !supportReference) return fail(422, "invalid_input", "Недопустимая связь задач");
         if (other.season_id !== task.season_id && state.seasons.find(season => season.season_id === other.season_id)?.state === "closed"
             && !(publicTaskWritable(other) && other.capabilities.includes("edit_task"))) return denied();
         if (replacing && data.kind === "parent") {
-          if (!task.capabilities.includes("edit_task")) return denied();
+          if (!relationEditor) return denied();
           if (previousChild === task) return [200, visibleTask(task)];
           if (task.parent_task_id) return fail(409, "task_parent_conflict", "У задачи уже есть родительская");
           const seen = new Set([task.task_id]);
@@ -2002,6 +2425,7 @@ export function installMockTransport(
         const comment = {
           attachments,
           comment_id: id("comment"),
+          revision: 1,
           task_id: task.task_id,
           author: document.body.dataset.practiceActor==="executor" ? task.assignments[0]?.assignee ?? state.user : state.user,
           content: publicSubmission(data.content),
@@ -2012,7 +2436,7 @@ export function installMockTransport(
         };
         const mentions=(data.mentioned_user_ids??[]) as number[];
         if(!Array.isArray(mentions)||mentions.some(uid=>!state.people.some(person=>person.user_id===uid)))return fail(422,"invalid_input","Участник недоступен");
-        for(const uid of new Set(mentions)){if(!mentionRequests.some(row=>row.task_id===task.task_id&&row.target?.user_id===uid&&row.status==="pending"))mentionRequests.push({request_id:id("mention"),task_id:task.task_id,task_key:task.task_key??null,target:clone(state.people.find(person=>person.user_id===uid)!),requested_by:clone(state.user),comment_id:comment.comment_id,status:"pending",created_at:mockNow,revision:1,capabilities:["approve_task_mention","reject_task_mention"]});}
+        syncMentions(task, comment, mentions, comment.content.body);
         state.comments.push(comment);rememberTask(task, "comment_added", "Добавлен комментарий");rememberKey(data,task.task_id,()=>comment);
         return [201, clone(comment)];
       }
@@ -2028,7 +2452,7 @@ export function installMockTransport(
         if (date.error) return date.error;
         const start = date.value!.starts_at ?? null;
         const season = state.seasons.find(item => item.season_id === task.season_id);
-        if (start && season && Date.parse(start) > Date.parse(season.ends_at))
+        if (start && season && seasonLimit(season.ends_at) < Date.parse(start))
           return fail(422, "task_season_dates", "Начало задачи позже конца сезона");
         const previous = task.starts_at ?? null;
         const allDay = !!date.value!.starts_all_day;
@@ -2110,8 +2534,15 @@ export function installMockTransport(
       if (typeof data.title === "string" && data.title !== task.title) changes.push({ field: "title", label: "Название", before: task.title, after: data.title });
       if (data.description && publicSubmission(data.description).body !== task.description.body) changes.push({ field: "description", label: "Описание", before: task.description.body, after: publicSubmission(data.description).body });
       if ("parent_task_id" in data) {
+        const previousId = task.parent_task_id ?? task.parent_task?.task_id;
+        if (previousId && previousId !== data.parent_task_id) {
+          const previous = state.tasks.find(item => item.task_id === previousId && readsTask(item));
+          if (!previous) return fail(404, "not_found", "Задача недоступна");
+          if (!publicTaskWritable(task, isFeedbackQueue(previous.queue?.key))) return denied();
+        }
         const parent = state.tasks.find(t => t.task_id === data.parent_task_id && readsTask(t));
         if (data.parent_task_id && (!parent || parent.task_id === task.task_id || parent.season_id !== task.season_id)) return fail(422, "invalid_input", "Недопустимая родительская задача");
+        if (parent && !publicTaskWritable(task, isFeedbackQueue(parent.queue?.key))) return denied();
         const before = task.parent_task?.task_key ?? null;task.parent_task_id = parent?.task_id ?? null;task.parent_task = parent ? { task_id: parent.task_id, task_key: parent.task_key!, title: parent.title } : null;
         changes.push({ field: "parent_task", label: "Родительская задача", before, after: parent?.task_key ?? null });
       }
@@ -2194,10 +2625,11 @@ export function installMockTransport(
           if (mismatch(data, assessment)) return conflict();
           let observedDate = assessment.effective_completed_at;
           if (Number(data.evaluation) > 0 && !data.effective_completed_at && !observedDate) {
-            observedDate = [...(task.submissions ?? []), ...task.assignments.flatMap(a => a.submissions)].map(s => s.submitted_at).sort().at(-1) ?? null;
+            observedDate = workCompletedAt(task) ?? [...(task.submissions ?? []), ...task.assignments.flatMap(a => a.submissions)].map(s => s.submitted_at).sort().at(-1) ?? null;
             if (!observedDate) return fail(422, "invalid_input", "Для оценки нужна фактическая сдача или разрешённая расчётная дата");
           }
           Object.assign(assessment, data);
+          if (data.effective_completed_at) overriddenCompletions.add(assignment.assignment_id);
           if (!assessment.effective_completed_at && observedDate) assessment.effective_completed_at = observedDate;
           assessment.revision++;
           // Inputs have their own revision; the assignee's moves only with the status.
@@ -2271,7 +2703,7 @@ export function installMockTransport(
       if (!next) return fail(404, "not_found", "Команда не найдена");
       const extra = extraInputs(data, allowed[parts[2]]);if (extra) return extra;
       if (privateReview) {
-        const observedDate = privateInputs?.effective_completed_at ?? [...(task.submissions ?? []), ...task.assignments.flatMap(a => a.submissions)].map(s => s.submitted_at).sort().at(-1) ?? null;
+        const observedDate = privateInputs?.effective_completed_at ?? workCompletedAt(task) ?? [...(task.submissions ?? []), ...task.assignments.flatMap(a => a.submissions)].map(s => s.submitted_at).sort().at(-1) ?? null;
         if (next === "accepted" && !observedDate) return fail(422, "invalid_input", "Для приёмки нужна фактическая сдача");
         if (privateInputs) {
           if (next === "accepted" && !privateInputs.effective_completed_at) privateInputs.effective_completed_at = observedDate;
@@ -2318,16 +2750,9 @@ export function installMockTransport(
       const task = comment && state.tasks.find(t => t.task_id === comment.task_id);
       if (!comment || !task || !readsTask(task)) return fail(404, "not_found", "Комментарий недоступен");
       if (method === "delete") {
-        // Like the server: no placeholder, files leave the task, pending mentions are cancelled
-        // unless a live comment written since still calls the person: the one request moves to it.
-        state.comments = state.comments.filter(item => item.comment_id !== comment.comment_id);deletedComments.push(comment);
-        const live = state.comments.filter(item => item.task_id === task.task_id).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.comment_id.localeCompare(b.comment_id));
-        mentionRequests.filter(row => row.comment_id === comment.comment_id && row.status === "pending").forEach(row => {
-          row.revision++;
-          const heir = live.find(item => [item.created_at, item.updated_at ?? ""].some(at => at >= row.created_at) && row.target?.user_id != null && commentMentionIds(item.content.body).has(row.target.user_id));
-          if (heir) row.comment_id = heir.comment_id;
-          else { row.status = "cancelled";row.capabilities = []; }
-        });
+        state.comments = state.comments.filter(item => item.comment_id !== comment.comment_id);
+        deletedComments.push(comment);
+        syncMentions(task, comment, []);
         rememberTask(task, "comment_deleted", "Комментарий удалён", undefined, undefined, [
           { field: "comment", label: "Комментарий", before: comment.content.body, after: null },
           ...(comment.attachments.length ? [{ field: "comment_attachments", label: "Вложения комментария", before: comment.attachments.map(file => file.name), after: [] }] : []),
@@ -2344,14 +2769,23 @@ export function installMockTransport(
         if (!/^(?:[ \t]*>[ \t]?)*[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)+\[$/.test(prefix) || !/[ xX]/.test(before[offset] ?? "") || before[offset + 1] !== "]") return fail(403, "checklist_only", "Только отметки чеклиста");
         if ((before[offset] !== " ") === checked) return [200, commentView(comment)];
         comment.content = richText(marked(before));
+        comment.revision++;
         const label = checklistLabel(comment.content.body.slice(offset + 2).split("\n")[0]);
         rememberTask(task, "comment_checklist_toggled", checked ? `Отмечен пункт «${label}» в комментарии` : `Снята отметка с пункта «${label}» в комментарии`, undefined, undefined, [{ field: "comment", label: "Комментарий", before, after: comment.content.body }]);
         return [200, commentView(comment)];
       }
+      if (!Number.isInteger(data.expected_revision) || Number(data.expected_revision) < 1)
+        return fail(422, "invalid_input", "Укажите версию комментария");
+      if (mismatch(data, comment)) return conflict();
       const attachments=data.file_ids===undefined?comment.attachments:commentFiles(data.file_ids,task.task_id,comment.attachments);
       if(!attachments)return fail(422,"invalid_input","Некорректные файлы комментария");
       if(!publicSubmission(data.content).body.trim()&&!attachments.length)return fail(422,"invalid_input","Добавьте текст или файл");
+      const mentions = (data.mentioned_user_ids ?? []) as number[];
+      if (!Array.isArray(mentions) || mentions.some(uid => !state.people.some(person => person.user_id === uid)))
+        return fail(422, "invalid_input", "Участник недоступен");
+      syncMentions(task, comment, mentions, publicSubmission(data.content).body);
       const before = comment.content.body;
+      comment.revision++;
       comment.attachments=attachments;
       comment.content = publicSubmission(data.content);
       comment.mentioned_users = commentMentions(comment.content.body);
@@ -2417,15 +2851,19 @@ export function installMockTransport(
       if (!report.capabilities.includes("edit_report")) return denied();
       if (mismatch(data, report)) return conflict();
       if (parts[2] === "publish") {
+        const content = report.draft_content ?? report.content;
+        const attachments = report.draft_files ?? report.files;
+        if (!content.body.trim() && !attachments.length)
+          return fail(422, "invalid_input", "Добавьте текст или файл");
         report.title = report.draft_title ?? report.title;
-        report.content = clone(report.draft_content ?? report.content);
-        report.files = clone(report.draft_files ?? report.files);
+        report.content = clone(content);
+        report.files = clone(attachments);
         report.state = "published";
         report.published_at = mockNow;
         report.published_version = (report.published_version ?? 0) + 1;
       } else {
         if (data.title) report.draft_title = String(data.title);
-        if (data.content) report.draft_content = publicSubmission(data.content);
+        if (data.content != null) report.draft_content = publicSubmission(data.content);
         if (data.file_ids)
           report.draft_files = (data.file_ids as string[])
             .map((fid) => files.get(fid)!)
@@ -2445,6 +2883,7 @@ export function installMockTransport(
         result.source_content = clone(m.draft_content ?? m.published_content ?? richText(""));
       else {
         delete result.draft_content;
+        delete result.draft_metadata;
         delete result.source_content;
       }
       return result;
@@ -2465,6 +2904,10 @@ export function installMockTransport(
         return denied();
       if (data.kind !== "guide" && !state.session.capabilities.includes("create_shared_material"))
         return denied();
+      if (data.kind === "guide" && !materialChair()) {
+        const owner = state.blocks.find(block => block.block_id === data.owner_block_id);
+        if (!owner || owner.archived_at || !leadsTeam(owner.master)) return denied();
+      }
       const material: Material = {
         ...(data as unknown as Material),
         material_id: id("material"),
@@ -2522,18 +2965,23 @@ export function installMockTransport(
         material.revision += 1;
         return [200, materialView(material)];
       }
-      if (parts[2] === "publish")
+      if (parts[2] === "publish") {
         material.published_content = clone(
           material.draft_content ?? material.published_content,
         );
-      else {
-        if (data.content)
-          material.draft_content = publicSubmission(data.content);
-        if (data.title) material.title = String(data.title);
-        if (data.description !== undefined)
-          material.description = String(data.description);
-        if (data.original_link !== undefined)
-          material.original_link = data.original_link as string | null;
+        Object.assign(material, material.draft_metadata);
+        delete material.draft_metadata;
+        delete material.draft_content;
+      } else {
+        material.draft_content = data.content ? publicSubmission(data.content)
+          : clone(material.draft_content ?? material.published_content ?? richText(""));
+        const { title, description, original_link } = material.draft_metadata ?? material;
+        material.draft_metadata = {
+          title: data.title ? String(data.title) : title,
+          description: data.description !== undefined ? String(data.description) : description,
+          original_link: data.original_link !== undefined ? data.original_link as string | null : original_link,
+        };
+        if (!material.published_content) Object.assign(material, material.draft_metadata);
       }
       material.revision += 1;
       return [200, materialView(material)];
@@ -2640,9 +3088,16 @@ export function installMockTransport(
       // Like GET /blocks/{id}: the guide link opens only for a reader of the guide (GL-10).
       if (method === "get") {
         const card = withBlockKkrCapability(clone(block));
-        const guide = state.materials.find(material => material.material_id === block.guide_material_id);
+        const guide = block.guide_material_id && state.materials
+          .filter((material) => material.owner_block_id === block.block_id)
+          .sort((a, b) => Number(!a.published_content) - Number(!b.published_content) ||
+            Number(!!a.placeholder) - Number(!!b.placeholder))
+          .find(readsMaterial);
         card.capabilities = card.capabilities.filter(capability => capability !== "read_guide");
-        if (guide && readsMaterial(guide)) card.capabilities.push("read_guide");
+        if (guide) {
+          card.guide_material_id = guide.material_id;
+          card.capabilities.push("read_guide");
+        }
         if (state.session.service_account && !block.archived_at) card.capabilities.push("override_roster");
         if (!block.archived_at && (state.session.service_account || block.master?.user.user_id === state.session.user_id || block.master?.deputy_user_ids.includes(state.session.user_id))) card.capabilities.push("edit_member_category");
         return [200, card.master ? { ...card, master: withDeputies({ leaders: [card.master] }, url).leaders[0] } : card];
@@ -2673,22 +3128,13 @@ export function installMockTransport(
           if (block.master?.user.user_id === uid) return fail(409, "active_block_leader", "Действующий мастер уже руководит этим блоком");
           if (!block.members.some(member => member.user.user_id === uid)) {
             block.members.push({ user: clone(person), block_category: "junior" });
-            const pending = state.requests.find(r => r.block_id === block.block_id && r.user.user_id === uid &&
-              (r.state === "pending_hr" || r.state === "pending_block"));
-            if (pending) {
-              pending.state = "approved";
-              pending.revision++;
-              pending.substitute_available_at = null;
-              pending.decided_at = options.now ?? mockNow;
-              pending.approvals.push({ stage: "manual", actor: { user_id: null, display_name: "Сервисный аккаунт", avatar_url: null },
-                at: pending.decided_at, substitute: false });
-            }
+            approveOpenRequest(block.block_id, uid, "manual");
           }
           return [200, { block_id: block.block_id, membership_state: "joined" }];
         }
         if (!override && !block.capabilities.includes("remove_member")) return denied();
         if (uid === state.session.user_id) return fail(403, "self_leave_forbidden", "Самостоятельный выход недоступен");
-        if (!override && (uid === block.master?.user.user_id || block.master?.deputy_user_ids.includes(uid)))
+        if (uid === block.master?.user.user_id || block.master?.deputy_user_ids.includes(uid))
           return fail(409, "active_block_leader", "Сначала передайте или снимите руководящую роль");
         block.members = block.members.filter(member => member.user.user_id !== uid);
         return [200, { block_id: block.block_id, membership_state: "left" }];
@@ -2715,7 +3161,11 @@ export function installMockTransport(
       else if (parts[2] === "leader") {
         const previous = block.master?.user;
         const master = state.people.find(person => person.user_id === data.user_id);
-        if (!master) return fail(404, "inactive_user", "Участник не найден");
+        if (!master?.user_id || state.archived.some(a => a.user_id === master.user_id))
+          return fail(409, "inactive_user", "Участник недоступен");
+        if (!isProfcomMember(master.user_id))
+          return fail(409, "profcom_membership_required", "Мастером может быть только участник Профкома");
+        approveOpenRequest(block.block_id, master.user_id, "master_assignment");
         block.members = block.members.filter(member => member.user.user_id !== master.user_id);
         if (previous?.user_id != null && previous.user_id !== master.user_id) {
           const membership = block.members.find(member => member.user.user_id === previous.user_id);
@@ -2729,6 +3179,8 @@ export function installMockTransport(
           revision: 1,
           capabilities: ["manage_deputies"],
         };
+        if (block.is_hr) syncTeamOwners();
+        else syncTeamOwners("block", block.block_id);
       } else { const update = { ...data };delete update.avatar_file_id;Object.assign(block, update); }
       return changed(block);
     }
@@ -2860,7 +3312,11 @@ export function installMockTransport(
         return method === "get" ? list([]) : fail(404, "not_found", "Заявка не найдена");
       if (method === "get") {
         const status = url.searchParams.get("status");
-        return list(!status || status === queueApplication.status ? [clone(queueApplication)] : []);
+        const application = clone(queueApplication);
+        if ((application.bot_link && application.bot_link.state !== "ok") ||
+            !registrationFieldsSchema.safeParse(application.fields).success)
+          application.capabilities = application.capabilities.filter(c => c !== "approve_registration");
+        return list(!status || status === application.status ? [application] : []);
       }
       if (mismatch(data, queueApplication)) return conflict();
       if (parts[2] === "approve" && !registrationFieldsSchema.safeParse(queueApplication.fields).success)
@@ -2871,6 +3327,7 @@ export function installMockTransport(
       else {
         queueApplication.status =
           parts[2] === "approve" ? "approved" : "rejected";
+        queueApplication.capabilities = queueApplication.status === "rejected" ? ["reset_registration_limit"] : [];
         queueApplication.decision = { outcome: queueApplication.status, actor: clone(state.user), at: new Date().toISOString() };
         queueApplication.rejection_reason = data.reason
           ? String(data.reason)
@@ -2970,9 +3427,9 @@ export function installMockTransport(
       return [200, clone(state.profile)];
     }
     if (path === "/accounts/archive")
-      return state.chair ? list(clone(state.archived)) : denied();
+      return state.session.capabilities.includes("restore_account") ? list(clone(state.archived)) : denied();
     if (parts[0] === "accounts") {
-      if (!state.chair) return denied();
+      if (!state.session.capabilities.includes("restore_account")) return denied();
       const account = state.archived.find(
         (a) => a.user_id === Number(parts[1]),
       );
@@ -2983,8 +3440,52 @@ export function installMockTransport(
             "chair_transfer_required",
             "Сначала передайте пост председателя",
           );
-        const person = state.people.find((p) => p.user_id === Number(parts[1]));
+        const uid = Number(parts[1]);
+        if (!canArchive(uid)) return denied();
+        const person = state.people.find(p => p.user_id === uid);
         if (!person) return fail(404, "not_found", "Аккаунт не найден");
+        if (leadership.deputies.some(user => user.user_id === uid)) {
+          leadership.deputies = leadership.deputies.filter(user => user.user_id !== uid);
+          leadership.revision++;
+        }
+        pgasAdmins.delete(uid);
+        botConsole.store.maintainers = botConsole.store.maintainers.filter(id => id !== uid);
+        broadcasts.store.senders = broadcasts.store.senders.filter(id => id !== uid);
+        for (const block of state.blocks) {
+          if (block.master?.user.user_id === uid) block.master = null;
+          if (block.hr?.user_id === uid) block.hr = null;
+          if (!block.archived_at) block.members = block.members.filter(member => member.user.user_id !== uid);
+        }
+        for (const team of [...state.events, ...state.subevents])
+          team.leaders = team.leaders.filter(leader => leader.user.user_id !== uid);
+        syncTeamOwners();
+        for (const sub of state.subevents) {
+          sub.organizer_user_ids = sub.organizer_user_ids.filter(id => id !== uid);
+          if (sub.hr?.user_id === uid) sub.hr = null;
+        }
+        for (const leader of [...state.events, ...state.subevents, ...state.blocks].flatMap(team =>
+          "leaders" in team ? team.leaders : team.master ? [team.master] : [])) {
+          if (!leader.deputy_user_ids.includes(uid)) continue;
+          leader.deputy_user_ids = leader.deputy_user_ids.filter(id => id !== uid);
+          leader.revision++;
+        }
+        for (const material of state.materials)
+          if (material.editor_user_ids) material.editor_user_ids = material.editor_user_ids.filter(id => id !== uid);
+        for (const task of state.tasks) {
+          taskGrants.get(task.task_id)?.delete(uid);
+          assignmentGrants.get(task.task_id)?.delete(uid);
+          const assignees = task.assignees ?? task.assignments.map(row => row.assignee);
+          if (![...assignees, ...(task.watchers ?? [])].some(user => user.user_id === uid)) continue;
+          task.assignees = assignees.filter(user => user.user_id !== uid);
+          task.watchers = task.watchers?.filter(user => user.user_id !== uid);
+          task.revision++;
+        }
+        for (const request of queueRequests) {
+          if (request.user.user_id !== uid || !["pending", "approved"].includes(request.status)) continue;
+          request.status = request.status === "pending" ? "cancelled" : "revoked";
+          request.capabilities = [];
+          request.revision++;
+        }
         if (!state.former.some(c => c.profile_user_id === person.user_id)) {
           const [name, surname] = person.display_name.split(" ");
           state.former.push({ contact_id: id("former"), revision: 1, profile_user_id: person.user_id,
@@ -2998,19 +3499,15 @@ export function installMockTransport(
             capabilities: ["restore_account"],
           });
       }
-      if (
-        parts[2] === "restore" &&
-        account?.master_conflicts?.length &&
-        !(data.master_conflicts as unknown[])?.length
-      )
-        return fail(
-          409,
-          "master_conflicts",
-          "Resolve master conflicts",
-          { master_conflicts: account.master_conflicts },
-        );
-      if (parts[2] === "restore")
+      if (parts[2] === "restore") {
+        if (!account) return fail(404, "not_found", "Аккаунт не найден");
+        const category = categories.get(account.user_id);
+        if (category && category.category !== "activist") {
+          category.category = "activist";
+          category.revision++;
+        }
         state.archived = state.archived.filter((a) => a !== account);
+      }
       return [
         200,
         { account_state: parts[2] === "restore" ? "active" : "archived" },
@@ -3149,7 +3646,7 @@ export function installMockTransport(
     if (path === "/calendar" || path === "/workspace/home") {
       const active = new Set(["open", "in_progress", "completed"]);
       const mine = url.searchParams.get("mine") !== "false", watching = url.searchParams.get("watching") === "true";
-      const personal = (task: Task) => (task.assignees ?? task.assignments.map(assignment => assignment.assignee)).some(user => user.user_id === state.session.user_id) || watching && !!task.watchers?.some(user => user.user_id === state.session.user_id);
+      const personal = (task: Task) => personalTask(task, watching);
       const publicState = (task: Task) => publicStatus(task.status ?? task.assignments[0]?.status);
       const rows: CalendarItem[] = [
         ...state.tasks.filter(task => readsTask(task) && !!task.deadline_at && (!mine || personal(task))).map(task => ({ id: `calendar-${task.task_id}`, season_id: task.season_id!, kind: "task_deadline" as const, title: task.title, starts_at: task.deadline_at!, ends_at: null, all_day: false, status: publicState(task), scope: task.scope, queue: task.queue, task_key: task.task_key, target: { kind: "task", id: task.task_id } })),
@@ -3161,7 +3658,7 @@ export function installMockTransport(
         const first = Date.parse(item.starts_at), last = Date.parse(item.ends_at ?? item.starts_at) + (item.all_day ? 86400000 : 0);
         if (!(first < Date.parse(to) && (last > first ? last > Date.parse(from) : first >= Date.parse(from)))) return false;
         if (url.searchParams.get("kind") && item.kind !== url.searchParams.get("kind")) return false;
-        if (url.searchParams.get("season_id") && item.season_id !== url.searchParams.get("season_id")) return false;
+        if (url.searchParams.get("season_id") ? item.season_id !== url.searchParams.get("season_id") : !liveSeason(item.season_id)) return false;
         if (url.searchParams.get("block_id") && (item.scope?.kind !== "block" || item.scope.id !== url.searchParams.get("block_id"))) return false;
         if (url.searchParams.get("queue_id") && item.queue?.queue_id !== url.searchParams.get("queue_id")) return false;
         if (url.searchParams.get("event_id") && item.event_id !== url.searchParams.get("event_id")) return false;
@@ -3170,9 +3667,10 @@ export function installMockTransport(
       });
       if (path === "/calendar") return list(filtered(url.searchParams.get("from") ?? "1970-01-01", url.searchParams.get("to") ?? "2099-12-31"));
       const today = new Date(Date.now() + 10800000).toISOString().slice(0, 10), first = `${today}T00:00:00+03:00`, last = new Date(Date.parse(first) + 86400000).toISOString();
-      const tasks = state.tasks.filter(task => readsTask(task) && personal(task) && active.has(publicState(task)));
-      const overdue = tasks.filter(task => task.deadline_at && Date.parse(task.deadline_at) < Date.now()).sort((a, b) => a.deadline_at!.localeCompare(b.deadline_at!));
-      return [200, { today, agenda: filtered(first, last), tasks: clone(tasks.filter(task => task.deadline_at && Date.parse(task.deadline_at) >= Date.now()).sort((a, b) => a.deadline_at!.localeCompare(b.deadline_at!)).slice(0, 5)), overdue_tasks: clone(overdue.slice(0, 5)), overdue_count: overdue.length, undated_count: tasks.filter(task => !task.deadline_at).length,
+      const tasks = state.tasks.filter(task => readsTask(task) && liveSeason(task.season_id) && personal(task) && active.has(publicState(task)));
+      const now = Date.now();
+      const overdue = tasks.filter(task => overdueTask(task, now)).sort((a, b) => a.deadline_at!.localeCompare(b.deadline_at!));
+      return [200, { today, agenda: filtered(first, last), tasks: clone(tasks.filter(task => pendingWork(task) && task.deadline_at && Date.parse(task.deadline_at) >= now).sort((a, b) => a.deadline_at!.localeCompare(b.deadline_at!)).slice(0, 5)), overdue_tasks: clone(overdue.slice(0, 5)), overdue_count: overdue.length, undated_count: tasks.filter(task => !task.deadline_at).length,
         approvals: state.requests.some(request => requestCapabilities(request).some(cap => cap.endsWith("review_request"))) ? [{ kind: "block_requests", title: "Заявки в блоки", count: state.requests.length, to: "/blocks/requests" }] : [],
         merit_entries: state.blocks.filter(block => block.capabilities.includes("create_volunteer_merit")).map(block => ({ title: block.name, to: `/merits?source_kind=block_volunteer&scope_id=${block.block_id}` })) }];
     }
@@ -3252,6 +3750,8 @@ export function installMockTransport(
         const refused = profileFeatures.checkTemplate(data.template_selection);
         if (refused) return refused;
         const fields = { ...data };delete fields.template_selection;
+        const issue = meritIssue({ ...merit, ...fields });
+        if (issue) return issue;
         const before = clone(merit);
         Object.assign(merit, fields);
         meritJournal.remember(before, merit, String(data.reason ?? ""));
@@ -3270,6 +3770,8 @@ export function installMockTransport(
         revision: 1,
         capabilities: ["edit_assessment_inputs"],
       };
+      const issue = meritIssue(merit);
+      if (issue) return issue;
       state.merits.push(merit);
       return [201, clone(merit)];
     }

@@ -390,12 +390,12 @@ def test_профиль_по_id_без_contact_info_404(client, user):
     assert resp.json()["detail"] == "User not found", "неожиданный detail"
 
 
-def test_профиль_по_id_забаненного_виден(client, banned_user, user):
-    """Профиль забаненного читается и содержит banned=True."""
+def test_профиль_по_id_забаненного_скрыт(client, banned_user, user):
+    """Старый маршрут не позволяет обойти видимость справочника."""
     resp = client.get(f"{API}/{banned_user.user_id}", headers=user.headers)
 
-    assert resp.status_code == 200, "профиль забаненного всё ещё читается"
-    assert resp.json()["banned"] is True, "флаг banned должен быть виден в ответе"
+    assert resp.status_code == 404
+    assert "email" not in resp.json()
 
 
 # ═════════════════════════════════════════════════════════════

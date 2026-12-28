@@ -5,19 +5,23 @@ import { kkrPracticeRoles } from "./siteTourLaunch";
 const viewer = (...assignments: string[][]) => ({
   account_state: "active",
   registration_status: "approved",
+  capabilities: [] as string[],
   assignments: assignments.map(([role, scope_kind, scope_id]) => ({role, scope_kind, scope_id})),
 } as Session);
 
 describe("KKR tutorial access", () => {
-  it("offers one exercise per leadership role, even for several teams", () => {
-    expect(kkrPracticeRoles(viewer(["master","block","a"],["block_master","block","b"],
-      ["subevent_leader","subevent","c"]))).toEqual(["master","responsible"]);
+  it("offers each authorized exercise once, even to curators without assignments", () => {
+    expect(kkrPracticeRoles({ ...viewer(), capabilities: ["practice_kkr_block"] })).toEqual(["master"]);
+    expect(kkrPracticeRoles({ ...viewer(), capabilities: ["practice_kkr_subevent"] })).toEqual(["responsible"]);
+    expect(kkrPracticeRoles({ ...viewer(), capabilities: ["practice_kkr_subevent", "practice_kkr_block"] }))
+      .toEqual(["master", "responsible"]);
+    expect(kkrPracticeRoles(viewer(["subevent_leader", "subevent", "past"]))).toEqual([]);
   });
   it("does not grant access through general permissions or unrelated roles", () => {
     const session = viewer(["master","event","a"],["subevent_leader","subevent"],
       ["deputy","block","b"],["organizer","subevent","c"],["hr","block","d"]);
     expect(kkrPracticeRoles({...session, service_account:true, capabilities:["view_kkr"]})).toEqual([]);
     expect(kkrPracticeRoles(null)).toEqual([]);
-    expect(kkrPracticeRoles({...viewer(["master","block","a"]), password_change_required:true})).toEqual([]);
+    expect(kkrPracticeRoles({...viewer(), capabilities:["practice_kkr_block"], password_change_required:true})).toEqual([]);
   });
 });

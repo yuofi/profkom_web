@@ -1,4 +1,4 @@
-import type { ChatAudience, ChatAudienceMode, ChatAudienceSelection, TaskChatContext } from "../../utils/api/taskChat.types";
+import type { ChatAudience, ChatAudienceMode, ChatAudienceSelection, ManagedTaskChatContext } from "../../utils/api/taskChat.types";
 
 const peopleCount = new Intl.PluralRules("ru");
 export function audienceSize(count: number) {
@@ -16,7 +16,7 @@ export function audienceMembers(audience: ChatAudience, mode: ChatAudienceMode, 
   });
 }
 
-export function audienceProblem(context: TaskChatContext, selection?: ChatAudienceSelection) {
+export function audienceProblem(context: ManagedTaskChatContext, selection?: ChatAudienceSelection) {
   const { audience } = context;
   if (!audience) return selection ? "Список участников недоступен. Проверьте чат или выключите рассылку." : "";
   const mode = selection?.mode ?? context.recipient_mode;

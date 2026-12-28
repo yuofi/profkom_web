@@ -110,5 +110,5 @@ it('editing an existing mentioned comment never re-sends its previous recipients
   const {comment}=await mountDraftTask(true),save=vi.spyOn(tasksApi,'editComment').mockResolvedValue(comment);
   await commentAction(page!.container.querySelector('article')!,'Редактировать');
   const frame=page!.container.querySelector('article [data-markdown-editor="comment"]')!,body=comment.content.body+' Исправление текста';await change(frame.querySelector('textarea')!,body);await submit(frame.closest('form')!);await waitForPage(page!,()=>save.mock.calls.length===1);
-  expect(save).toHaveBeenCalledWith(comment.comment_id,richText(body),[],[]);
+  expect(save).toHaveBeenCalledWith(comment.comment_id,richText(body),comment.revision,[],[]);
 });

@@ -48,6 +48,12 @@ export const taskDateChanged = (draft: ReturnType<typeof taskDateDraft>, saved: 
 export const toUtc = (value: string) =>
   new Date(`${value}:00+03:00`).toISOString();
 
+/** Season forms have minute precision. Exact imported seconds remain authoritative. */
+export function seasonLimit(value: string) {
+  const end = Date.parse(value);
+  return end % 60_000 === 0 ? end + 59_000 : end;
+}
+
 export function toTaskDateUtc(value: string, allDay: boolean, end = false): string | null {
   if (!value) return null;
   if (!allDay) return toUtc(value);

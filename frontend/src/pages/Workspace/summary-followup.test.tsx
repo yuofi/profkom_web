@@ -405,18 +405,17 @@ it("preserves input and never reports success when the server rejects a correcti
 
 it("shows recipient inputs only for two selected people out of 100 and preserves values across deselection", async () => {
   mock = installMockTransport("chair", { delay: 0 });
-  const contact = (await directoryApi.contacts())[0];
+  const candidate = (await directoryApi.candidates())[0];
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   });
   client.setQueryData(
-    ["contacts"],
+    ["contacts", "candidates"],
     Array.from({ length: 100 }, (_, i) => ({
-      ...contact,
+      ...candidate,
       user_id: 1001 + i,
       surname: "Участник",
       name: String(i + 1),
-      in_profcom: true,
     })),
   );
   page = await mountWorkspace(<MeritForm seasonId="season-1" />, { client });

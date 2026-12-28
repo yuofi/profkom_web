@@ -240,7 +240,7 @@ def test_справочник_отдаёт_действующих_и_скрыв�
     """Бан скрывает участника при любой роли читателя."""
     plain = make_user()
     payload = client.get(CONTACTS_URL, headers=admin.headers).json()
-    assert _ids(payload) == {plain.user_id, admin.user_id, superuser.user_id}
+    assert _ids(payload) == {plain.user_id, superuser.user_id}
 
 
 def test_порядок_справочника_по_возрастанию_user_id(client, make_user, admin):
@@ -253,7 +253,7 @@ def test_порядок_справочника_по_возрастанию_user_
     third = make_user(name="Третий")
 
     payload = client.get(CONTACTS_URL, headers=admin.headers).json()
-    ids = [c["user_id"] for c in payload if c["user_id"] != admin.user_id]
+    ids = [c["user_id"] for c in payload]
     assert ids == sorted(ids), "Порядок обязан быть по возрастанию user_id"
     assert ids == [first.user_id, second.user_id, third.user_id]
 
@@ -388,11 +388,12 @@ def test_обычный_одобренный_пользователь_получ
     assert _ids(response.json())=={user.user_id}
 
 
-def test_админ_получает_200(client, admin):
-    """admin=True достаточно для фильтрации."""
+def test_админ_получает_200(client, admin, make_user):
+    """Фильтр доступен, собственная карточка без членства скрыта."""
+    visible = make_user()
     response = client.post(FILTER_URL, json={}, headers=admin.headers)
     assert response.status_code == 200, response.text
-    assert _ids(response.json()) == {admin.user_id}
+    assert _ids(response.json()) == {visible.user_id}
 
 
 def test_суперпользователь_получает_200(client, superuser):
@@ -500,9 +501,8 @@ def test_булевы_поля_принимают_строки_и_числа(cli
 
     response = client.post(FILTER_URL, json={"in_profcom": raw}, headers=admin.headers)
     assert response.status_code == 200, response.text
-    expected_id = yes.user_id if expected else no.user_id
-    assert expected_id in _ids(response.json())
-    assert (yes.user_id if not expected else no.user_id) not in _ids(response.json())
+    assert _ids(response.json()) == ({yes.user_id} if expected else set())
+    assert no.user_id not in _ids(response.json())
 
 
 def test_явные_null_равносильны_отсутствию_фильтра(client, make_user, admin):
@@ -511,7 +511,7 @@ def test_явные_null_равносильны_отсутствию_фильт�
     body = {"group_number": None, "blocks": None, "in_profcom": None, "budget": None}
     response = client.post(FILTER_URL, json=body, headers=admin.headers)
     assert response.status_code == 200, response.text
-    assert _ids(response.json()) == {other.user_id, admin.user_id}
+    assert _ids(response.json()) == {other.user_id}
 
 
 def test_неизвестные_ключи_фильтра_игнорируются(client, make_user, admin):
@@ -520,7 +520,7 @@ def test_неизвестные_ключи_фильтра_игнорируютс
     body = {"kkr_name": "Кто-то", "email": "x@y.z", "banned": True, "limit": 1}
     response = client.post(FILTER_URL, json=body, headers=admin.headers)
     assert response.status_code == 200, response.text
-    assert _ids(response.json()) == {other.user_id, admin.user_id}, (
+    assert _ids(response.json()) == {other.user_id}, (
         "Неизвестные ключи не сужают выборку"
     )
 
@@ -536,7 +536,7 @@ def test_пустой_фильтр_возвращает_всех(client, make_us
     b = make_user()
     response = client.post(FILTER_URL, json={}, headers=admin.headers)
     assert response.status_code == 200, response.text
-    assert _ids(response.json()) == {a.user_id, b.user_id, admin.user_id}
+    assert _ids(response.json()) == {a.user_id, b.user_id}
 
 
 def test_форма_ответа_фильтра_совпадает_с_компактным_списком(client, make_user, admin):
@@ -599,9 +599,7 @@ def test_фильтр_по_номеру_группы(client, make_user, admin):
     make_user(group_number="102")
     response = client.post(FILTER_URL, json={"group_number": "101"}, headers=admin.headers)
     assert response.status_code == 200
-    assert _ids(response.json()) == {g101.user_id, admin.user_id}, (
-        "Админ тоже из 101 группы по умолчанию"
-    )
+    assert _ids(response.json()) == {g101.user_id}
 
 
 def test_фильтр_по_несуществующей_группе_даёт_пустой_список(client, make_user, admin):
@@ -660,12 +658,12 @@ def test_фильтр_по_in_profcom_true(client, make_user, admin):
 
 
 def test_фильтр_по_in_profcom_false(client, make_user, admin):
-    """in_profcom=False возвращает только тех, кто не в профкоме."""
+    """Фильтр не открывает скрытые контакты даже администратору."""
     make_user(in_profcom=True)
-    outside = make_user(in_profcom=False)
+    make_user(in_profcom=False)
     response = client.post(FILTER_URL, json={"in_profcom": False}, headers=admin.headers)
     assert response.status_code == 200
-    assert _ids(response.json()) == {outside.user_id, admin.user_id}
+    assert response.json() == []
 
 
 def test_фильтр_по_budget_true(client, make_user, admin):
@@ -674,7 +672,7 @@ def test_фильтр_по_budget_true(client, make_user, admin):
     make_user(budget=False)
     response = client.post(FILTER_URL, json={"budget": True}, headers=admin.headers)
     assert response.status_code == 200
-    assert _ids(response.json()) == {budget.user_id, admin.user_id}
+    assert _ids(response.json()) == {budget.user_id}
 
 
 def test_фильтр_по_budget_false(client, make_user, admin):
@@ -758,7 +756,7 @@ def test_пустая_строка_блока_сбрасывает_фильтр(
 
     response = client.post(FILTER_URL, json={"blocks": ""}, headers=admin.headers)
     assert response.status_code == 200, response.text
-    assert _ids(response.json()) == {blockless.user_id, admin.user_id,member.user_id}
+    assert _ids(response.json()) == {blockless.user_id, member.user_id}
 
 
 def test_фильтр_по_несуществующему_блоку_даёт_пустой_список(client, make_user, admin):
@@ -787,13 +785,13 @@ def test_комбинация_всех_четырёх_критериев(client,
 
 
 def test_комбинация_группы_и_профкома(client, make_user, admin):
-    """Два критерия сужают выборку сильнее одного."""
+    """Поиск по группе применяет условие членства и без явного фильтра."""
     target = make_user(group_number="310", in_profcom=True)
     make_user(group_number="310", in_profcom=False)
     make_user(group_number="311", in_profcom=True)
 
     only_group = client.post(FILTER_URL, json={"group_number": "310"}, headers=admin.headers)
-    assert len(only_group.json()) == 2
+    assert _ids(only_group.json()) == {target.user_id}
 
     both = client.post(
         FILTER_URL, json={"group_number": "310", "in_profcom": True}, headers=admin.headers

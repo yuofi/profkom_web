@@ -20,12 +20,13 @@ export interface ChatSettings {
   audience?: ChatAudience | null;
 }
 export interface ChatLinkCode { code: string; command: string; expires_at: string; revision: number }
-export interface TaskChatContext {
-  scope: ChatScope | null;
+export type TaskChatContext = { available: false; reason: string } | ManagedTaskChatContext;
+export interface ManagedTaskChatContext {
+  scope: ChatScope;
   binding: ChatBinding | null;
   available: boolean;
   reason: string | null;
-  can_manage: boolean;
+  can_manage: true;
   bot_online: boolean;
   recipient_mode: "all" | "assignees";
   missing_vk_user_ids: number[];

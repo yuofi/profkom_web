@@ -288,6 +288,34 @@ def test_archive_revokes_global_hr_controls_batch_readers_and_current_activity(c
                     if item['scope']['kind']=='block' and item['scope']['id']==b['block_id'] and item['current']]
 
 
+def test_restore_after_block_archive_keeps_history_without_access(client, group, work):
+    import auth
+    from database import TaskORM
+    from task_queues import task_readers
+
+    member, chair = work["member"], group["chair"]
+    uid = member.user_id
+    pending = scheduled(client, group, work["block"])
+    assert lifecycle.process_due(date(pending["deletion_request"]["delete_after"]))["executed"] == 1
+    with db._session() as session:
+        # A legacy roster may contain the same user more than once.
+        session.get(BlockORM, "IT").arr_of_human = json.dumps([uid, uid])
+        session.commit()
+    account = f"/api/accounts/{uid}"
+    ok(client.post(account + "/archive", headers=chair.headers, json={"reason": "Synthetic"}))
+    ok(client.post(account + "/restore", headers=chair.headers, json={}))
+    renewed = {"Authorization": "Bearer " + auth.create_access_token(uid)}
+    assert not db.is_block_member(uid, "IT")
+    assert client.get("/api/task-queues/" + work["task"]["queue"]["queue_id"], headers=renewed).status_code == 403
+    assert client.get("/api/tasks/" + work["task"]["task_id"], headers=renewed).status_code == 404
+    card = ok(client.get("/api/blocks/" + work["block"]["block_id"], headers=renewed))
+    assert uid in [row["user"]["user_id"] for row in card["members"]]
+    assert "view_tasks" not in card["capabilities"]
+    with db._session() as session:
+        task = session.get(TaskORM, work["task"]["task_id"])
+        assert task_readers(session, task, [uid, work["master"].user_id]) == {work["master"].user_id}
+
+
 def test_account_restore_does_not_reanimate_archived_membership_or_leadership(client,group,work):
     w=work;master=w['master'];bid=w['block']['block_id']
     ok(client.post('/api/accounts/'+str(master.user_id)+'/archive',headers=group['chair'].headers,json={'reason':'Synthetic restore test'}))
@@ -323,6 +351,7 @@ def test_archived_support_holds_new_reports_and_preserves_old_ticket_access(clie
     with db._session() as session:
         assert session.get(FeedbackORM,pending['report_id']).task_id is None
     active=ok(client.post('/api/blocks',headers=group['chair'].headers,json={'name':'New support'}))
+    db.set_block_leader("New support", make_user().user_id)
     ok(req(client,group['chair'],'put','/support/settings',{'expected_revision':settings['revision'],'block_id':active['block_id']}))
     with db._session() as session:
         assert session.get(FeedbackORM,pending['report_id']).task_id is not None

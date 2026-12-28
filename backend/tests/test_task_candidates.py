@@ -87,7 +87,7 @@ def test_batch_readers_match_task_read_for_every_person_and_queue_kind(client, w
     assert member_of.user_id in readers[private_task] and w['member'].user_id not in readers[private_task]
     assert readers[created.json()['task_id']] >= {w['member'].user_id, author.user_id} and archived.user_id not in readers[created.json()['task_id']]
     assert not readers[control]
-    assert readers[ticket] == {author.user_id, support_master.user_id}
+    assert readers[ticket] == {author.user_id, support_master.user_id, w["master"].user_id}
 
 
 def test_candidates_mark_who_can_be_assigned_and_closed_tasks_offer_only_readers(client, work, superuser, make_user):
@@ -115,7 +115,7 @@ def test_candidates_mark_who_can_be_assigned_and_closed_tasks_offer_only_readers
     support_master, _ = setup_support(client, superuser, make_user); author = make_user()
     ticket = '/api/tasks/' + ok(report(client, author)[0])['task_id']
     in_ticket = offered(author, ticket)
-    assert set(in_ticket) == {author.user_id, support_master.user_id} and all(in_ticket.values())
+    assert set(in_ticket) == {author.user_id, support_master.user_id, w["master"].user_id} and all(in_ticket.values())
     mention = client.post(ticket + '/comments', headers=author.headers, json={'content': 'Призыв читателя', 'mentioned_user_ids': [support_master.user_id]})
     assert mention.status_code == 200, mention.text
     hidden = client.post(ticket + '/comments', headers=author.headers, json={'content': 'Посторонний', 'mentioned_user_ids': [w['outside'].user_id]})
@@ -163,7 +163,7 @@ def test_private_queue_reader_invites_guest_to_only_one_task(client, work, make_
     path = f'/api/tasks/{task["task_id"]}'
     reader_view = ok(client.get(path, headers=reader.headers))
     assert "add_task_watcher" in reader_view["capabilities"]
-    assert "assign_task_participants" not in reader_view["capabilities"]
+    assert "assign_task_participants" in reader_view["capabilities"]
     candidates = ok(client.get(path + "/mention-candidates?readers_only=true", headers=reader.headers))
     assert guest.user_id in {row["user_id"] for row in candidates["items"] if row["can_assign"]}
     assert client.get(path, headers=guest.headers).status_code == 404
@@ -174,7 +174,7 @@ def test_private_queue_reader_invites_guest_to_only_one_task(client, work, make_
     assert not guest_view["queue"]["readable"]
     assert [row["user_id"] for row in guest_view["watchers"]] == [guest.user_id]
     assert not guest_view["assignees"]
-    assert "add_task_watcher" not in guest_view["capabilities"]
+    assert {"add_task_watcher", "remove_task_watcher", "assign_task_participants"} <= set(guest_view["capabilities"])
     assert client.post(f"{path}/watchers/{other.user_id}/add", headers=guest.headers,
                        json={"expected_revision": added["revision"]}).status_code == 403
     assert client.get(f'/api/tasks/{sibling["task_id"]}', headers=guest.headers).status_code == 404
@@ -182,9 +182,46 @@ def test_private_queue_reader_invites_guest_to_only_one_task(client, work, make_
     assert client.get("/api/tasks", params={"queue_id": queue["queue_id"]}, headers=guest.headers).status_code == 403
     repeated = ok(client.post(invite, headers=reader.headers, json={"expected_revision": added["revision"]}))
     assert repeated["revision"] == added["revision"]
+    assigned = ok(client.post(f"{path}/assignees/{owner.user_id}/add", headers=guest.headers,
+                              json={"expected_revision": added["revision"]}))
+    assert [row["user_id"] for row in assigned["assignees"]] == [owner.user_id]
+    removed = ok(client.post(f"{path}/assignees/{owner.user_id}/remove", headers=reader.headers,
+                             json={"expected_revision": assigned["revision"]}))
+    assert removed["assignees"] == []
+    trimmed = ok(client.post(f"{path}/watchers/{owner.user_id}/remove", headers=guest.headers,
+                             json={"expected_revision": removed["revision"]}))
+    assert [row["user_id"] for row in trimmed["watchers"]] == [guest.user_id]
     left = ok(client.post(f"{path}/unwatch", headers=guest.headers, json={
-        "expected_revision": added["revision"],
+        "expected_revision": trimmed["revision"],
     }))
     # This response contains the updated roster even though the next GET is denied.
-    assert left["watchers"] == [] and left["revision"] == added["revision"] + 1
+    assert left["watchers"] == [] and left["revision"] == trimmed["revision"] + 1
     assert client.get(path, headers=guest.headers).status_code == 404
+    assert client.post(f"{path}/assignees/{owner.user_id}/add", headers=guest.headers,
+                       json={"expected_revision": left["revision"]}).status_code == 404
+    # Targeted removal of one's own invitation must revoke it just like unwatch.
+    invited = ok(client.post(invite, headers=reader.headers, json={"expected_revision": left["revision"]}))
+    ok(client.post(f"{path}/watchers/{guest.user_id}/remove", headers=guest.headers,
+                   json={"expected_revision": invited["revision"]}))
+    assert client.get(path, headers=guest.headers).status_code == 404
+
+
+def test_approved_mention_allows_roster_changes_without_joining_or_watching(client, work):
+    task, author, member, guest = (work[key] for key in ("task", "master", "member", "outside"))
+    path = f"/api/tasks/{task['task_id']}"
+    ok(client.post(path + "/comments", headers=member.headers, json={
+        "content": f"Призыв [участника](/contacts/{guest.user_id})",
+        "mentioned_user_ids": [guest.user_id],
+    }))
+    request, = ok(client.get(path + "/mentions", headers=author.headers))["items"]
+    ok(client.post(f"{path}/mentions/{request['request_id']}/approve", headers=author.headers,
+                   json={"expected_revision": request["revision"]}))
+    view = ok(client.get(path, headers=guest.headers))
+    assert {"remove_task_assignee", "assign_task_participants"} <= set(view["capabilities"])
+    assert "edit_task" in view["capabilities"]
+    assert "manage_task_access" not in view["capabilities"]
+    assert not view["queue"]["readable"] and not view["watchers"]
+    updated = ok(client.post(f"{path}/assignees/{member.user_id}/remove", headers=guest.headers,
+                             json={"expected_revision": view["revision"]}))
+    assert [person["user_id"] for person in updated["watchers"]] == [member.user_id]
+    assert not updated["assignees"]

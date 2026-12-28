@@ -74,9 +74,10 @@ export function MaterialEditor({
     ...(shared ? ["kmb", "general"] : []),
     ...(guideBlocks.length ? ["guide"] : []),
   ];
-  const [title, setTitle] = useState(m?.title ?? ""),
-    [description, setDescription] = useState(m?.description ?? ""),
-    [original, setOriginal] = useState(m?.original_link ?? "");
+  const metadata = m?.draft_metadata ?? m;
+  const [title, setTitle] = useState(metadata?.title ?? ""),
+    [description, setDescription] = useState(metadata?.description ?? ""),
+    [original, setOriginal] = useState(metadata?.original_link ?? "");
   // published_content contains short-lived signed file links. It is never an editing source.
   const [body, setBody] = useState(m?.source_content?.body ?? ""),
     [kind, setKind] = useState(m?.kind ?? ""),
@@ -115,11 +116,11 @@ export function MaterialEditor({
     problems[name] ? { "aria-invalid": true, "aria-describedby": `material-${name}-error` } : {};
   const external = { title, description, original, body, format, kind, block };
   const [initial] = useState(external);
-  const saved = m
+  const saved = m && metadata
     ? {
-        title: m.title,
-        description: m.description,
-        original: m.original_link ?? "",
+        title: metadata.title,
+        description: metadata.description,
+        original: metadata.original_link ?? "",
         body: m.source_content?.body ?? "",
         format: m.source_content?.format ?? "markdown",
         kind: m.kind,
@@ -574,7 +575,7 @@ function MaterialManagement({
                 <MaterialContent
                   content={m.draft_content}
                   materialId={`${m.material_id}-saved`}
-                  title={m.title}
+                  title={m.draft_metadata?.title ?? m.title}
                   showToc={false}
                 />
               ) : undefined
@@ -659,7 +660,7 @@ function PublicationComparison({ material: m }: { material: Material }) {
             <MaterialContent
               content={m.draft_content}
               materialId={`${m.material_id}-draft-comparison`}
-              title={m.title}
+              title={m.draft_metadata?.title ?? m.title}
               showToc={false}
             />
           )}

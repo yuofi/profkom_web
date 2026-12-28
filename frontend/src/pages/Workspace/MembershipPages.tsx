@@ -16,7 +16,12 @@ import {
 import { Markdown } from "../../components/Workspace/WorkspaceMarkdown";
 import type { Tone } from "../../components/Workspace/sections";
 import { ActionForm } from "../../components/Workspace/ActionForm";
-import { fundingLabels, registrationLabels } from "../../utils/contactFields";
+import {
+  fundingLabels,
+  genderLabels,
+  missingFields,
+  registrationLabels,
+} from "../../utils/contactFields";
 import { text, number } from "../../components/Workspace/formValues";
 import { membershipApi } from "../../utils/api/membership.api";
 import { eventsApi } from "../../utils/api/events.api";
@@ -146,7 +151,7 @@ export function BlockPage() {
     b?.members.filter(({ user }) => user.user_id === null || user.user_id !== masterId) ?? [];
   const memberToEdit = members.find((item) => item.user.user_id === categoryMember);
   const people = usePeopleOptions({
-    includeNonMembers: overrideRoster && addingMember,
+    includeNonMembers: overrideRoster && addingMember && !leadership,
     enabled: can(b, "manage_leaders") || (overrideRoster && addingMember),
   });
   const canViewTracker = can(b, "view_tasks");
@@ -159,6 +164,7 @@ export function BlockPage() {
   // A member cannot leave on their own (403 self_leave_forbidden): say whom to ask (PE-22).
   const plainMember =
     !!b &&
+    !b.archived_at &&
     !!session &&
     members.some((member) => member.user.user_id === session.user_id) &&
     !b.master?.deputy_user_ids.includes(session.user_id);
@@ -171,7 +177,7 @@ export function BlockPage() {
         )
     : [];
   const leaveContacts = b
-    ? [b.master?.user, ...deputies, b.hr].filter(
+    ? [b.master?.user, ...deputies].filter(
         (user, index, all): user is NonNullable<typeof user> =>
           !!user?.user_id &&
           user.user_id !== session?.user_id &&
@@ -230,7 +236,7 @@ export function BlockPage() {
           Гайд блока
         </RouteLink>
       ) : b.guide_material_id ? (
-        <span className={`${s.muted} ${m.navNote}`}>Гайд доступен участникам блока</span>
+        <span className={`${s.muted} ${m.navNote}`}>Для вас нет доступных гайдов блока</span>
       ) : (
         <span className={`${s.muted} ${m.navNote}`}>Гайд ещё готовится</span>
       )}
@@ -356,7 +362,7 @@ export function BlockPage() {
                 </div>
               </div>
               <p className={`${s.muted} ${m.note}`}>
-                Служебное назначение мастера или заместителя отдельно от обычного членства.
+                Мастер входит в команду автоматически. Заместителей выбирают из состава блока.
               </p>
               {leadership && (
                 <UnsavedChangesScope>
@@ -365,6 +371,10 @@ export function BlockPage() {
                     {can(b, "manage_leaders") && (
                       <section className={s.stack} aria-label="Мастер блока">
                         <h3>Мастер блока</h3>
+                        <p className={s.muted}>
+                          Мастером можно назначить только участника Профкома. Его открытая заявка
+                          в этот блок будет одобрена автоматически.
+                        </p>
                         <ActionForm
                           key={b.block_id}
                           revision={b.revision}
@@ -393,7 +403,10 @@ export function BlockPage() {
                     {b.master && can(b.master, "manage_deputies") && (
                       <section className={s.stack} aria-label="Заместители мастера">
                         <h3>Заместители мастера</h3>
-                        <DeputiesForm leader={b.master} />
+                        <p className={s.muted}>
+                          Если человека нет в составе блока, сначала нужно одобрить его заявку на вступление.
+                        </p>
+                        <DeputiesForm leader={b.master} members={members.map(item => item.user)} />
                       </section>
                     )}
                   </TrackerTaskDialog>
@@ -515,8 +528,7 @@ export function BlockPage() {
                         {can(b, "remove_member") &&
                           item.user.user_id != null &&
                           item.user.user_id !== session?.user_id &&
-                          (overrideRoster ||
-                            !b.master?.deputy_user_ids.includes(item.user.user_id)) && (
+                          !b.master?.deputy_user_ids.includes(item.user.user_id) && (
                             <ActionForm
                               fields={[]}
                               // A short word in the row; its full name says whom it removes (D-05).
@@ -540,7 +552,8 @@ export function BlockPage() {
               {plainMember && (
                 <div className={s.row}>
                   <span className={s.muted}>
-                    Чтобы выйти из блока, обратитесь к мастеру, его заместителю или HR блока
+                    Чтобы выйти из блока, обратитесь к мастеру этого блока, мастеру HR, председателю
+                    или к их заместителям
                     {leaveContacts.length ? ":" : "."}
                   </span>
                   {leaveContacts.map((user) => (
@@ -556,6 +569,13 @@ export function BlockPage() {
     </Page>
   );
 }
+const approvalLabels = {
+  hr: "Этап HR",
+  block: "Этап блока",
+  manual: "Ручное добавление",
+  master_assignment: "Автоматически при назначении мастером",
+};
+
 function RequestCard({ request: r, blockName }: { request: BlockRequest; blockName: string }) {
   const { perform, refresh } = useWorkspaceActions();
   const [rejecting, setRejecting] = useState(false);
@@ -588,14 +608,7 @@ function RequestCard({ request: r, blockName }: { request: BlockRequest; blockNa
           <strong>Кто одобрил</strong>
           {r.approvals.map((approval, index) => (
             <p className={s.row} key={`${approval.stage}-${index}`}>
-              <span>
-                {
-                  { hr: "Этап HR", block: "Этап блока", manual: "Ручное добавление" }[
-                    approval.stage
-                  ]
-                }
-                :
-              </span>
+              <span>{approvalLabels[approval.stage]}</span>
               {approval.actor ? (
                 <UserChip user={approval.actor} />
               ) : (
@@ -930,6 +943,20 @@ function BlockRequestIntakeControl() {
 }
 
 const BOT_NOT_READY = "Одобрить можно, когда заявитель привяжет и настроит бота ВКонтакте.";
+function approvalBlocker(application: RegistrationApplication) {
+  if (application.status !== "pending") return null;
+  const needsBot = application.bot_link && application.bot_link.state !== "ok";
+  if (can(application, "approve_registration") && !needsBot) return null;
+  const missing = missingFields(application.fields);
+  const reasons = [];
+  if (missing.length) {
+    const label = missing.length === 1 ? "поле" : "поля";
+    reasons.push(`Заявителю нужно заполнить ${label} «${missing.join("», «")}».`);
+  }
+  if (needsBot) reasons.push(BOT_NOT_READY);
+  return reasons.join(" ") || "Одобрение недоступно. Обновите заявку и проверьте её состояние.";
+}
+
 const registrationStatuses = {
   pending: "Ожидают решения",
   rejected: "Отклонённые",
@@ -942,8 +969,10 @@ function RegistrationCard({ registration: r }: { registration: RegistrationAppli
     [rejecting, setRejecting] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const blocker = approvalBlocker(r);
+  const reasonId = `registration-${r.user_id}-approval`;
   const approve = async () => {
-    if (busy) return;
+    if (busy || blocker) return;
     setBusy(true);
     setError("");
     try {
@@ -957,9 +986,6 @@ function RegistrationCard({ registration: r }: { registration: RegistrationAppli
       setBusy(false);
     }
   };
-  // Stage 2: an application is ready only with a working VK link; the server refuses others (409).
-  const botBlocks = !!r.bot_link && r.bot_link.state !== "ok";
-  const reasonId = `registration-${r.user_id}-bot`;
   return (
     <Card className={m.registrationCard}>
       <details
@@ -1004,6 +1030,10 @@ function RegistrationCard({ registration: r }: { registration: RegistrationAppli
                 </div>
               ))}
               <div>
+                <dt>Пол</dt>
+                <dd>{genderLabels[r.fields.gender ?? "unspecified"]}</dd>
+              </div>
+              <div>
                 <dt>Основа обучения</dt>
                 <dd>{r.fields.funding ? fundingLabels[r.fields.funding] : "Не выбрано"}</dd>
               </div>
@@ -1037,9 +1067,9 @@ function RegistrationCard({ registration: r }: { registration: RegistrationAppli
         )}
       </details>
       <RegistrationDecision application={r} />
-      {r.status === "pending" && botBlocks && (
+      {blocker && (
         <p id={reasonId} className={`${s.muted} ${m.decisionNote}`}>
-          {BOT_NOT_READY}
+          {blocker}
         </p>
       )}
       {r.status === "pending" && (
@@ -1048,8 +1078,8 @@ function RegistrationCard({ registration: r }: { registration: RegistrationAppli
             type="button"
             className={s.button}
             aria-busy={busy}
-            disabled={busy || botBlocks}
-            aria-describedby={botBlocks ? reasonId : undefined}
+            disabled={busy || !!blocker}
+            aria-describedby={blocker ? reasonId : undefined}
             onClick={() => void approve()}
           >
             Одобрить

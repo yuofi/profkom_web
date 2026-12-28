@@ -14,13 +14,14 @@ from test_v13_tracker import work  # noqa: F401
 @pytest.mark.parametrize('entrypoint', ['main', 'database', 'access'])
 def test_populated_legacy_startup_recovery_is_import_order_independent(client, work, tmp_path, entrypoint):
     w = work
-    queue=legacy_queue(client,w['member'],'STARTUP',True,w['payload']['scope'])
+    queue=legacy_queue(client,w['master'],'STARTUP',True,w['payload']['scope'])
     path = tmp_path / ('synthetic-queue-startup-' + entrypoint + '.db')
     source = sqlite3.connect(engine.url.database)
     copy = sqlite3.connect(path)
     source.backup(copy);source.close()
     # Only the owned synthetic copy is changed to the pre-stage2 shape. The owner
     # is already archived in this persisted snapshot, before any module imports.
+    copy.execute("UPDATE task_queues SET owner_user_id=? WHERE queue_id=?", (w['member'].user_id, queue['queue_id']))
     copy.execute("UPDATE users SET banned=1,account_state='archived' WHERE user_id=?", (w['member'].user_id,))
     for table in ('task_checklist', 'task_links', 'task_favorites'):
         copy.execute('DROP TABLE ' + table)

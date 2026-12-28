@@ -52,7 +52,8 @@ it("INT-05: every advertised attachment format completes PUT and remains in repo
   const event = await eventsApi.create({ season_id: season.season_id, title: "File report", description: richText() });
   await eventsApi.leaders("events", event.event_id, [author.user_id], { expected_revision: event.revision });
   await liveLogin(author.email);
-  let report = await reportsApi.create({ owner_kind: "event", owner_id: event.event_id, kind: "regular", title: "Проверенные файлы HTTP", content: richText("Local object transport"), file_ids: [] });
+  let report = await reportsApi.create({ owner_kind: "event", owner_id: event.event_id, kind: "regular", title: "Проверенные файлы HTTP", content: richText(), file_ids: [] });
+  await expect(reportsApi.publish(report.report_id, { expected_revision: report.revision })).rejects.toMatchObject({ status: 422 });
   const uploaded = [];
   expect(new Set(fileExtensions("report"))).toEqual(new Set(["png", "jpg", "jpeg", "webp", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", ...sourceFormats]));
   for (const ext of fileExtensions("report")) {
@@ -66,7 +67,9 @@ it("INT-05: every advertised attachment format completes PUT and remains in repo
   await expect(filesApi.download(uploaded[0].file_id)).rejects.toMatchObject({ status: 404 });
   await liveLogin(author.email);
   report = await reportsApi.publish(report.report_id, { expected_revision: report.revision });
-  report = await reportsApi.update(report.report_id, { expected_revision: report.revision, file_ids: [] });
+  expect(report.content.body).toBe("");
+  expect(report.files).toHaveLength(uploaded.length);
+  report = await reportsApi.update(report.report_id, { expected_revision: report.revision, content: richText("Local object transport"), file_ids: [] });
   await reportsApi.publish(report.report_id, { expected_revision: report.revision });
   await liveLogin();
   expect((await reportsApi.versions(report.report_id)).items.some(v => v.files.length === uploaded.length)).toBe(true);

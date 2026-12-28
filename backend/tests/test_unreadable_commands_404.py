@@ -14,7 +14,7 @@ def test_task_comment_assignment_and_upload_commands_hide_unreadable_objects(cli
     intent = dict(owner_kind="task", owner_id=tid, purpose="comment", name="a.pdf", mime_type="application/pdf", size_bytes=10)
     calls = [
         ("POST", f"/api/tasks/{tid}/comments", {"content": "Чужой"}),
-        ("PATCH", f"/api/comments/{cid}", {"content": "Правка"}),
+        ("PATCH", f"/api/comments/{cid}", {"content": "Правка", "expected_revision": comment.json()["revision"]}),
         ("PATCH", f"/api/tasks/{tid}", {"expected_revision": 1, "title": "Чужая"}),
         ("POST", f"/api/assignments/{aid}/start", {"expected_revision": 1}),
         ("POST", "/api/files/upload-intents", intent),
@@ -22,5 +22,6 @@ def test_task_comment_assignment_and_upload_commands_hide_unreadable_objects(cli
     for method, path, body in calls:
         response = client.request(method, path, headers=outside.headers, json=body)
         assert response.status_code == 404, (path, response.status_code, response.text)
-    # A reader without the right keeps the explicit refusal.
-    assert client.patch(f"/api/tasks/{tid}", headers=member.headers, json={"expected_revision": 1, "title": "x"}).status_code == 403
+    # Public editing does not include access to accounting.
+    assert client.patch(f"/api/tasks/{tid}", headers=member.headers, json={"expected_revision": 1, "title": "x"}).status_code == 200
+    assert client.get(f"/api/tasks/{tid}/assessment-inputs", headers=member.headers).status_code == 403

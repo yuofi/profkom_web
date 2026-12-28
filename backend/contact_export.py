@@ -60,7 +60,7 @@ def value(person, column, masters, archived):
 
 def selected_rows(session, payload):
     columns = [attr for key in payload.fields for attr in COLUMNS[key][2]]
-    rows = (visible_contacts(session).filter(Contact.in_profcom.is_(True), Contact.user_id.in_(payload.user_ids))
+    rows = (visible_contacts(session).filter(Contact.user_id.in_(payload.user_ids))
             .options(load_only(Contact.user_id, *columns)))
     people = {row.user_id: row for row in rows}
     if len(people) != len(payload.user_ids):

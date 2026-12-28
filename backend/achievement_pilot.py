@@ -30,8 +30,8 @@ SITE_GUIDE = "dd268682-8837-4b24-a072-d053cab7fadb"
 
 class Idea(Command):
     model_config = ConfigDict(str_strip_whitespace=True)
-    title: str = Field(min_length=1, max_length=100)
-    body: str = Field(min_length=1, max_length=2000)
+    title: str = Field(min_length=1, max_length=support.IDEA_TITLE_LIMIT)
+    body: str = Field(min_length=1, max_length=support.IDEA_BODY_LIMIT)
     token: UUID
 
 
@@ -69,7 +69,7 @@ def seasons(s, uid, stamp):
 GUIDES = {
     SITE_GUIDE: "site",
     "6d7192f2-74cb-4967-9e35-3938e8a0b15c": "tracker",
-    "897ffde7-b9cc-486f-bc99-042401ecaf97": "kkr",
+    materials.KKR_GUIDE_ID: "kkr",
 }
 
 

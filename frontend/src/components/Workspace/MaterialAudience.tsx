@@ -6,6 +6,7 @@ import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { can } from "../../utils/session";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { InteractiveChip } from "./InteractiveChip";
+import { KKR_GUIDE_MATERIAL_ID } from "./siteTourLaunch";
 import { Glyph } from "./WorkspaceUI";
 import { recordOwnChange, useOwnRevisions } from "./ownRevisions";
 import s from "./Workspace.module.css";
@@ -109,6 +110,11 @@ export function MaterialAudience({ material }: { material: Material }) {
             Руководители — председатель и его замы, мастера блоков, главорги, ответственные и их
             заместители.
           </p>
+          {material.material_id === KKR_GUIDE_MATERIAL_ID && (
+            <p className={s.muted}>
+              При любом выборе этот гайд и тренировка доступны всем, кто может заполнять ККР.
+            </p>
+          )}
           {error && (
             <p className={s.error} role="alert">
               {error}

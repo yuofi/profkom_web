@@ -83,10 +83,12 @@ export function trackerFilterChips(filters: Filters, context: ChipContext) {
     chips.push(chip("queue_id", `Очередь: ${queueName(filters.queue_id, context)}`));
   }
   if (context.explicitMine) {
-    chips.push(chip("mine", filters.mine === "true" ? "Мои задачи" : "Все доступные"));
+    const mine = filters.watching ? "Мои и наблюдаемые" : "Мои задачи";
+    chips.push(chip("mine", filters.mine === "true" ? mine : "Все доступные"));
   }
   chips.push(...taskChips(filters));
   if (filters.q) chips.push(chip("q", `Поиск: ${filters.q}`));
+  if (filters.live_only) chips.push(chip("season_id", "Без закрытых сезонов"));
   if (filters.season_id && !context.oldDefaultSeason) {
     chips.push(chip("season_id", `Сезон: ${seasonName(filters.season_id, context)}`));
   }

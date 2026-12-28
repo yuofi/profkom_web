@@ -311,6 +311,9 @@ export function DashboardPage() {
   const events = query.data?.events ?? [];
   const shortcuts = query.data?.shortcuts;
   const shown = day.error ? undefined : day.data;
+  const watched = watching ? "&watching=true" : "";
+  const personalTasks = `/tasks?mine=true&unfinished=true&live_only=true${watched}`;
+  const calendarLink = `/calendar?view=day&date=${shown?.today}${watched}`;
   const agenda = visibleCalendarItems(shown?.agenda);
   const workEntry = ["create_volunteer_merit", "create_head_merit", "create_chair_merit"].some(
     (capability) =>
@@ -348,7 +351,7 @@ export function DashboardPage() {
               <DashboardHeading
                 title="Просроченные"
                 count={shown.overdue_count}
-                to="/tasks?mine=true&unfinished=true&overdue=true"
+                to={`${personalTasks}&overdue=true`}
                 linkLabel="Все просроченные задачи"
               />
               <WorkdayTasks tasks={shown.overdue_tasks} overdue />
@@ -358,7 +361,7 @@ export function DashboardPage() {
           <Card className={d.panel}>
             <DashboardHeading
               title="Ближайшие задачи"
-              to="/tasks?mine=true&unfinished=true"
+              to={personalTasks}
               linkLabel="Все мои задачи"
             />
             <div className={d.taskMeta}>
@@ -394,7 +397,7 @@ export function DashboardPage() {
             <Card className={`${d.panel} ${d.todayPanel}`}>
               <DashboardHeading
                 title="Сегодня"
-                to={`/calendar?view=day&date=${shown.today}`}
+                to={calendarLink}
                 linkLabel="Весь календарь"
               />
               <div className={d.calendar} role="region" aria-label="Сегодняшний день">
@@ -409,7 +412,7 @@ export function DashboardPage() {
                 ) : (
                   <p className={d.todayEmpty}>
                     {"Сегодня событий нет · "}
-                    <Link to={`/calendar?view=day&date=${shown.today}`}>открыть календарь</Link>
+                    <Link to={calendarLink}>открыть календарь</Link>
                   </p>
                 )}
               </div>
@@ -512,6 +515,7 @@ export function CalendarPage() {
         : `${month}-01`;
   const filters = {
     mine: params.get("mine") !== "false",
+    watching: params.get("mine") !== "false" && params.get("watching") === "true",
     kind: params.get("kind") ?? "",
     season_id: params.get("season_id") ?? "",
     block_id: params.get("block_id") ?? "",
@@ -569,7 +573,12 @@ export function CalendarPage() {
     const next = new URLSearchParams(params);
     next.set("month", month);
     next.set("date", date);
-    if (value) next.set(key, value);
+    if (key === "mine") {
+      next.delete("mine");
+      next.delete("watching");
+      if (value === "all") next.set("mine", "false");
+      if (value === "watching") next.set("watching", "true");
+    } else if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
   };
@@ -597,7 +606,7 @@ export function CalendarPage() {
   };
   const filtered =
     Object.keys(names).some((key) => filters[key as keyof typeof filters]) ||
-    params.get("mine") === "false";
+    filters.watching || !filters.mine;
   // Past seasons stay selectable as an archive; events are offered from the chosen or the live seasons.
   const liveSeasons = new Set(
     seasons.data?.items
@@ -659,10 +668,11 @@ export function CalendarPage() {
         <label className={s.field}>
           Показывать
           <select
-            value={filters.mine ? "mine" : "all"}
-            onChange={(event) => update("mine", event.target.value === "all" ? "false" : "")}
+            value={filters.watching ? "watching" : filters.mine ? "mine" : "all"}
+            onChange={(event) => update("mine", event.target.value)}
           >
             <option value="mine">Мои записи</option>
+            <option value="watching">Мои и наблюдаемые</option>
             <option value="all">Все доступные</option>
           </select>
         </label>

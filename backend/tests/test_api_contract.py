@@ -148,6 +148,7 @@ API_ROUTES: tuple[tuple[str, str], ...] = (
     ('DELETE', '/api/profile/{user_id}'),
     ('DELETE', '/api/subevents/{subevent_id}/meeting'),
     ('GET', '/api/accounts/archive'),
+    ('GET', '/api/accounts/candidates'),
     ('GET', '/api/assessments'),
     ('GET', '/api/assignments/unresolved'),
     ('GET', '/api/assignments/{assignment_id}/assessment-inputs'),

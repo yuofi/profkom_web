@@ -72,5 +72,7 @@ it("0.2: renaming an imported guide in the current editor preserves the exact st
   const save = sent.find(request => request.url === `/materials/${guide.material_id}` && request.data);
   expect(save).toBeDefined();expect(save!.data).toMatchObject({ content: { body: before } });
   const after = await materialsApi.get(guide.material_id);
-  expect(after.title).toBe("Integration legacy guide (переименован)");expect(after.source_content?.body).toBe(before);
+  expect(after.title).toBe(guide.title);
+  expect(after.draft_metadata?.title).toBe("Integration legacy guide (переименован)");
+  expect(after.source_content?.body).toBe(before);
 });

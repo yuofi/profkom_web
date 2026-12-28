@@ -26,6 +26,8 @@ export const ERROR_TEXTS: Record<string, string> = {
     "Второе подтверждение должен дать другой действующий председатель или заместитель.",
   block_deletion_approver_inactive:
     "Первый участник больше не имеет права подтверждать удаление. Обновите запрос.",
+  queue_owner_managed: "Владельцы очереди определяются руководством команды.",
+  support_owner_required: "Для подключения поддержки нужен действующий мастер IT или председатель.",
   task_season_required: "Укажите сезон задачи перед её закрытием или выставлением ККР.",
   task_season_correction_required:
     "Сезон уже назначен. Для его изменения используйте исправление сезона.",
@@ -141,6 +143,7 @@ export const ERROR_TEXTS: Record<string, string> = {
   backlog_work_fields: "Планируйте сроки и учитывайте работу в отдельной задаче из бэклога.",
   queue_move_unavailable:
     "Эта очередь не может принять задачу. Обновите список доступных очередей.",
+  task_move_reason_required: "Укажите причину смены сезона при переносе задачи.",
   unauthenticated: "Сессия закончилась. Войдите снова.",
   forbidden: "Нет доступа к этому действию. Возможно, роль снята.",
   // A 403 whose answer has no detail. Every refusal of this API carries one, so this came from
@@ -162,9 +165,18 @@ export const ERROR_TEXTS: Record<string, string> = {
   legacy_task_statuses:
     "У старых назначений разные исходы. Выберите совместимое действие, чтобы сохранить историю.",
   season_closed: "Сезон закрыт: эти данные больше не меняются.",
+  event_closed: "Мероприятие закрыто. Чтобы продолжить, председатель или его заместитель может открыть его снова.",
+  subevent_series_used: "Эта серия отчётов уже занята другим подмероприятием. Выберите другую серию или создайте новую.",
   season_not_ready: "Сезон пока нельзя закрыть.",
   season_shorter_than_tasks:
-    "Сезон нельзя закончить раньше сроков его задач, заслуг и мероприятий.",
+    "Проверьте даты задач, заслуг, мероприятий и подмероприятий. Они должны укладываться в новый срок.",
+  merit_season_dates:
+    "Даты выдачи, дедлайна и выполнения заслуги или волонтёрской работы должны попадать в выбранный сезон.",
+  merit_before_season: "Дата выдачи не может быть раньше начала сезона.",
+  merit_completion_out_of_range:
+    "Дата выполнения у каждого получателя должна быть не раньше выдачи и не позже конца сезона.",
+  subevent_season_dates:
+    "Одно из подмероприятий начинается или заканчивается позже конца выбранного сезона.",
   planned_exists: "Запланированный сезон уже есть.",
   final_report_exists: "Итоговый отчёт этого экземпляра уже есть.",
   invalid_input: "Проверьте введённые данные.",
@@ -175,8 +187,8 @@ export const ERROR_TEXTS: Record<string, string> = {
   validation_error: "Проверьте введённые данные.",
   registration_attempt_limit:
     "Лимит пяти отправок исчерпан. Для повторной подачи нужен сброс счётчика руководством.",
-  master_conflicts: "У блоков уже есть другие мастера. Выберите, кто останется.",
-  archive_scope_mapping_required: "Для прежних назначений выберите действующие блоки.",
+  master_conflicts: "Порядок восстановления изменился. Обновите страницу архива.",
+  archive_scope_mapping_required: "Порядок восстановления изменился. Обновите страницу архива.",
   chair_transfer_required: "Сначала передайте пост председателя.",
   restore_deputy_limit: "Все места заместителей заняты. Освободите место перед восстановлением.",
   leadership_change_forbidden:
@@ -187,6 +199,8 @@ export const ERROR_TEXTS: Record<string, string> = {
   email_taken: "Эта почта уже зарегистрирована.",
   name_taken: "Блок с таким названием уже есть.",
   inactive_user: "Участник не активен: заявка не одобрена или аккаунт в архиве.",
+  profcom_membership_required: "На эту должность можно назначить только участника Профкома.",
+  block_membership_required: "Сначала нужно одобрить заявку на вступление в блок.",
   unknown_user: "Участник не найден.",
   deputy_limit: "Слишком много заместителей.",
   duplicate_users: "Один участник выбран дважды.",
@@ -270,7 +284,11 @@ function withFields(e: ApiError) {
     typeof e.fields.subject === "string" &&
     e.fields.subject
   )
-    return `Сезон нельзя закончить раньше срока «${e.fields.subject}». Перенесите этот срок или выберите более позднее окончание.`;
+    return `«${e.fields.subject}» выходит за новый срок окончания сезона. Проверьте даты или выберите более позднее окончание сезона.`;
+  if (e.code === "subevent_season_dates" && typeof e.fields.subject === "string" && e.fields.subject)
+    return `Подмероприятие «${e.fields.subject}» начинается или заканчивается позже конца выбранного сезона. Измените его даты или выберите другой сезон.`;
+  if (e.code === "merit_season_dates" && typeof e.fields.subject === "string" && e.fields.subject)
+    return `Проверьте даты работы «${e.fields.subject}». Выдача, дедлайн и выполнение у каждого получателя должны попадать в выбранный сезон.`;
   if (e.code === "deputy_limit" && typeof e.fields.limit === "number")
     return `Можно назначить не больше ${e.fields.limit} заместителей.`;
   if (

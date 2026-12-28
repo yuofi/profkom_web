@@ -72,11 +72,32 @@ it("a refused entity save preserves selection, and stale revisions cannot save w
   function Probe() { const [seen, setSeen] = useState(1);return <><button onClick={() => { revision++;setSeen(revision); }}>Чужая версия</button><ActionForm revision={seen} onConflict={() => setSeen(revision)} fields={[{ name: "person", label: "Исполнитель", type: "select", entity: "person", options, value: "11" }]} onSubmit={save} /></>; }
   page = await mountWorkspace(<Probe />);await open();await choose("13");await click([...page.container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Чужая версия")!);await submit(page.container.querySelector("form")!);expect(save).not.toHaveBeenCalled();expect(page.container.querySelector<HTMLInputElement>('input[name="person"]')?.value).toBe("13");await click([...page.container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Сохранить мой ввод с обновлённой версией")!);await submit(page.container.querySelector("form")!);expect(save).toHaveBeenCalledWith({ person: "13" }, 2);
 });
-it("people metadata comes from current directory projection and scoped members still restrict the candidate IDs", async () => {
-  const fixture = createFixtures("chair");const contacts = fixture.people.map((person, index) => ({ user_id: person.user_id!, surname: person.display_name.split(" ")[0], name: person.display_name.split(" ").slice(1).join(" "), patronymic: "", kkr_name: "", group_number: "301", location: "", blocks: "", phone: "", vk: "", tg: "", email: "", budget: true, in_profcom: index !== 2, photo_url: person.avatar_url ?? undefined }));
-  vi.spyOn(directoryApi, "contacts").mockResolvedValue(contacts);const block = fixture.blocks[0];block.members = [{ user: fixture.people[0], block_category: "member" }];block.master = null;vi.spyOn(membershipApi, "block").mockResolvedValue(block);
-  function Probe() { const all = usePeopleOptions(), scoped = useScopeMembers({ kind: "block", id: block.block_id });return <><output aria-label="all">{all.options.map(option => `${option.value}:${option.user?.user_id}`).join(",")}</output><output aria-label="scoped">{scoped.options.map(option => `${option.value}:${option.user?.user_id}`).join(",")}</output></>; }
-  page = await mountWorkspace(<Probe />);await waitForPage(page);expect(page.container.querySelector('[aria-label="all"]')?.textContent).not.toContain(String(fixture.people[2].user_id));expect(page.container.querySelector('[aria-label="scoped"]')?.textContent).toBe(`${fixture.people[0].user_id}:${fixture.people[0].user_id}`);
+it("keeps the contact list separate from minimal candidates and restricts candidate IDs by scope", async () => {
+  const fixture = createFixtures("chair");
+  const candidates = fixture.people.map(person => ({
+    user_id: person.user_id!, surname: person.display_name.split(" ")[0],
+    name: person.display_name.split(" ").slice(1).join(" "), photo_url: person.avatar_url ?? undefined,
+  }));
+  const contacts = candidates.filter((_, index) => index !== 2).map(person => ({
+    ...person, patronymic: "", group_number: "301", blocks: "", in_profcom: true,
+  }));
+  vi.spyOn(directoryApi, "contacts").mockResolvedValue(contacts);
+  vi.spyOn(directoryApi, "candidates").mockResolvedValue(candidates);
+  const block = fixture.blocks[0];
+  block.members = [{ user: fixture.people[2], block_category: "member" }];
+  block.master = null;
+  vi.spyOn(membershipApi, "block").mockResolvedValue(block);
+  function Probe() {
+    const all = usePeopleOptions(), scoped = useScopeMembers({ kind: "block", id: block.block_id });
+    return <>
+      <output aria-label="all">{all.options.map(option => option.value).join(",")}</output>
+      <output aria-label="scoped">{scoped.options.map(option => `${option.value}:${option.user?.user_id}`).join(",")}</output>
+    </>;
+  }
+  page = await mountWorkspace(<Probe />);
+  await waitForPage(page);
+  expect(page.container.querySelector('[aria-label="all"]')?.textContent).toBe(contacts.map(c => c.user_id).join(","));
+  expect(page.container.querySelector('[aria-label="scoped"]')?.textContent).toBe(`${fixture.people[2].user_id}:${fixture.people[2].user_id}`);
 });
 it("closes the multi-select list after a choice and saves a team roster only after an actual change (EV-02)", async () => {
   const save = vi.fn(async () => {});

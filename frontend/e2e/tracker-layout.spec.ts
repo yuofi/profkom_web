@@ -24,6 +24,22 @@ async function openList(page: Page, overrides: Partial<Task> = {}) {
   await page.goto("/tasks");
 }
 
+test("choosing a closed status clears the default unfinished filter", async ({ page, external }) => {
+  expect(external).toHaveLength(0);
+  await openList(page);
+  const chips = page.locator('[aria-label="Активные фильтры"]');
+  await expect(chips).toContainText("Незавершённые");
+  await page.locator('summary[title="Добавить фильтр"]').click();
+  const query = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/tasks" && url.searchParams.get("status") === "closed";
+  });
+  await page.locator('select[aria-label="Статус"]').selectOption("closed");
+  expect(new URL((await query).url()).searchParams.get("unfinished")).toBe("false");
+  await expect(chips).toContainText("Статус: Закрыта");
+  await expect(chips).not.toContainText("Незавершённые");
+});
+
 test("the status menu stays reachable above the feedback button and returns focus", async ({
   page,
   external,

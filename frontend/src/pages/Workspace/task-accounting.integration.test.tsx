@@ -29,7 +29,10 @@ it('saves all assignees atomically after public closure, versions closed correct
  page=await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage/>}/></Routes>,{path:`/tasks/${task.task_id}?assignment_id=${first.assignment_id}`,session});await waitForPage(page,()=>!!page!.container.querySelector('dialog [role="radiogroup"]'));
  await change(input('Часы',first.assignee.display_name),'5');await evaluate(page.container,'1',first.assignee.display_name);await evaluate(page.container,'0',second.assignee.display_name);
  const excluded=input('Исключить',third.assignee.display_name) as HTMLInputElement;await act(async()=>excluded.click());await submit(page.container.querySelector('form:has([role="radiogroup"])')!);await waitForPage(page,()=>!!page!.container.textContent?.includes('ККР сохранён'));
- const accepted=await readApi(()=>tasksApi.assessment(first.assignment_id));expect([accepted.hours,accepted.evaluation,accepted.workflow_status]).toEqual([5,1,'accepted']);expect(accepted.effective_completed_at).toBe(publicBefore.deadline_at);
+ const accepted=await readApi(()=>tasksApi.assessment(first.assignment_id));expect([accepted.hours,accepted.evaluation,accepted.workflow_status]).toEqual([5,1,'accepted']);
+ const completed=(await readApi(()=>tasksApi.history(task.task_id))).items.find(row=>row.kind==='status_changed'&&row.to_status==='completed');
+ expect(completed).toBeDefined();expect(accepted.effective_completed_at).toBe(completed!.created_at);
+ expect(accepted.effective_completed_at).not.toBe(publicBefore.deadline_at);
  expect((await readApi(()=>tasksApi.assessment(second.assignment_id))).workflow_status).toBe('not_completed');expect((await readApi(()=>tasksApi.assessment(third.assignment_id))).workflow_status).toBe('cancelled');expect(await readApi(()=>tasksApi.get(task.task_id))).toEqual(publicBefore);
  await page.cleanup();page=undefined;await liveCloseSeasons();const closedSummary=await seasonsApi.summary(season.season_id),closedPublic=await tasksApi.get(task.task_id);
  page=await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage/>}/></Routes>,{path:`/tasks/${task.task_id}?assignment_id=${first.assignment_id}`,session:await liveLogin()});await waitForPage(page,()=>!!page!.container.querySelector('dialog [role="radiogroup"]'));

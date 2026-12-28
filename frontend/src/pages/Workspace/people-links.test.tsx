@@ -35,7 +35,9 @@ it("a plain block member is told whom to ask to leave, with links (PE-22)", asyn
   page = await mountWorkspace(<Routes><Route path="/blocks/:id" element={<BlockPage />} /></Routes>, { path: `/blocks/${block.block_id}`, role: "organizer" });await waitForPage(page);
   const hint = Array.from(card("Состав блока").querySelectorAll("div")).find((row) => row.querySelector(":scope > span")?.textContent?.startsWith("Чтобы выйти из блока"))!;
   expect(hint).toBeDefined();
-  const expected = [block.master!.user.user_id, ...block.master!.deputy_user_ids, block.hr?.user_id].filter(Boolean).map((userId) => `/contacts/${userId}`);
+  expect(hint.textContent).toContain("мастеру HR, председателю");
+  expect(hint.textContent).not.toContain("HR блока");
+  const expected = [block.master!.user.user_id, ...block.master!.deputy_user_ids].filter(Boolean).map((userId) => `/contacts/${userId}`);
   expect(hrefs(hint)).toEqual([...new Set(expected)]);
   await page.cleanup();
   mock.restore();

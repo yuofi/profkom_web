@@ -204,9 +204,12 @@ def test_передача_председательства_атомарная_т
     assert db.list_user_refresh_tokens(old_chair.user_id) == []
     assert db.list_user_refresh_tokens(deputy.user_id) == []
 
-    # 5. Новый председатель теперь может назначать замов
+    # 5. Новый председатель может назначать замов только после нового входа.
+    from auth import create_access_token
+    assert client.get("/api/session", headers=new_chair.headers).status_code == 401
+    fresh = {"Authorization": "Bearer " + create_access_token(new_chair.user_id)}
     new_dep = make_user()
-    r_dep = client.put(DEPUTIES_URL, json={'expected_revision':db.get_leadership().revision,"user_ids": [new_dep.user_id]}, headers=new_chair.headers)
+    r_dep = client.put(DEPUTIES_URL, json={'expected_revision':db.get_leadership().revision,"user_ids": [new_dep.user_id]}, headers=fresh)
     assert r_dep.status_code == 200
     assert len(r_dep.json()["deputies"]) == 1
 

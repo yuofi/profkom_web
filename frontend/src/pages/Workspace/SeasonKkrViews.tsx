@@ -559,6 +559,9 @@ export function SeasonKkrHistory() {
 
 const controlOpen = "Все закрытые задачи заполнены. Контроль остаётся открытым до конца сезона.",
   controlFinished = "Контроль завершён вместе с сезоном.";
+function controlTaskLabel(task: KkrControl["open_tasks"][number]) {
+  return [task.task_type === "epic" && "Эпик", task.task_key, task.title].filter(Boolean).join(" · ");
+}
 export function SeasonKkrControl({
   seasonId,
   closed = false,
@@ -608,9 +611,7 @@ export function SeasonKkrControl({
                           <ul className={u.detailList}>
                             {item.open_tasks.map((task) => (
                               <li key={task.task_id}>
-                                <Link to={getTaskRoute(task)}>
-                                  {task.task_key} · {task.title}
-                                </Link>
+                                <Link to={getTaskRoute(task)}>{controlTaskLabel(task)}</Link>
                               </li>
                             ))}
                           </ul>
@@ -623,7 +624,7 @@ export function SeasonKkrControl({
                             {item.missing_tasks.map((task) => (
                               <li key={task.task_id}>
                                 <Link to={`${getTaskRoute(task)}?kkr=1`}>
-                                  {task.task_key} · {task.title}
+                                  {controlTaskLabel(task)}
                                 </Link>
                                 {!personal && (
                                   <div className={w.row}>

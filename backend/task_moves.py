@@ -1,17 +1,26 @@
-"""Move a task and its accounting between readable queues in one write unit."""
+"""Move a task between readable queues and clear its assessment in one write unit."""
 
-from database import (AssignmentORM, SeasonORM, TaskQueueORM, TaskQueueAddressORM, db,
-                      _recalculate_assignment_contribution)
-from errors import Conflict, Forbidden, NotFound, revision_conflict
+import json
+
+import access
+from database import (ASSESSMENT_INPUTS, NO_CRITERIA_JSON, AssignmentORM, ContributionORM, SeasonORM,
+                      TaskQueueORM, TaskQueueAddressORM, db)
+from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict
+from registration import audit, now
 from task_queues import can_read, queue_bindings, queue_ref, task_queue
-from tracker import activity, can_edit_public, metadata, task_state, visible_task
+from tracker import activity, can_edit_public, metadata, participants, task_state, visible_task
 from tracker_status import BACKLOG, public_status
+
+
+_MOVE_REASON = "Задача перенесена в другую очередь"
 
 
 def can_move(session, task, uid, facts=None):
     from support import is_support_queue
     queue = task_queue(session, task)
     return bool(queue and queue.key != "KKR" and not is_support_queue(session, queue)
+                # Moving also shares the existing conversation with a new audience.
+                and (not queue.is_private or can_read(session, queue, uid))
                 and task_state(session, task) != "closed" and can_edit_public(session,task,uid,facts))
 
 
@@ -33,10 +42,14 @@ def _season_for_destination(session, task, queue, binding):
     return bool(season), season.season_id if season else None
 
 
+def _changes_season(task, season_id):
+    return task.season_id is not None and task.season_id != season_id
+
+
 def _validate_destination(session, task, queue, binding, uid):
+    from task_seasons import can_carry_forward, validate_linked_season, validate_season_dates
     from access import require_event_write
     require_event_write(uid, queue.scope_kind, queue.scope_id)
-    from task_seasons import validate_linked_season, validate_season_dates
     available, season_id = _season_for_destination(session,task,queue,binding)
     if not available:
         raise Conflict("The queue cannot take this task in its current season", "queue_move_unavailable")
@@ -45,7 +58,13 @@ def _validate_destination(session, task, queue, binding, uid):
             and queue.scope_kind == "block" and not season_id):
         raise Conflict("A closed block task must have a season", "task_season_required")
     if season_id != task.season_id:
-        validate_season_dates(task, meta, session.get(SeasonORM, season_id))
+        target = session.get(SeasonORM, season_id)
+        if _changes_season(task, season_id):
+            if not access.allowed(uid, "season.correct") and not can_carry_forward(session, task, uid, season_id):
+                raise Forbidden("Cannot change the assigned season", "task_season_forbidden")
+            if target.state not in ("open", "summarizing"):
+                raise Conflict("Cannot move individual work to this season", "task_season_unavailable")
+        validate_season_dates(task, meta, target)
         validate_linked_season(session,task,meta,season_id,ignore_controls=True)
     return season_id
 
@@ -69,11 +88,48 @@ def destinations(task_id, uid):
                 continue
             season = session.get(SeasonORM,season_id) if season_id else None
             result.append(dict(**queue_ref(queue),scope_title=bindings[queue.queue_id]["scope_title"],
-                               season_title=season.title if season else None))
+                               season_title=season.title if season else None,
+                               requires_reason=_changes_season(task, season_id)))
         return result
 
 
-def move(task_id, uid, queue_id, expected_revision):
+def _clear_accounting(session, task, uid, reason):
+    """Keep the roster, public workflow and private audit. Never carry scores to the destination."""
+    before = json.loads(task.criteria_json)
+    task.criteria_json = NO_CRITERIA_JSON
+    after = json.loads(task.criteria_json)
+    if before != after:
+        audit(session, "task", task.task_id, uid, reason, {"criteria": before}, {"criteria": after})
+
+    current = {row.assignment_id for row in participants(session, task.task_id)}
+    rows = session.query(AssignmentORM).filter_by(task_id=task.task_id).all()
+    inputs = (*ASSESSMENT_INPUTS, "completion_overridden", "accounting_comment")
+    fields = (*inputs, "review_note")
+    stamp = now()
+    for row in rows:
+        old = {field: getattr(row, field) for field in fields}
+        old["status"] = row.status
+        # A previously excluded former participant must not become required again.
+        if row.assignment_id in current or row.status != "cancelled":
+            row.status = "assigned"
+        for field in fields:
+            setattr(row, field, None)
+        new = dict.fromkeys(fields)
+        new["status"] = row.status
+        if old != new:
+            audit(session, "assignment", row.assignment_id, uid, reason, old, new)
+        row.revision += 1
+        row.updated_at = stamp
+        # The flush hook advances changed input versions. Also invalidate empty drafts.
+        if all(old[key] == new[key] for key in (*inputs, "status")):
+            row.inputs_revision += 1
+    session.query(ContributionORM).filter(
+        ContributionORM.assignment_id.in_([row.assignment_id for row in rows])
+    ).delete(synchronize_session=False)
+
+
+def move(task_id, uid, queue_id, expected_revision, reason=None):
+    from season_corrections import record_correction
     from season_summaries import refresh
     from support import is_support_queue
 
@@ -92,8 +148,14 @@ def move(task_id, uid, queue_id, expected_revision):
 
         season_id = _validate_destination(session,task,target,queue_bindings(session,[target])[target.queue_id],uid)
         previous_season = task.season_id
-        previous_scope = (task.scope_kind,task.scope_id)
+        reason = (reason or "").strip()
+        if _changes_season(task, season_id):
+            if not reason:
+                raise InvalidInput("A season change requires a reason", "task_move_reason_required")
+            record_correction(session, "task", task.task_id, previous_season, season_id, reason, uid)
         meta = metadata(session,task)
+        if meta.task_type != BACKLOG:
+            _clear_accounting(session, task, uid, reason or _MOVE_REASON)
         if not session.get(TaskQueueAddressORM,(source.queue_id,meta.queue_number)):
             session.add(TaskQueueAddressORM(queue_id=source.queue_id,queue_number=meta.queue_number,task_id=task_id))
         meta.queue_id = target.queue_id
@@ -106,13 +168,9 @@ def move(task_id, uid, queue_id, expected_revision):
         changes = [dict(field="queue_id",label="Очередь",before=source.queue_id,after=target.queue_id)]
         if previous_season != season_id:
             changes.append(dict(field="season_id",label="Сезон",before=previous_season,after=season_id))
-        activity(session,task,"task_moved",uid,"Задача перенесена в другую очередь",changes=changes)
+        activity(session,task,"task_moved",uid,_MOVE_REASON,changes=changes)
         session.flush()
-        if meta.task_type != BACKLOG and (
-            previous_scope != (task.scope_kind,task.scope_id) or previous_season != season_id
-        ):
-            for row in session.query(AssignmentORM).filter_by(task_id=task_id):
-                _recalculate_assignment_contribution(session,row,task)
+        if meta.task_type != BACKLOG:
             for sid in {previous_season,season_id} - {None}:
-                refresh(session,sid,uid,"Задача перенесена в другую очередь")
+                refresh(session,sid,uid,reason or _MOVE_REASON)
         return db.get_task(task_id,uid)

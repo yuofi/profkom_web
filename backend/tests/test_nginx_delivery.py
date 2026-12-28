@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 import httpx
 import pytest
 
-from database import db, FileRecordORM
+from database import db, FileRecordORM, PgasEntryORM
 from file_access import disposition
 
 NGINX = os.environ.get("NGINX_BIN") or shutil.which("nginx")
@@ -169,6 +169,7 @@ def upload(client, actor, mock_s3, name):
     assert client.post(f"/api/files/{fid}/complete", headers=actor.headers, json={}).status_code == 200
     with db._session() as s:
         s.get(FileRecordORM, fid).name = name
+        s.add(PgasEntryORM(title="Published", file_url="file:" + fid))
         s.commit()
         return fid, disposition(s.get(FileRecordORM, fid))
 
@@ -277,6 +278,7 @@ def test_nginx_keeps_the_signed_form_of_an_old_key(client, site, user, mock_s3):
                             name="Заявление на ПГАС.pdf", mime_type="application/pdf", size_bytes=0,
                             uploaded_by_user_id=0, state="completed", created_at="", expires_at="",
                             storage_key=key))
+        s.add(PgasEntryORM(title="Published", file_url="file:file-adopted"))
         s.commit()
     r = httpx.get(f"{site['url']}/api/files/file-adopted/content", headers=user.headers)
     assert r.status_code == 200 and r.content == PDF
@@ -430,6 +432,7 @@ def test_nginx_never_compresses_file_bytes(client, site, user, superuser, mock_s
                             name="data.json", mime_type="application/json", size_bytes=len(API_JSON),
                             uploaded_by_user_id=0, state="completed", created_at="", expires_at="",
                             storage_key=key))
+        s.add(PgasEntryORM(title="Published", file_url="file:file-json"))
         s.commit()
     gz = {**user.headers, "Accept-Encoding": "gzip"}
     url = f"{site['url']}/api/files/file-json/content"

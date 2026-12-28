@@ -18,7 +18,7 @@ afterEach(async () => { await page?.cleanup();page = undefined;mock?.restore();m
 const ASSIGNED = "2026-10-01T10:00:00.000Z", DEADLINE = "2026-10-10T10:00:00.000Z";
 const share = (user_id: number, hours: number, evaluation: -1 | 0 | 1 | 1.5, completed_at: string | null = null) => ({ user_id, hours, evaluation, completed_at });
 const record = (merit: Partial<MeritCreate>) => seasonsApi.createMerit({ season_id: "season-1", source_kind: "chair_merit", title: "Запись", description: richText("Работа"),
-  assigned_at: ASSIGNED, deadline_at: DEADLINE, criteria: emptyCriteria(), recipients: [share(101, 1, 1, ASSIGNED)], ...merit });
+  assigned_at: ASSIGNED, deadline_at: DEADLINE, criteria: emptyCriteria(), recipients: [share(101, 1, 1, merit.assigned_at ?? ASSIGNED)], ...merit });
 /** Another author than the chair who records everything in the demo. */
 const authoredBy = (meritId: string, userId: number) => { mock!.state.merits.find(m => m.merit_id === meritId)!.created_by = structuredClone(mock!.state.people.find(p => p.user_id === userId)!); };
 async function mount(session?: Session) {

@@ -103,10 +103,9 @@ export const eventsApi = {
       title: string;
       starts_at: string;
       join_url: string;
-      expected_revision?: number;
-    },
+    } & ({ expected_revision?: never; expected_meeting_id?: never } | (Revision & { expected_meeting_id: string })),
   ) => request<Meeting>("put", `/${kind}/${idPath(id)}/meeting`, data),
-  /** The revision the user confirmed; a changed announcement is refused with 409. */
-  deleteMeeting: (kind: "events" | "subevents", id: string, version?: Revision) =>
+  /** A new announcement starts from revision 1 even if the previous one was removed. */
+  deleteMeeting: (kind: "events" | "subevents", id: string, version: Revision & { expected_meeting_id: string }) =>
     request<void>("delete", `/${kind}/${idPath(id)}/meeting`, version),
 };

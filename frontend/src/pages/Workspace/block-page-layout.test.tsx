@@ -113,8 +113,27 @@ it("reads the master with the deputies beside the block's HR, with one change bu
   expect(master.querySelector("li")?.textContent).toContain("Заместители:");
   expect(master.querySelector('li button')).toBeNull();
   expect(hr.querySelector('button[aria-label="Изменить HR блока"]')).not.toBeNull();
-  expect(leadership.lastElementChild?.textContent).toContain("Служебное назначение мастера или заместителя");
+  expect(leadership.lastElementChild?.textContent).toContain("Заместителей выбирают из состава блока.");
   expect(card("Состав блока")!.textContent).not.toContain("Служебное назначение");
+});
+
+it("offers only admitted block members for deputy appointments", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const block = await openBlock();
+  const outsider = mock.state.people.find(person => person.user_id !== block.master!.user.user_id
+    && !block.members.some(member => member.user.user_id === person.user_id))!;
+  const candidate = block.members.find(member =>
+    member.user.user_id !== block.master!.user.user_id
+    && !block.master!.deputy_user_ids.includes(member.user.user_id!))!.user;
+  await act(async () => button(card("Руководство")!, "Изменить руководство")!.click());
+  await waitForPage(page!);
+  const section = document.querySelector<HTMLElement>('section[aria-label="Заместители мастера"]')!;
+  expect(section.textContent).toContain("одобрить его заявку");
+  await expect(pick(section, "users", String(outsider.user_id))).rejects.toThrow("Missing entity choice");
+  await pick(section, "users", String(candidate.user_id));
+  await submit(section.querySelector("form")!);
+  await waitForPage(page!);
+  expect(block.master!.deputy_user_ids).toContain(candidate.user_id);
 });
 
 it("removes a member by a short «Убрать» that names the member and still asks first (D-05)", async () => {
@@ -153,6 +172,8 @@ it.each([false, true])("shows the master only in leadership and excludes them fr
   await waitForPage(page);
   expect(card("Руководство")!.textContent).toContain(leader.display_name);
   expect(card("Состав блока")!.textContent).not.toContain(leader.display_name);
+  const deputy = block.members.find(member => block.master!.deputy_user_ids.includes(member.user.user_id!))!;
+  expect(button(card("Состав блока")!, `Убрать из состава: ${deputy.user.display_name}`)).toBeUndefined();
   await act(async () => button(card("Состав блока")!, "Добавить участника")!.click());
   await waitForPage(page);
   const dialog = page.container.querySelector("dialog")!;

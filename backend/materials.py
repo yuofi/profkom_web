@@ -15,6 +15,8 @@ from domain_contract import Material as MaterialOut, EditorAssignment, MaterialC
 from settings import settings
 import material_render
 
+KKR_GUIDE_ID = "897ffde7-b9cc-486f-bc99-042401ecaf97"
+
 
 class RichText(Command):
     format: Literal["markdown", "markdown-embeds-v1", "journal-v1"] = "markdown"
@@ -92,6 +94,9 @@ def can_read(id, uid):
             return True
         if m.published_body is None:
             return False
+        # Scoped evaluators can read this lesson, not every leadership guide.
+        if m.kind == "guide" and id == KKR_GUIDE_ID and access.kkr_practice_caps(uid):
+            return True
         if m.audience == "leadership":
             return access.allowed(uid, "material.read_leadership_guide")
         if not block_only(m):
@@ -133,13 +138,9 @@ def dto(s, m, uid, *, detail=True):
         material_id=m.material_id,
         kind=m.kind,
         owner_block_id=m.owner_block_id,
-        title=m.draft_title if draft and m.draft_title is not None else m.title,
-        description=(
-            m.draft_description
-            if draft and m.draft_description is not None
-            else m.description
-        ),
-        original_link=m.draft_original_link if draft else m.original_link,
+        title=m.title,
+        description=m.description,
+        original_link=m.original_link,
         published_content=(
             content(published_body, m.published_format, "published")
             if m.published_body is not None
@@ -163,6 +164,13 @@ def dto(s, m, uid, *, detail=True):
             data["capabilities"].append("edit_audience")
         if draft:
             data["draft_content"] = content(m.draft_body, m.draft_format, "draft")
+            data["draft_metadata"] = dict(
+                title=m.draft_title if m.draft_title is not None else m.title,
+                description=m.draft_description if m.draft_description is not None else m.description,
+                original_link=m.draft_original_link,
+            )
+            if m.published_body is None:
+                data.update(data["draft_metadata"])
         # The editor always starts from the stored text, never from signed links (A-MAT-1).
         data["source_content"] = dict(
             format=m.draft_format if m.has_draft else m.published_format,
@@ -278,26 +286,24 @@ def deleted_dto(m):
     return data
 
 
-def block_material_id(s, bid):
-    """The block's current guide, read-only: GET never creates a placeholder (GL-05).
-    Block creation, startup and deletion of the last guide keep one in place."""
-    m = (
+def block_guides(s, bid):
+    return (
         s.query(MaterialORM)
         .filter_by(owner_block_id=bid, deleted=False)
         .order_by(MaterialORM.published_body.is_(None), MaterialORM.placeholder, MaterialORM.created_at)
-        .first()
     )
+
+
+def block_material_id(s, bid):
+    """The block's current guide, read-only: GET never creates a placeholder (GL-05).
+    Block creation, startup and deletion of the last guide keep one in place."""
+    m = block_guides(s, bid).first()
     return m.material_id if m else None
 
 
 def ensure_block_guide(s, bid):
     """Inside a write transaction: a placeholder guide when the block has no live material."""
-    m = (
-        s.query(MaterialORM)
-        .filter_by(owner_block_id=bid, deleted=False)
-        .order_by(MaterialORM.published_body.is_(None), MaterialORM.placeholder, MaterialORM.created_at)
-        .first()
-    )
+    m = block_guides(s, bid).first()
     if not m:
         meta = s.get(BlockMetaORM, bid)
         from material_updates import placeholder_text
@@ -475,11 +481,8 @@ def register_routes(router):
             version(m, payload.expected_revision)
             if not m.deleted:
                 fail(409, "Material is not deleted")
-            from material_retention import expires_at
-            from datetime import datetime, timezone
-            expiry = expires_at(m.deleted_at)
-            if expiry is not None and expiry <= datetime.now(timezone.utc):
-                fail(404, "Material retention period has expired")
+            # The anniversary makes the row eligible for cleanup. Only the purge
+            # itself ends the recovery window, serialized with this write.
             m.deleted = False
             m.deleted_at = None
             m.revision += 1

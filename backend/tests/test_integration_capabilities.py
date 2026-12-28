@@ -11,6 +11,32 @@ def session_caps(client, actor):
     return response.json()["capabilities"]
 
 
+def test_removed_assignment_remains_for_accounting_but_cannot_be_reassigned(client, work):
+    from test_task_roster_commands import post
+
+    task, master, member = work["task"], work["master"], work["member"]
+    aid = task["assignments"][0]["assignment_id"]
+
+    def row():
+        response = client.get("/api/assignments/unresolved", headers=master.headers)
+        assert response.status_code == 200
+        return next(item["assignment"] for item in response.json()["items"]
+                    if item["assignment"]["assignment_id"] == aid)
+
+    assert "reassign_assignment" in row()["capabilities"]
+    assert post(client, task, master, f"assignees/{member.user_id}/remove").status_code == 200
+    assert "view_assessment_inputs" in row()["capabilities"]
+    assert "reassign_assignment" not in row()["capabilities"]
+    saved = client.get("/api/tasks/" + task["task_id"], headers=master.headers).json()
+    old = next(a for a in saved["assignments"] if a["assignment_id"] == aid)
+    assert "reassign_assignment" not in old["capabilities"]
+    path = "/api/assignments/" + aid
+    revision = client.get(path + "/assessment-inputs", headers=master.headers).json()["revision"]
+    command = dict(new_assignee_user_id=master.user_id, previous_outcome="cancelled",
+                   hours=1, reason="Synthetic", expected_revision=revision)
+    assert client.post(path + "/reassign", headers=master.headers, json=command).status_code == 409
+
+
 def test_unresolved_queue_reachable_scoped_and_revoked(client, work, superuser):
     w = work
     bid = w["block"]["block_id"]
@@ -52,7 +78,9 @@ def test_queue_capability_for_leaders_and_deputies(client, work, superuser, make
     deputy = make_user()
     if scope == "block":
         entity = client.get(f"/api/blocks/{w['block']['block_id']}", headers=superuser.headers).json()
+        from conftest import admit_to_block
         leader = entity["master"]
+        admit_to_block(entity["block_id"], deputy.user_id)
     else:
         event = client.post("/api/events", headers=superuser.headers,
                             json={"season_id": w["season"]["season_id"], "title": "Scoped queue", "description": ""}).json()

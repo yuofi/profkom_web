@@ -1,9 +1,11 @@
 """Atomic shared accounting, seasonal weighting and control-ticket invariants."""
 import pytest
+from conftest import admit_to_block
 from database import db,TaskTrackerORM,BlockORM,RoleAssignmentORM,ContributionORM
 from domain_models import KkrControlEpicORM,SeasonCoefficientORM
 from test_v13_tracker import work  # noqa:F401
 from test_hr_tracker_edit import hr_roles  # noqa:F401
+from test_block_lifecycle import group  # noqa:F401
 from test_block_hr_access import curator  # noqa:F401
 from test_event_head_descendant_access import hierarchy  # noqa:F401
 from test_event_workspace import setup_event  # noqa:F401
@@ -36,6 +38,7 @@ def test_block_completion_correction_is_private_audited_and_sticky(client, work,
     if role == "deputy":
         master = client.get("/api/blocks/" + work["block"]["block_id"], headers=actor.headers).json()["master"]
         deputy = work["outside"]
+        admit_to_block(work["block"]["block_id"], deputy.user_id)
         assert client.put(f"/api/role-assignments/{master['role_assignment_id']}/deputies",
                           headers=actor.headers, json={"expected_revision": master["revision"],
                                                        "user_ids": [deputy.user_id]}).status_code == 200
@@ -192,13 +195,20 @@ def test_cancelled_task_excludes_accounting_and_no_longer_blocks_season(client, 
         assert not blockers(session, session.get(SeasonORM, task["season_id"]))
 
 
-def test_calendar_migration_updates_only_live_accounting_and_is_idempotent(client, work, superuser):
-    from database import AssignmentORM, SeasonORM
+@pytest.mark.parametrize("calendar_applied", [False, True])
+def test_calendar_migration_updates_only_live_accounting_and_is_idempotent(client, work, superuser, calendar_applied):
+    from database import AssignmentORM, SeasonORM, TaskActivityORM
     from domain_models import MigrationORM
     from task_completion import migrate_calendar_accounting
 
     task = work["task"]
-    old_date = close_task(task)
+    closed = close_task(task)
+    completed = task["created_at"]
+    with db._session() as session:
+        session.add(TaskActivityORM(task_id=task["task_id"], event_id="legacy-done",
+                                    kind="status_changed", to_status="submitted",
+                                    created_at=completed, description="Сдана"))
+        session.commit()
     value = batch(client, task, superuser)
     path = f"/api/tasks/{task['task_id']}/accounting-batch"
     assert client.put(path, headers=superuser.headers, json=payload(value)).status_code == 200
@@ -213,9 +223,13 @@ def test_calendar_migration_updates_only_live_accounting_and_is_idempotent(clien
     def imitate_legacy(state):
         with db._session() as session:
             session.get(SeasonORM, task["season_id"]).state = state
-            session.get(AssignmentORM, aid).effective_completed_at = old_date
+            session.get(AssignmentORM, aid).effective_completed_at = task["deadline_at"] if calendar_applied else closed
+            session.get(AssignmentORM, aid).completion_overridden = None
             session.query(ContributionORM).filter_by(assignment_id=aid).one().score = 123
             session.query(MigrationORM).filter_by(version="kkr-calendar-days-v1").delete()
+            if calendar_applied:
+                session.add(MigrationORM(version="kkr-calendar-days-v1", completed_at=now(), report_json="{}"))
+            session.query(MigrationORM).filter_by(version="kkr-last-completed-v2").delete()
             session.commit()
 
     imitate_legacy("closed")
@@ -225,7 +239,7 @@ def test_calendar_migration_updates_only_live_accounting_and_is_idempotent(clien
     imitate_legacy("open")
     migrate_calendar_accounting()
     migrated = state()
-    assert migrated[0] == task["deadline_at"] and migrated[2] != 123
+    assert migrated[0] == completed and migrated[2] != 123
     migrate_calendar_accounting()
     assert state() == migrated
 
@@ -236,7 +250,7 @@ def test_atomic_batch_observed_closure_and_zeros(client,work,superuser):
     response=client.put('/api/tasks/'+task['task_id']+'/accounting-batch',headers=superuser.headers,json=data)
     assert response.status_code==200,response.text
     row=response.json()['assignments'][0]
-    assert row['hours']==0 and row['evaluation']==0 and row['effective_completed_at']==task['deadline_at']
+    assert row['hours']==0 and row['evaluation']==0 and row['effective_completed_at']==value['closed_at']==value['completion_at']
     assert response.json()['public_revision']==value['public_revision']
     assert client.put('/api/tasks/'+task['task_id']+'/accounting-batch',headers=superuser.headers,json=data).status_code==409
 
@@ -384,7 +398,7 @@ def test_batch_comment_migration_is_additive_and_idempotent(tmp_path, monkeypatc
     database._ensure_sqlite_assignment_columns()
     database._ensure_sqlite_assignment_columns()
     with old_engine.begin() as conn:
-        assert conn.execute(text('SELECT * FROM assignments')).one() == ('assignment-old', 'Прежнее замечание', 7, None)
+        assert conn.execute(text('SELECT assignment_id, review_note, inputs_revision, accounting_comment, completion_overridden FROM assignments')).one() == ('assignment-old', 'Прежнее замечание', 7, None, None)
     old_engine.dispose()
 
 
@@ -462,24 +476,107 @@ def test_reminder_counts_open_and_closed_work_separately(client, work, make_hr):
         assert team['open']==2 and team['missing']==1
 
 
+def test_control_counts_epic_once_for_its_own_assignments_and_child_separately(client, work, make_hr):
+    import json
+    from database import NotificationORM
+    from test_tracker_stage2 import link, second
+    from test_v13_tracker import close_by_author
+
+    hr, _ = make_hr(block_name='Reminder HR')
+    author, child = work['master'], work['task']
+    epic = second(client, work, task_type='epic', title='Рабочий эпик',
+                  assignees=[dict(user_id=u.user_id, hours=2) for u in (author, work['member'])])
+    assert link(client, child, author, epic, 'epic').status_code == 200
+    path = f"/api/seasons/{child['season_id']}/kkr-control"
+
+    def control():
+        items = client.get(path, headers=hr.headers).json()['items']
+        return next(row for row in items if row['source_id'] == work['block']['block_id'])
+
+    assert sorted((t['task_type'], t['task_id']) for t in control()['open_tasks']) == [
+        ('epic', epic['task_id']), ('task', child['task_id'])]
+    close_by_author(client, child['task_id'], author)
+    close_by_author(client, epic['task_id'], author)
+    assert control()['missing_count'] == 2
+    filled = client.put(f"/api/tasks/{child['task_id']}/accounting-batch", headers=author.headers,
+                        json=payload(batch(client, child, author)))
+    assert filled.status_code == 200, filled.text
+    remaining = control()
+    assert remaining['open_tasks'] == [] and remaining['missing_count'] == 1
+    missing, = remaining['missing_tasks']
+    assert missing['task_type'] == 'epic' and missing['task_id'] == epic['task_id']
+    assert {u['user_id'] for u in missing['missing_assignees']} == {author.user_id, work['member'].user_id}
+    personal, = client.get(path + '?personal=true', headers=author.headers).json()['items']
+    assert personal['missing_tasks'] == [dict(missing, missing_assignees=[])]
+    assert client.post(path + '/remind', headers=hr.headers).json()['recipient_count'] == 1
+    with db._session() as session:
+        row = session.query(NotificationORM).filter_by(kind='task_kkr_summon').one()
+        team, = json.loads(row.payload_json)['teams']
+        assert row.user_id == author.user_id and team['open'] == 0 and team['missing'] == 1
+    command = payload(batch(client, epic, author))
+    command['assignments'][0].update(hours=None, evaluation=None, excluded=True)
+    response = client.put(f"/api/tasks/{epic['task_id']}/accounting-batch", headers=author.headers, json=command)
+    assert response.status_code == 200, response.text
+    assert control()['missing_tasks'] == []
+    assert client.get(path + '?personal=true', headers=author.headers).json()['items'] == []
+
+
+def test_private_working_epic_only_reaches_leaders_with_access(client, work, make_hr):
+    import json
+    from database import NotificationORM
+    from test_task_guest_assignment import set_deputies
+    from test_tracker_queues import make_queue
+    from test_tracker_stage2 import second
+    from test_v13_season_integrity import accept
+
+    hr, _ = make_hr(block_name='Reminder HR')
+    author, deputy = work['master'], work['member']
+    accept(client, work)
+    set_deputies(author, [deputy])
+    private = make_queue(client, work, private=True)
+    epic = second(client, work, task_type='epic', queue_id=private['queue_id'],
+                  assignees=[dict(user_id=author.user_id, hours=2)])
+    path = f"/api/seasons/{epic['season_id']}/kkr-control"
+    assert client.get(path + '?personal=true', headers=deputy.headers).json()['items'] == []
+    assert client.post(path + '/remind', headers=deputy.headers).status_code == 403
+    assert client.post(path + '/remind', headers=hr.headers).json()['recipient_count'] == 1
+    with db._session() as session:
+        row = session.query(NotificationORM).filter_by(kind='task_kkr_summon').one()
+        team, = json.loads(row.payload_json)['teams']
+        assert row.user_id == author.user_id and team['open'] == 1 and team['missing'] == 0
+
+
 def test_reminder_skips_non_work_cancelled_seasonless_and_filled_tasks(client, work, make_hr):
+    from database import AssignmentORM
+    from test_tracker_control_guards import legacy_control
     from test_tracker_stage2 import second
     from test_v13_tracker import close_by_author
 
     hr, _ = make_hr(block_name='Reminder HR')
     author, task = work['master'], work['task']
     second(client, work, task_type='backlog', assignees=[], deadline_at=None)
-    second(client, work, task_type='epic')
+    second(client, work, task_type='epic', assignees=[])
+    legacy_id, _ = legacy_control(work)
+    excluded = second(client, work, task_type='epic')
+    with db._session() as session:
+        session.add(AssignmentORM(assignment_id='old-assignment', task_id=legacy_id,
+                                  assignee_user_id=author.user_id, created_at=now()))
+        session.query(AssignmentORM).filter_by(task_id=excluded['task_id']).one().status = 'cancelled'
+        session.commit()
     second(client, work, season_id=None)
-    cancelled = second(client, work)
-    response = client.post(f"/api/tasks/{cancelled['task_id']}/status", headers=author.headers,
-                           json=dict(status='cancelled', expected_revision=cancelled['revision']))
-    assert response.status_code == 200, response.text
+    for kind in ('task', 'epic'):
+        cancelled = second(client, work, task_type=kind)
+        response = client.post(f"/api/tasks/{cancelled['task_id']}/status", headers=author.headers,
+                               json=dict(status='cancelled', expected_revision=cancelled['revision']))
+        assert response.status_code == 200, response.text
     close_by_author(client, task['task_id'], author)
     response = client.put(f"/api/tasks/{task['task_id']}/accounting-batch", headers=author.headers,
                           json=payload(batch(client, task, author)))
     assert response.status_code == 200, response.text
-    response = client.post(f"/api/seasons/{task['season_id']}/kkr-control/remind", headers=hr.headers)
+    path = f"/api/seasons/{task['season_id']}/kkr-control"
+    groups = client.get(path, headers=hr.headers).json()['items']
+    assert all(not row['open_tasks'] and not row['missing_tasks'] for row in groups)
+    response = client.post(path + '/remind', headers=hr.headers)
     assert response.status_code == 200, response.text
     assert response.json()['recipient_count'] == 0
 
@@ -835,3 +932,64 @@ def test_hr_deputy_summons_only_while_work_is_accounted(client,work,remind_roles
         actor=remind_roles[role]
         assert 'remind_kkr' not in client.get('/api/seasons/'+sid,headers=actor.headers).json()['capabilities']
         assert client.post('/api/seasons/'+sid+'/kkr-control/remind',headers=actor.headers).status_code==403
+
+
+def test_archived_block_stays_visible_until_accounted(client, work, group, hr_roles):
+    import block_lifecycle
+    from test_block_lifecycle import scheduled, date
+    from test_v13_tracker import close_by_author
+
+    task, master = work["task"], work["master"]
+    hr = hr_roles["master"]
+    path = f"/api/seasons/{task['season_id']}/kkr-control"
+
+    def controls(actor, personal=True):
+        response = client.get(path, headers=actor.headers, params={"personal": personal})
+        assert response.status_code == 200
+        return [r for r in response.json()["items"] if r["source_id"] == work["block"]["block_id"]]
+
+    assert controls(master) and not controls(hr)
+    command = scheduled(client, group, work["block"])
+    assert block_lifecycle.process_due(date(command["deletion_request"]["delete_after"]))["executed"] == 1
+    assert not controls(master)
+    assert controls(hr)[0]["open_tasks"][0]["task_id"] == task["task_id"]
+    assert client.post(path + "/remind", headers=master.headers).status_code == 403
+    close_by_author(client, task["task_id"], master)
+    row, = controls(hr, personal=False)
+    assert row["missing_count"] == 1 and row["missing_tasks"][0]["task_id"] == task["task_id"]
+    assert [u["user_id"] for u in row["responsibles"]] == [hr.user_id]
+    result = client.post(path + "/remind", headers=hr_roles["deputy"].headers)
+    assert result.status_code == 200 and result.json()["recipient_count"] == 1
+    notices = client.get("/api/notifications", headers=hr.headers).json()["items"]
+    notice, = [item for item in notices if item["kind"] == "task_kkr_summon"]
+    assert notice["target"] is not None
+    response = client.put(f"/api/tasks/{task['task_id']}/accounting-batch", headers=hr.headers,
+                          json=payload(batch(client, task, hr)))
+    assert response.status_code == 200
+    assert not controls(hr) and not controls(hr, personal=False)
+
+
+def test_archived_block_summons_chair_and_deputies_without_active_hr_master(
+    client, work, group, hr_roles
+):
+    import block_lifecycle
+    from database import NotificationORM, UserORM
+    from test_block_lifecycle import scheduled, date
+
+    command = scheduled(client, group, work["block"])
+    block_lifecycle.process_due(date(command["deletion_request"]["delete_after"]))
+    path = f"/api/seasons/{work['season']['season_id']}/kkr-control"
+    with db._session() as session:
+        session.get(UserORM, hr_roles["master"].user_id).banned = True
+        session.commit()
+    deputy = hr_roles["deputy"]
+    result = client.post(path + "/remind", headers=deputy.headers)
+    assert result.status_code == 200 and result.json()["recipient_count"] == 3
+    with db._session() as session:
+        notices = session.query(NotificationORM).filter_by(kind="task_kkr_summon")
+        assert {n.user_id for n in notices} == {group[k].user_id for k in ("chair", "deputy", "observer")}
+    with db._session() as session:
+        session.get(UserORM, hr_roles["master"].user_id).banned = False
+        session.commit()
+    notices = client.get("/api/notifications", headers=group["chair"].headers).json()["items"]
+    assert all(n["target"] is None for n in notices if n["kind"] == "task_kkr_summon")

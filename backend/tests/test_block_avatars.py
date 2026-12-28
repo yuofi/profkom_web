@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from conftest import admit_to_block
 from database import db, FileRecordORM
 from domain_models import MembershipORM, ObjectDeletionORM
 from file_access import key, sealed_key
@@ -97,6 +98,7 @@ def test_readers_cannot_upload_or_replace_block_avatar(client, work, actor_name)
 def test_master_deputy_and_chair_can_upload_but_cannot_bind_another_uploaders_file(client, work, superuser, make_user, mock_s3):
     bid, master = work['block']['block_id'], work['master']
     deputy = make_user()
+    admit_to_block(bid, deputy.user_id)
     leader = card(client, master, bid)['master']
     response = client.put(f"/api/role-assignments/{leader['role_assignment_id']}/deputies", headers=master.headers,
                           json=dict(expected_revision=leader['revision'], user_ids=[deputy.user_id]))

@@ -454,7 +454,7 @@ const fullName = (p: { surname: string; name: string }) => `${p.surname} ${p.nam
 function Maintainers({ manages }: { manages: boolean }) {
   const client = useQueryClient();
   const maintainers = useQuery({ queryKey: botConsoleKeys.maintainers, queryFn: botConsoleApi.maintainers });
-  const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts, enabled: manages });
+  const people = useQuery({ queryKey: ["contacts", "candidates"], queryFn: directoryApi.candidates, enabled: manages });
   const current = new Set(maintainers.data?.items.map((person) => person.user_id));
   const choices = people.data
     ?.filter((person) => !current.has(person.user_id))

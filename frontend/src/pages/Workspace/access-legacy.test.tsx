@@ -2,6 +2,7 @@
 import { Route, Routes } from "react-router-dom";
 import { act } from "react";
 import { QueryClient } from "@tanstack/react-query";
+import { moscowInput } from "../../utils/dates";
 import { createFixtures } from "../../mocks/fixtures";
 import { afterEach, expect, it } from "vitest";
 import { AxiosError } from "axios";
@@ -82,9 +83,11 @@ it("A02: adapter errors and FastAPI field errors use the same normalizer", async
   expect(page.container.textContent).not.toContain("Request failed");
 });
 
-async function fillMerit(container: HTMLElement, userId: number) {
+async function fillMerit(container: HTMLElement, userId: number, startsAt: string) {
+  const assigned = moscowInput(startsAt);
+  const deadline = moscowInput(new Date(Date.parse(startsAt) + 86400000).toISOString());
   await pick(container, "users", String(userId));
-  for (const [name, value] of Object.entries({ title: "Помощь", body: "Выполненная работа", assigned: "2026-10-01T13:00", deadline: "2026-10-10T13:00", [`hours_${userId}`]: "4", [`evaluation_${userId}`]: "0" })) await change(field(container, name), value);
+  for (const [name, value] of Object.entries({ title: "Помощь", body: "Выполненная работа", assigned, deadline, [`hours_${userId}`]: "4", [`evaluation_${userId}`]: "0" })) await change(field(container, name), value);
   await submit(container.querySelector("form")!);
 }
 
@@ -103,7 +106,7 @@ it("A04: a master without summary access finds and submits the scoped volunteer 
   await act(async () => page!.container.querySelector<HTMLAnchorElement>('a[href*="/seasons/season-1/merits"]')!.click());
   await settle(); await settle();
   expect(field(page.container, "scope").value).toBe(block.block_id);
-  await fillMerit(page.container, mock.state.people[0].user_id!);
+  await fillMerit(page.container, mock.state.people[0].user_id!, mock.state.seasons.find((s) => s.season_id === "season-1")!.starts_at);
   expect(mock.state.merits).toHaveLength(1);
   expect(mock.state.merits[0]).toMatchObject({ source_kind: "block_volunteer", season_id: "season-1", scope: { kind: "block", id: block.block_id } });
   expect(mock.adapter.history.get.some((r) => /summary|assessments|master-bonuses/.test(r.url ?? ""))).toBe(false);
@@ -125,7 +128,7 @@ it("A04: an event head with only object permission can submit head merit", async
   await settle(); await settle();
   expect([...page.container.querySelectorAll("label")].find(label => label.textContent?.trim().startsWith("Вид записи"))?.querySelector("select")?.value).toBe("head_merit");
   expect(field(page.container, "scope").value).toBe("event-1");
-  await fillMerit(page.container, mock.state.people[0].user_id!);
+  await fillMerit(page.container, mock.state.people[0].user_id!, mock.state.seasons.find((s) => s.season_id === "season-1")!.starts_at);
   expect(mock.state.merits[0]).toMatchObject({ source_kind: "head_merit", season_id: "season-1", event_id: "event-1" });
   expect(mock.adapter.history.get.some((r) => /summary|assessments|master-bonuses/.test(r.url ?? ""))).toBe(false);
 });
@@ -213,7 +216,7 @@ it.each(["head_merit", "subevent_volunteer"] as const)("A04: %s belongs to its e
   const scopeId = kind === "head_merit" ? "event-1" : "subevent-1";
   page = await mountWorkspace(<SessionContext.Provider value={{ session, loading: false, error: null, refresh: () => {} }}><Routes><Route path="/seasons/:id/merits" element={<MeritsPage />} /></Routes></SessionContext.Provider>, { role: "leader", path: `/seasons/${planned.season_id}/merits?source_kind=${kind}&scope_id=${scopeId}` });
   await settle(); await settle();
-  await fillMerit(page.container, mock.state.people[0].user_id!);
+  await fillMerit(page.container, mock.state.people[0].user_id!, planned.starts_at);
   expect(mock.state.merits[0]).toMatchObject({ source_kind: kind, season_id: planned.season_id });
   if (kind === "head_merit") expect(mock.state.merits[0].event_id).toBe(scopeId);
   else expect(mock.state.merits[0].scope).toEqual({ kind: "subevent", id: scopeId });

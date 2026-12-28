@@ -123,7 +123,9 @@ it.each(["task_inputs", "merit"])("the correction of closed results (%s) draws t
   const mounted = await mountWorkspace(<Routes><Route path="/seasons/:id/corrections" element={<CorrectionsPage />} /></Routes>, { path: "/seasons/season-1/corrections" });page = mounted;
   await settle();await settle();
   await change(mounted.container.querySelector("select")!, kind);
-  await pick(mounted.container, "correction_object", kind === "merit" ? merit.merit_id : mock.state.tasks[0].task_id);await settle();
+  await pick(mounted.container, "correction_object", kind === "merit" ? merit.merit_id : mock.state.tasks[0].task_id);
+  // A selected work item loads its own season formula before the multipliers appear.
+  await waitForPage(mounted, () => !!mounted.container.querySelector('input[name="unique"][aria-describedby]'));
   const { boxes, tile } = tiles(mounted.container.querySelector("form")!, "Признаки задачи");
   const saved = kind === "merit" ? merit.criteria : mock.state.inputs.criteria;
   expect(boxes.map(box => box.checked)).toEqual(criteriaKeys.map(key => saved[key]));

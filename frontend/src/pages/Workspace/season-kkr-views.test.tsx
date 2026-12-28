@@ -89,7 +89,7 @@ it('says a closed season finished its control instead of keeping it open',async(
  expect(page.container.textContent).toContain('Контроль остаётся открытым до конца сезона.');
 });
 it('links missing accounting directly into a task and uses one normal summon command per click',async()=>{
- const fixture=createFixtures('chair');vi.spyOn(kkrApi,'controls').mockResolvedValue({capabilities:['remind_kkr'],items:[{control_id:'c',open_tasks:[],title:'Контроль IT',source_kind:'block',source_id:'block-it',status:'open',responsibles:[fixture.user],missing_count:1,missing_tasks:[{task_id:'work',title:'Работа',task_key:'IT-1',missing_assignees:[fixture.user]}]}]});const sent={last_sent_at:new Date().toISOString(),next_allowed_at:new Date(Date.now()+10800000).toISOString()};
+ const fixture=createFixtures('chair');vi.spyOn(kkrApi,'controls').mockResolvedValue({capabilities:['remind_kkr'],items:[{control_id:'c',open_tasks:[],title:'Контроль IT',source_kind:'block',source_id:'block-it',status:'open',responsibles:[fixture.user],missing_count:1,missing_tasks:[{task_id:'work',title:'Работа',task_key:'IT-1',task_type:'task',missing_assignees:[fixture.user]}]}]});const sent={last_sent_at:new Date().toISOString(),next_allowed_at:new Date(Date.now()+10800000).toISOString()};
  vi.spyOn(kkrApi,'reminderTiming').mockResolvedValueOnce({last_sent_at:null,next_allowed_at:null}).mockResolvedValue(sent);
  const remind=vi.spyOn(kkrApi,'remind').mockResolvedValue({...sent,recipient_count:1});
  page=await mountWorkspace(<><header><SeasonKkrSummon seasonId="season-1"/></header><SeasonKkrControl seasonId="season-1"/></>);await waitForPage(page);expect(page.container.querySelector('a[href="/tasks/IT-1?kkr=1"]')).not.toBeNull();
@@ -129,7 +129,7 @@ it('groups old snapshots by the parent title without repeating it on every row',
 const control=(over:Partial<KkrControl>):KkrControl=>({control_id:'c',open_tasks:[],title:'Контроль',source_kind:'block',source_id:'block-it',status:'open',responsibles:[],missing_count:0,missing_tasks:[],...over});
 const unfold=async(details:HTMLDetailsElement)=>{await act(async()=>{details.open=true;details.dispatchEvent(new Event('toggle'));});await waitForPage(page!);};
 it('puts the queues with gaps first, most gaps on top, and folds the filled ones into rows (D-06)',async()=>{
- const fixture=createFixtures('chair'),work=(id:string)=>({task_id:id,title:`Работа ${id}`,task_key:id.toUpperCase(),missing_assignees:[fixture.user]});
+ const fixture=createFixtures('chair'),work=(id:string)=>({task_id:id,title:`Работа ${id}`,task_key:id.toUpperCase(),task_type:'task' as const,missing_assignees:[fixture.user]});
  vi.spyOn(kkrApi,'controls').mockResolvedValue({capabilities:[],items:[control({control_id:'a',title:'Заполнено А',responsibles:[fixture.user]}),control({control_id:'one',title:'Один пропуск',missing_count:1,missing_tasks:[work('w1')]}),control({control_id:'b',title:'Заполнено Б'}),control({control_id:'two',title:'Два пропуска',missing_count:2,missing_tasks:[work('w2'),work('w3')]})]});
  page=await mountWorkspace(<SeasonKkrControl seasonId="season-1"/>);await waitForPage(page);
  expect(page.container.querySelector('p')?.textContent).toBe('Закрыть задач · 0 · Заполнить ККР · 3');
@@ -166,16 +166,24 @@ it('says the control phrase by status: once when the queues agree, in its own ro
 });
 it('leaves out the folded list when every queue has gaps (D-06)',async()=>{
  const fixture=createFixtures('chair');
- vi.spyOn(kkrApi,'controls').mockResolvedValue({capabilities:[],items:[control({missing_count:1,missing_tasks:[{task_id:'work',title:'Работа',task_key:'IT-1',missing_assignees:[fixture.user]}]})]});
+ vi.spyOn(kkrApi,'controls').mockResolvedValue({capabilities:[],items:[control({missing_count:1,missing_tasks:[{task_id:'work',title:'Работа',task_key:'IT-1',task_type:'task',missing_assignees:[fixture.user]}]})]});
  page=await mountWorkspace(<SeasonKkrControl seasonId="season-1"/>);await waitForPage(page);
  expect(page.container.querySelector('p')?.textContent).toBe('Закрыть задач · 0 · Заполнить ККР · 1');
  expect(page.container.querySelector('details')).toBeNull();expect(page.container.textContent).not.toContain('Все закрытые задачи заполнены');
 });
 
 it('opens real work directly from a personal notification without requesting the season summary',async()=>{
- const controls=vi.spyOn(kkrApi,'controls').mockResolvedValue({capabilities:[],items:[control({open_tasks:[{task_id:'w',task_key:'IT-24',title:'Тест'}]})]});
+ const controls=vi.spyOn(kkrApi,'controls').mockResolvedValue({capabilities:[],items:[control({open_tasks:[
+   {task_id:'w',task_key:'IT-24',task_type:'task',title:'Тест'},
+   {task_id:'epic',task_key:'IT-25',task_type:'epic',title:'Подготовка'},
+  ],
+  missing_count:1,
+  missing_tasks:[{task_id:'filled',task_key:'IT-26',task_type:'epic',title:'Монтаж',missing_assignees:[]}],
+ })]});
  page=await mountWorkspace(<Routes><Route path="/seasons/:id" element={<SeasonPage/>}/></Routes>,{path:'/seasons/s?tab=pending'});
  await waitForPage(page);
  expect(controls).toHaveBeenCalledWith('s',true);
- expect(page.container.querySelector('a[href="/tasks/IT-24"]')).not.toBeNull();
+ expect(page.container.querySelector('a[href="/tasks/IT-24"]')?.textContent).toBe('IT-24 · Тест');
+ expect(page.container.querySelector('a[href="/tasks/IT-25"]')?.textContent).toBe('Эпик · IT-25 · Подготовка');
+ expect(page.container.querySelector('a[href="/tasks/IT-26?kkr=1"]')?.textContent).toBe('Эпик · IT-26 · Монтаж');
 });

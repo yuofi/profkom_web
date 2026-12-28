@@ -29,10 +29,15 @@ def active(session, uid):
     return bool(u and not u.banned and u.account_state=='active')
 
 
+def owner_ids(session, queue):
+    from queue_ownership import owner_ids as resolve
+    return resolve(session, queue)
+
+
 def owns(session, queue, uid):
     """The queue owner's commands; the service account holds every right (owner, 2026-11-08)."""
     from service_account import is_service_id
-    return bool(queue and uid and (queue.owner_user_id==uid or is_service_id(uid)))
+    return bool(queue and uid and (uid in owner_ids(session, queue) or is_service_id(uid)))
 
 
 def can_delete(session, queue, uid):
@@ -41,7 +46,7 @@ def can_delete(session, queue, uid):
     if not queue or queue.deleted_at or queue.key in ('KKR','WEBSUPPORT') or is_support_queue(session,queue):return False
     if not can_read(session,queue,uid):return False
     rel=access.relations(uid,queue.scope_kind,queue.scope_id)
-    if queue.owner_user_id == uid:rel=rel | {access.QUEUE_OWNER}
+    if uid in owner_ids(session, queue):rel=rel | {access.QUEUE_OWNER}
     return access.allowed(uid,'queue.delete',queue.scope_kind,queue.scope_id,rel=rel)
 
 
@@ -122,7 +127,7 @@ def _can_read(session, queue, uid):
     if facts.all_queue_reader() if facts else all_queue_reader(uid):return True
     if getattr(queue,'key',None)=='KKR':return False
     grant=orm_get(session,TaskQueueMemberORM,(queue.queue_id,uid))
-    if queue.owner_user_id==uid or bool(grant and grant.active):return True
+    if uid in owner_ids(session, queue) or bool(grant and grant.active):return True
     if facts is None:return base_read(uid,queue) and not queue.is_private
     return (queue.scope_kind=="queue" or facts.can_view_scope(queue.scope_kind,queue.scope_id)) and not queue.is_private
 
@@ -426,7 +431,7 @@ def task_readers(session, task, uids):
     reporters and staff, queue grants, scope roles and teams, explicit task grants)
     instead of a dozen ACL queries per user. Nothing is cached across requests.
     """
-    from support import is_support_queue, _leaders
+    from support import is_support_queue, staff_leaders
     from support_models import FeedbackORM, SupportStaffORM
     from tracker import is_control_task
     if not task or is_control_task(session,task.task_id):return set()
@@ -439,11 +444,11 @@ def task_readers(session, task, uids):
     if support:
         staff={row[0] for row in session.query(SupportStaffORM.user_id).filter(SupportStaffORM.active.is_(True))}
         from service_account import is_service_id
-        readers |= staff | _leaders(session) | {uid for uid in ids if is_service_id(uid)}
+        readers |= staff | staff_leaders(session) | {uid for uid in ids if is_service_id(uid)}
     else:
         readers|=_global_readers(session,ids)
         if queue.key!="KKR":
-            readers.add(queue.owner_user_id)
+            readers.update(owner_ids(session, queue))
             readers|={row[0] for row in session.query(TaskQueueMemberORM.user_id).filter(TaskQueueMemberORM.queue_id==queue.queue_id,TaskQueueMemberORM.active.is_(True))}
             if not queue.is_private:
                 readers|=ids if queue.scope_kind=="queue" else _scope_viewers(session,queue.scope_kind,queue.scope_id,ids)
@@ -581,12 +586,17 @@ def _scope_title(session, kind, scope_id):
 CHAIR_SCOPE_TITLE='Работа председателя'
 
 
+def _event_places(session):
+    return session.query(EventORM.event_id, EventORM.title, EventORM.season_id)
+
+
 def queue_bindings(session, queues):
     """queue_id -> the queue's team, its event season and whether a task can be created now.
 
     A queue has no season of its own (owner 2026-11-08, В8). An event or subevent queue
-    shows its event's season and takes new tasks while that season is planned or open;
-    block queues do not require a season; chair queues take them in an open season, legacy independent ones in a
+    shows its event's season and takes new tasks in a planned or open season
+    subject to the actor's event permissions. Block queues do not require a season.
+    Chair queues take them in an open season, legacy independent ones in a
     planned or open one, as database.create_task decides. Service queues (KKR, support)
     are left to the caller. A fixed handful of reads for any number of queues.
     """
@@ -601,7 +611,7 @@ def queue_bindings(session, queues):
     subevents={row.subevent_id:row for row in session.query(SubeventORM.subevent_id,SubeventORM.title,SubeventORM.event_id).filter(
         SubeventORM.subevent_id.in_(sorted(ids['subevent'])))} if ids.get('subevent') else {}
     event_ids=set(ids.get('event',()))|{row.event_id for row in subevents.values()}
-    events={row.event_id:row for row in session.query(EventORM.event_id,EventORM.title,EventORM.season_id).filter(
+    events={row.event_id:row for row in _event_places(session).filter(
         EventORM.event_id.in_(sorted(event_ids)))} if event_ids else {}
     blocks={row.name:row.archived_at for row in session.query(BlockORM.name,BlockMetaORM.archived_at).outerjoin(
         BlockMetaORM,BlockMetaORM.legacy_name==BlockORM.name).filter(BlockORM.name.in_(sorted(ids['block'])))} if ids.get('block') else {}
@@ -617,7 +627,10 @@ def queue_bindings(session, queues):
             row=seasons.get(event.season_id) if event else None
             if row:
                 season=dict(season_id=row.season_id,title=row.title,state=row.state)
-                reason=None if row.state in ('planned','open') else 'season_summarizing' if row.state=='summarizing' else 'season_closed'
+                if row.state == 'closed':
+                    reason = 'season_closed'
+                elif row.state not in ('planned', 'open'):
+                    reason = 'season_summarizing'
             else:reason='team_missing'
             if title is None:reason='team_missing'
         elif kind=='block':
@@ -643,37 +656,8 @@ def rename_placeholder_event_queues(session):
 
 
 def _default_owner(session, kind, scope_id):
-    """Prefer the direct principal, then the deputy, before inherited leaders."""
-    principal_roles = {
-        'block': ('master', 'deputy_master'),
-        'event': ('event_leader', 'deputy_event_leader'),
-        'subevent': ('subevent_leader', 'deputy_subevent_leader'),
-        'global': ('chair', 'deputy_chair'),
-    }
-    place = ('global', None) if kind == 'chair' else (kind, scope_id)
-    places = [place]
-    legacy_principal = None
-    if kind == 'chair':
-        leadership = session.get(LeadershipORM, 1)
-        legacy_principal = leadership.chair_user_id if leadership else None
-    elif kind == 'block':
-        block = session.get(BlockORM, scope_id)
-        legacy_principal = block.master_user_id if block else None
-    elif kind == 'subevent':
-        sub = session.get(SubeventORM, scope_id)
-        if sub:
-            places.append(('event', sub.event_id))
-    candidates = []
-    for position, (scope_kind, identity) in enumerate(places):
-        roles = principal_roles.get(scope_kind, ())
-        rows = session.query(RoleAssignmentORM.user_id, RoleAssignmentORM.role).filter_by(
-            scope_kind=scope_kind, scope_id=identity).filter(RoleAssignmentORM.role.in_(roles))
-        candidates.extend((position, roles.index(role), uid) for uid, role in rows)
-    if legacy_principal:
-        candidates.append((0, 0, legacy_principal))
-    candidates.extend((len(places), 0, uid) for uid in db.get_scope_leads(kind, scope_id))
-    return next((uid for _, _, uid in sorted(set(candidates))
-                 if active(session, uid) and db.can_view_scope(uid, kind, scope_id)), None)
+    from queue_ownership import initial_owner
+    return initial_owner(session, kind, scope_id)
 
 
 def default_queue(session, kind, scope_id, *, name=None, key=None, created_at=None):
@@ -736,6 +720,10 @@ def migrate():
             meta=session.query(TaskTrackerORM).filter_by(task_id=task.task_id).one()
             bind_task(session,task,meta)
         rename_placeholder_event_queues(session)
+        # Older archives left undecidable requests. Repair only pending rows,
+        # without attributing this startup action to a person.
+        archived = session.query(UserORM.user_id).filter(UserORM.account_state.in_(("archived", "purged")))
+        _cancel_pending(session, TaskQueueRequestORM.user_id.in_(archived), now(), actor=None)
         session.commit()
 
 
@@ -830,18 +818,19 @@ def projection(session, queue, uid, *, include_assignable=True, binding=None):
     request=_self_request(session,queue,uid)
     caps=[]
     from support import is_support_queue
-    if granted and not is_support_queue(session,queue):caps.append('create_task')
-    if granted and queue.scope_kind!='queue' and access.allowed(uid,'task.assign_others',queue.scope_kind,queue.scope_id):caps.append('assign_task_others')
+    support = is_support_queue(session, queue)
+    if granted and not support:
+        caps.append('create_task')
+        if queue.scope_kind!='queue' and access.allowed(uid,'task.assign_others',queue.scope_kind,queue.scope_id):
+            caps.append('assign_task_others')
     if include_assignable and 'create_task' in caps and can_record_historical_task(uid, queue.scope_kind, queue.scope_id):
         caps.append('record_historical_task')
-    from support import is_support_queue
-    if granted and owns(session,queue,uid) and not is_support_queue(session,queue):caps+=['manage_queue','view_queue_requests']
-    from support import is_support_queue
+    if granted and owns(session,queue,uid) and not support:caps+=['manage_queue','view_queue_requests']
     managed_control=queue.key=='KKR'
     if managed_control:caps=[]
     if can_delete(session,queue,uid):caps.append('delete_queue')
     if queue.deleted_at:caps=['view_queue_requests'] if granted and owns(session,queue,uid) else []
-    can_request=not queue.deleted_at and not managed_control and not is_support_queue(session,queue) and not granted and active(session,uid) and (not request or request.status!='pending')
+    can_request=not queue.deleted_at and not managed_control and not support and not granted and active(session,uid) and (not request or request.status!='pending')
     if can_request:caps.append('request_queue_access')
     if not managed_control and request and request.status=='pending' and request.user_id==uid:caps.append('cancel_queue_access_request')
     if queue.deleted_at:can_request=False
@@ -855,18 +844,22 @@ def projection(session, queue, uid, *, include_assignable=True, binding=None):
     if granted:
         from models import ScopeRef
         from membership import scope_out
-        if queue.owner_user_id:_note_user(queue.owner_user_id)
-        owner=_user_to_ref_dc(session.get(UserORM,queue.owner_user_id)) if queue.owner_user_id else None
+        owners = []
+        for owner_id in owner_ids(session, queue):
+            _note_user(owner_id)
+            ref = _user_to_ref_dc(session.get(UserORM, owner_id))
+            if ref:
+                owners.append(asdict(ref))
         if include_assignable and 'assign_task_others' in caps:
             result['assignable_users'] = assignable_people(session, queue.scope_kind, queue.scope_id, queue)
         from queue_ownership import owner_available
         result.update(scope=None if queue.scope_kind=="queue" else scope_out(ScopeRef(kind=queue.scope_kind,id=queue.scope_id)),
-            owner=asdict(owner) if owner else None,owner_unavailable=not owner_available(session,queue),
+            owner=owners[0] if owners else None, owners=owners, owner_unavailable=not owner_available(session,queue),
             is_private=queue.is_private,revision=queue.revision,created_at=queue.created_at)
         if queue.deleted_at:result['deleted_at']=queue.deleted_at
         # Only readers who see the scope see where the queue lives (owner 2026-11-08, В8).
         place=dict(binding if binding is not None else queue_bindings(session,[queue])[queue.queue_id])
-        if locked or managed_control or is_support_queue(session,queue) or queue.deleted_at:place['task_creation']=None
+        if locked or managed_control or support or queue.deleted_at:place['task_creation']=None
         result.update(**place)
     return result
 
@@ -938,6 +931,7 @@ def catalog(uid,cursor=None):
     from api_contract import cursor_page
     from membership import scope_out
     from models import ScopeRef
+    from database import SeasonORM
     with db._session() as session:
         rows=session.query(TaskQueueORM).filter_by(deleted_at=None).all() if active(session,uid) else []
         page=cursor_page([q for q in rows if not archived_control_queue(session,q)],lambda q:(q.key,q.queue_id),cursor)
@@ -945,8 +939,14 @@ def catalog(uid,cursor=None):
         scopes=[]
         if access.allowed(uid,'queue.create','chair','chair'):
             scopes.append(dict(kind='chair',id='chair',title='Председатель'))
-        for kind,objects in [('event',session.query(EventORM).all()),('block',session.query(BlockORM).all()),('subevent',session.query(SubeventORM).all())]:
+        events = [row for row in _event_places(session).join(
+            SeasonORM, SeasonORM.season_id == EventORM.season_id
+        ).filter(SeasonORM.state != 'closed')]
+        event_ids = {row.event_id for row in events}
+        for kind,objects in [('event',events),('block',session.query(BlockORM).all()),('subevent',session.query(SubeventORM).all())]:
             for obj in objects:
+                if kind == 'subevent' and obj.event_id not in event_ids:
+                    continue
                 sid=obj.name if kind=='block' else obj.event_id if kind=='event' else obj.subevent_id
                 if kind == 'block':
                     from block_lifecycle import is_archived
@@ -978,6 +978,20 @@ def validate_new_key(key, used):
     if key in ('WEBSUPPORT', 'ACHIEVEMENTS') or key in used:raise Conflict('Queue key already exists or is reserved','queue_key_conflict')
 
 
+def require_queue_event(session, event, uid):
+    """Old archives can lack the explicit closure flag."""
+    from database import SeasonORM
+    from errors import season_closed
+    from access import require_event_write
+
+    if not event:
+        raise NotFound("Queue event not found")
+    season = session.get(SeasonORM, event.season_id)
+    if not season or season.state == "closed":
+        raise season_closed("A closed season cannot accept new event queues")
+    require_event_write(uid, "event", event.event_id)
+
+
 def create(uid,name,key,scope=None,owner_user_id=None,is_private=False):
     from membership import legacy_name
     scope=scope or {};kind=scope.get('kind');sid=scope.get('id')
@@ -988,8 +1002,6 @@ def create(uid,name,key,scope=None,owner_user_id=None,is_private=False):
         import access
         if not active(session,uid):raise Forbidden('Only active approved users may create queues')
         if not access.allowed(uid,'queue.create',kind,sid):raise Forbidden('Only leaders may create queues in their own teams')
-        from service_account import is_service_id
-        if owner_user_id is not None and owner_user_id!=uid and not is_service_id(uid):raise InvalidInput('Queue creator must be its initial owner')
         qid='queue-'+str(uuid.uuid4())
         if kind=='chair':
             if sid!='chair':raise InvalidInput('Invalid chair scope')
@@ -1000,26 +1012,27 @@ def create(uid,name,key,scope=None,owner_user_id=None,is_private=False):
             if kind == 'block':
                 from block_lifecycle import require_active
                 require_active(session, sid)
+            else:
+                event = scope_object if kind == 'event' else session.get(EventORM, scope_object.event_id)
+                require_queue_event(session, event, uid)
         if not name.strip():raise InvalidInput('Queue name is required')
         used = session.query(TaskQueueORM.key).filter_by(key=key).scalar() or session.get(TaskQueueKeyAliasORM, key)
         validate_new_key(key, {key} if used else set())
         q=TaskQueueORM(queue_id=qid,name=name.strip(),key=key,scope_kind=kind,scope_id=sid,
-            owner_user_id=uid,is_private=is_private,is_default=False,next_task_number=1,revision=1,created_at=now())
-        if is_service_id(uid):q.owner_user_id=_owner_for_service(session,q,owner_user_id)
+            owner_user_id=_default_owner(session,kind,sid),is_private=is_private,is_default=False,next_task_number=1,revision=1,created_at=now())
+        if not q.owner_user_id:
+            raise InvalidInput('Назначьте руководителя команды', 'queue_owner_required')
+        if owner_user_id is not None:
+            _require_team_owner(session, q, owner_user_id)
         session.add(q);session.commit()
         return projection(session,q,uid)
 
 
-def _owner_for_service(session,queue,owner_user_id):
-    """The service account owns no queue (no person could manage it): the named owner, else
-    the recovery chain's next owner (block master, HR master, chair)."""
-    if owner_user_id is not None:
-        _validate_owner(session,owner_user_id,queue.scope_kind,queue.scope_id)
-        return owner_user_id
-    from queue_ownership import _successor
-    successor=_successor(session,queue)
-    if successor is None:raise InvalidInput('Name the queue owner: the service account cannot own a queue','queue_owner_required')
-    return successor[0]
+def _require_team_owner(session, queue, uid):
+    from service_account import refuse
+    refuse(session, uid)
+    if uid not in owner_ids(session, queue):
+        raise InvalidInput("Владельцы очереди определяются руководством команды", "queue_owner_managed")
 
 
 def require_queue_write(queue, uid):
@@ -1038,6 +1051,23 @@ def managed(session,queue_id,uid,*,allow_deleted=False,write=True):
     return q
 
 
+def _cancel_request(row, at, actor):
+    row.status = "cancelled"
+    row.decided_at = at
+    row.decided_by_user_id = actor
+    row.revision += 1
+
+
+def _cancel_pending(session, condition, at, actor):
+    for row in session.query(TaskQueueRequestORM).filter_by(status="pending").filter(condition):
+        _cancel_request(row, at, actor)
+
+
+def cancel_account_requests(session, uid, at, actor):
+    """Cancel outstanding access requests in the account archive transaction."""
+    _cancel_pending(session, TaskQueueRequestORM.user_id == uid, at, actor)
+
+
 def delete(queue_id,uid,expected_revision):
     """Remove a queue from use; its key, grants, tasks and accounting stay intact."""
     from database import AuditLogORM
@@ -1048,8 +1078,7 @@ def delete(queue_id,uid,expected_revision):
         if q.revision!=expected_revision:raise revision_conflict()
         at=now();was_default=q.is_default
         q.deleted_at=at;q.deleted_by_user_id=uid;q.is_default=False;q.revision+=1
-        for request in session.query(TaskQueueRequestORM).filter_by(queue_id=queue_id,status='pending'):
-            request.status='cancelled';request.decided_at=at;request.decided_by_user_id=uid;request.revision+=1
+        _cancel_pending(session, TaskQueueRequestORM.queue_id == queue_id, at, uid)
         session.add(AuditLogORM(target_kind='task_queue',target_id=q.queue_id,changed_by_user_id=uid,
             reason='Queue deleted; tasks and accounting retained',created_at=at,
             old_values_json=json.dumps({'is_default':was_default,'deleted_at':None}),
@@ -1067,7 +1096,11 @@ def patch(queue_id,uid,expected_revision,**values):
             q.name=values['name'].strip()
         previous_owner=q.owner_user_id
         if 'owner_user_id' in values:
-            _validate_owner(session,values['owner_user_id'],q.scope_kind,q.scope_id);q.owner_user_id=values['owner_user_id']
+            if q.scope_kind == "queue":
+                _validate_owner(session, values['owner_user_id'], q.scope_kind, q.scope_id)
+                q.owner_user_id = values['owner_user_id']
+            else:
+                _require_team_owner(session, q, values['owner_user_id'])
         if 'is_private' in values:q.is_private=values['is_private']
         q.revision+=1
         if q.owner_user_id!=previous_owner:
@@ -1108,7 +1141,7 @@ def request_access(queue_id,uid,message=''):
         row=TaskQueueRequestORM(request_id='queue-request-'+str(uuid.uuid4()),queue_id=queue_id,user_id=uid,
             message=message.strip(),status='pending',created_at=now(),revision=1)
         session.add(row)
-        emit(session,[q.owner_user_id] if q.owner_user_id else [],'task_queue_access_request',
+        emit(session, list(owner_ids(session, q)), 'task_queue_access_request',
             dict(queue_id=q.queue_id,request_id=row.request_id,title=q.name),'queue-request:'+row.request_id,uid)
         session.commit()
         return projection(session,q,uid)
@@ -1133,7 +1166,7 @@ def cancel_request(queue_id,request_id,uid,expected_revision):
         require_queue_write(queue,uid)
         if row.revision!=expected_revision:raise revision_conflict()
         if row.status!='pending':raise Conflict('Access request is no longer pending')
-        row.status='cancelled';row.decided_at=now();row.decided_by_user_id=uid;row.revision+=1
+        _cancel_request(row, now(), uid)
         session.commit()
         queue=session.get(TaskQueueORM,queue_id)
         return projection(session,queue,uid)

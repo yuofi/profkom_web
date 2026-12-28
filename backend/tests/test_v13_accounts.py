@@ -20,7 +20,7 @@ from test_v13_tracker import work
 from test_v13_season_integrity import accept, close
 
 
-def test_archive_revoke_and_restore_master_conflicts(
+def test_archive_revoke_and_restore_does_not_replace_current_master(
     client, superuser, make_user, make_block
 ):
     old = make_user(in_profcom=True)
@@ -63,26 +63,19 @@ def test_archive_revoke_and_restore_master_conflicts(
         == 401
     )
     db.set_block_leader(b.name, new.user_id)
-    conflict = client.post(
-        f"/api/accounts/{old.user_id}/restore",
-        headers=superuser.headers,
-        json=dict(master_conflicts=[]),
-    )
-    assert conflict.status_code == 409, conflict.text
-    assert db.get_user(old.user_id).account_state == "archived"
-    restored = client.post(
+    replacement = client.post(
         f"/api/accounts/{old.user_id}/restore",
         headers=superuser.headers,
         json=dict(master_conflicts=[dict(block_id=bid, keep_user_id=old.user_id)]),
     )
-    assert restored.status_code == 200, restored.text
-    assert db.is_block_master(old.user_id, b.name) and not db.is_block_master(
-        new.user_id, b.name
-    )
+    assert replacement.status_code == 422
+    assert db.get_user(old.user_id).account_state == "archived"
+    restored = client.post(f"/api/accounts/{old.user_id}/restore", headers=superuser.headers, json={})
+    assert restored.status_code == 200
+    assert not db.is_block_master(old.user_id, b.name)
+    assert db.is_block_master(new.user_id, b.name)
     assert not db.is_block_member(old.user_id, b.name)
-    with db._session() as session:
-        former_master = session.query(MembershipORM).filter_by(user_id=new.user_id, block_id=bid, left_at=None).one()
-        assert former_master.category == "member"
+    assert not db.is_block_member(new.user_id, b.name)
     assert client.get("/api/session", headers=old.headers).status_code == 401
     assert (
         client.get(
@@ -104,7 +97,7 @@ def test_archive_revoke_and_restore_master_conflicts(
         client.post(
             f"/api/accounts/{old.user_id}/restore",
             headers=superuser.headers,
-            json=dict(master_conflicts=[dict(block_id=bid, keep_user_id=new.user_id)]),
+            json=dict(master_conflicts=[]),
         ).status_code
         == 200
     )
@@ -284,7 +277,7 @@ def test_restoring_a_master_account_keeps_membership_history_but_not_active_memb
         archived_membership = s.query(MembershipORM).filter_by(user_id=member.user_id, block_id=bid).one()
         assert archived_membership.left_at is not None
         assert s.query(ParticipationORM).filter_by(user_id=member.user_id).count() == 2
-    assert db.is_block_master(member.user_id, b.name)
+    assert not db.is_block_master(member.user_id, b.name)
 
 
 def test_cleanup_object_queue_retries_without_repeating_database_purge(
@@ -329,7 +322,7 @@ def test_cleanup_object_queue_retries_without_repeating_database_purge(
     assert delete_pending_objects() == 0
 
 
-def test_cleanup_cli_dry_run_is_read_only_and_apply_only_enqueues_without_storage_io(superuser, make_user):
+def test_cleanup_cli_dry_run_is_read_only_and_apply_only_enqueues_without_storage_io(superuser, make_user, tmp_path):
     """Only this disposable conftest database; object deletion requires another command."""
     import subprocess
     import sys
@@ -346,13 +339,25 @@ def test_cleanup_cli_dry_run_is_read_only_and_apply_only_enqueues_without_storag
         s.add(ObjectDeletionORM(object_key="synthetic-explicit-drain-only", requested_at="2020-01-01T00:00:00+00:00"))
         s.commit()
     root = Path(__file__).resolve().parents[1]
-    path = Path(settings.DATABASE_PATH).resolve()
+    # Test the flag-off process against an isolated copy with an old collection.
+    import os
+    import sqlite3
+    from contextlib import closing
+    path = tmp_path / "old-pilot.db"
+    with closing(sqlite3.connect(settings.DATABASE_PATH)) as source, closing(sqlite3.connect(path)) as copy:
+        source.backup(copy)
+        copy.execute("CREATE TABLE IF NOT EXISTS achievement_pilot (user_id INTEGER PRIMARY KEY, data JSON NOT NULL)")
+        old = {"earned": {"first": "2020-01-01"}, "order": ["first"], "hidden": ["first"],
+               "read": ["guide"], "found": ["entry"]}
+        copy.execute("INSERT OR REPLACE INTO achievement_pilot (user_id, data) VALUES (?, ?)",
+                     (member.user_id, json.dumps(old)))
+        copy.commit()
     before = database_digest(path)
 
     def run(*flags):
         return subprocess.run(
             [sys.executable, str(root / "scripts/cleanup_accounts.py"), "--database", str(path), *flags],
-            cwd=root, capture_output=True, text=True,
+            cwd=root, capture_output=True, text=True, env={**os.environ, "ACHIEVEMENT_PILOT": "0"},
         )
 
     dry = run()
@@ -361,8 +366,12 @@ def test_cleanup_cli_dry_run_is_read_only_and_apply_only_enqueues_without_storag
     applied = run("--apply")
     assert applied.returncode == 0, applied.stderr
     assert json.loads(applied.stdout) == dict(eligible_user_ids=[member.user_id], purged_count=1, dry_run=False)
-    assert db.get_user(member.user_id).account_state == "purged"
     repeated = run("--apply")
     assert repeated.returncode == 0 and json.loads(repeated.stdout)["purged_count"] == 0
-    with db._session() as s:
-        assert s.get(ObjectDeletionORM, "synthetic-explicit-drain-only").completed_at is None
+    with closing(sqlite3.connect(path)) as copy:
+        assert copy.execute("SELECT account_state FROM users WHERE user_id = ?", (member.user_id,)).fetchone() == ("purged",)
+        table = ObjectDeletionORM.__tablename__
+        assert copy.execute(f"SELECT completed_at FROM {table} WHERE object_key = ?",
+                            ("synthetic-explicit-drain-only",)).fetchone() == (None,)
+        saved, = copy.execute("SELECT data FROM achievement_pilot WHERE user_id = ?", (member.user_id,)).fetchone()
+        assert json.loads(saved) == {key: old[key] for key in ("earned", "order", "hidden")}

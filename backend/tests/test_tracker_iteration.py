@@ -15,17 +15,20 @@ def status(client,w,actor,value):
     return client.post('/api/tasks/'+t['task_id']+'/status',headers=actor.headers,json={'expected_revision':t['revision'],'status':value})
 
 
-def test_readers_status_checkmarks_but_not_description_or_classification(client,work):
+def test_member_edits_public_fields_and_status_but_cannot_close(client,work):
     w=work;t=task(client,w);tid=t['task_id'];path='/api/tasks/'+tid
     r=client.patch(path,headers=w['master'].headers,json={'expected_revision':t['revision'],'description':{'format':'markdown','body':'- [ ] Проверить\n\n```md\n- [ ] Пример\n```'}})
     assert r.status_code==200,r.text
     own=task(client,w,w['member'])
-    assert 'edit_task_description' not in own['capabilities'] and 'change_task_type' not in own['capabilities']
-    for body in ({'description':'Любая правка'},{'priority':'urgent'},{'task_type':'epic'}):
-        assert client.patch(path,headers=w['member'].headers,json={'expected_revision':own['revision'],**body}).status_code==403
+    assert {'edit_task_description','change_task_type','change_task_priority'} <= set(own['capabilities'])
     r=client.post(path+'/description-checklist',headers=w['member'].headers,json={'expected_revision':own['revision'],'body':'- [x] Проверить\n\n```md\n- [ ] Пример\n```'})
     assert r.status_code==200,r.text
     assert client.post(path+'/description-checklist',headers=w['member'].headers,json={'expected_revision':r.json()['revision'],'body':'- [x] Проверить\n\n```md\n- [x] Пример\n```'}).status_code==403
+    edited=client.patch(path,headers=w['member'].headers,json={'expected_revision':r.json()['revision'],
+        'description':'Общее описание','priority':'urgent','task_type':'epic'})
+    assert edited.status_code==200
+    assert edited.json()['description']['body']=='Общее описание' and edited.json()['priority']=='urgent'
+    assert edited.json()['task_type']=='epic'
     assert status(client,w,w['member'],'in_progress').status_code==200
     assert status(client,w,w['member'],'completed').status_code==200
     assert status(client,w,w['member'],'closed').status_code==403
@@ -47,13 +50,13 @@ def test_mentions_approval_grant_ceiling_batch_and_revoke(client,work):
     endpoint=path+'/mentions/'+req['request_id']+'/approve'
     assert client.post(endpoint,headers=w['member'].headers,json={'expected_revision':1}).status_code==403
     r=client.post(endpoint,headers=w['master'].headers,json={'expected_revision':1});assert r.status_code==200,r.text
-    t=task(client,w,w['outside']);assert 'edit_task_description' not in t['capabilities']
+    t=task(client,w,w['outside']);assert 'edit_task_description' in t['capabilities']
     assert client.get('/api/tasks',headers=w['outside'].headers).json()['total']==1
     assert client.get('/api/task-queues/'+t['queue']['queue_id'],headers=w['outside'].headers).status_code==403
     r=client.post(path+'/join',headers=w['outside'].headers,json={'expected_revision':t['revision']});assert r.status_code==200,r.text
-    assert 'edit_task_description' not in r.json()['capabilities']
+    assert 'edit_task_description' in r.json()['capabilities']
     assert client.get(path+'/assessment-inputs',headers=w['outside'].headers).status_code==403
-    r=client.patch('/api/comments/'+r'{}'.format(client.get(path+'/comments',headers=w['outside'].headers).json()['items'][0]['comment_id']),headers=w['outside'].headers,json={'content':'Правка читателя'});assert r.status_code==200,r.text
+    r=client.patch('/api/comments/'+r'{}'.format(client.get(path+'/comments',headers=w['outside'].headers).json()['items'][0]['comment_id']),headers=w['outside'].headers,json={'expected_revision':1,'content':'Правка читателя'});assert r.status_code==200,r.text
     assert client.post(path+'/access/'+str(w['outside'].user_id)+'/revoke',headers=w['master'].headers,json={}).status_code==200
     assert client.get(path,headers=w['outside'].headers).status_code==404
     assert client.get('/api/tasks',headers=w['outside'].headers).json()['total']==0
@@ -145,13 +148,13 @@ def test_mention_edit_does_not_revoke_and_invalid_targets_roll_back_comment(clie
     response=client.post(path+'/comments',headers=w['member'].headers,json={'content':'Призыв','mentioned_user_ids':[w['outside'].user_id]});assert response.status_code==200
     cid=response.json()['comment_id'];row=client.get(path+'/mentions',headers=w['master'].headers).json()['items'][0]
     assert client.post(path+'/mentions/'+row['request_id']+'/approve',headers=w['master'].headers,json={'expected_revision':1}).status_code==200
-    assert client.patch('/api/comments/'+cid,headers=w['outside'].headers,json={'content':'Текст изменён','mentioned_user_ids':[]}).status_code==200
+    assert client.patch('/api/comments/'+cid,headers=w['outside'].headers,json={'expected_revision':response.json()['revision'],'content':'Текст изменён','mentioned_user_ids':[]}).status_code==200
     assert client.get(path,headers=w['outside'].headers).status_code==200
     page=client.get('/api/tasks',headers=w['outside'].headers,params={'scope_kind':'block','scope_id':w['block']['block_id']});assert page.status_code==200,page.text
     assert page.json()['total']==1
 
 
-def test_task_grant_is_idempotent_and_never_converts_reader_to_editor(client,work):
+def test_task_grant_is_idempotent_and_includes_public_editing(client,work):
     from tracker_collaboration import grant_task_access
     w=work;tid=w['task']['task_id']
     with db.atomic():
@@ -159,14 +162,14 @@ def test_task_grant_is_idempotent_and_never_converts_reader_to_editor(client,wor
         row=grant_task_access(s,tid,w['outside'].user_id,w['master'].user_id)
         s.flush();stamp=row.granted_at
         assert grant_task_access(s,tid,w['outside'].user_id,w['master'].user_id).granted_at==stamp
-    own=task(client,w,w['outside']);assert 'edit_task_description' not in own['capabilities']
+    own=task(client,w,w['outside']);assert 'edit_task_description' in own['capabilities']
 
 
 def test_unavailable_author_falls_back_to_current_queue_owner_with_public_attribution(client,work,superuser):
     w=work;t=task(client,w);qid=t['queue']['queue_id'];path='/api/tasks/'+t['task_id']
     q=client.get('/api/task-queues/'+qid,headers=w['master'].headers).json()
     response=client.patch('/api/task-queues/'+qid,headers=w['master'].headers,json={'expected_revision':q['revision'],'owner_user_id':superuser.user_id})
-    assert response.status_code==200,response.text
+    assert response.status_code == 422 and response.json()["detail"]["code"] == "queue_owner_managed"
     db.update_user(w['master'].user_id,banned=True)
     current=task(client,w,w['member'])
     assert client.post(path+'/status',headers=w['member'].headers,json={'expected_revision':current['revision'],'status':'closed'}).status_code==403
@@ -184,7 +187,7 @@ def test_author_assignment_approval_is_visible_and_revocable_without_queue_membe
     w=work;t=task(client,w);path='/api/tasks/'+t['task_id']
     response=client.post(path+'/assignees/'+str(w['outside'].user_id)+'/add',headers=w['master'].headers,json={'expected_revision':t['revision']})
     assert response.status_code==200,response.text
-    own=task(client,w,w['outside']);assert 'edit_task_description' not in own['capabilities']
+    own=task(client,w,w['outside']);assert 'edit_task_description' in own['capabilities']
     rows=client.get(path+'/mentions',headers=w['master'].headers).json()['items']
     assert any(row['target']['user_id']==w['outside'].user_id and row['status']=='approved' and 'revoke_task_access' in row['capabilities'] for row in rows)
     assert client.post(path+'/access/'+str(w['outside'].user_id)+'/revoke',headers=w['master'].headers,json={}).status_code==200

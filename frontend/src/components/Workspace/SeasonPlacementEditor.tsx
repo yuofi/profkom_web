@@ -91,7 +91,14 @@ export function SeasonPlacementEditor({
             onSaved?.();
             return { revision: result.revision };
           }}
-        />
+        >
+          {!carryForward && (
+            <p className={s.muted}>
+              Часы, оценки, даты и критерии сохранятся. Баллы ККР сразу пересчитаются по правилам
+              выбранного сезона.
+            </p>
+          )}
+        </ActionForm>
       )}
     </QueryState>
   );

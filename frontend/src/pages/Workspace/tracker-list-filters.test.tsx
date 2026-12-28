@@ -121,10 +121,16 @@ it("keeps an explicit empty unfinished filter after removing a false mine filter
   expect(list.mock.lastCall?.[0]).not.toHaveProperty("unfinished");
 });
 
-it.each(["closed", "cancelled"])(
-  "turns off unfinished in a queue when selecting %s",
-  async (status) => {
-    const mounted = await openList("/tasks/TASK?unfinished=true&sort=created&order=desc", true);
+it.each([
+  { path: "/tasks", status: "closed" },
+  { path: "/tasks", status: "cancelled" },
+  { path: "/tasks/TASK", status: "closed" },
+  { path: "/tasks/TASK", status: "cancelled" },
+])(
+  "turns off unfinished at $path when selecting $status",
+  async ({ path, status }) => {
+    const inQueue = path !== "/tasks";
+    const mounted = await openList(path + "?unfinished=true&sort=created&order=desc", inQueue);
     await change(
       mounted.container.querySelector<HTMLSelectElement>('select[aria-label="Статус"]')!,
       status,
@@ -134,7 +140,7 @@ it.each(["closed", "cancelled"])(
       status === "closed" ? "Статус: Закрыта" : "Статус: Отменена",
     ]);
     expect(mounted.list.mock.lastCall?.[0]).toMatchObject({
-      queue_id: "queue-tasks",
+      ...(inQueue ? { queue_id: "queue-tasks" } : {}),
       status,
       unfinished: "false",
       sort: "created",
@@ -142,3 +148,20 @@ it.each(["closed", "cancelled"])(
     });
   },
 );
+
+
+it("keeps the home selection until the matching assignment and season chips are removed", async () => {
+  const page = await openList("/tasks?mine=true&watching=true&live_only=true&unfinished=true&overdue=true");
+  expect(page.labels()).toContain("Мои и наблюдаемые");
+  expect(page.labels()).toContain("Без закрытых сезонов");
+  expect(page.list.mock.lastCall?.[0]).toMatchObject({
+    mine: "true", watching: "true", live_only: "true", unfinished: "true", overdue: "true",
+  });
+  await page.click("Убрать фильтр: Назначение");
+  expect(page.address()).not.toContain("watching");
+  expect(page.list.mock.lastCall?.[0]).not.toHaveProperty("watching");
+  expect(page.list.mock.lastCall?.[0]).toHaveProperty("live_only", "true");
+  await page.click("Убрать фильтр: Сезон");
+  expect(page.list.mock.lastCall?.[0]).not.toHaveProperty("live_only");
+  expect(page.list.mock.lastCall?.[0]).toHaveProperty("overdue", "true");
+});

@@ -28,6 +28,7 @@ from read_context import orm_rows, orm_get, cached
 from tracker_status import BACKLOG, BACKLOG_STATUSES, STATUSES, TERMINAL_STATUSES, assignment_status_as_public, public_status
 ACTIVE = {"assigned", "in_progress", "help_required", "submitted", "needs_revision"}
 PUBLIC_ACTIVE = {"open", "in_progress", "completed"}
+PENDING_WORK_STATUSES = {"open", "in_progress"}
 
 
 def now(): return datetime.now(timezone.utc).isoformat()
@@ -440,7 +441,7 @@ def enrich_task(session,task,result,uid,facts=None):
             if is_assignee_with_roster_access(session,task,uid,facts):
                 result.capabilities.append("remove_self_task_assignee")
     if result.status=="cancelled":
-        result.capabilities=[cap for cap in result.capabilities if cap not in {"view_assessment_inputs","edit_assessment_inputs","review_task"}]
+        result.capabilities=[cap for cap in result.capabilities if cap not in {"view_assessment_inputs","edit_assessment_inputs","edit_assessment_dates","review_task"}]
     if meta.task_type == BACKLOG:
         work_caps = {"view_assessment_inputs", "edit_assessment_inputs", "edit_assessment_dates",
                      "review_task", "join_task", "take_task", "assign_task_participants",
@@ -455,6 +456,7 @@ def enrich_task(session,task,result,uid,facts=None):
             not in {
                 "view_assessment_inputs",
                 "edit_assessment_inputs",
+                "edit_assessment_dates",
                 "edit_task",
                 "edit_task_description",
                 "attach_task_file",
@@ -506,6 +508,8 @@ def _project_assignments(session,task,meta,assignments,uid,facts=None):
         assignment.revision=public_revisions.get(assignment.assignment_id,1)
         assignment.review_note=None
         assignment.capabilities=[c for c in assignment.capabilities if c not in worker_caps]
+        if (assignment.assignment_id not in current_ids or status == "cancelled") and "reassign_assignment" in assignment.capabilities:
+            assignment.capabilities.remove("reassign_assignment")
         if status=="cancelled":
             assignment.capabilities=[c for c in assignment.capabilities if c not in {"view_assessment_inputs","edit_assessment_inputs"}]
         if uid and season_state != "closed" and assignment.assignment_id in current_ids and assignment.assignee.user_id==uid and can_work(session,task,uid,facts):
@@ -538,13 +542,19 @@ def is_control_task(session,task_id):
     return task_id in ids
 
 
-def can_edit_public(session,task,uid,facts=None):
+def can_edit_public(session,task,uid,facts=None,*,relation_target=None):
     facts=_facts_for(facts,task)
+    if relation_target is not None:
+        from support import is_support_queue
+        from task_queues import task_queue
+        if is_support_queue(session, task_queue(session, relation_target)):
+            # Editing a linked work item must not unlock support relations.
+            return _can_edit_public(session,task,uid,facts,support_relation=True)
     if facts:return facts.value(("edit_public",uid),lambda:_can_edit_public(session,task,uid,facts))
     return _can_edit_public(session,task,uid,None)
 
 
-def _can_edit_public(session,task,uid,facts):
+def _can_edit_public(session,task,uid,facts,*,support_relation=False):
     import access
     if access.event_locked(uid, task.scope_kind, task.scope_id):return False
     if facts.control() if facts else is_control_task(session,task.task_id):return False
@@ -552,14 +562,20 @@ def _can_edit_public(session,task,uid,facts):
     from task_queues import task_queue,can_read
     from support import is_support_queue,is_staff
     queue=task_queue(session,task)
-    if queue and is_support_queue(session,queue) and not is_staff(session,uid):return False
+    state=task_state(session,task)
+    support=is_support_queue(session,queue)
+    # TODO(read-only): restore a separate reader level here when tasks can be
+    # shared for viewing only. Every current grant edits ordinary public fields.
+    if state!="closed" and not support and not support_relation and not (queue and queue.key=="KKR"):
+        return True
+    if support and not is_staff(session,uid):return False
     if queue and queue.is_private and not can_read(session,queue,uid):
         from tracker_collaboration import has_task_grant
         if has_task_grant(session,task.task_id,uid,watcher_only=True):return False
-    state=task_state(session,task)
     if access.allowed(uid,"task.edit",task.scope_kind,task.scope_id,state=state):return True
     if state=="closed" and task.scope_kind!="queue":return False
-    return task.created_by_user_id==uid or bool(queue and queue.owner_user_id==uid)
+    from task_queues import owns
+    return current_author(session, task) == uid or owns(session, queue, uid)
 
 
 def can_edit_description(session,task,uid,facts=None):
@@ -585,6 +601,7 @@ def can_manage_task_roster(session,task,uid,facts=None):
 
 
 def _can_manage_task_roster(session,task,uid,facts):
+    from support import is_support_queue
     from task_queues import task_queue,can_read
     from tracker_collaboration import WATCHER_GRANT
     from tracker_collaboration_models import TaskAccessGrantORM
@@ -593,14 +610,19 @@ def _can_manage_task_roster(session,task,uid,facts):
     if not (facts.readable(uid) if facts else db.can_read_task(uid,task,session)):
         return False
     queue=task_queue(session,task)
+    closed = task_state(session, task) == "closed"
+    support = is_support_queue(session, queue)
+    if not closed and not support:
+        # All readers may change roles. Granting access to a new reader is
+        # checked separately by the assignee and watcher invitation commands.
+        return True
     queue_access=bool(queue and can_read(session,queue,uid))
     grant=orm_get(session,TaskAccessGrantORM,(task.task_id,uid)) if not queue_access else None
     if grant and grant.active and grant.source in {"assignment", WATCHER_GRANT}:
         return False
     if can_edit_public(session,task,uid,facts):
         return True
-    from support import is_support_queue
-    if task_state(session,task)=="closed" or (is_support_queue(session,queue) and not queue_access):
+    if closed or not queue_access:
         return False
     return (any(member.user_id==uid and member.role in {"assignee","watcher"} for member in roster(session,task.task_id))
             or any(assignment.assignee_user_id==uid for assignment in participants(session,task.task_id)))
@@ -624,6 +646,20 @@ def can_edit_comment(session,comment,uid):
     return can_comment(session,session.get(TaskORM,comment.task_id),uid)
 
 
+def current_author(session, task):
+    """Keep the original byline without reactivating old author rights on re-invitation."""
+    from access import last_restored_at
+    from participation import dt
+    from support import owns_task
+
+    uid = task.created_by_user_id
+    restored = last_restored_at(session, uid)
+    if not restored or (task.created_at and dt(task.created_at) > dt(restored)):
+        return uid
+    # Personal feedback remains attached to its submitter independently of team roles.
+    return uid if owns_task(session, task.task_id, uid) else None
+
+
 def can_close(session,task,uid,facts=None):
     """An unavailable author's queue owner may finish the task, with normal history. The
     service account is never an available author: a person finishes what it opened."""
@@ -633,10 +669,11 @@ def can_close(session,task,uid,facts=None):
     from task_queues import task_queue,active
     from service_account import is_service_id
     if is_service_id(uid):return True  # every right (owner, 2026-11-08)
-    author=task.created_by_user_id
+    author=current_author(session, task)
     if author and not is_service_id(author) and active(session,author) and readable(author):return author==uid
     queue=task_queue(session,task)
-    return bool(queue and queue.owner_user_id==uid)
+    from task_queues import owns
+    return owns(session, queue, uid)
 
 
 def _team_can_close(session, task, uid, facts):
@@ -887,13 +924,17 @@ def change_status(
         if status==old and not meta.legacy_mixed_statuses and not has_result and not message and not season_supplied:return respond(session)
         update_accounting = not backlog and old != status and status in TERMINAL_STATUSES and task_state(session, task) != "closed"
         rows = []
-        previous_completion = None
         if update_accounting:
+            outcomes = AssignmentORM.status.in_(("accepted", "not_completed"))
+            if status == "closed" and not meta.historical_entry:
+                # Excluded assignees can be included again. Keep their automatic
+                # date current without restoring their evaluation or their credit.
+                outcomes = outcomes | (
+                    (AssignmentORM.status == "cancelled") & AssignmentORM.completion_overridden.is_(False)
+                )
             rows = session.query(AssignmentORM).filter(
-                AssignmentORM.task_id == task_id, AssignmentORM.status.in_(("accepted", "not_completed"))
+                AssignmentORM.task_id == task_id, outcomes
             ).all()
-            if rows and status == "closed":
-                previous_completion = completion_at(session, task, meta)
         if has_result:
             session.add(TaskSubmissionORM(submission_id="task-submission-"+str(uuid.uuid4()),task_id=task_id,submitted_at=stamp,
                 created_by_user_id=uid,text_json=json.dumps({"format":"markdown","body":text}),links_json=json.dumps(links),files_json=json.dumps(file_ids)))
@@ -923,12 +964,15 @@ def change_status(
                     else:
                         description = "Задача закрыта руководителем команды"
             activity(session,task,"status_changed",uid,description,at=stamp,before=old,after=status)
-        recipients={m.user_id for m in roster(session,task_id) if m.role in {"assignee","watcher"}} | {task.created_by_user_id}
+        recipients={m.user_id for m in roster(session,task_id) if m.role in {"assignee","watcher"}}
+        if author := current_author(session, task):
+            recipients.add(author)
         kind="task_status_changed"
         if status=="help_required":
             from task_queues import task_queue
             queue=task_queue(session,task)
-            recipients |= set(db.get_scope_leads(task.scope_kind,task.scope_id))|({queue.owner_user_id} if queue and queue.owner_user_id else set())
+            from task_queues import owner_ids
+            recipients |= set(db.get_scope_leads(task.scope_kind,task.scope_id)) | set(owner_ids(session, queue))
             kind="task_help_required"
         emit(session,[u for u in recipients if db.can_read_task(u,task,session)],kind,
             dict(task_id=task_id,title=task.title,status=status,task_details=dict(
@@ -939,10 +983,14 @@ def change_status(
             from season_summaries import refresh
             completed = completion_at(session, task, meta) if rows and status == "closed" else None
             for row in rows:
-                if completed and not meta.historical_entry and row.effective_completed_at == previous_completion:
+                if completed and not meta.historical_entry and (
+                    row.completion_overridden is False or not row.effective_completed_at
+                ):
                     row.effective_completed_at = completed
-                _recalculate_assignment_contribution(session,row,task)
-            if rows and task.season_id:
+                    row.completion_overridden = False
+                if row.status != "cancelled":
+                    _recalculate_assignment_contribution(session,row,task)
+            if task.season_id and any(row.status != "cancelled" for row in rows):
                 refresh(session,task.season_id,uid,"Изменён статус задачи")
         session.commit()
         return respond(session)
@@ -1032,6 +1080,7 @@ def private_review(assignment_id,uid,expected_revision,status,*,evaluation=None,
                     row.effective_completed_at = completion_at(session, task) or (
                         max(observed) if observed else None
                     )
+                    row.completion_overridden = False
                     if not row.effective_completed_at:
                         raise InvalidInput(
                             "A real submission or explicit authorized completion date is required"
@@ -1148,6 +1197,8 @@ def task_page(
     scope_kind=None,
     scope_id=None,
     mine=False,
+    watching=False,
+    live_only=False,
     status=None,
     q="",
     unfinished=False,
@@ -1169,10 +1220,13 @@ def task_page(
     from api_contract import cursor_page
     with db._session() as session:
         index,rows,internal_scope,queue_id=_selection(session,uid,queue_id,season_id,scope_kind,scope_id)
+        if live_only:
+            rows = [task for task in rows if index.live(task)]
         facets=_facets(index,rows) if include_facets else {}
         # Only narrows the reader's own list: the correction picker skips managed control epics (PF-06).
         if exclude_kkr_control:rows=[t for t in rows if not is_control_task(session,t.task_id)]
-        if mine:rows=[t for t in rows if uid in t.assignee_ids]
+        if mine:
+            rows = [t for t in rows if uid in t.assignee_ids or (watching and uid in t.watcher_ids)]
         if assignee_user_id is not None:rows=[t for t in rows if assignee_user_id in t.assignee_ids]
         if status:rows=[t for t in rows if t.status==public_status(status)]
         if task_type:rows=[t for t in rows if t.task_type==task_type]
@@ -1197,7 +1251,7 @@ def task_page(
         if unfinished:rows=[t for t in rows if t.status in PUBLIC_ACTIVE]
         if overdue:
             current=datetime.now(timezone.utc)
-            rows=[t for t in rows if t.status in PUBLIC_ACTIVE and t.deadline_at and datetime.fromisoformat(t.deadline_at.replace('Z','+00:00'))<current]
+            rows=[t for t in rows if t.status in PENDING_WORK_STATUSES and t.deadline_at and datetime.fromisoformat(t.deadline_at.replace('Z','+00:00'))<current]
         needle=q.strip().casefold()
         if needle:rows=[t for t in rows if needle in t.title.casefold() or needle in t.task_key.casefold() or (t.legacy_task_key and needle in t.legacy_task_key.casefold())]
         field={'deadline':'deadline_at','updated':'updated_at','created':'created_at','priority':'priority','starts':'starts_at'}[sort]
@@ -1217,6 +1271,8 @@ def task_page(
                     scope_kind=scope_kind,
                     scope_id=internal_scope,
                     mine=mine,
+                    **({"watching": True} if mine and watching else {}),
+                    **({"live_only": True} if live_only else {}),
                     status=status,
                     q=needle,
                     unfinished=unfinished,

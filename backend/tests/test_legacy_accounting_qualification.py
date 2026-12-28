@@ -114,7 +114,9 @@ FORMULA_CASES = [
 @pytest.mark.parametrize("evaluation,overdue,expected", FORMULA_CASES)
 def test_formula_exact_table_through_http_without_production_calculator(client, work, superuser, evaluation, overdue, expected):
     # 09:00 MSK plus 36 hours is the next civil day, giving one day of lateness.
-    deadline = datetime.now(timezone.utc).replace(hour=6, minute=0, second=0, microsecond=0) - timedelta(days=7)
+    deadline = datetime.fromisoformat(work["season"]["starts_at"]).replace(
+        hour=6, minute=0, second=0, microsecond=0
+    ) + timedelta(days=5)
     payload = {"season_id": work["season"]["season_id"], "source_kind": "chair_merit", "title": "Exact formula case",
         "description": "Fixed independent reference value", "assigned_at": (deadline-timedelta(days=4)).isoformat(),
         "deadline_at": deadline.isoformat(), "criteria": {}, "recipients": [{"user_id": work["outside"].user_id,

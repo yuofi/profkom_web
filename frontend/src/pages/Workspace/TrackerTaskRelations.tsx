@@ -7,7 +7,7 @@ import { can } from "../../utils/session";
 import { userMessage } from "../../utils/api/messages";
 import { getTaskCreateRoute, getTaskRoute } from "../../utils/routes";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
-import { useDialogHold, useTaskCommand, useTaskFormCommand } from "./taskCommands";
+import { canEditParent, useDialogHold, useTaskCommand, useTaskFormCommand } from "./taskCommands";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
@@ -70,12 +70,7 @@ function replacementKinds(task: Task, selected: SelectedRelation): LinkChoice[] 
   return (Object.keys(kindChoices) as LinkChoice[]).filter((kind) => {
     if (kind === current) return false;
     if (kind === "parent")
-      return (
-        can(task, "edit_task") &&
-        targetType !== "backlog" &&
-        !task.parent_task_id &&
-        !task.parent_task_unavailable
-      );
+      return canEditParent(task) && targetType !== "backlog" && !task.parent_task_id;
     if (kind === "epic") return taskType === "task" && targetType === "epic" && !hasEpic;
     if (kind === "epic_member") return taskType === "epic" && targetType === "task";
     return true;
@@ -96,7 +91,7 @@ export function TrackerTaskRelations({
 }) {
   const canAdd = canAddTaskLink(task),
     canRemove = can(task, "manage_task_links"),
-    parentEditable = can(task, "edit_task"),
+    parentEditable = canEditParent(task),
     links = task.links ?? [];
   const [editingHere, setEditingHere] = useState(false);
   const [action, setAction] = useState<RelationAction | null>(null);
@@ -213,6 +208,7 @@ export function TrackerTaskRelations({
                       <TaskReference task={link.task} />
                       {canRemove &&
                         !link.managed &&
+                        link.task.can_manage_relation !== false &&
                         renderMenu({
                           relation: "link",
                           target: link.task,
@@ -344,7 +340,7 @@ function LinkEditor({
     hasEpic = task.links?.some((link) => link.kind === "epic");
   const choices = (Object.keys(kindChoices) as LinkChoice[]).filter((key) =>
     key === "parent"
-      ? can(task, "edit_task")
+      ? canEditParent(task)
       : allowed &&
         (key === "epic" ? type === "task" : key === "epic_member" ? type === "epic" : true),
   );

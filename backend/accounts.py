@@ -1,10 +1,10 @@
-"""Chair-only reversible account archive. History is never physically deleted."""
+"""Account archive and fresh access on return. Historical work survives the archive."""
 
 import json
 import secrets
 from dataclasses import asdict
 from pydantic import BaseModel, ConfigDict, Field
-from fastapi import Depends, HTTPException
+from fastapi import Depends
 from database import (
     db,
     UserORM,
@@ -28,21 +28,17 @@ from registration import audit, now, fail
 from api_contract import Page
 from domain_contract import ArchivedAccount, AccountState, UserReference
 from participation import close_intervals, open_interval, record_roster
-from membership import set_membership, transfer_master_membership
+from membership import set_membership
 
 
 class Archive(Command):
     reason: str = Field(min_length=1)
 
 
-class Conflict(Command):
-    block_id: str
-    keep_user_id: int
-
-
 class Restore(Command):
-    master_conflicts: list[Conflict] = []
-    block_scope_mappings: list[dict[str, str]] = []
+    # Old clients submitted empty arrays. Never accept a command to reassign a role.
+    master_conflicts: list[dict] = Field(default_factory=list, max_length=0)
+    block_scope_mappings: list[dict] = Field(default_factory=list, max_length=0)
 
 
 class PgasAdmin(BaseModel):
@@ -77,34 +73,16 @@ def require_chair(uid, action="account.archive"):
 
 def require_leadership_change(uid):
     """Deputies share the chair's account rights, but only the chair changes who the
-    deputies are: archiving or restoring a deputy chair is such a change."""
+    deputies are: archiving a sitting deputy chair is such a change."""
     import access
 
     if not access.allowed(uid, "leadership.deputies"):
-        fail(403, "Only the chair archives or restores a chair deputy", "leadership_change_forbidden")
+        fail(403, "Only the chair archives a chair deputy", "leadership_change_forbidden")
 
 
 def chair_term(s):
     r = s.query(RoleAssignmentORM).filter_by(scope_kind="global", role="chair").first()
     return r.role_assignment_id if r else None
-
-
-def restores_deputy_chair(s, a):
-    """Restoring this archive gives a deputy chair seat back (same chair term only), so
-    only the chair may do it (PE-01, owner 2026-10-31)."""
-    snap = json.loads(a.snapshot_json)
-    return snap.get("chair_term") == chair_term(s) and any(
-        r["role"] == "deputy_chair" and r["user_id"] == a.user_id for r in snap.get("roles", []))
-
-
-def archive_capabilities(s, a, actor):
-    import access
-
-    if not access.allowed(actor, "account.restore"):
-        return []
-    if restores_deputy_chair(s, a) and not access.allowed(actor, "leadership.deputies"):
-        return []
-    return ["restore_account"]
 
 
 def rename_archived_block_scopes(session, old_name, new_name, block_id):
@@ -123,34 +101,6 @@ def rename_archived_block_scopes(session, old_name, new_name, block_id):
                 changed = True
         if changed:
             archive.snapshot_json = json.dumps(snapshot)
-
-
-def snapshot_block_name(session, role):
-    identity = role.get("scope_block_id")
-    meta = session.get(BlockMetaORM, identity) if identity else None
-    return meta.legacy_name if meta else role["scope_id"] if not identity else None
-
-
-def master_conflicts(s, a):
-    snap = json.loads(a.snapshot_json)
-    result = []
-    for r in snap.get("roles", []):
-        if r["role"] != "master" or r["user_id"] != a.user_id:
-            continue
-        name = snapshot_block_name(s, r)
-        from block_lifecycle import is_archived
-        if name and is_archived(s,name): continue
-        b = s.get(BlockORM, name) if name else None
-        if b and b.master_user_id and b.master_user_id != a.user_id:
-            meta = s.query(BlockMetaORM).filter_by(legacy_name=b.name).one()
-            result.append(
-                dict(
-                    block_id=meta.block_id,
-                    block_name=b.name,
-                    current_master=asdict(db._get_user_ref(s, b.master_user_id)),
-                )
-            )
-    return result
 
 
 def refresh_scopes(session, scopes):
@@ -172,6 +122,131 @@ def refresh_scopes(session, scopes):
             obj.revision += 1
         if kind in ("block", "event", "subevent"):
             record_roster(session, kind, id)
+
+
+def _clear_personal_access(s, user, actor, stamp):
+    """Also run on restore for older archives which kept these grants active."""
+    from database import TaskQueueMemberORM, TaskQueueRequestORM
+    from event_workspace_models import EventWorkspaceMetaORM
+    from support import WEB_CONFIG
+    from support_models import SupportConfigORM, SupportStaffORM
+    from tracker_collaboration_models import TaskAccessGrantORM, TaskMentionRequestORM
+    from task_roster import leave_all_tasks
+
+    uid = user.user_id
+    user.admin = user.super_user = user.pgas_admin = False
+    user.events_roles = "[]"
+    for meta in s.query(BlockMetaORM).filter_by(hr_user_id=uid):
+        meta.hr_user_id = None
+        meta.revision += 1
+    for meta in s.query(EventWorkspaceMetaORM).filter_by(hr_user_id=uid):
+        meta.hr_user_id = None
+        sub = s.get(SubeventORM, meta.owner_id)
+        if sub:
+            sub.revision += 1
+    staff = s.get(SupportStaffORM, uid)
+    if staff and staff.active:
+        staff.active = False
+        config = s.get(SupportConfigORM, WEB_CONFIG)
+        if config:
+            config.revision += 1
+    for grant in s.query(TaskQueueMemberORM).filter_by(user_id=uid, active=True):
+        grant.active = False
+        grant.revoked_at = stamp
+        request = s.get(TaskQueueRequestORM, grant.request_id)
+        if request:
+            request.revision += 1
+    for grant in s.query(TaskAccessGrantORM).filter_by(user_id=uid, active=True):
+        grant.active = False
+        grant.revoked_at = stamp
+    for request in s.query(TaskMentionRequestORM).filter_by(target_user_id=uid, status="pending"):
+        request.status, request.decided_at, request.decided_by_user_id = "cancelled", stamp, actor
+        request.revision += 1
+    leave_all_tasks(s, uid, actor, stamp)
+
+
+def _affiliations(s, uid):
+    """Include deputies attached to this account's principal roles."""
+    owned = s.query(RoleAssignmentORM).filter_by(user_id=uid).all()
+    principals = {r.role_assignment_id for r in owned}
+    roles = owned + [
+        r
+        for r in s.query(RoleAssignmentORM).filter(
+            RoleAssignmentORM.principal_assignment_id.in_(principals)
+        )
+        if r.user_id != uid
+    ]
+    memberships = s.query(MembershipORM).filter_by(user_id=uid, left_at=None).all()
+    organizers = [
+        sub
+        for sub in s.query(SubeventORM)
+        if uid in json.loads(sub.organizer_user_ids_json or "[]")
+    ]
+    return roles, memberships, organizers
+
+
+def _end_affiliations(s, uid, actor, stamp, roles, memberships, organizers):
+    """Retire current assignments as well as permissions retained by older archives."""
+    principals = {r.role_assignment_id for r in roles if r.user_id == uid}
+    scopes = {
+        (r.scope_kind, r.scope_id)
+        for r in roles
+        if r.scope_kind in ("block", "event", "subevent", "material")
+    }
+    # End deputy appointments before removing the corresponding memberships.
+    changed_principals = {
+        role.principal_assignment_id for role in roles
+        if role.principal_assignment_id and role.principal_assignment_id not in principals
+    }
+    for identity in changed_principals:
+        principal = s.get(RoleAssignmentORM, identity)
+        if principal:
+            principal.revision += 1
+    for r in roles:
+        s.delete(r)
+    s.flush()
+    for m in memberships:
+        meta = s.get(BlockMetaORM, m.block_id)
+        if meta and meta.archived_at:
+            m.left_at = meta.archived_at
+        else:
+            set_membership(s, uid, m.block_id, False, actor, "Account archived")
+    db._sync_blocks_for_user(s, uid, "", revoke_all=True)
+    for sub in organizers:
+        sub.organizer_user_ids_json = json.dumps(
+            [x for x in json.loads(sub.organizer_user_ids_json) if x != uid]
+        )
+        sub.revision += 1
+        scopes.add(("subevent", sub.subevent_id))
+    for b in s.query(BlockORM).filter_by(master_user_id=uid):
+        scopes.add(("block", b.name))
+        b.master_user_id = None
+        b.master = ""
+    lead = s.get(LeadershipORM, 1)
+    if lead:
+        ids = json.loads(lead.deputies_json or "[]")
+        if lead.chair_user_id == uid:  # pre-existing inconsistent archive only
+            lead.chair_user_id = None
+            lead.revision += 1
+        if uid in ids:
+            lead.deputies_json = json.dumps([x for x in ids if x != uid])
+            lead.revision += 1
+    for r in (
+        s.query(BlockApplicationORM)
+        .filter_by(user_id=uid)
+        .filter(BlockApplicationORM.state.in_(["pending_hr", "pending_block"]))
+    ):
+        r.state = "withdrawn"
+        r.revision += 1
+        r.history_json = json.dumps(
+            json.loads(r.history_json)
+            + [dict(action="account_archived", actor=actor, at=stamp)]
+        )
+    for t in s.query(ScopeTenureORM).filter_by(user_id=uid, ended_at=None):
+        t.ended_at = stamp
+    from task_queues import cancel_account_requests
+    cancel_account_requests(s, uid, stamp, actor)
+    refresh_scopes(s, scopes)
 
 
 def archive(uid, reason, actor):
@@ -201,26 +276,7 @@ def _archive(uid, reason, actor):
         contact = s.get(ContactInfoORM, uid)
         from former_profiles import preserve_card
         preserve_card(s, uid, stamp, rearchive=True)
-        owned = s.query(RoleAssignmentORM).filter_by(user_id=uid).all()
-        principals = {r.role_assignment_id for r in owned}
-        roles = owned + [
-            r
-            for r in s.query(RoleAssignmentORM).filter(
-                RoleAssignmentORM.principal_assignment_id.in_(principals)
-            )
-            if r.user_id != uid
-        ]
-        scopes = {
-            (r.scope_kind, r.scope_id)
-            for r in roles
-            if r.scope_kind in ("block", "event", "subevent", "material")
-        }
-        memberships = s.query(MembershipORM).filter_by(user_id=uid, left_at=None).all()
-        organizers = [
-            sub
-            for sub in s.query(SubeventORM)
-            if uid in json.loads(sub.organizer_user_ids_json or "[]")
-        ]
+        roles, memberships, organizers = _affiliations(s, uid)
         snapshot = dict(
             chair_term=chair_term(s),
             banned=u.banned,
@@ -254,51 +310,13 @@ def _archive(uid, reason, actor):
         a.snapshot_json = json.dumps(snapshot)
         a.restored_at = None
         a.purged_at = None
-        for m in memberships:
-            set_membership(s, uid, m.block_id, False, actor, "Account archived")
-        for sub in organizers:
-            sub.organizer_user_ids_json = json.dumps(
-                [x for x in json.loads(sub.organizer_user_ids_json) if x != uid]
-            )
-            sub.revision += 1
-            scopes.add(("subevent", sub.subevent_id))
-        for b in s.query(BlockORM).filter_by(master_user_id=uid):
-            b.master_user_id = None
-            b.master = ""
-        changed_principals = {role.principal_assignment_id for role in roles if role.principal_assignment_id and role.principal_assignment_id not in principals}
-        for identity in changed_principals:
-            principal = s.get(RoleAssignmentORM, identity)
-            if principal:
-                principal.revision += 1
-        for r in roles:
-            s.delete(r)
-        lead = s.get(LeadershipORM, 1)
-        if lead:
-            ids = json.loads(lead.deputies_json or "[]")
-            if uid in ids:
-                lead.deputies_json = json.dumps([x for x in ids if x != uid])
-                lead.revision += 1
-        for r in (
-            s.query(BlockApplicationORM)
-            .filter_by(user_id=uid)
-            .filter(BlockApplicationORM.state.in_(["pending_hr", "pending_block"]))
-        ):
-            r.state = "withdrawn"
-            r.revision += 1
-            r.history_json = json.dumps(
-                json.loads(r.history_json)
-                + [dict(action="account_archived", actor=actor, at=stamp)]
-            )
+        _end_affiliations(s, uid, actor, stamp, roles, memberships, organizers)
         close_intervals(s, uid, stamp)
-        for t in s.query(ScopeTenureORM).filter_by(user_id=uid, ended_at=None):
-            t.ended_at = stamp
         u.account_state = "archived"
-        u.admin = False
-        u.super_user = False
+        _clear_personal_access(s, u, actor, stamp)
         if contact:
             contact.in_profcom = False
         db.revoke_sessions(uid)
-        refresh_scopes(s, scopes)
         audit(
             s,
             "account",
@@ -318,6 +336,9 @@ def restore(uid, payload, actor):
 
 
 def _restore(uid, payload, actor):
+    from database import TaskQueueORM
+    from queue_ownership import reconcile
+
     require_chair(actor, "account.restore")
     with db._session() as s:
         u = s.get(UserORM, uid)
@@ -326,181 +347,47 @@ def _restore(uid, payload, actor):
             fail(404, "Archived account not found")
         if a.purged_at:
             fail(409, "Account was permanently cleared")
-        restore_global = restores_deputy_chair(s, a)
-        if restore_global:
-            # Refused before any repair or conflict prompt: a deputy has nothing to resolve.
-            require_leadership_change(actor)
-        if not s.get(ContactInfoORM, uid):
+        contact = s.get(ContactInfoORM, uid)
+        if not contact:
             fail(409, "Repair the missing contact profile before restore")
         if u.account_state == "active":
             return dict(user_id=uid, account_state="active")
-        snap = json.loads(a.snapshot_json)
-        roles_by_id = {role["role_assignment_id"]: role for role in snap.get("roles", [])}
-        mapped = set()
-        for mapping in payload.block_scope_mappings:
-            if set(mapping) != {"role_assignment_id", "block_id"} or mapping["role_assignment_id"] in mapped:
-                fail(422, "Invalid or duplicate archived block mapping")
-            role = roles_by_id.get(mapping["role_assignment_id"])
-            meta = s.get(BlockMetaORM, mapping["block_id"])
-            if not role or role["scope_kind"] != "block" or not meta or meta.archived_at:
-                fail(422, "Unknown archived role or block mapping")
-            if role.get("scope_block_id") and role["scope_block_id"] != meta.block_id:
-                fail(409, "A proved archived scope cannot be rebound")
-            role.update(scope_block_id=meta.block_id, scope_id=meta.legacy_name)
-            mapped.add(mapping["role_assignment_id"])
-        unresolved = [dict(role_assignment_id=role["role_assignment_id"], legacy_scope_id=role.get("scope_id"))
-                      for role in roles_by_id.values() if role["scope_kind"] == "block"
-                      and (not role.get("scope_block_id") or not s.get(BlockMetaORM, role["scope_block_id"]))]
-        if unresolved:
-            raise HTTPException(409, dict(code="archive_scope_mapping_required",
-                message="Укажите соответствие прежних назначений действующим блокам", assignments=unresolved))
-        if mapped:
-            a.snapshot_json = json.dumps(snap)
-        conflicts = master_conflicts(s, a)
-        choices = {c.block_id: c.keep_user_id for c in payload.master_conflicts}
-        if len(choices) != len(payload.master_conflicts):
-            fail(422, "Duplicate conflict resolution")
-        if set(choices) - {c["block_id"] for c in conflicts}:
-            fail(422, "Unexpected master conflict resolution")
-        if any(
-            c["block_id"] not in choices
-            or choices[c["block_id"]] not in (uid, c["current_master"]["user_id"])
-            for c in conflicts
-        ):
-            raise HTTPException(
-                409,
-                dict(
-                    code="master_conflicts",
-                    message="Resolve master conflicts",
-                    master_conflicts=conflicts,
-                ),
-            )
-        snap = json.loads(a.snapshot_json)
-        lead = s.get(LeadershipORM, 1)
-        if restore_global and len(json.loads(lead.deputies_json or "[]")) >= 3:
-            fail(409, "Deputy chair limit; free a position before restore", "restore_deputy_limit")
-        u.account_state = "active"
-        u.banned = snap["banned"]
-        s.get(ContactInfoORM, uid).in_profcom = snap["in_profcom"]
-        s.flush()
-        skipped = set()
-        scopes = set()
-        changed_principals = set()
-        for saved_role in sorted(snap["roles"], key=lambda role: bool(role.get("principal_assignment_id"))):
-            r = dict(saved_role)
-            if r["scope_kind"] == "block":
-                r["scope_id"] = snapshot_block_name(s, r)
-                from block_lifecycle import is_archived
-                if r["scope_id"] is None or is_archived(s,r["scope_id"]):
-                    skipped.add(r["role_assignment_id"])
-                    continue
-            owner = s.get(UserORM, r["user_id"])
-            if not owner or owner.account_state != "active" or owner.banned:
-                skipped.add(r["role_assignment_id"])
-                other_archive = s.get(AccountArchiveORM, r["user_id"])
-                if other_archive and not other_archive.purged_at:
-                    deferred = json.loads(other_archive.snapshot_json)
-                    if r["role_assignment_id"] not in {role["role_assignment_id"] for role in deferred.get("roles", [])}:
-                        deferred.setdefault("roles", []).append(saved_role)
-                        other_archive.snapshot_json = json.dumps(deferred)
-                continue
-            if r["scope_kind"] == "global":
-                if r["role"] != "deputy_chair" or not restore_global:
-                    skipped.add(r["role_assignment_id"])
-                    continue
-            if r["scope_kind"] == "site":
-                # Bot maintainer and broadcast sender grants are given again by their owners
-                # (the IT master; the chair and deputies), never by the restore (2026-11-04).
-                skipped.add(r["role_assignment_id"])
-                continue
-            if r["role"] == "master":
-                b = s.get(BlockORM, r["scope_id"])
-                if not b:
-                    skipped.add(r["role_assignment_id"])
-                    continue
-                meta = s.query(BlockMetaORM).filter_by(legacy_name=b.name).one()
-                previous_ids = {b.master_user_id}
-                if b.master_user_id and b.master_user_id != uid:
-                    if choices.get(meta.block_id) != uid:
-                        skipped.add(r["role_assignment_id"])
-                        continue
-                    for old in (
-                        s.query(RoleAssignmentORM)
-                        .filter_by(scope_kind="block", scope_id=b.name, role="master")
-                        .all()
-                    ):
-                        s.query(RoleAssignmentORM).filter_by(
-                            principal_assignment_id=old.role_assignment_id
-                        ).delete(synchronize_session=False)
-                        s.delete(old)
-                    s.flush()
-                b.master_user_id = uid
-                b.master = db.get_contact(uid).kkr_name or f"User #{uid}"
-                transfer_master_membership(s, meta.block_id, previous_ids, uid, actor)
-            if r.get("principal_assignment_id"):
-                if r["principal_assignment_id"] in skipped or not s.get(
-                    RoleAssignmentORM, r["principal_assignment_id"]
-                ):
-                    continue
-                if (
-                    s.query(RoleAssignmentORM)
-                    .filter_by(principal_assignment_id=r["principal_assignment_id"])
-                    .count()
-                    >= 2
-                ):
-                    fail(409, "Deputy limit; resolve assignments before restore", "restore_deputy_limit")
-            if r["scope_kind"] == "subevent" and not s.get(SubeventORM, r["scope_id"]):
-                continue
-            if r["scope_kind"] == "event":
-                from database import EventORM
+        if u.account_state != "archived":
+            fail(409, "Only archived accounts can be restored")
 
-                if not s.get(EventORM, r["scope_id"]):
-                    continue
-            if not s.get(RoleAssignmentORM, r["role_assignment_id"]):
-                fields = {column.name for column in RoleAssignmentORM.__table__.columns}
-                s.add(RoleAssignmentORM(**{**{key: value for key, value in r.items() if key in fields}, "revision": r["revision"] + 1}))
-                s.flush()
-                if r.get("principal_assignment_id"):
-                    changed_principals.add(r["principal_assignment_id"])
-            if r["scope_kind"] in ("block", "event", "subevent", "material"):
-                scopes.add((r["scope_kind"], r["scope_id"]))
-        for identity in changed_principals:
-            principal = s.get(RoleAssignmentORM, identity)
-            if principal:
-                principal.revision += 1
-        for m in snap["memberships"]:
-            meta = s.get(BlockMetaORM, m["block_id"])
-            if meta and not meta.archived_at and not db.is_block_master(uid, meta.legacy_name):
-                set_membership(s, uid, m["block_id"], True, actor, "Account restored")
-        if restore_global:
-            ids = json.loads(lead.deputies_json or "[]")
-            lead.deputies_json = json.dumps(sorted(set(ids + [uid])))
-            lead.revision += 1
-        for sid in snap["organizer_subevent_ids"]:
-            sub = s.get(SubeventORM, sid)
-            if sub and not db.is_subevent_leader(uid, sid):
-                sub.organizer_user_ids_json = json.dumps(
-                    sorted(set(json.loads(sub.organizer_user_ids_json or "[]") + [uid]))
-                )
-                sub.revision += 1
-                scopes.add(("subevent", sid))
-        open_interval(s, uid, now())
-        a.restored_at = now()
+        # Older private stand-alone queues may still name the inactive account.
+        # Resolve them before reactivation, when it is still ineligible to own one.
+        if s.query(TaskQueueORM.queue_id).filter_by(scope_kind="queue", owner_user_id=uid).first():
+            reconcile(getattr(s, "session", s))
+
+        # Snapshots, including legacy ones, document history. Never replay a
+        # saved team, leadership role, editor assignment or personal grant.
+        snapshot = json.loads(a.snapshot_json)
+        skipped = sorted(role["role_assignment_id"] for role in snapshot.get("roles", []))
+        stamp = now()
+        _end_affiliations(s, uid, actor, stamp, *_affiliations(s, uid))
+        _clear_personal_access(s, u, actor, stamp)
+        close_intervals(s, uid, a.archived_at)
+        s.flush()
+        u.account_state = "active"
+        u.banned = snapshot.get("banned", False)
+        contact.in_profcom = snapshot.get("in_profcom", False)
+        if u.category != "activist":
+            from domain_models import CategoryRevisionORM
+
+            u.category = "activist"
+            revision = s.get(CategoryRevisionORM, uid)
+            if revision:
+                revision.revision += 1
+            else:
+                s.add(CategoryRevisionORM(user_id=uid, revision=2))
+        open_interval(s, uid, stamp)
+        a.restored_at = stamp
         db.revoke_sessions(uid)
-        refresh_scopes(s, scopes)
-        audit(
-            s,
-            "account",
-            str(uid),
-            actor,
-            "Account restored",
-            dict(state="archived"),
-            dict(state="active", skipped_assignments=sorted(skipped)),
-        )
+        audit(s, "account", str(uid), actor, "Account restored",
+              dict(state="archived"), dict(state="active", skipped_assignments=skipped))
         s.commit()
-        return dict(
-            user_id=uid, account_state="active", skipped_assignment_ids=sorted(skipped)
-        )
+        return dict(user_id=uid, account_state="active", skipped_assignment_ids=skipped)
 
 
 def register_routes(router):
@@ -514,8 +401,8 @@ def register_routes(router):
                         user_id=a.user_id,
                         display_name=db._get_user_ref(s, a.user_id).display_name,
                         archived_at=a.archived_at,
-                        master_conflicts=master_conflicts(s, a),
-                        capabilities=archive_capabilities(s, a, cur.user_id),
+                        master_conflicts=[],
+                        capabilities=["restore_account"],
                     )
                     for a in s.query(AccountArchiveORM).filter_by(
                         restored_at=None, purged_at=None

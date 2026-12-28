@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
 import { mountWorkspace, waitForPage, change, field, pick, submit } from "../../test/workspace";
 import { tasksApi } from "../../utils/api/tasks.api";
+import { kkrApi } from "../../utils/api/kkr.api";
 import { filesApi } from "../../utils/api/files.api";
 import { richText, type FileRef } from "../../utils/api/contract";
 import { ApiError } from "../../utils/api/request";
@@ -69,6 +70,39 @@ it("sends a whole-day deadline as a Moscow day bound", async () => {
   expect(create).toHaveBeenCalledWith(expect.objectContaining({
     deadline_at: "2026-11-11T20:59:59.000Z", deadline_all_day: true,
   }));
+});
+
+it("requires the actual start only when entering a past deadline", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-18T12:00Z"));
+  mock = installMockTransport("chair", { delay: 0 });
+  const queue = mock.state.queues[0];
+  queue.capabilities.push("record_historical_task");
+  const create = vi.spyOn(tasksApi, "create");
+  page = await mountWorkspace(<TaskCreateForm queueId={queue.queue_id} />);
+  await waitForPage(page, () => !!page!.container.querySelector('button[type="submit"]:not(:disabled)'));
+  const form = page.container.querySelector("form")!;
+  const toggle = [...form.querySelectorAll("label")].find((label) =>
+    label.textContent?.includes("Указать прошедший дедлайн"),
+  )!.querySelector("input")!;
+  await act(async () => toggle.click());
+  expect((field(form, "starts_at") as HTMLInputElement).required).toBe(true);
+  await change(field(page.container, "title"), "Прошлая работа");
+  await change(field(form, "deadline"), "2026-10-15T12:00");
+  await submit(form);
+  await waitForPage(page);
+  expect(create).not.toHaveBeenCalled();
+  await change(field(form, "starts_at"), "2026-10-13T21:15");
+  await submit(form);
+  await waitForPage(page);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({
+    historical_entry: true, starts_at: "2026-10-13T18:15:00.000Z",
+  }));
+  const task = mock.state.tasks.find(item => item.title === "Прошлая работа")!;
+  task.status = "closed";
+  task.closed_at = "2026-10-18T12:00:00.000Z";
+  expect(await kkrApi.batch(task.task_id)).toMatchObject({
+    historical_entry: true, assigned_at: "2026-10-13T18:15:00.000Z",
+  });
 });
 
 it("creates a backlog as a checklist without work dates or executors", async () => {

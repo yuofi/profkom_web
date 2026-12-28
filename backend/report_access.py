@@ -36,6 +36,11 @@ def frozen(s, r, uid, editors_only=True):
         )
         | (ReportEditorORM.report_id == r.report_id),
     )
+    # A new participation period cannot inherit a previous period's authority.
+    # Preserve the snapshot as evidence of who held the role at season close.
+    restored_at = access.last_restored_at(s, uid)
+    if restored_at:
+        q = q.filter(ReportEditorORM.created_at > restored_at)
     if editors_only:
         q = q.filter(ReportEditorORM.role != READER)
     return q.first() is not None

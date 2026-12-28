@@ -56,6 +56,47 @@ test("directory roles and saved registration decisions fit desktop and phone", a
   expect(external).toEqual([]);
 });
 
+test("reviewers see gender and why approval is unavailable on an incomplete application", async ({
+  page, external,
+}) => {
+  const fixture = createFixtures("chair");
+  const draft = {
+    ...fixture.registration,
+    status: "pending",
+    fields: {
+      ...fixture.registration.fields,
+      gender: "female",
+      no_patronymic: true,
+      patronymic: null,
+      funding: null,
+    },
+    capabilities: ["reject_registration"],
+  };
+  await page.route(/\/api\//, async (route) => {
+    const path = new URL(route.request().url()).pathname.slice(4);
+    const empty = { items: [], next_cursor: null };
+    const data: Record<string, unknown> = {
+      "/session": fixture.session,
+      "/profile/me": fixture.profile,
+      "/registrations": { items: [draft], next_cursor: null },
+      "/notifications/unread-count": { count: 0 },
+      "/blocks": [],
+      "/contacts": [],
+    };
+    await route.fulfill({ json: data[path] ?? empty });
+  });
+  await page.goto("/registrations");
+  const approve = page.getByRole("button", { name: "Одобрить", exact: true });
+  await expect(approve).toBeDisabled();
+  await expect(approve).toHaveAccessibleDescription(/Основа обучения/);
+  await expect(page.getByRole("button", { name: "Отклонить", exact: true })).toBeEnabled();
+  await expect(page.getByText("Женский", { exact: true })).toHaveCount(0);
+  await page.locator("details > summary").filter({ hasText: "Ожидает решения" }).click();
+  await expect(page.locator('dt:text-is("Пол") + dd')).toHaveText("Женский");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(external).toEqual([]);
+});
+
 test("contact searches stay in POST bodies and only opening a profile reads contact details", async ({ page, external }) => {
   const fixture = createFixtures("organizer");
   const marker = "member-test@example.com";

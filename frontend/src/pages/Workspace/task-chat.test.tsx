@@ -35,7 +35,18 @@ it("starts off and previews only public message fields, mentioning all without s
   const details = page.container.querySelector("details")!;
   expect(details.open).toBe(false);
   expect(details.textContent).toContain("Подготовить макет");
+  expect(details.textContent).not.toContain("Срок:");
   expect(details.textContent).toContain("Описание и вложения останутся на сайте");
+});
+it.each([
+  ["2026-12-24", "24.12.2026, до конца дня МСК"],
+  ["2026-12-24T00:15", "24.12.2026 в 00:15 МСК"],
+])("previews the Moscow deadline %s in the chat message", async (deadline, expected) => {
+  page = await mountWorkspace(
+    <TaskChatToggle context={context} loading={false} error={false} retry={vi.fn()} enabled
+      onChange={vi.fn()} title="Проверка" teamTitle="IT" assignees={[]} deadline={deadline} />,
+  );
+  expect(page.container.querySelector("details")?.textContent).toContain(`Срок: ${expected}`);
 });
 it("shows selected people instead of all and permits queued delivery while the bot is offline", async () => {
   page = await mountWorkspace(<Card data={{ ...context, recipient_mode: "assignees", bot_online: false }} initiallyEnabled />);
@@ -46,17 +57,26 @@ it("shows selected people instead of all and permits queued delivery while the b
 it.each([
   ["unsupported_scope", "Для этой очереди рассылка в чат недоступна."],
   ["private_queue", "Задачи из закрытой очереди нельзя отправлять в общий чат."],
+  ["block_archived", "Рассылка недоступна для архивного блока."],
   ["forbidden", "У вас нет права отправлять сообщения в чат этой команды."],
   ["no_chat", "К этой команде ещё не привязан чат."],
   ["chat_unavailable", "Боту недоступен чат."],
+  ["event_closed", "Рассылка остановлена при закрытии мероприятия."],
   ["bot_offline", "Бот временно не в сети."],
   ["bot_unavailable", "Связь с ботом выключена."],
   ["missing_vk", "Не у всех исполнителей привязан VK."],
 ])("explains unavailable context %s without silently enabling all mentions", async (reason, message) => {
-  page = await mountWorkspace(<Card data={{ ...context, available: false, binding: null, reason, can_manage: false }} />);
+  page = await mountWorkspace(<Card data={{ available: false, reason }} />);
   expect(toggle().disabled).toBe(true);
   expect(page.container.textContent).toContain(message);
+  expect(page.container.textContent).not.toContain("Чат не подключён");
   expect(page.container.querySelector('a')).toBeNull();
+});
+it("returns the same minimal refusal in the role picker for a block member", async () => {
+  mock = installMockTransport("organizer", { delay: 0 });
+  const block = mock.state.blocks.find(item => item.members.some(row => row.user.user_id === mock!.state.session.user_id))!;
+  const result = await taskChatApi.context(undefined, { kind: "block", id: block.block_id }, [], true);
+  expect(result).toEqual({ available: false, reason: "forbidden" });
 });
 it("offers the scoped settings link only to an authorized manager", async () => {
   page = await mountWorkspace(<Card data={{ ...context, available: false, binding: null, reason: "no_chat" }} />);
@@ -151,6 +171,17 @@ it("gets a one-use command with the current revision, then hides it after bot co
   expect(page.container.querySelector('input[aria-label="Команда подключения чата"]')).toBeNull();
   expect(page.container.textContent).toContain("Привязка чата обновлена");
 });
+it("offers only disconnection for an archived event chat", async () => {
+  const event = { kind: "event" as const, id: "archive" };
+  vi.spyOn(taskChatApi, "settings").mockResolvedValue({
+    scope: event, binding, revision: 7, capabilities: ["unlink_chat"],
+  });
+  page = await mountWorkspace(<TaskChatSettings scope={event} />);
+  await waitForPage(page);
+  expect(page.container.textContent).toContain("Сезон закрыт");
+  expect(page.container.textContent).not.toContain("Подключить другой чат");
+  expect(button("Отключить чат…")).toBeDefined();
+});
 it("service-style capabilities permit confirmed unlink but never issuing an identity code", async () => {
   const settings: ChatSettings = { scope, revision: 7, binding, capabilities: ["manage_chat", "unlink_chat"] };
   vi.spyOn(taskChatApi, "settings").mockResolvedValue(settings);
@@ -172,6 +203,28 @@ it("clears the challenge and protected data after permission revocation", async 
   await act(async () => { await page!.client.invalidateQueries({ queryKey: ["tasks", "chat-settings"] }); });await waitForPage(page!);
   expect(page.container.textContent).not.toContain(binding.title);
   expect(page.container.querySelector('input')).toBeNull();
+});
+it("explains why a partially delivered event announcement cannot be retried", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const task: Task = { ...mock.state.tasks[0], chat_announcement: {
+    announcement_id: "job-1", revision: 3, state: "partial", error_code: "event_closed",
+    created_at: "2026-11-10T10:00:00Z", created_by: user, sent_at: null, capabilities: [],
+  } };
+  page = await mountWorkspace(<TaskChatDelivery task={task} />);
+  expect(page.container.textContent).toContain("Сообщение отправлено не полностью");
+  expect(page.container.textContent).toContain("Рассылка остановлена при закрытии мероприятия.");
+  expect(page.container.textContent).not.toContain("Повторить отправку");
+});
+it("explains an unconfirmed delivery without offering a second send", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const task: Task = { ...mock.state.tasks[0], chat_announcement: {
+    announcement_id: "job-1", revision: 4, state: "failed", error_code: "vk_delivery_unconfirmed",
+    created_at: "2026-11-10T10:00:00Z", created_by: user, sent_at: null, capabilities: [],
+  } };
+  page = await mountWorkspace(<TaskChatDelivery task={task} />);
+  expect(page.container.textContent).toContain("VK не подтвердил доставку");
+  expect(page.container.textContent).toContain("Проверьте беседу");
+  expect(page.container.textContent).not.toContain("Повторить отправку");
 });
 it("retries delivery with its own revision and does not recreate the task", async () => {
   mock = installMockTransport("chair", { delay: 0 });

@@ -64,7 +64,7 @@ export const AdminPanel = () => {
 };
 
 function usePeople() {
-  return useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts });
+  return useQuery({ queryKey: ["contacts", "candidates"], queryFn: directoryApi.candidates });
 }
 const fullName = (p: { surname: string; name: string }) => `${p.surname} ${p.name}`;
 
@@ -84,7 +84,7 @@ function PgasAdmins() {
   return (
     <Page
       title="Администраторы ПГАС"
-      description="Председатель и замы правят ПГАС всегда. Право администратора ПГАС можно выдать любому участнику."
+      description="Председатель и его заместители могут менять архив ПГАС. Для управления сбором документов им тоже нужно право администратора ПГАС."
     >
       <QueryState
         loading={admins.isLoading || people.isLoading}

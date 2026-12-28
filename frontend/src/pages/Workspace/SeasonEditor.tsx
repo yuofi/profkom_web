@@ -184,6 +184,7 @@ export function SeasonEditor({ season, onClose }: { season?: Season; onClose?: (
               <label className={u.editorField}>
                 Окончание, МСК
                 <input
+                  aria-describedby="season-end-inclusive"
                   name="end"
                   type="datetime-local"
                   value={ends}
@@ -191,6 +192,9 @@ export function SeasonEditor({ season, onClose }: { season?: Season; onClose?: (
                   required
                   disabled={saving}
                 />
+                <small id="season-end-inclusive" className={w.muted}>
+                  Последняя минута входит в сезон целиком.
+                </small>
               </label>
             </section>
             {preview && (

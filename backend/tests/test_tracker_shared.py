@@ -69,15 +69,15 @@ def upload(client,w,actor,mock_s3,purpose):
 
 def test_instruction_and_shared_result_files_are_private_until_bound(client,joint,mock_s3,superuser):
     w=joint;tid=w['task']['task_id']
-    denied=client.post('/api/files/upload-intents',headers=w['member'].headers,json={'owner_kind':'task','owner_id':tid,'purpose':'attachment','name':'a.pdf','mime_type':'application/pdf','size_bytes':3});assert denied.status_code==403
-    fid,data=upload(client,w,w['master'],mock_s3,'attachment')
+    denied=client.post('/api/files/upload-intents',headers=w['outside'].headers,json={'owner_kind':'task','owner_id':tid,'purpose':'attachment','name':'a.pdf','mime_type':'application/pdf','size_bytes':3});assert denied.status_code==404
+    fid,data=upload(client,w,w['extra'],mock_s3,'attachment')
     content='/api/files/'+fid+'/content'
     assert client.get(content,headers=w['member'].headers).status_code==404
     # Another writer cannot take an unpublished upload from its owner.
     t=task(client,w)
     r=client.patch('/api/tasks/'+tid,headers=superuser.headers,json={'expected_revision':t['revision'],'file_ids':[fid]});assert r.status_code==403,r.text
     assert task(client,w)['revision']==t['revision']
-    r=client.patch('/api/tasks/'+tid,headers=w['master'].headers,json={'expected_revision':t['revision'],'file_ids':[fid]});assert r.status_code==200,r.text
+    r=client.patch('/api/tasks/'+tid,headers=w['extra'].headers,json={'expected_revision':t['revision'],'file_ids':[fid]});assert r.status_code==200,r.text
     assert len(r.json()['attachments'])==1 and r.json()['revision']==t['revision']+1
     assert client.get(content,headers=w['member'].headers).content==data
     shared,result=upload(client,w,w['extra'],mock_s3,'submission')

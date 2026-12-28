@@ -250,7 +250,8 @@ function MaterialCard({
           </Badge>
           {m.audience === "block" && <Badge tone="peach">Для участников блока</Badge>}
           {m.audience === "leadership" && (
-            <Badge tone="peach">Для руководителей и заместителей</Badge>
+            <Badge tone="peach">{m.material_id === KKR_GUIDE_MATERIAL_ID
+              ? "Для тех, кто заполняет ККР" : "Для руководителей и заместителей"}</Badge>
           )}
         </div>
         {m.description && <p className={cards.description}>{m.description}</p>}
@@ -275,8 +276,8 @@ function DeletedMaterials() {
           <Card key={m.material_id} title={m.title}>
             <p className={s.muted}>
               {m.deleted_at
-                ? `Удалён ${new Date(m.deleted_at).toLocaleDateString("ru-RU")}. Хранится в корзине один год.`
-                : "Дата удаления неизвестна; автоматическое удаление не назначено."}
+                ? `Удалён ${new Date(m.deleted_at).toLocaleDateString("ru-RU")}. Через год материал можно удалить окончательно. Восстановление доступно до очистки корзины.`
+                : "Дата удаления неизвестна. Автоматическое удаление не назначено."}
             </p>
             <ActionForm
               revision={m.revision}

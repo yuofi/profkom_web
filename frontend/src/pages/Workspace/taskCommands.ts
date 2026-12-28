@@ -3,6 +3,10 @@ import { useState } from "react";
 import type { Task } from "../../utils/api/contract";
 import { invalidateWorkspace } from "../../utils/api/invalidation";
 import { advanceOwn, recordOwnChange } from "../../components/Workspace/ownRevisions";
+import { can } from "../../utils/session";
+
+export const canEditParent = (task: Task) =>
+  can(task, "edit_task") && !task.parent_task_unavailable && task.parent_task?.can_manage_relation !== false;
 
 /** Optimistic projection of one queued command onto the cached task. */
 export type TaskPatch = (task: Task) => Task;

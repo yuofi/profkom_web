@@ -118,6 +118,8 @@ it.each([
 it("names each refusal briefly beside the button and fully in its hint", () => {
   const queue = (reason: TaskQueueCreation["reason"]) => ({ season: { season_id: "s", title: "Весна 2026", state: "closed" as const }, task_creation: { available: false, reason } });
   expect(queueCreationShort(queue("season_closed"))).toBe("Сезон закрыт: новые задачи не создаются");
+  expect(queueCreationShort(queue("event_closed"))).toBe("Мероприятие закрыто: новые задачи не создаются");
+  expect(queueCreationNotice(queue("event_closed"))).toContain("Мероприятие закрыто");
   expect(queueCreationShort(queue("season_summarizing"))).toBe("Сезон подводит итоги: новые задачи не создаются");
   expect(queueCreationShort(queue("no_open_season"))).toBe("Нет открытого сезона: новые задачи не создаются");
   expect(queueCreationShort(queue("no_season"))).toBe("Нет сезона: новые задачи не создаются");
@@ -193,6 +195,28 @@ it("persists an access request from the denied screen without loading tasks", as
   expect(request).toHaveBeenCalledWith("queue-tasks", "Хочу помочь с задачами");expect(page!.container.textContent).toContain("Ваш запрос ожидает решения владельца");expect(page!.container.querySelector("table")).toBeNull();
   expect(list).toHaveBeenCalledOnce();
 });
+it("opens a pending request from the directory and lets the applicant cancel it", async () => {
+  transport = installMockTransport("organizer", { delay: 0 });
+  const queue = transport.state.queues[0];
+  queue.is_private = true;
+  queue.owner = transport.state.people[3];
+  const pending = await taskQueuesApi.requestAccess(queue.queue_id, "Хочу помочь с задачами");
+  expect(pending).toMatchObject({ access: "locked", can_request_access: false, access_request_status: "pending" });
+  const cancel = vi.spyOn(taskQueuesApi, "cancelAccess");
+  await mount("/tasks/queues?access=all", "organizer");
+  const row = page!.container.querySelector<HTMLAnchorElement>('a[href="/tasks/TASK"]')!.closest("tr")!;
+  expect(row.tabIndex).toBe(0);
+  expect(row.textContent).toContain("Скрыта");
+  await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await waitForPage(page!);
+  expect(page!.container.textContent).toContain("Ваш запрос ожидает решения владельца");
+  expect(page!.container.querySelector("table")).toBeNull();
+  await submit(button("Отменить запрос").closest("form")!);
+  await waitForPage(page!);
+  expect(cancel).toHaveBeenCalledWith(queue.queue_id, pending.access_request_id, pending.access_request_revision);
+  expect(button("Запросить доступ")).toBeDefined();
+  expect(button("Отменить запрос")).toBeUndefined();
+});
 it("pins a queue on its page while clearing optional filters", async () => {
   transport = installMockTransport("leader", { delay: 0 });const list = vi.spyOn(tasksApi, "listPage");
   await mount("/tasks/TASK?mine=true&status=assigned&q=материалы");
@@ -261,4 +285,16 @@ it("renders the requested queue columns while ordinary readers cannot create a q
   expect(button("Создать очередь")).toBeUndefined();expect(page!.container.querySelector("dialog")).toBeNull();
   await expect(taskQueuesApi.create({ name: "Своя очередь", key: "SELFQUEUE", scope: { kind: "block", id: transport!.state.blocks[0].block_id }, is_private: false })).rejects.toMatchObject({ status: 403 });
   await expect(taskQueuesApi.create({ name: "Без источника", key: "UNSCOPED", is_private: false })).rejects.toMatchObject({ status: 422 });
+});
+
+
+it("shows every current owner in the header without a team ownership transfer field", async () => {
+  transport = installMockTransport("leader", { delay: 0 });
+  const queue = transport.state.queues[0];
+  queue.owners = [transport.state.people[0], transport.state.people[3]];
+  await mount("/tasks/TASK");
+  const header = page!.container.querySelector("header")!;
+  expect(header.textContent).toContain("Владельцы очереди");
+  for (const owner of queue.owners) expect(header.textContent).toContain(owner.display_name);
+  expect(page!.container.querySelector('[name="owner"]')).toBeNull();
 });

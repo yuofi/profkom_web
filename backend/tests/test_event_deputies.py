@@ -9,6 +9,7 @@ from dataclasses import asdict
 
 import pytest
 
+from conftest import admit_to_block
 from database import db, UserORM
 from test_event_workspace import ok, setup_event  # noqa: F401
 
@@ -86,6 +87,7 @@ def test_block_master_deputies_are_an_opt_in_addition(client, superuser, make_us
         db.create_block(Block(name=name, master='', is_hr=False))
     blocks = {b['name']: b for b in ok(client.get('/api/blocks', headers=superuser.headers))}
     block = blocks['Deputies block']
+    admit_to_block(block['block_id'], first.user_id, gone.user_id)
     ok(client.put('/api/blocks/' + block['block_id'] + '/leader', headers=superuser.headers,
                   json={'user_id': master.user_id, 'expected_revision': block['revision']}))
     leader = ok(client.get('/api/blocks/' + block['block_id'], headers=superuser.headers))['master']

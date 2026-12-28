@@ -118,10 +118,42 @@ def test_every_request_is_checked_and_stops_at_once(client, superuser, user, moc
     assert client.get(content(fid), headers=user.headers).status_code == 404
     # And for an archived account at once, with the token it still holds.
     pgas = upload(client, superuser, mock_s3, "pgas")
+    client.post("/api/pgas", headers=superuser.headers, json=dict(
+        title="ПГАС", year=2026, file_url="file:" + pgas, file_name="a.pdf", file_type="application/pdf")).raise_for_status()
     assert client.get(content(pgas), headers=user.headers).status_code == 200
     from accounts import archive
     archive(user.user_id, "Проверка", superuser.user_id)
     assert client.get(content(pgas), headers=user.headers).status_code in (401, 403)
+
+
+def test_pgas_file_requires_a_live_archive_reference(client, pgas_admin, user, superuser, mock_s3):
+    from test_pgas import payload
+
+    fid = upload(client, pgas_admin, mock_s3, "pgas")
+    download = f"/api/files/{fid}/download"
+
+    def check_access(public):
+        assert client.get(content(fid)).status_code == 401
+        assert client.get(content(fid), headers=superuser.headers).content == PDF
+        assert client.get(content(fid), headers=pgas_admin.headers).content == PDF
+        for path in (content(fid), download):
+            assert client.get(path, headers=user.headers).status_code == (200 if public else 404)
+
+    check_access(False)
+    entries = []
+    for _ in range(2):
+        response = client.post("/api/pgas", headers=pgas_admin.headers, json=payload(file_url="file:" + fid))
+        response.raise_for_status()
+        entries.append(response.json()["entry_id"])
+        check_access(True)
+    while entries:
+        client.delete(f"/api/pgas/{entries.pop()}", headers=pgas_admin.headers).raise_for_status()
+        check_access(bool(entries))
+
+    # The uploader's own read access is independent of their administrative role.
+    db.update_user(pgas_admin.user_id, pgas_admin=False)
+    check_access(False)
+    assert client.post("/api/pgas", headers=pgas_admin.headers, json=payload(file_url="file:" + fid)).status_code == 403
 
 
 def test_an_image_tag_signs_in_with_the_session_cookie_only_here(client, user, mock_s3):

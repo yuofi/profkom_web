@@ -32,12 +32,12 @@ def grant(actor, role, kind, scope):
     ('block_deputy',False),('hr_deputy',False),('member',False),('other_master',False),
 ])
 def test_scoped_deletion_permission_matches_capability(client,work,superuser,make_user,role,accepted):
-    w=work;q=legacy_queue(client,w['master'] if role=='member' else w['member'],'REMOVE',False,w['payload']['scope'])
+    w = work
+    q = legacy_queue(client, w['member'], 'REMOVE') if role == 'owner' else make_queue(client, w, 'REMOVE')
     actor=make_user()
     if role=='chair':actor=superuser
     elif role=='master':actor=w['master']
-    elif role in ('owner','member'):
-        actor=w['member']
+    elif role in ('owner','member'):actor=w['member']
     elif role=='chair_deputy':
         with db._session() as s:
             s.get(LeadershipORM,1).deputies_json=json.dumps([actor.user_id]);s.commit()
@@ -94,10 +94,11 @@ def test_responsible_leaders_but_not_ordinary_deputies(client,work,superuser,mak
     assert remove(client,q,actor).status_code==(200 if accepted else 403)
 
 
-def test_private_queue_master_needs_existing_read_access(client,work):
-    q=legacy_queue(client,work['member'],'PRIVATEDELETE',True,work['payload']['scope'])
-    assert client.get('/api/task-queues/'+q['queue_id'],headers=work['master'].headers).status_code==403
-    assert remove(client,q,work['master']).status_code==404
+def test_private_queue_only_master_gets_ownership_from_team(client,work):
+    q=legacy_queue(client,work['master'],'PRIVATEDELETE',True,work['payload']['scope'])
+    assert client.get('/api/task-queues/'+q['queue_id'],headers=work['member'].headers).status_code==403
+    assert remove(client,q,work['member']).status_code==404
+    assert remove(client,q,work['master']).status_code==200
 
 
 def test_delete_retains_tasks_accounting_acl_and_key_cancels_pending_requests(client,work,superuser,make_user):

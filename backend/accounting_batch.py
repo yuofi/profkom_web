@@ -95,6 +95,7 @@ def projection(task_id, uid):
             score = scores.get(row.assignment_id) if row.status != 'cancelled' else None
             rows.append(dict(assignment_id=row.assignment_id,assignee=asdict(ref),hours=row.hours,evaluation=row.evaluation,
                 excluded=row.status=='cancelled',effective_completed_at=row.effective_completed_at,revision=row.inputs_revision,
+                completion_overridden=bool(row.completion_overridden),
                 is_current=row.assignment_id in current, comment=row.accounting_comment,
                 score=score, late_zero_days=_late_zero_days(task.deadline_at, rules, row, row.effective_completed_at or default_completed, score)))
         return dict(task_id=task_id,public_revision=task.revision,revision=meta.assessment_revision,
@@ -235,11 +236,7 @@ def _included_completion(value, row, task, meta, default_completed, issue_date):
         completed = dt(value.effective_completed_at).isoformat()
         if not kkr_day(issue_date) <= kkr_day(completed) <= kkr_day(meta.closed_at):
             raise InvalidInput('Completion must be between start and closure', 'invalid_completion_date')
-        # Returning to the automatic day should restore the original timestamp.
-        if default_completed and kkr_day(completed) == kkr_day(default_completed):
-            completed = default_completed
     else:
-        # A later edit to hours, criteria or a different row must keep the correction.
         completed = row.effective_completed_at or default_completed
     assessment(value.evaluation, completed)
     return completed
@@ -254,7 +251,7 @@ def preview(task_id, payload, uid):
         rows, criteria = _draft_rows(session, task, meta, payload)
         _check_corrections(payload, uid, task, meta, season, saving=False)
         dates = _dates(task, meta).corrected(payload.dates, task.created_at)
-        default_completed = completion_at(session, task, meta, deadline_at=dates.deadline_at)
+        default_completed = completion_at(session, task, meta)
         issue_date = kkr_issue_date(task.created_at, dates.starts_at)
         rules, _ = season_rules(session, season.season_id)
         scores = []
@@ -291,7 +288,7 @@ def save(task_id, payload, uid):
         if dates != previous and not reason:
             raise InvalidInput('Date correction requires a reason', 'kkr_date_reason_required')
         reason = reason or 'Заполнение ККР закрытой задачи'
-        default_completed = completion_at(session, task, meta, deadline_at=dates.deadline_at)
+        default_completed = completion_at(session, task, meta)
         issue_date = kkr_issue_date(task.created_at, dates.starts_at)
         completions = {}
         # Validate the complete snapshot before touching a single row. 0 is a value.
@@ -321,6 +318,7 @@ def save(task_id, payload, uid):
         for value in payload.assignments:
             row=rows[value.assignment_id]
             old=dict(hours=row.hours,evaluation=row.evaluation,effective_completed_at=row.effective_completed_at,
+                     completion_overridden=bool(row.completion_overridden),
                      status=row.status,accounting_comment=row.accounting_comment)
             row.status='cancelled' if value.excluded else ('accepted' if value.evaluation in (1,1.5) else 'not_completed')
             row.hours=value.hours
@@ -329,11 +327,16 @@ def save(task_id, payload, uid):
                 if value.effective_completed_at is not None and not value.excluded and value.evaluation in (1, 1.5):
                     row.effective_completed_at = value.effective_completed_at
             elif not value.excluded:
+                if value.effective_completed_at is not None:
+                    row.completion_overridden = True
+                elif not row.effective_completed_at:
+                    row.completion_overridden = False
                 row.effective_completed_at = completions[row.assignment_id]
             if 'comment' in value.model_fields_set:
                 row.accounting_comment = (value.comment or '').strip() or None
             row.updated_at=stamp
             new=dict(hours=row.hours,evaluation=row.evaluation,effective_completed_at=row.effective_completed_at,
+                     completion_overridden=bool(row.completion_overridden),
                      status=row.status,accounting_comment=row.accounting_comment)
             if old!=new:audit(session,'assignment',row.assignment_id,uid,reason,old,new)
             _recalculate_assignment_contribution(session, row, task, meta=meta)

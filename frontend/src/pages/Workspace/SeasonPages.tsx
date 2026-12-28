@@ -258,7 +258,7 @@ const seasonCommandConfirm = (season: Season, action: SeasonAction) =>
         }
       : {
           label: "Да, закрыть сезон",
-          text: `Закрыть сезон «${season.title}»? Итоги станут неизменяемыми. Бонусы за руководство закрепятся за текущими мастерами, ответственными и их заместителями. Для исправления баллов потребуется указать причину.`,
+          text: `Закрыть сезон «${season.title}»? Все его мероприятия закроются автоматически. Открыть их снова будет нельзя. Итоги станут неизменяемыми. Бонусы за руководство закрепятся за текущими мастерами, ответственными и их заместителями. Для исправления баллов потребуется указать причину.`,
         };
 type SeasonAction = "open" | "begin-summary" | "close";
 const commands: {
@@ -799,12 +799,12 @@ function SeasonTabs({ seasonId, tab }: { seasonId: string; tab: Tab }) {
     </nav>
   );
 }
-/** A planned season has no work, totals or marks yet; the analytics still compare the past seasons. */
+/** A planned season can already contain work. The marks tab opens with the season. */
 function SeasonNotOpen({ seasonId }: { seasonId: string }) {
   return (
     <section className={u.panel} aria-label="Участники и ККР">
       <h2>Сезон ещё не открыт</h2>
-      <p>Участники, начисления и отметки появятся после открытия сезона.</p>
+      <p>Эта вкладка откроется после начала сезона. Тогда же можно будет ставить отметки.</p>
       <Link className={u.secondary} to={tabRoute(seasonId, "analytics")}>
         Аналитика прошлых сезонов <span aria-hidden="true">→</span>
       </Link>
@@ -905,7 +905,7 @@ function SeasonOverview({
         >
           {analytics.data && (
             <>
-              <AnalyticsMetrics totals={analytics.data.totals} />
+              <AnalyticsMetrics totals={analytics.data.totals} basis={analytics.data.basis} />
               {analytics.data.coverage.notes.length > 0 && (
                 <p className={u.coverageLine}>{analytics.data.coverage.notes[0]}</p>
               )}
@@ -1003,7 +1003,7 @@ function SeasonOverview({
                     {bonus.recipient?.display_name ?? "Мастер не назначен"}
                     {" · "}
                     {metricValue(bonus.amount)}
-                    {" ККР · учитываемых организаторов "}
+                    {" ККР до применения коэффициента блока · учитываемых организаторов "}
                     {bonus.eligible_organizer_count}
                   </summary>
                   <Link

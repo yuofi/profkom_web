@@ -7,6 +7,7 @@ from database import db, EventORM, NotificationORM, PgasEntryORM, UserORM
 from test_service_account import configured, service
 from test_event_workspace import setup_event, ok
 from test_v13_tracker import work
+from test_block_lifecycle import group, scheduled, lifecycle, date
 from test_v13_season_integrity import close
 from test_block_kkr import assess, assess_guest
 from test_block_hr_access import volunteer
@@ -68,6 +69,11 @@ def test_live_collection(client, setup_event, pgas_admin, root, publish):
         return ok(client.get(path, headers=ah))
 
     def run(action, h=ah, **kwargs):
+        if action == "discard":
+            kwargs["documents"] = {
+                row["id"]: row["revision"]
+                for row in ok(client.get(URL, headers=ah))["documents"]
+            }
         return client.post(
             path,
             headers=h,
@@ -232,6 +238,42 @@ def test_live_collection(client, setup_event, pgas_admin, root, publish):
     assert client.get(paths["sub"] + "/file", headers=ah).status_code == 404
 
 
+def test_discard_requires_confirmation_of_every_document(client, setup_event, pgas_admin, root):
+    headers = pgas_admin.headers
+    paths = start(client, pgas_admin, setup_event["season"]["season_id"])
+    docs = {kind: ok(client.get(path, headers=headers)) for kind, path in paths.items()}
+    snapshot = {d["id"]: d["revision"] for d in docs.values()}
+    main, sub = docs["main"], docs["sub"]
+
+    def discard(**params):
+        return client.post(
+            paths["main"], headers=headers,
+            json=dict(action="discard", revision=main["revision"], **params),
+        )
+
+    assert discard().status_code == 409
+    assert discard(documents={main["id"]: main["revision"]}).status_code == 409
+    assert discard(documents={**snapshot, "other": 1}).status_code == 409
+    ok(client.post(paths["sub"], headers=setup_event["lead"].headers,
+                   json=dict(action="approve", revision=sub["revision"])))
+    assert discard(documents=snapshot).status_code == 409
+    assert ok(client.get(paths["main"], headers=headers)) == main
+    approved = ok(client.get(paths["sub"], headers=headers))
+    assert approved["status"] == "approved"
+    # An administrator may override the approved roster without a second review.
+    ok(client.post(paths["sub"], headers=headers,
+                   json=dict(action="add", revision=approved["revision"],
+                             uid=setup_event["outsider"].user_id)))
+    updated = ok(client.get(paths["sub"], headers=headers))
+    assert updated["status"] == "approved"
+    assert updated["revision"] > approved["revision"]
+    snapshot[sub["id"]] = approved["revision"]
+    assert discard(documents=snapshot).status_code == 409
+    snapshot[sub["id"]] = updated["revision"]
+    ok(discard(documents=snapshot))
+    assert not ok(client.get(URL, headers=headers))["documents"]
+
+
 def test_published_document_outlives_member_and_uploader(client, setup_event, pgas_admin, root, superuser):
     from account_cleanup import purge
     from pgas_pilot_models import PilotDocument
@@ -284,6 +326,49 @@ def add_event(work):
         s.add(EventORM(event_id="festival", title="Фестиваль", report_series_id="series",
                        season_id=work["season"]["season_id"]))
         s.commit()
+
+
+def test_directory_only_while_account_selection_is_allowed(client, work, pgas_admin, root, make_user):
+    outside = make_user(in_profcom=False)
+    add_event(work)
+    path = start(client, pgas_admin, work["season"]["season_id"])["project2"]
+    lead, admin = work["master"].headers, pgas_admin.headers
+
+    def read(headers):
+        return ok(client.get(path, headers=headers))
+
+    pending = read(lead)
+    assert outside.user_id in {p["uid"] for p in pending["directory"]}
+    ok(client.post(path, headers=lead, json=dict(action="approve", revision=pending["revision"])))
+    approved = read(lead)
+    assert approved["status"] == "approved" and approved["directory"] == []
+    add = dict(action="add", revision=approved["revision"], uid=outside.user_id)
+    assert client.post(path, headers=lead, json=add).status_code == 403
+    assert read(admin)["directory"] == pending["directory"]
+    ok(client.post(path, headers=admin, json=add))
+    changed = read(admin)
+    assert changed["status"] == "approved"
+    assert outside.user_id in {p["uid"] for p in changed["people"]}
+    ok(client.post(path, headers=admin, json=dict(action="review", revision=changed["revision"])))
+    assert read(lead)["directory"] == pending["directory"]
+
+
+def test_admin_can_finish_valid_lists_after_block_archival(client, work, pgas_admin, root, group):
+    add_event(work)
+    admin = pgas_admin.headers
+    paths = start(client, pgas_admin, work["season"]["season_id"])
+    path = paths["project2"]
+    lead = work["master"].headers
+    before = ok(client.get(path, headers=lead))
+    scheduled_block = scheduled(client, group, work["block"])
+    assert lifecycle.process_due(date(scheduled_block["deletion_request"]["delete_after"]))["executed"] == 1
+    assert client.get(path, headers=lead).status_code == 403
+    payload = dict(batch=before["batch"], documents={before["id"]: before["revision"]})
+    assert ok(client.post(URL + "/finish-reviews", headers=admin, json=payload)) == {"count": 1}
+    after = ok(client.get(path, headers=admin))
+    assert after["status"] == "approved" and after["people"] == before["people"]
+    assert after["history"][-1]["uid"] == pgas_admin.user_id
+    assert client.post(URL + "/finish-reviews", headers=admin, json=payload).status_code == 409
 
 
 def test_block(client, work, pgas_admin, root):
@@ -437,7 +522,14 @@ def test_reps_and_removal(client, work, pgas_admin, root):
         )
 
     assert len(doc()["people"]) == 1
+    assert doc()["directory"] == ok(client.get(path, headers=ah))["directory"] == []
     assert run("approve").status_code == 422
+    batch = doc()["batch"]
+    pending = {d["id"]: d["revision"] for d in ok(client.get(URL, headers=ah))["documents"]
+               if d["batch"] == batch and d["kind"] != "main" and d["status"] == "review"}
+    assert client.post(URL + "/finish-reviews", headers=ah,
+                       json=dict(batch=batch, documents=pending)).status_code == 422
+    assert doc()["status"] == "review"
     values = dict(name="Тестовый Профорг", course=2, group="207")
     assert run("rep", ah, **values).status_code == 403
     assert run("rep", name="Неполные данные").status_code == 422

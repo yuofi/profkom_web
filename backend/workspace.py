@@ -1017,11 +1017,11 @@ def home(uid, *, watching=False):
     import main
     from zoneinfo import ZoneInfo
     from datetime import time, timedelta
-    from tracker import PUBLIC_ACTIVE
+    from tracker import PENDING_WORK_STATUSES, PUBLIC_ACTIVE
     from task_reads import TaskIndex
     from membership import reviewable_request_count
     from database import TaskQueueRequestORM, TaskQueueORM
-    from task_queues import can_read as queue_read
+    from task_queues import can_read as queue_read, owner_ids
     from domain_models import RegistrationORM
 
     current = datetime.now(timezone.utc)
@@ -1033,7 +1033,9 @@ def home(uid, *, watching=False):
         personal = index.readable([task for task in index.entries if index.live(task)
             and task.status in PUBLIC_ACTIVE and (uid in task.assignee_ids or watching and uid in task.watcher_ids)])
         undated = [task for task in personal if not task.deadline_at]
-        dated = sorted((task for task in personal if task.deadline_at), key=lambda task: (dt(task.deadline_at), task.task_id))
+        # Completed work still belongs in the personal calendar until closure.
+        dated = sorted((task for task in personal if task.deadline_at and task.status in PENDING_WORK_STATUSES),
+                       key=lambda task: (dt(task.deadline_at), task.task_id))
         overdue = [task for task in dated if dt(task.deadline_at) < current]
         upcoming = [task for task in dated if dt(task.deadline_at) >= current]
         # The same visible pending requests with a review capability, counted without DTOs.
@@ -1048,7 +1050,7 @@ def home(uid, *, watching=False):
         pending = session.query(TaskQueueRequestORM).filter_by(status="pending").all()
         for request in pending:
             queue = session.get(TaskQueueORM, request.queue_id)
-            if queue and queue.owner_user_id == uid and queue_read(session, queue, uid):
+            if queue and uid in owner_ids(session, queue) and queue_read(session, queue, uid):
                 existing = next((item for item in approvals if item.get("queue_id") == queue.queue_id), None)
                 if existing:
                     existing["count"] += 1

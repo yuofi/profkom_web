@@ -96,10 +96,12 @@ def _build(org, make_user, make_block):
     blocks = {b["name"]: b for b in org.req("GET", "/blocks")}
     hr = org.req("PUT", f"/blocks/{blocks['Integration HR']['block_id']}/leader",
                  {"user_id": org.uid("hrmaster"), "expected_revision": blocks["Integration HR"]["revision"]})
+    _join(org, "hrdeputy", hr["block_id"])
     org.req("PUT", f"/role-assignments/{hr['master']['role_assignment_id']}/deputies",
             {"user_ids": [org.uid("hrdeputy")], "expected_revision": hr["master"]["revision"]}, "hrmaster")
     it = org.req("PUT", f"/blocks/{blocks['Integration IT']['block_id']}/leader",
                  {"user_id": org.uid("master"), "expected_revision": blocks["Integration IT"]["revision"]})
+    _join(org, "mdeputy", it["block_id"])
     org.req("PUT", f"/role-assignments/{it['master']['role_assignment_id']}/deputies",
             {"user_ids": [org.uid("mdeputy")], "expected_revision": it["master"]["revision"]}, "master")
     org.ids.update(hr=hr["block_id"], it=it["block_id"])
@@ -303,7 +305,8 @@ def _ensure_meeting(kind, key):
     def prepare(org, role):
         status, body = org.raw("GET", f"/{kind}/{org.ids[key]}/meeting")
         if (status, body) == (200, None):
-            org.req("PUT", f"/{kind}/{org.ids[key]}/meeting", dict(title="Созвон", starts_at=stamp(2), join_url="https://example.com/m"))
+            body = org.req("PUT", f"/{kind}/{org.ids[key]}/meeting", dict(title="Созвон", starts_at=stamp(2), join_url="https://example.com/m"))
+        org.meeting_version = dict(expected_meeting_id=body["meeting_id"], expected_revision=body["revision"])
     return prepare
 
 
@@ -463,15 +466,15 @@ def ops():
         Op("M1", "GET", lambda o: f"/events/{o.ids['event']}/meeting", prepare=_ensure_meeting("events", "event"),
            cap=("E2", "view_meeting"), deny=(404,)),  # A-EVT-4
         Op("M2", "PUT", lambda o: f"/events/{o.ids['event']}/meeting",
-           lambda o, r: dict(expected_revision=BAD, title="x", starts_at=stamp(3), join_url="https://example.com/m"), ok=(409,),
+           lambda o, r: dict(expected_meeting_id=o.meeting_version["expected_meeting_id"], expected_revision=BAD, title="x", starts_at=stamp(3), join_url="https://example.com/m"), ok=(409,),
            prepare=_ensure_meeting("events", "event"), cap=("E2", "edit_meeting")),
         Op("M3", "GET", lambda o: f"/subevents/{o.ids['sa']}/meeting", prepare=_ensure_meeting("subevents", "sa"),
            cap=("E5", "view_meeting"), deny=(404,)),
         Op("M4", "PUT", lambda o: f"/subevents/{o.ids['sa']}/meeting",
-           lambda o, r: dict(expected_revision=BAD, title="x", starts_at=stamp(3), join_url="https://example.com/m"), ok=(409,),
+           lambda o, r: dict(expected_meeting_id=o.meeting_version["expected_meeting_id"], expected_revision=BAD, title="x", starts_at=stamp(3), join_url="https://example.com/m"), ok=(409,),
            prepare=_ensure_meeting("subevents", "sa"), cap=("E5", "edit_meeting")),
-        Op("M5", "DELETE", lambda o: f"/events/{o.ids['event']}/meeting", prepare=_ensure_meeting("events", "event"), cap=("E2", "delete_meeting")),
-        Op("M6", "DELETE", lambda o: f"/subevents/{o.ids['sa']}/meeting", prepare=_ensure_meeting("subevents", "sa"), cap=("E5", "delete_meeting")),
+        Op("M5", "DELETE", lambda o: f"/events/{o.ids['event']}/meeting", lambda o, r: o.meeting_version, prepare=_ensure_meeting("events", "event"), cap=("E2", "delete_meeting")),
+        Op("M6", "DELETE", lambda o: f"/subevents/{o.ids['sa']}/meeting", lambda o, r: o.meeting_version, prepare=_ensure_meeting("subevents", "sa"), cap=("E5", "delete_meeting")),
         # Blocks and requests
         Op("B1", "GET", lambda o: f"/blocks/{o.ids['it']}"),
         Op("B1h", "GET", lambda o: f"/blocks/{o.ids['hr']}"),
@@ -589,7 +592,7 @@ def run(org, role):
 ALL = set(ROLES)
 TACHKI = {"chair", "deputy"}  # chair and the chair's deputies
 HRM = {"hrmaster"}  # Other HR master-only workflows keep their existing policy.
-KKR_HR = HRM | {"hrdeputy"}  # Approved global KKR and public task-editor roles.
+KKR_HR = HRM | {"hrdeputy"}  # Approved global KKR roles.
 REQUEST_HR = HRM | {"hrdeputy"}  # Owner decision 2026-10-28: both decide the HR stage.
 TRACKER_HR = HRM | {"hrdeputy"}
 EVENT_LEAD = {"head1", "head1dep"}
@@ -617,7 +620,8 @@ EXPECTED = {
     # the leadership-only policy tested independently in test_tracker_reader_policy.
     "T1": TACHKI | TRACKER_HR | EVENT_LEAD | SUB_TEAM, "T2": TACHKI | TRACKER_HR | IT_LEAD | IT_MEMBERS,
     "T3": TACHKI | TRACKER_HR | EVENT_LEAD | SUB_TEAM, "T4": TACHKI | TRACKER_HR | IT_LEAD | IT_MEMBERS,
-    "T5": TACHKI | KKR_HR | EVENT_LEAD | SUB_LEAD, "T6": TACHKI | KKR_HR | IT_LEAD,  # global HR master public edit; collaborative descriptions are checked separately
+    # Any reader of these open tasks can edit their public fields.
+    "T5": TACHKI | TRACKER_HR | EVENT_LEAD | SUB_TEAM, "T6": TACHKI | TRACKER_HR | IT_LEAD | IT_MEMBERS,
     "T7": TACHKI | KKR_HR | EVENT_LEAD | SUB_LEAD, "T8": TACHKI | KKR_HR | IT_LEAD,
     "T9": TACHKI | KKR_HR | EVENT_LEAD | SUB_LEAD, "T10": TACHKI | KKR_HR | EVENT_LEAD | SUB_LEAD,
     "T11": TACHKI | KKR_HR | IT_LEAD, "T12": TACHKI | KKR_HR | EVENT_LEAD | SUB_LEAD,
@@ -728,10 +732,9 @@ def test_denied_task_edit_leaves_no_trace(org, task_key, op):
         assert status == 404, revision
 
 
-def test_closed_season_task_edit(org):
-    """The chair, the deputies and the HR master edit a closed season's task (owner 2026-10-31,
-    SE-13); the HR deputy and the season's own leads keep 403, non-readers 404."""
-    expected = {"chair": 200, "deputy": 200, "hrmaster": 200, "hrdeputy": 403, "resp1": 403, "head1": 403, "org1": 403,
+def test_season_closure_freezes_event_task_even_for_season_editors(org):
+    """Closing the season also closes its events. The HR exception excludes shared fields."""
+    expected = {"chair": 403, "deputy": 403, "hrmaster": 403, "hrdeputy": 403, "resp1": 403, "head1": 403, "org1": 403,
                 "master": 404, "itmem": 404, "outsider": 404}
     for role, status_wanted in expected.items():
         before, status, _, after = _patch_title(org, "task_closed", role, f"Списки ({role})")
@@ -739,7 +742,8 @@ def test_closed_season_task_edit(org):
         assert after["revision"] == before["revision"] + (status == 200), role
         if status != 404:
             caps = org.raw("GET", f"/tasks/{org.ids['task_closed']}", who=role)[1]["capabilities"]
-            assert ("edit_task" in caps) == (status == 200), (role, caps)
+            assert "event_read_only" in caps and "edit_task" not in caps, (role, caps)
+            assert ("edit_assessment_inputs" in caps) == (role == "hrmaster"), (role, caps)
 
 
 def test_closed_season_offers_no_roster_or_merit_actions(org):
@@ -753,7 +757,7 @@ def test_closed_season_offers_no_roster_or_merit_actions(org):
     leader = org.raw("GET", f"/events/{org.ids['past_event']}")[1]["leaders"][0]
     status, _ = org.raw("PUT", f"/role-assignments/{leader['role_assignment_id']}/deputies",
                         {"user_ids": [], "expected_revision": leader["revision"]})
-    assert status == 409
+    assert status == 403  # Event freeze applies before roster validation.
     session = org.raw("GET", "/session", who="head1")[1]
     # Reading saved merits is not a change, so it stays available for the past season (SE-05).
     past = [x for x in session["assignments"] if x["scope_id"] == org.ids["past_event"]]
@@ -769,7 +773,7 @@ def test_hr_deputy_is_an_ordinary_deputy_of_their_hr_block(org):
     import access
     uid = org.uid("hrdeputy")
     assert not hasattr(access, "HR_BLOCK_DEPUTY")
-    assert access.scope_relations(uid, "block", org.ids["hr"]) == {access.BLOCK_DEPUTY}
+    assert access.scope_relations(uid, "block", org.ids["hr"]) == {access.BLOCK_DEPUTY, access.BLOCK_MEMBER}
     assert access.scope_relations(uid, "block", org.ids["it"]) == set()
     assert {access.HR_DEPUTY, access.HR_TRACKER_READER, access.QUEUE_HOLDER, access.BLOCK_LEAD_ANYWHERE} <= access.relations(uid)
     assert access.relations(uid).isdisjoint(access.CLOSED_SEASON)

@@ -3,6 +3,23 @@ from database import db, UserORM
 from domain_models import FormerContactORM, MigrationORM, ProfileMetadataORM
 from directory_seed import migrate_avatars
 from directory import avatar_url
+from test_v13_tracker import work  # noqa: F401
+
+
+def test_block_filters_include_the_master_without_ordinary_membership(client, work, superuser):
+    headers = superuser.headers
+    expected = [work["master"], work["member"]]
+    wanted = {p.user_id for p in expected}
+    for block in (work["block"]["block_id"], "IT"):
+        query = {"blocks": block}
+        listed = client.get("/api/contacts", headers=headers, params=query)
+        filtered = client.post("/api/contacts/filter", headers=headers, json=query)
+        emails = client.get("/api/contacts/emails", headers=headers, params=query)
+        assert {p["user_id"] for p in listed.json()} == wanted
+        assert {p["user_id"] for p in filtered.json()} == wanted
+        assert set(emails.json()["emails"]) == {p.email for p in expected}
+    body = {"user_ids": list(wanted), "fields": ["blocks"], "format": "copy"}
+    assert client.post("/api/contacts/export", headers=headers, json=body).json()["values"] == ["IT", "IT"]
 
 
 def test_directory_filters_and_emails_hide_unapproved(client, user, make_user):
@@ -213,3 +230,23 @@ def test_restored_account_leaves_the_former_list_but_keeps_its_card(client, supe
     assert listed() == []
     assert client.post(f"/api/accounts/{person.user_id}/archive", headers=superuser.headers, json={"reason": "Synthetic again"}).status_code == 200
     assert [c["contact_id"] for c in listed()] == [card[0]["contact_id"]]
+
+
+def test_nonmember_contacts_are_hidden_from_all_directory_views(client, user, make_user, superuser):
+    outsider = make_user(in_profcom=False)
+    uid = outsider.user_id
+    for actor in (user, superuser):
+        for params in ({"user_id": uid}, {"user_id": uid, "in_profcom": False}, {"q": outsider.email}):
+            assert client.get("/api/contacts", headers=actor.headers, params=params).json() == []
+        assert client.post("/api/contacts/filter", headers=actor.headers, json={"q": outsider.email}).json() == []
+        assert outsider.email not in client.get("/api/contacts/emails", headers=actor.headers).json()["emails"]
+        assert client.get(f"/api/profile/{uid}", headers=actor.headers).status_code == 404
+        assert client.post("/api/contacts/export", headers=actor.headers, json={
+            "user_ids": [uid], "fields": ["email"], "format": "copy"
+        }).status_code == 409
+    assert client.get("/api/profile/me", headers=outsider.headers).status_code == 200
+    assert uid not in {row["user_id"] for row in client.get("/api/accounts/candidates", headers=user.headers).json()}
+    candidates = client.get("/api/accounts/candidates", headers=superuser.headers).json()
+    assert set(next(row for row in candidates if row["user_id"] == uid)) == {"user_id", "surname", "name", "photo_url"}
+    db.update_user(uid, banned=True)
+    assert uid not in {row["user_id"] for row in client.get("/api/accounts/candidates", headers=superuser.headers).json()}

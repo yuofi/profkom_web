@@ -11,6 +11,7 @@ from sqlalchemy import text
 import bot_api
 import task_chat as chat
 from bot_models import BotLinkORM, BotStatusORM
+from conftest import admit_to_block
 from database import db, TaskORM, TaskQueueORM, TaskRosterORM, UserORM
 from domain_models import ScopeChatBindingORM as Binding, ScopeChatCodeORM as Code, TaskChatAnnouncementORM as Job, TaskChatPartORM as Part
 from settings import settings
@@ -188,11 +189,11 @@ def test_private_missing_identity_roles_and_offline(client,linked,monkeypatch):
     task(client,linked)
     assert client.get(linked["path"],headers=linked["member"].headers).status_code==403
     member=client.get("/api/tasks/chat-context",headers=linked["member"].headers,params=params).json()
-    assert member["reason"]=="forbidden"
+    assert member == {"available": False, "reason": "forbidden"}
     with db._session() as session:
         session.get(TaskQueueORM,qid).is_private=True;session.commit()
     result=client.get("/api/tasks/chat-context",headers=linked["master"].headers,params=params).json()
-    assert result["reason"]=="private_queue"
+    assert result == {"available": False, "reason": "private_queue"}
     with db._session() as session:
         session.get(TaskQueueORM,qid).is_private=False
         session.delete(session.get(BotLinkORM,linked["member"].user_id));session.commit()
@@ -260,6 +261,7 @@ def test_primary_lead_only_service_cannot_issue_but_can_revoke(client,linked,mak
     deputy=make_user()
     block=client.get("/api/blocks",headers=linked["master"].headers).json()[0]
     leader=block["master"]
+    admit_to_block(block["block_id"], deputy.user_id)
     db.set_deputies(leader["role_assignment_id"],[deputy.user_id],leader["revision"])
     card=client.get("/api/blocks",headers=deputy.headers).json()[0]
     assert "edit_block" in card["capabilities"] and "manage_chat" not in card["capabilities"]
@@ -338,7 +340,8 @@ def test_retention_erases_typed_vk_recipients_and_does_not_replay(client,linked,
         assert json.loads(job.payload_json)["recipient_vk_ids"]==[]
 
 
-def test_event_primary_leader_binding_and_no_implicit_subevent_inheritance(client,linked,superuser):
+@pytest.fixture
+def event_chat(client, linked, superuser):
     event=client.post("/api/events",headers=superuser.headers,json={"season_id":linked["season"]["season_id"],"title":"Синтетическое событие"})
     assert event.status_code==200,event.text
     event=event.json();eid=event["event_id"]
@@ -353,11 +356,129 @@ def test_event_primary_leader_binding_and_no_implicit_subevent_inheritance(clien
     confirmed=client.post(PREFIX+"/chats/confirm",headers=BOT,json={"code":code.json()["code"],"vk_user_id":901,
         "bot_identity":777,"peer_id":2000000002,"title":"Команда события","observed_at":chat.stamp(chat.now()),"can_send":True,"author_is_admin":True})
     assert confirmed.status_code==200,confirmed.text
-    created,_=task(client,linked,scope={"kind":"event","id":eid},assignees=[])
+    return {"kind": "event", "id": eid}
+
+
+def event_status(client, chair, scope, command):
+    path = "/api/events/" + scope["id"]
+    event = client.get(path, headers=chair.headers).json()
+    result = client.post(path + "/" + command, headers=chair.headers, json={"expected_revision": event["revision"]})
+    assert result.status_code == 200
+
+
+def test_closed_season_only_allows_leadership_to_disconnect(client, linked, event_chat, superuser):
+    from test_v13_reports import _publish
+    from test_v13_season_integrity import accept, close
+
+    lead = linked["master"]
+    eid = event_chat["id"]
+    path = "/api/scopes/event/" + eid + "/chat"
+    card = "/api/events/" + eid
+    expected = {"expected_revision": 1}
+    issued = client.post(path + "/link-code", headers=lead.headers, json=expected)
+    assert issued.status_code == 200
+    accept(client, linked)
+    _publish(client, lead, "event", eid, "Итоги", "final")
+    close(client, linked, superuser)
+    confirm = dict(code=issued.json()["code"], vk_user_id=901, bot_identity=777,
+                   peer_id=2000000003, title="Synthetic", observed_at=chat.stamp(chat.now()),
+                   can_send=True, author_is_admin=True)
+    assert client.post(PREFIX + "/chats/confirm", headers=BOT, json=confirm).status_code == 403
+    for actor in (lead, superuser):
+        assert client.post(path + "/link-code", headers=actor.headers, json=expected).status_code == 403
+    assert "manage_chat" not in client.get(card, headers=lead.headers).json()["capabilities"]
+    assert client.get(path, headers=lead.headers).status_code == 403
+    assert client.request("DELETE", path, headers=lead.headers, json=expected).status_code == 403
+    admin = superuser.headers
+    assert "manage_chat" in client.get(card, headers=admin).json()["capabilities"]
+    settings = client.get(path, headers=admin).json()
+    assert settings["capabilities"] == ["unlink_chat"] and settings["revision"] == 1
+    assert client.request("DELETE", path, headers=admin, json={"expected_revision": 0}).status_code == 409
+    removed = client.request("DELETE", path, headers=admin, json=expected)
+    assert removed.status_code == 200 and removed.json()["binding"] is None
+    assert "manage_chat" not in client.get(card, headers=admin).json()["capabilities"]
+
+
+def test_event_primary_leader_binding_and_no_implicit_subevent_inheritance(client, linked, event_chat):
+    task(client, linked, scope=event_chat, assignees=[])
     desc=work_job(client)
     assert desc["peer_id"]==2000000002 and desc["mode"]=="all" and desc["recipient_vk_ids"]==[]
     sub=client.get("/api/tasks/chat-context",headers=linked["master"].headers,params={"scope_kind":"subevent","scope_id":"synthetic"})
     assert sub.status_code==200 and sub.json()["reason"]=="unsupported_scope"
+
+
+@pytest.mark.parametrize("season_close", [False, True])
+def test_closing_event_stops_its_outbox_and_disables_new_announcements(client, linked, superuser, event_chat, season_close):
+    from test_v13_reports import _publish
+    from test_v13_season_integrity import accept, close
+
+    author = linked["master"]
+    created, _ = task(client, linked, scope=event_chat, assignees=[])
+    before = created["chat_announcement"]
+    block, _ = task(client, linked, assignees=[])
+    if season_close:
+        accept(client, linked)
+        _publish(client, author, "event", event_chat["id"], "Итоги", "final")
+        close(client, linked, superuser)
+    else:
+        event_status(client, superuser, event_chat, "close")
+    for query in ({"scope_kind": "event", "scope_id": event_chat["id"]}, {"queue_id": created["queue"]["queue_id"]}):
+        context = client.get("/api/tasks/chat-context", headers=author.headers, params=query).json()
+        assert not context["available"] and context["reason"] == "event_closed"
+        assert context == {"available": False, "reason": "event_closed"}
+    saved = chat.task_summary(created["task_id"], author.user_id)
+    assert saved["state"] == "cancelled" and saved["error_code"] == "event_closed"
+    assert saved["revision"] == before["revision"] + 1 and not saved["capabilities"]
+    assert chat.task_summary(block["task_id"], author.user_id)["state"] == "pending"
+    with db._session() as session, pytest.raises(chat.Conflict) as exc:
+        chat.enqueue(session, created["task_id"], author.user_id, chat.Intent(enabled=True, binding_revision=1), [])
+    assert exc.value.code == "event_closed"
+    if not season_close:
+        event_status(client, superuser, event_chat, "reopen")
+        assert {j["task_id"] for j in chat.due_work(10, chat.now())} == {block["task_id"]}
+        fresh, _ = task(client, linked, scope=event_chat, assignees=[])
+        assert fresh["chat_announcement"]["state"] == "pending"
+
+
+@pytest.mark.parametrize("sent_before_close", [False, True])
+def test_closing_event_rejects_new_parts_and_keeps_late_receipts(client, linked, superuser, event_chat, sent_before_close):
+    created, _ = task(client, linked, scope=event_chat, assignees=[])
+    job = work_job(client)
+    claim = lease(client, job)
+    first, _ = authorize(client, job, claim, total=2)
+    if sent_before_close:
+        assert report_part(client, job, first, message_id=1).status_code == 200
+    second, _ = authorize(client, job, claim, part=1, total=2, random_id=52)
+    event_status(client, superuser, event_chat, "close")
+    expected = "partial" if sent_before_close else "cancelled"
+    assert chat.task_summary(created["task_id"], linked["master"].user_id)["state"] == expected
+    event_status(client, superuser, event_chat, "reopen")
+    path = PREFIX + "/chat-announcements/" + job["job_id"] + "/authorize"
+    assert client.post(path, headers=BOT, json=second).status_code == 409
+    assert report_part(client, job, second, status="retryable", error_code="vk_timeout").status_code == 200
+    assert not chat.due_work(10, chat.now() + timedelta(minutes=5))
+    assert report_part(client, job, second, message_id=2).status_code == 200
+    saved = chat.task_summary(created["task_id"], linked["master"].user_id)
+    assert saved["state"] == ("sent" if sent_before_close else "partial")
+    assert saved["error_code"] == (None if sent_before_close else "event_closed")
+    assert not saved["capabilities"]
+
+
+def test_closed_event_forbids_retrying_an_existing_failure(client, linked, superuser, event_chat):
+    created, _ = task(client, linked, scope=event_chat, assignees=[])
+    job = work_job(client)
+    auth, _ = authorize(client, job, lease(client, job))
+    assert report_part(client, job, auth, status="failed", error_code="send_denied").status_code == 200
+    author = linked["master"]
+    failed = chat.task_summary(created["task_id"], author.user_id)
+    assert "retry_chat_announcement" in failed["capabilities"]
+    event_status(client, superuser, event_chat, "close")
+    saved = chat.task_summary(created["task_id"], author.user_id)
+    assert saved["state"] == "failed" and not saved["capabilities"]
+    assert saved["revision"] == failed["revision"]
+    response = client.post(f"/api/tasks/{created['task_id']}/chat-announcement/retry", headers=author.headers,
+                           json={"expected_revision": failed["revision"]})
+    assert response.status_code == 403
 
 
 def test_work_bounded_overfetch_and_rotating_sweep_do_not_starve(client,linked):
@@ -521,7 +642,7 @@ def test_exclusions_permissions_revision_and_per_message_override(client, linked
     assert {member["vk_id"] for member in read["members"]} == {901, 902, 903}
     stranger = client.get("/api/tasks/chat-context", headers=linked["member"].headers, params={
         "queue_id": linked["task"]["queue"]["queue_id"], "include_audience": True})
-    assert stranger.status_code == 200 and stranger.json()["audience"] is None
+    assert stranger.status_code == 200 and stranger.json() == {"available": False, "reason": "forbidden"}
     assert client.patch(path, headers=linked["member"].headers, json=rule).status_code == 403
     assert client.patch(path, headers=master, json={**rule, "excluded_vk_ids": [999]}).status_code == 422
     saved = client.patch(path, headers=master, json=rule)
@@ -624,3 +745,22 @@ def test_cleanup_retires_chat_snapshot_only_after_retry_window(client, linked):
             assert job.recipient_user_ids_json == "[]"
             assert job.payload_hash == desc["payload_hash"]
             assert job.state == "failed"
+
+
+@pytest.mark.parametrize("by_queue", [False, True])
+def test_denied_chat_preview_does_not_read_binding_or_audience(client, linked, monkeypatch, by_queue):
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("A denied preview must not look up the chat, bot, or recipients")
+
+    params = {"queue_id": linked["task"]["queue"]["queue_id"]} if by_queue else {
+        "scope_kind": "block", "scope_id": linked["block"]["block_id"]}
+    params.update(include_audience=True, assignee_user_ids=str(linked["member"].user_id))
+    url = "/api/tasks/chat-context"
+    allowed = client.get(url, headers=linked["master"].headers, params=params)
+    assert allowed.status_code == 200 and allowed.json()["available"]
+    assert allowed.json()["binding"]["binding_id"] == linked["binding"]["binding_id"]
+    for fn in ("binding_for", "bot_state", "identities"):
+        monkeypatch.setattr(chat, fn, unexpected_read)
+    denied = client.get(url, headers=linked["member"].headers, params=params)
+    assert denied.status_code == 200 and denied.json() == {"available": False, "reason": "forbidden"}
+    assert client.get(url, headers=linked["outside"].headers, params=params).status_code == 404

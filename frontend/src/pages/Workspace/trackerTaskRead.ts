@@ -16,6 +16,8 @@ export function trackerTaskRead(params: URLSearchParams, queueId: string | undef
   const filters = {
     queue_id: queueId ?? params.get("queue_id") ?? "",
     mine: params.get("mine") ?? "false",
+    watching: params.get("mine") === "true" && params.get("watching") === "true" ? "true" : "",
+    live_only: !params.get("season_id") && params.get("live_only") === "true" ? "true" : "",
     status: params.get("status") ?? "",
     season_id: params.get("season_id") ?? "",
     scope_kind: params.get("scope_kind") ?? "",

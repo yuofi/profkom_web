@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, text
 from database import db, TaskORM, ContributionORM, AssignmentORM, CommentORM, NotificationORM, SeasonORM, UserORM
 from models import Block
 from support_models import FeedbackORM, SupportNoteORM, upgrade_tasks
+from test_block_lifecycle import group  # noqa: F401
 from test_v13_tracker import work  # noqa: F401
 
 
@@ -33,6 +34,36 @@ def setup_support(client, chair, make_user):
 def report(client, actor=None, **values):
     payload = dict(kind="bug", title="Синтетический дефект", body="Воспроизведение\nОжидание\nРезультат", idempotency_key=str(uuid.uuid4()), **values)
     return req(client, actor, "post", "/feedback", payload), payload
+
+
+@pytest.mark.parametrize("key", ["WEBSUPPORT", "ACHIEVEMENTS"])
+def test_staff_cannot_create_ordinary_tasks_in_feedback_queues(client, work, superuser, make_user, key):
+    import support
+    from database import TaskQueueORM, TaskTrackerORM
+
+    master, _ = setup_support(client, superuser, make_user)
+    if key == "ACHIEVEMENTS":
+        service = make_user()
+        with db._session() as session:
+            session.get(UserORM, service.user_id).is_service = True
+            session.commit()
+        support.provision_ideas_queue(service.user_id)
+    queue = ok(req(client, master, "get", f"/task-queues/{key}"))
+    assert {"create_task", "assign_task_others"}.isdisjoint(queue["capabilities"])
+    assert "assignable_users" not in queue
+    qid = queue["queue_id"]
+    for fields in ({}, {"task_type": "backlog"}, {"parent_task_id": work["task"]["task_id"]}):
+        response = req(client, master, "post", "/tasks", dict(queue_id=qid, title="Задача", **fields))
+        assert response.status_code == 403
+    with db._session() as session:
+        assert session.get(TaskQueueORM, qid).next_task_number == 1
+        assert not session.query(TaskTrackerORM).filter_by(queue_id=qid).count()
+    if key == "WEBSUPPORT":
+        receipt = ok(report(client, work["outside"])[0])
+    else:
+        data = support.FeedbackIn(kind="feature", title="Идея", body="Предложение", idempotency_key=str(uuid.uuid4()))
+        receipt = support.create_feedback(work["outside"].user_id, data, "localhost", achievement_idea=True)
+    assert receipt["task_key"] == f"{key}-1"
 
 
 def test_anonymous_intake_survives_absent_config_and_later_creates_seasonless_ticket(client, superuser, make_user):
@@ -98,12 +129,34 @@ def test_ticket_author_keeps_executor_actions_without_the_sharing_right(client, 
         assert refused.json()["detail"]["message"] == "Support ticket sharing is managed by support staff", refused.text
     # The queue owner, support staff writing a ticket and an ordinary task's author keep the right;
     # a staff member reading someone else's ticket never had it.
-    assert "manage_task_access" in ok(req(client, master, "get", "/tasks/" + task_id))["capabilities"]
+    assert "manage_task_access" in ok(req(client, work["master"], "get", "/tasks/" + task_id))["capabilities"]
+    assert "manage_task_access" not in ok(req(client, master, "get", "/tasks/" + task_id))["capabilities"]
     assert "manage_task_access" not in ok(req(client, staff, "get", "/tasks/" + task_id))["capabilities"]
     own = ok(report(client, staff)[0])["task_id"]
     assert "manage_task_access" in ok(req(client, staff, "get", "/tasks/" + own))["capabilities"]
     ordinary = ok(req(client, work["master"], "get", "/tasks/" + work["task"]["task_id"]))
     assert "manage_task_access" in ordinary["capabilities"]
+
+
+def test_restored_submitter_keeps_only_their_own_ticket(client, superuser, make_user, work):
+    from types import SimpleNamespace
+    import auth
+
+    setup_support(client, superuser, make_user)
+    author = make_user()
+    own = ok(report(client, author)[0])["task_id"]
+    other = ok(report(client, make_user())[0])["task_id"]
+    account = f"/accounts/{author.user_id}"
+    ok(req(client, superuser, "post", account + "/archive", {"reason": "Synthetic"}))
+    ok(req(client, superuser, "post", account + "/restore", {}))
+    renewed = SimpleNamespace(headers={"Authorization": "Bearer " + auth.create_access_token(author.user_id)})
+    ticket = ok(req(client, renewed, "get", "/tasks/" + own))
+    assert "manage_task_access" not in ticket["capabilities"]
+    assert req(client, renewed, "get", "/tasks/" + other).status_code == 404
+    assert [item["task_id"] for item in ok(req(client, renewed, "get", "/feedback/mine"))["items"]] == [own]
+    from tracker import current_author
+    with db._session() as session:
+        assert current_author(session, session.get(TaskORM, own)) == author.user_id
 
 
 def test_support_has_no_manual_reminders(client, superuser, make_user):
@@ -115,7 +168,7 @@ def test_support_has_no_manual_reminders(client, superuser, make_user):
     task_id = ok(report(client, author)[0])["task_id"]
     path = f"/tasks/{task_id}"
     task = ok(req(client, master, "get", path))
-    ok(req(client, master, "post", f"{path}/assignees/{assignee.user_id}/add", {
+    ok(req(client, superuser, "post", f"{path}/assignees/{assignee.user_id}/add", {
         "expected_revision": task["revision"],
     }))
 
@@ -156,7 +209,7 @@ def test_support_staff_can_invite_a_watcher_without_sharing_the_queue_or_diagnos
     other_task = ok(report(client, author)[0])["task_id"]
     path = f"/tasks/{task_id}"
     task = ok(req(client, master, "get", path))
-    ok(req(client, master, "post", f"{path}/assignees/{assignee.user_id}/add", {"expected_revision": task["revision"]}))
+    ok(req(client, superuser, "post", f"{path}/assignees/{assignee.user_id}/add", {"expected_revision": task["revision"]}))
     task = ok(req(client, assignee, "get", path))
     assert "add_task_watcher" in task["capabilities"]
     assert {"remove_task_watcher", "assign_task_participants"} <= set(task["capabilities"])
@@ -198,7 +251,7 @@ def test_support_assignee_can_link_readable_work_across_seasons(client, superuse
     }))
     task_path = f"/tasks/{ok(report(client, author)[0])['task_id']}"
     task = ok(req(client, master, "get", task_path))
-    task = ok(req(client, master, "post", f"{task_path}/assignees/{assignee.user_id}/add", {"expected_revision": task["revision"]}))
+    task = ok(req(client, work["master"], "post", f"{task_path}/assignees/{assignee.user_id}/add", {"expected_revision": task["revision"]}))
     target_path = f"/tasks/{work['task']['task_id']}"
     target = ok(req(client, assignee, "get", target_path))
     assert task["season_id"] is None and target["season_id"]
@@ -230,7 +283,10 @@ def test_support_assignee_can_link_readable_work_across_seasons(client, superuse
     placed = ok(req(client, work["master"], "patch", unplaced_path, {
         "expected_revision": unplaced["revision"], "season_id": target["season_id"],
     }))
-    assert placed["season_id"] == target["season_id"] and placed["links"] == []
+    assert placed["season_id"] == target["season_id"] and placed["links"][0]["task"]["task_id"] == linked["task_id"]
+    from test_tracker_queues import request_grant
+    request_grant(client, work["task"]["queue"], work["outside"], work["master"])
+    assert ok(req(client, work["outside"], "get", unplaced_path))["links"] == []
     assert ok(req(client, assignee, "get", unplaced_path))["links"][0]["task"]["task_id"] == linked["task_id"]
 
     archived_target = create_in(client, work, work["task"]["queue"], assignees=[])
@@ -258,6 +314,13 @@ def test_support_staff_detaches_seasonless_child_in_another_queue(client, superu
     assert view["children"][0]["can_manage_relation"] is True
     reader_view = ok(req(client, reporter, "get", path))
     assert reader_view["children"][0]["can_manage_relation"] is False
+    # The reporter edits the ordinary child, but cannot bypass the support
+    # relation policy by detaching it via PATCH from the other side.
+    child_path = f"/tasks/{child['task_id']}"
+    assert "edit_task" in ok(req(client, reporter, "get", child_path))["capabilities"]
+    assert req(client, reporter, "patch", child_path, {
+        "expected_revision": child["revision"], "parent_task_id": None,
+    }).status_code == 403
     data = {"expected_revision": view["revision"], "target_task_id": child["task_id"], "relation": "child", "kind": None}
     assert req(client, reporter, "patch", path + "/relations", data).status_code == 403
     assert req(client, work["master"], "patch", path + "/relations", {**data, "expected_revision": data["expected_revision"] + 1}).status_code == 409
@@ -269,6 +332,11 @@ def test_support_staff_detaches_seasonless_child_in_another_queue(client, superu
     refreshed = ok(req(client, work["master"], "get", f"/tasks/{child['task_id']}"))
     assert refreshed["parent_task_id"] is None and refreshed["queue"] == child["queue"]
     link = result["links"][0]
+    assert refreshed["links"][0]["task"]["can_manage_relation"] is True
+    child_view = ok(req(client, reporter, "get", child_path))
+    assert child_view["links"][0]["task"]["can_manage_relation"] is False
+    assert client.request("DELETE", f"/api{child_path}/links/{link['link_id']}", headers=reporter.headers,
+                          json={"expected_revision": child_view["revision"]}).status_code == 403
     removed = ok(req(client, work["master"], "patch", f"/tasks/{child['task_id']}/relations", {
         **data, "expected_revision": refreshed["revision"], "target_task_id": parent["task_id"],
         "relation": "link", "link_id": link["link_id"],
@@ -656,3 +724,110 @@ def test_ideas_queue_is_explicit_private_and_independent_of_support_retries(clie
     assert second["task_key"] == "ACHIEVEMENTS-2"
     assert not ok(req(client, master, "get", "/tasks/" + second["task_id"]))["assignees"]
     assert ok(report(client, other)[0])["task_key"] == "WEBSUPPORT-2"
+
+
+def test_support_requires_it_master_or_chair_and_retries_when_one_returns(client, superuser, make_user):
+    import support
+    from database import TaskQueueORM
+    from support_models import SupportConfigORM
+
+    deputy, other = make_user(), make_user()
+    leadership = ok(req(client, superuser, "get", "/leadership"))
+    ok(req(client, superuser, "put", "/leadership/deputies",
+           {"expected_revision": leadership["revision"], "user_ids": [deputy.user_id]}))
+    db.create_block(Block(name="Help", master="", master_user_id=other.user_id))
+    block = ok(req(client, superuser, "get", "/blocks/Help"))
+    command = {"expected_revision": 1, "block_id": block["block_id"]}
+    db.update_user(superuser.user_id, banned=True)
+    rejected = req(client, deputy, "put", "/support/settings", command)
+    assert rejected.status_code == 422 and rejected.json()["detail"]["code"] == "support_owner_required"
+    with db._session() as session:
+        assert not session.query(SupportConfigORM).count()
+        assert not session.query(TaskQueueORM).filter_by(key="WEBSUPPORT").count()
+
+    db.update_user(superuser.user_id, banned=False)
+    settings = ok(req(client, deputy, "put", "/support/settings", command))
+    assert req(client, deputy, "get", "/task-queues/WEBSUPPORT").status_code == 403
+    assert ok(req(client, other, "get", "/task-queues/WEBSUPPORT"))["owner"]["user_id"] == superuser.user_id
+    db.update_user(superuser.user_id, banned=True)
+    pending = ok(report(client)[0])
+    assert pending["state"] == "pending" and not pending["task_id"]
+    db.update_user(superuser.user_id, banned=False)
+    support.retry_pending()
+    support.retry_pending()
+    with db._session() as session:
+        assert session.get(FeedbackORM, pending["report_id"]).task_id
+        assert session.get(TaskQueueORM, settings["queue_id"]).next_task_number == 2
+
+
+def test_both_support_queues_follow_it_then_chair_independently_of_staff(client, work, superuser, make_user):
+    import support
+    from task_queues import task_readers
+
+    staff, settings = setup_support(client, superuser, make_user)
+    service = make_user()
+    with db._session() as session:
+        session.get(UserORM, service.user_id).is_service = True
+        session.commit()
+    ideas = "/task-queues/" + support.provision_ideas_queue(service.user_id)
+    path = "/task-queues/" + settings["queue_id"]
+    first, second = work["master"], work["member"]
+    for queue_path in (path, ideas):
+        assert ok(req(client, first, "get", queue_path))["owner"]["user_id"] == first.user_id
+        assert req(client, superuser, "get", queue_path).status_code == 403
+        assert ok(req(client, staff, "get", queue_path))["owner"]["user_id"] == first.user_id
+    assert not ok(req(client, first, "get", "/support/context"))["can_manage_staff"]
+    receipt = ok(report(client)[0])
+    db.update_user(first.user_id, banned=True)
+    for queue_path in (path, ideas):
+        queue = ok(req(client, superuser, "get", queue_path))
+        assert queue["owner"]["user_id"] == superuser.user_id and not queue["owner_unavailable"]
+    with db._session() as session:
+        task = session.get(TaskORM, receipt["task_id"])
+        assert task_readers(session, task, [first.user_id, superuser.user_id, staff.user_id]) == {staff.user_id, superuser.user_id}
+    task_path = "/tasks/" + receipt["task_id"]
+    fallback_path = "/tasks/" + ok(report(client)[0])["task_id"]
+    fallback = ok(req(client, superuser, "get", fallback_path))
+    assert ok(req(client, superuser, "post", fallback_path + "/status",
+                  {"status": "closed", "expected_revision": fallback["revision"]}))["status"] == "closed"
+    db.set_block_leader("IT", second.user_id)
+    for queue_path in (path, ideas):
+        assert req(client, superuser, "get", queue_path).status_code == 403
+        assert ok(req(client, second, "get", queue_path))["owner"]["user_id"] == second.user_id
+    task = ok(req(client, second, "get", task_path))
+    result = ok(req(client, second, "post", task_path + "/status",
+                    {"status": "closed", "expected_revision": task["revision"]}))
+    assert result["status"] == "closed"
+
+
+def test_archived_it_hands_existing_inboxes_to_chair_without_creating_work_in_archive(client, work, group, make_user):
+    import support
+    from test_block_lifecycle import date, lifecycle, scheduled
+
+    chair, master = group["chair"], work["master"]
+    settings = ok(req(client, chair, "put", "/support/settings",
+                      {"expected_revision": 1, "block_id": work["block"]["block_id"]}))
+    service = make_user()
+    with db._session() as session:
+        session.get(UserORM, service.user_id).is_service = True
+        session.commit()
+    ideas = support.provision_ideas_queue(service.user_id)
+    ticket = "/tasks/" + ok(report(client)[0])["task_id"]
+    decision = scheduled(client, group, work["block"])
+    assert lifecycle.process_due(date(decision["deletion_request"]["delete_after"]))["executed"] == 1
+    for qid in (settings["queue_id"], ideas):
+        assert ok(req(client, chair, "get", "/task-queues/" + qid))["owner"]["user_id"] == chair.user_id
+    assert not ok(req(client, master, "get", "/support/context"))["can_manage_staff"]
+    before = ok(req(client, chair, "get", ticket))
+    assert ok(req(client, chair, "post", ticket + "/status",
+                  {"status": "closed", "expected_revision": before["revision"]}))["status"] == "closed"
+    pending = ok(report(client)[0])
+    assert pending["state"] == "pending" and not pending["task_id"]
+    idea = support.FeedbackIn(kind="feature", title="Идея", body="Предложение", idempotency_key=str(uuid.uuid4()))
+    suggestion = support.create_feedback(work["member"].user_id, idea, "localhost", achievement_idea=True)
+    assert suggestion["state"] == "pending"
+    ok(req(client, chair, "put", "/support/settings",
+           {"expected_revision": settings["revision"], "block_id": group["block"]["block_id"]}))
+    with db._session() as session:
+        assert session.get(FeedbackORM, pending["report_id"]).task_id
+        assert not session.get(FeedbackORM, suggestion["report_id"]).task_id

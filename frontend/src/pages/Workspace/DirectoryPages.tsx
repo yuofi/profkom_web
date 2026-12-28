@@ -17,12 +17,12 @@ import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { ContactDialog } from "../../components/Workspace/ContactDialog";
 import d from "./DirectoryCards.module.css";
 import { ActionForm, type Field } from "../../components/Workspace/ActionForm";
-import { text, number } from "../../components/Workspace/formValues";
+import { text } from "../../components/Workspace/formValues";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { directoryApi } from "../../utils/api/directory.api";
 import { membershipApi } from "../../utils/api/membership.api";
 import { sessionApi } from "../../utils/api/session.api";
-import { normalizeApiError, canRetainData } from "../../utils/api/request";
+import { canRetainData } from "../../utils/api/request";
 import type { ArchivedAccount, FormerContact, ParticipantCategory } from "../../utils/api/contract";
 import { can, useSession } from "../../utils/session";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
@@ -495,8 +495,8 @@ export function DirectoryPage() {
                           <details className={s.details}>
                             <summary>Архивировать аккаунт…</summary>
                             <p className={s.muted}>
-                              Архивирование отключает вход и снимает назначения. Восстановить
-                              аккаунт можно в архиве аккаунтов.
+                              Архивирование отключает вход и снимает назначения. При восстановлении
+                              прежние права и членство в блоках не вернутся.
                             </p>
                             <ActionForm
                               fields={[
@@ -721,115 +721,15 @@ export function FormerContactsPage() {
 }
 function RestoreForm({ account }: { account: ArchivedAccount }) {
   const { perform } = useWorkspaceActions();
-  const [conflicts, setConflicts] = useState(account.master_conflicts ?? []);
-  const [assignments, setAssignments] = useState<
-    { role_assignment_id: string; legacy_scope_id: string | null }[]
-  >([]);
-  const blocks = useQuery({
-    queryKey: ["workspaceBlocks"],
-    queryFn: membershipApi.blocks,
-    enabled: assignments.length > 0 || conflicts.some((conflict) => !conflict.block_name),
-  });
-  const blockOptions =
-    (!blocks.error || canRetainData(blocks.error) ? blocks.data : undefined)?.map((block) => ({
-      value: block.block_id,
-      label: block.name,
-      block,
-    })) ?? [];
   return (
-    <>
-      {assignments.length > 0 && (
-        <div role="status">
-          <p>
-            У прежних назначений нет подтверждённой связи с действующим блоком. Для каждого
-            назначения выберите блок вручную; совпадение названий не определяет соответствие.
-          </p>
-          <QueryState
-            loading={blocks.isLoading}
-            error={blocks.error}
-            retry={() => void blocks.refetch()}
-          >
-            {null}
-          </QueryState>
-        </div>
-      )}
-      <ActionForm
-        fields={[
-          ...assignments.map((assignment, index): Field => ({
-            name: `mapping-${assignment.role_assignment_id}`,
-            label: `Действующий блок для назначения ${index + 1}: ${assignment.legacy_scope_id || "прежний блок не указан"}`,
-            type: "select",
-            entity: "block",
-            required: true,
-            loading: blocks.isLoading,
-            options: blockOptions,
-          })),
-          ...conflicts.map((c): Field => ({
-            name: `master-${c.block_id}`,
-            label: `Кто остаётся мастером блока ${c.block_name ?? blockOptions.find((block) => block.value === c.block_id)?.label ?? "(блок недоступен)"}`,
-            type: "select" as const,
-            required: true,
-            options: [
-              {
-                value: String(c.current_master.user_id),
-                label: c.current_master.display_name,
-                user: c.current_master,
-              },
-              {
-                value: String(account.user_id),
-                label: account.display_name,
-                user: {
-                  user_id: account.user_id,
-                  display_name: account.display_name,
-                  avatar_url: null,
-                },
-              },
-            ],
-          })),
-        ]}
-        submitLabel="Восстановить аккаунт"
-        allowExitSave={false}
-        onSubmit={async (v) => {
-          try {
-            await perform(() =>
-              directoryApi.restore(
-                account.user_id,
-                conflicts.map((c) => ({
-                  block_id: c.block_id,
-                  keep_user_id: number(v, `master-${c.block_id}`),
-                })),
-                assignments.map((assignment) => ({
-                  role_assignment_id: assignment.role_assignment_id,
-                  block_id: text(v, `mapping-${assignment.role_assignment_id}`),
-                })),
-              ),
-            );
-          } catch (e) {
-            const error = normalizeApiError(e);
-            if (
-              error.code === "archive_scope_mapping_required" &&
-              Array.isArray(error.fields.assignments)
-            ) {
-              const required = error.fields.assignments.filter(
-                (entry): entry is { role_assignment_id: string; legacy_scope_id: string | null } =>
-                  !!entry &&
-                  typeof entry === "object" &&
-                  typeof entry.role_assignment_id === "string" &&
-                  (typeof entry.legacy_scope_id === "string" || entry.legacy_scope_id === null),
-              );
-              setAssignments((current) => [
-                ...new Map(
-                  [...current, ...required].map((entry) => [entry.role_assignment_id, entry]),
-                ).values(),
-              ]);
-            }
-            if (error.code === "master_conflicts" && Array.isArray(error.fields.master_conflicts))
-              setConflicts(error.fields.master_conflicts);
-            throw e;
-          }
-        }}
-      />
-    </>
+    <ActionForm
+      fields={[]}
+      submitLabel="Восстановить аккаунт"
+      allowExitSave={false}
+      onSubmit={async () => {
+        await perform(() => directoryApi.restore(account.user_id));
+      }}
+    />
   );
 }
 export function AccountArchivePage() {
@@ -842,19 +742,16 @@ export function AccountArchivePage() {
   if (!can(session, "restore_account"))
     return (
       <Page title="Архив аккаунтов">
-        <Empty>Архив аккаунтов доступен председателю.</Empty>
+        <Empty>Архив аккаунтов недоступен.</Empty>
       </Page>
     );
   return (
     <Page
       title="Архив аккаунтов"
-      description="Архивирование отключает вход и назначения. При восстановлении нужно разрешить конфликты мастеров."
+      description="После восстановления участник получит права обычного активиста. Прежние должности, членство в блоках и персональные доступы не вернутся."
     >
       <QueryState loading={query.isLoading} error={query.error}>
         <div className={s.stack}>
-          {!can(session, "restore_account") && (
-            <Empty>Архив аккаунтов доступен председателю.</Empty>
-          )}
           {query.data?.items.map((a) => (
             <Card key={a.user_id} title={a.display_name}>
               <p>В архиве с {displayDate(a.archived_at)}</p>
@@ -862,7 +759,7 @@ export function AccountArchivePage() {
                 <RestoreForm account={a} />
               ) : (
                 <p className={s.muted}>
-                  Заместителя председателя восстанавливает только председатель.
+                  Восстановление этого аккаунта недоступно.
                 </p>
               )}
             </Card>

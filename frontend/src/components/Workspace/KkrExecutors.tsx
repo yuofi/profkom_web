@@ -300,7 +300,7 @@ function CompletionDate({
   const allowed = can(baseline, "edit_assessment_completion");
   const patch = (date: string | null) =>
     onPatch(row.assignment_id, { effective_completed_at: date });
-  if (!allowed && value === taskDateDraft(automatic, true).value) return null;
+  if (!allowed && !row.completion_overridden && value === taskDateDraft(automatic, true).value) return null;
   return (
     <div className={k.correction}>
       {allowed && (editing || changed) ? (
@@ -333,7 +333,10 @@ function CompletionDate({
         </>
       ) : (
         <>
-          <span>Выполнено {displayTaskDate(row.effective_completed_at ?? automatic, true)}</span>
+          <span>
+            Выполнено {displayTaskDate(row.effective_completed_at ?? automatic, true)}
+            {row.completion_overridden && " (дата указана вручную)"}
+          </span>
           {allowed && (
             <button type="button" disabled={disabled} onClick={() => setEditing(true)}>
               Исправить дату

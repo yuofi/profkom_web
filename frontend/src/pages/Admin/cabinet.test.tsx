@@ -57,11 +57,12 @@ it("АВ-34: the cabinet opens on the registrations and shows the chair every ta
   ]);
 });
 
-it("АВ-34: a deputy sees no archive; a participant sees no cabinet", async () => {
+it("A chair deputy can restore an activist and a participant has no cabinet", async () => {
   page = await cabinet("chair-deputy", "/admin/accounts");
   await settle(); await settle();
-  expect(heading()).toBe("Регистрации");
-  expect(tabs()).not.toContain("Архив аккаунтов");
+  expect(heading()).toBe("Архив аккаунтов");
+  expect(tabs()).toContain("Архив аккаунтов");
+  expect(page.container.textContent).toContain("Восстановить аккаунт");
   await page.cleanup(); mock!.restore();
   page = await cabinet("organizer", "/admin/registrations");
   await settle();
@@ -88,6 +89,7 @@ it("A-ROL-21: waiting registrations come first; the status filter asks the serve
 it("decision 14: the chair gives the PGAS right and takes it back", async () => {
   page = await cabinet("chair", "/admin/pgas");
   await settle(); await settle();
+  expect(page.container.textContent).toContain("Для управления сбором документов им тоже нужно право администратора ПГАС");
   expect(page.container.textContent).toContain("Иван Петров");
   const give = Array.from(page.container.querySelectorAll("form")).find((f) => f.textContent?.includes("Выдать право"))!;
   await choosePerson(give, "103");

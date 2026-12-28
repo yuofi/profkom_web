@@ -212,11 +212,23 @@ def _matches_contact(contact, terms, phone):
     return all(term in searchable for term in terms)
 
 
-def visible_contacts(session):
+def _active_contacts(session):
     from database import ContactInfoORM
     from service_account import visible
     return (session.query(ContactInfoORM).join(ContactInfoORM.user)
             .filter(visible(), UserORM.account_state == "active", UserORM.banned.is_(False)))
+
+
+def visible_contacts(session):
+    from database import ContactInfoORM
+    return _active_contacts(session).filter(ContactInfoORM.in_profcom.is_(True))
+
+
+class Candidate(Command):
+    user_id: int
+    surname: str
+    name: str
+    photo_url: str | None
 
 
 def contacts(
@@ -230,7 +242,7 @@ def contacts(
     """
     from sqlalchemy.orm import contains_eager, load_only
     from block_lifecycle import archived_identities
-    from database import BlockORM, ContactInfoORM, _contact_orm_to_dc
+    from database import BlockORM, ContactInfoORM, _contact_orm_to_dc, _parse_blocks
     from domain_models import BlockMetaORM
 
     search = _normalized((q or "").strip())
@@ -240,11 +252,16 @@ def contacts(
 
     with db._session() as s:
         archived = archived_identities(s)
+        blocks_led = {}
         if wanted:
             aliases = {m.block_id: m.legacy_name for m in s.query(BlockMetaORM)}
-            wanted = [aliases.get(x, x) for x in wanted]
-            names = {b.name for b in s.query(BlockORM) if b.name not in archived}
-            if any(x not in names for x in wanted):
+            wanted = {aliases.get(x, x) for x in wanted}
+            found = set()
+            for name, master in s.query(BlockORM.name, BlockORM.master_user_id).filter(BlockORM.name.in_(wanted)):
+                if name not in archived:
+                    found.add(name)
+                    blocks_led.setdefault(master, set()).add(name)
+            if found != wanted:
                 return []
 
         query = (
@@ -275,7 +292,7 @@ def contacts(
         rows = [
             c for c in query
             if (not terms or _matches_contact(c, terms, phone))
-            and all(db.is_block_member(c.user_id, block) for block in wanted)
+            and (not wanted or wanted <= set(_parse_blocks(c.blocks)) | blocks_led.get(c.user_id, set()))
         ]
         if not summary:
             return [contact_data(_contact_orm_to_dc(c)) for c in rows]
@@ -296,6 +313,26 @@ def register_routes(router):
     register_export(router)
     from category_projection import register_routes as register_categories
     register_categories(router)
+
+    @router.get("/accounts/candidates", response_model=list[Candidate])
+    def candidates(cur: User = Depends(get_current_user)):
+        """Assignment pickers never expose contact channels, even to administrators."""
+        from database import ContactInfoORM as Contact
+        from sqlalchemy.orm import contains_eager, load_only
+
+        with db._session() as session:
+            query = (_active_contacts(session) if access.allowed(cur.user_id, "account.pick_nonmembers")
+                     else visible_contacts(session))
+            rows = query.options(
+                contains_eager(Contact.user).load_only(UserORM.user_id, UserORM.photo_url),
+                load_only(Contact.user_id, Contact.surname, Contact.name),
+            ).order_by(Contact.user_id).all()
+            avatars = avatar_urls(session, (row.user for row in rows))
+            return [
+                Candidate(user_id=row.user_id, surname=row.surname, name=row.name,
+                          photo_url=avatars[row.user_id])
+                for row in rows
+            ]
 
     @router.get("/contacts/emails")
     def emails(

@@ -54,7 +54,7 @@ it("former members keep a restricted profile on the same ID until restored", asy
       expect(record).not.toHaveProperty("phone");
     }
   } finally {
-    await directoryApi.restore(user_id, []);
+    await directoryApi.restore(user_id);
   }
   expect(await directoryApi.formerProfile(user_id)).toBeNull();
   expect(await directoryApi.contact(user_id)).toHaveLength(1);
@@ -124,7 +124,7 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
   check("Assignment", await tasksApi.command(assignment.assignment_id, "accept", { expected_revision: privateInputs.workflow_revision!, evaluation: 1 }));
   const privateAccepted = check("AssessmentInputs", await tasksApi.assessment(assignment.assignment_id));
   expect(privateAccepted.workflow_status).toBe("accepted");expect(privateAccepted.evaluation).toBe(1);expect(privateAccepted.hours).toBe(1);
-  expect(Date.parse(privateAccepted.effective_completed_at!)).toBe(Date.parse(submittedTask.deadline_at!));
+  expect(Date.parse(privateAccepted.effective_completed_at!)).toBe(Date.parse(actualSubmissionTime!));
   const publicAfterReview = check("Task", await tasksApi.get(task.task_id));
   expect([publicAfterReview.status, publicAfterReview.revision]).toEqual([publicBeforeReview.status, publicBeforeReview.revision]);
   const accounting = check("AccountingBatch", await kkrApi.batch(task.task_id));
@@ -139,6 +139,7 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
   const proposed = check("AccountingPreview", await kkrApi.previewBatch(task.task_id, accountingDraft));
   expect(await kkrApi.batch(task.task_id)).toEqual(accounting);
   const recorded = check("AccountingBatch", await kkrApi.saveBatch(task.task_id, accountingDraft));
+  expect(recorded.assignments[0].completion_overridden).toBe(false);
   expect(recorded.assignments[0].comment).toBe(accountingDraft.assignments[0].comment);
   expect(recorded.assignments[0].score).toBeGreaterThan(0);
   expect(proposed.assignments).toEqual(recorded.assignments.map(({ assignment_id, score, late_zero_days }) =>
@@ -151,6 +152,7 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
     })),
   };
   const corrected = check("AccountingBatch", await kkrApi.saveBatch(task.task_id, correction));
+  expect(corrected.assignments[0].completion_overridden).toBe(true);
   expect(Date.parse(corrected.assignments[0].effective_completed_at!)).toBe(Date.parse(recorded.closed_at!));
   expect(corrected.deadline_at).toBe(recorded.deadline_at);
   const blockKkr = check("BlockKkr", await kkrApi.block(blocks.find(block => block.is_hr)!.block_id, season.season_id));
@@ -173,7 +175,10 @@ it("INT-06: actual response shapes, null relations and populated IDs match the p
   if (mentions.items[0]) check("TaskMentionRequest", await taskCollaborationApi.decide(task.task_id,
     mentions.items[0].request_id, true, { expected_revision: mentions.items[0].revision }));
   const comment = check("Comment", await tasksApi.comment(task.task_id, richText("Comment")));
-  const editedComment = check("Comment", await tasksApi.editComment(comment.comment_id, richText("Edited comment")));
+  const editedComment = check("Comment", await tasksApi.editComment(comment.comment_id, richText("Edited comment"), comment.revision));
+  expect(editedComment.revision).toBe(comment.revision + 1);
+  await expect(tasksApi.editComment(comment.comment_id, richText("Stale edit"), comment.revision))
+    .rejects.toMatchObject({ status: 409, code: "revision_conflict" });
   expect(editedComment.history?.[0]?.content).toEqual(richText("Comment"));
   const merit = check("Merit", await seasonsApi.createMerit({ season_id: season.season_id, source_kind: "chair_merit", title: "Wire merit", description: richText("Contribution"), assigned_at: new Date(Date.now() - 3600000).toISOString(), deadline_at: new Date(Date.now() + 3600000).toISOString(), criteria: emptyCriteria(), recipients: [{ user_id: person.user_id, hours: 1, evaluation: 1, completed_at: new Date(Date.now() - 60000).toISOString() }], reason: "Wire acceptance" }));
   // B9: the season journal holds the record's edit, not its creation.

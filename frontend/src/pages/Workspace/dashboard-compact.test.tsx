@@ -147,12 +147,20 @@ it("D-01: overdue tasks keep their own card above the nearest tasks, and the box
   expect(cards).toHaveLength(2);
   expect(headings(tasks)).toEqual(["Просроченные", "Ближайшие задачи"]);
   expect(cards[0].className).toContain("overdue");expect(cards[0].querySelector("h2")?.textContent).toBe("Просроченные3");
-  expect([...cards[0].querySelectorAll("a")].find(link => link.getAttribute("href") === "/tasks?mine=true&unfinished=true&overdue=true")?.textContent).toBe("Все просроченные задачи");
+  expect([...cards[0].querySelectorAll("a")].find(link => link.getAttribute("href") === "/tasks?mine=true&unfinished=true&live_only=true&overdue=true")?.textContent).toBe("Все просроченные задачи");
   expect(cards[0].querySelector('ul[aria-label="Просроченные задачи"]')?.textContent).toContain(late.title);
   // With overdue tasks there is no «none» line; the box keeps its place in the nearest tasks.
   expect(tasks.textContent).not.toContain("Просроченных задач нет");
   expect(cards[1].querySelector('[class*="taskMeta"]')?.textContent).toBe("Также задачи, за которыми я наблюдаю");
   expect(cards[1].querySelector('ul[aria-label="Ближайшие задачи"]')?.textContent).toContain(soon.title);
+  await act(async () => box().click());
+  await waitForPage(page);
+  const links = [...page.container.querySelectorAll("a")].map(link => link.getAttribute("href"));
+  expect(links).toEqual(expect.arrayContaining([
+    "/tasks?mine=true&unfinished=true&live_only=true&watching=true",
+    "/tasks?mine=true&unfinished=true&live_only=true&watching=true&overdue=true",
+    "/calendar?view=day&date=2026-10-30&watching=true",
+  ]));
 });
 
 it("D-01: tasks come first in the page order, so a phone shows them before the day and the teams", async () => {

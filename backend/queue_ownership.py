@@ -1,11 +1,11 @@
-"""Recover unavailable queue ownership in the transaction that changes its access.
+"""Synchronize team queue ownership in the transaction changing the team.
 
-The fallback is an actual block master (only for a block queue), then an actual
-HR master, then the current chair. It grants no membership, role or accounting
-rights. Read requests never reconcile; a startup pass repairs older orphan rows.
+The scalar owner is a compatibility representative. Event and subevent
+principals all own the team's queues, including custom and private queues.
 """
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from types import MappingProxyType
 import json
 import sys
 
@@ -14,9 +14,11 @@ from sqlalchemy.orm import Session
 
 from database import (
     AuditLogORM, BlockORM, LeadershipORM, RoleAssignmentORM, SubeventORM,
-    TaskQueueORM, UserORM, _active_session, db,
+    TaskQueueORM, TaskQueueRequestORM, UserORM, _active_session, db,
 )
 from domain_models import BlockMetaORM
+from support_models import SupportConfigORM, SupportStaffORM
+from read_context import cached
 from event_workspace_models import EventWorkspaceMetaORM
 
 _MARKER = "queue_owner_recovery_needed"
@@ -26,7 +28,9 @@ _RUNNING = "queue_owner_recovery_running"
 _SCOPE = "queue_owner_recovery_scope"
 _STARTUP_PENDING = False
 _RELEVANT = {
-    UserORM: ("account_state", "banned", "blocks"),
+    SupportConfigORM: ("block_id", "queue_id"),
+    SupportStaffORM: ("user_id", "active"),
+    UserORM: ("account_state", "banned", "blocks", "is_service"),
     BlockORM: ("name", "master_user_id", "is_hr", "arr_of_human"),
     BlockMetaORM: ("hr_user_id", "archived_at"),
     EventWorkspaceMetaORM: ("hr_user_id",),
@@ -51,43 +55,99 @@ def _same_session(session):
             _active_session.reset(token)
 
 
-def owner_available(session, queue, user_id=None):
-    """The prospective owner needs active account + underlying scope read.
+def _eligible(session, uid):
+    person = session.get(UserORM, uid) if uid else None
+    return bool(person and not person.is_service and not person.banned and person.account_state == "active")
 
-    Private-queue grants are unnecessary: ownership itself grants private read,
-    while it can never bypass the underlying block/subevent ACL. The service account
-    is never an owner: a queue it holds passes to the next owner.
-    """
-    from task_queues import active, base_read
+
+def event_owner_map(session):
+    """One read per read-only UOW for all event owners, including private queues."""
+    def load():
+        roles = session.query(RoleAssignmentORM.scope_kind, RoleAssignmentORM.scope_id,
+                              RoleAssignmentORM.user_id).join(
+            UserORM, RoleAssignmentORM.user_id == UserORM.user_id
+        ).filter(
+            RoleAssignmentORM.role == RoleAssignmentORM.scope_kind + "_leader",
+            RoleAssignmentORM.scope_kind.in_(("event", "subevent")),
+            UserORM.account_state == "active", UserORM.banned.is_(False), UserORM.is_service.is_(False),
+        )
+        result = {}
+        for kind, identity, uid in roles:
+            result.setdefault((kind, identity), set()).add(uid)
+        return MappingProxyType({key: tuple(sorted(ids)) for key, ids in result.items()})
+    return cached(session, "queues.event_leaders", None, load, copy_result=False)
+
+
+def owner_ids(session, queue):
+    if not queue:
+        return ()
+    if queue.scope_kind in ("event", "subevent"):
+        leaders = event_owner_map(session).get((queue.scope_kind, queue.scope_id))
+        if leaders:
+            return leaders
+    return (queue.owner_user_id,) if queue.owner_user_id else ()
+
+
+def owner_available(session, queue):
+    from task_queues import base_read
     from access import all_queue_reader
-    from service_account import refused
+    if queue.key in ("WEBSUPPORT", "ACHIEVEMENTS"):
+        from support import is_staff, is_support_queue
+        if is_support_queue(session, queue):
+            return _eligible(session, queue.owner_user_id) and is_staff(session, queue.owner_user_id)
+    return any(_eligible(session, uid) and (all_queue_reader(uid) or base_read(uid, queue))
+               for uid in owner_ids(session, queue))
 
-    uid = queue.owner_user_id if user_id is None else user_id
-    return bool(uid and active(session, uid) and not refused(session, uid)
-                and (all_queue_reader(uid) or base_read(uid, queue)))
+
+def support_owner(session):
+    """Support staffing is configurable, ownership of both inboxes follows IT."""
+    from access import IT_BLOCK
+    from block_lifecycle import is_archived
+    block = session.get(BlockORM, IT_BLOCK)
+    if block and not is_archived(session, IT_BLOCK) and _eligible(session, block.master_user_id):
+        return block.master_user_id, "it_master"
+    leadership = session.get(LeadershipORM, 1)
+    if leadership and _eligible(session, leadership.chair_user_id):
+        return leadership.chair_user_id, "chair"
+    return None
 
 
-def _successor(session, queue):
-    candidates = []
+def _successor(session, queue, event_leaders=None):
+    if queue.key in ("WEBSUPPORT", "ACHIEVEMENTS"):
+        from support import is_support_queue
+        if is_support_queue(session, queue):
+            return support_owner(session)
     if queue.scope_kind == "block":
         block = session.get(BlockORM, queue.scope_id)
-        if block and block.master_user_id:
-            candidates.append((block.master_user_id, "block_master"))
-    # is_hr is the configured identity; no matching by title, name or legacy flags.
+        if block and _eligible(session, block.master_user_id):
+            return block.master_user_id, "block_master"
+    elif queue.scope_kind in ("event", "subevent"):
+        if event_leaders is None:
+            event_leaders = event_owner_map(session)
+        leaders = event_leaders.get((queue.scope_kind, queue.scope_id))
+        if leaders:
+            return leaders[0], queue.scope_kind + "_leader"
+    elif queue.scope_kind == "chair":
+        leadership = session.get(LeadershipORM, 1)
+        if leadership and _eligible(session, leadership.chair_user_id):
+            return leadership.chair_user_id, "chair"
+    elif _eligible(session, queue.owner_user_id):
+        return queue.owner_user_id, "independent"
+
     from block_lifecycle import archived_identities
     archived = archived_identities(session)
     for block in session.query(BlockORM).filter_by(is_hr=True).order_by(BlockORM.name):
-        if block.master_user_id and block.name not in archived:
-            candidates.append((block.master_user_id, "hr_master"))
+        if block.name not in archived and _eligible(session, block.master_user_id):
+            return block.master_user_id, "hr_master"
     leadership = session.get(LeadershipORM, 1)
-    if leadership and leadership.chair_user_id:
-        candidates.append((leadership.chair_user_id, "chair"))
-    seen = set()
-    for uid, tier in candidates:
-        if uid not in seen and owner_available(session, queue, uid):
-            return uid, tier
-        seen.add(uid)
+    if leadership and _eligible(session, leadership.chair_user_id):
+        return leadership.chair_user_id, "chair"
     return None
+
+
+def initial_owner(session, kind, scope_id):
+    candidate = _successor(session, TaskQueueORM(scope_kind=kind, scope_id=scope_id))
+    return candidate[0] if candidate else None
 
 
 def _record_transfer(session, queue, previous, successor, tier):
@@ -107,11 +167,9 @@ def _record_transfer(session, queue, previous, successor, tier):
 def _concerned(session, scope):
     """Which queues a scoped recheck visits, or None for all of them.
 
-    A queue's decision depends only on its owner's access and, when the owner is
-    unavailable, on its successor candidates (its block's master, HR masters, the
-    chair). So the queues owned by affected users, the changed queues, the queues of
-    changed scopes and of blocks an affected user masters are rechecked; an affected
-    HR master or chair (a candidate for every queue) rechecks all.
+    Follow changes to team principals even if the previous owner can still read
+    the team. Changes to a global fallback (HR master or chair) concern all
+    queues. The two support queues share staff across scopes.
     """
     if scope is None or scope["full"]:
         return None
@@ -124,6 +182,13 @@ def _concerned(session, scope):
     scopes = set(scope["scopes"])
     if users:
         scopes |= {("block", name) for name, in session.query(BlockORM.name).filter(BlockORM.master_user_id.in_(sorted(users)))}
+        scopes.update(session.query(RoleAssignmentORM.scope_kind, RoleAssignmentORM.scope_id).filter(
+            RoleAssignmentORM.user_id.in_(users),
+            RoleAssignmentORM.role.in_(("event_leader", "subevent_leader")),
+        ).all())
+    # The ideas queue and the helpdesk can live in different blocks but share staff.
+    if users or scopes:
+        scope["queues"].update(qid for qid, in session.query(SupportConfigORM.queue_id) if qid)
     return users, set(scope["queues"]), scopes
 
 
@@ -142,18 +207,27 @@ def reconcile(session, scope=None):
             session.flush()
             session.expire_all()  # include ORM bulk commands using synchronize_session=False
             concerned = _concerned(session, scope)
+            event_leaders = None
+            pending = {}
+            for request in session.query(TaskQueueRequestORM).filter_by(status="pending"):
+                pending.setdefault(request.queue_id, []).append(request)
             for queue in session.query(TaskQueueORM).order_by(TaskQueueORM.queue_id):
                 if concerned is not None and not (queue.owner_user_id in concerned[0] or queue.queue_id in concerned[1]
                                                   or (queue.scope_kind, queue.scope_id) in concerned[2]):
                     continue
-                if owner_available(session, queue):
+                if queue.scope_kind in ("event", "subevent") and event_leaders is None:
+                    event_leaders = event_owner_map(session)
+                uid, tier = _successor(session, queue, event_leaders) or (None, "unavailable")
+                if queue.queue_id in pending:
+                    # Becoming a co-owner also closes a request when the first
+                    # principal has not changed. Never turn it into a lasting grant.
+                    from task_queues import _cancel_request, now
+                    owners = (event_leaders or {}).get((queue.scope_kind, queue.scope_id), (uid,))
+                    for request in pending[queue.queue_id]:
+                        if request.user_id in owners:
+                            _cancel_request(request, now(), None)
+                if uid == queue.owner_user_id:
                     continue
-                successor = _successor(session, queue)
-                if successor is None:
-                    # Keep the unavailable historic owner, not an arbitrary deputy.
-                    # A later real leader change can recover this same queue.
-                    continue
-                uid, tier = successor
                 previous = queue.owner_user_id
                 queue.owner_user_id = uid
                 queue.revision = (queue.revision or 1) + 1
@@ -275,6 +349,8 @@ def _note(session, obj, state):
     if isinstance(obj, UserORM):
         users.update(_values(obj, "user_id"))
     elif isinstance(obj, BlockORM):
+        if obj.is_hr and _changed(obj, "master_user_id"):
+            scope["full"] = True
         # A new, removed or renamed block or a changed HR flag moves the HR roles
         # and every member's scope: recheck all.
         if state != "dirty" or _changed(obj, "name") or _changed(obj, "is_hr"):

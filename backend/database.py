@@ -565,6 +565,8 @@ class AssignmentORM(Base):
     hours = Column(Float, nullable=True)
     evaluation = Column(Float, nullable=True)
     effective_completed_at = Column(String, nullable=True)
+    # NULL denotes pre-migration dates or assignments without a recorded completion.
+    completion_overridden = Column(Boolean, nullable=True)
     review_note = Column(Text, nullable=True)
     accounting_comment = Column(Text, nullable=True)
     assignee_unavailable_reason = Column(String, nullable=True)  # "left_scope" | "archived"
@@ -586,7 +588,7 @@ def _advance_inputs_revision(session, _context, _instances):
     for obj in session.dirty:
         if isinstance(obj, AssignmentORM) and obj.assignment_id not in session.info.get("manual_inputs_revision",set()) and any(
             sa_inspect(obj).attrs[name].history.has_changes()
-            for name in (*ASSESSMENT_INPUTS, "status", "accounting_comment")
+            for name in (*ASSESSMENT_INPUTS, "completion_overridden", "status", "accounting_comment")
         ):
             obj.inputs_revision = (obj.inputs_revision or 1) + 1
 
@@ -607,6 +609,7 @@ class CommentORM(Base):
     __tablename__ = "task_comments"
 
     comment_id = Column(String, primary_key=True)
+    revision = Column(Integer, nullable=False, default=1, server_default="1")
     task_id = Column(String, ForeignKey("tasks.task_id"), nullable=False, index=True)
     author_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
     content_json = Column(Text, nullable=False, default='{"format":"markdown","body":""}')
@@ -797,7 +800,9 @@ import service_account_models
 import pgas_pilot_models
 
 ACHIEVEMENT_PILOT = os.getenv("ACHIEVEMENT_PILOT") == "1"
-if ACHIEVEMENT_PILOT:
+# Keep an existing collection registered for account cleanup even after the
+# pilot is switched off. Disabled fresh installations still create no table.
+if ACHIEVEMENT_PILOT or sa_inspect(engine).has_table("achievement_pilot"):
     from sqlalchemy import JSON
 
     class AchievementPilotORM(Base):
@@ -982,6 +987,20 @@ def _ensure_sqlite_comment_deletion_columns() -> None:
 _ensure_sqlite_comment_deletion_columns()
 
 
+def _ensure_sqlite_comment_revisions() -> None:
+    """Keep legacy text and the known source of each pending mention intact."""
+    with engine.begin() as connection:
+        comments = {row[1] for row in connection.execute(text("PRAGMA table_info(task_comments)"))}
+        if comments and "revision" not in comments:
+            connection.execute(text("ALTER TABLE task_comments ADD COLUMN revision INTEGER NOT NULL DEFAULT 1"))
+        requests = {row[1] for row in connection.execute(text("PRAGMA table_info(task_mention_requests)"))}
+        if requests and "source_comment_ids_json" not in requests:
+            connection.execute(text("ALTER TABLE task_mention_requests ADD COLUMN source_comment_ids_json TEXT"))
+
+
+_ensure_sqlite_comment_revisions()
+
+
 def _ensure_sqlite_request_key_columns() -> None:
     """GL-07: existing tasks and comments get no key (NULL); only new creates carry one."""
     with engine.begin() as connection:
@@ -1036,6 +1055,14 @@ def _roster_candidate(session, uid):
     if u.banned or getattr(u, "account_state", "active") != "active":
         raise Conflict(f"User {uid} must be active and approved", "inactive_user", user_id=uid)
     return u
+
+
+def _leadership_candidate(session, uid):
+    user = _roster_candidate(session, uid)
+    contact = session.get(ContactInfoORM, uid)
+    if not contact or not contact.in_profcom:
+        raise Conflict("Leadership requires Profkom membership", "profcom_membership_required")
+    return user
 
 
 def moscow_year(timestamp: str) -> int:
@@ -1659,6 +1686,8 @@ def _ensure_sqlite_assignment_columns() -> None:
             conn.execute(text("ALTER TABLE assignments ADD COLUMN inputs_revision INTEGER NOT NULL DEFAULT 1"))
         if "accounting_comment" not in columns:
             conn.execute(text("ALTER TABLE assignments ADD COLUMN accounting_comment TEXT"))
+        if "completion_overridden" not in columns:
+            conn.execute(text("ALTER TABLE assignments ADD COLUMN completion_overridden BOOLEAN"))
 
 
 _ensure_sqlite_assignment_columns()
@@ -2242,7 +2271,7 @@ def _task_caps(t: TaskORM, uid: int, table: dict, facts=None) -> list[str]:
             if not (
                 (t.scope_kind == "queue" or administrative)
                 and action
-                in {"task.inputs.view", "task.inputs.edit", "task.review", "task.add_assignment"}
+                in {"task.inputs.view", "task.inputs.edit", "task.dates.edit", "task.review", "task.add_assignment"}
             )
             and (
                 can_edit_public(session, t, uid, facts=facts)
@@ -2267,6 +2296,7 @@ def _task_orm_to_dc(session: Session, t: TaskORM, current_user_id: Optional[int]
             "view_assessment_inputs": "task.inputs.view",
             "edit_task": "task.edit",
             "edit_assessment_inputs": "task.inputs.edit",
+            "edit_assessment_dates": "task.dates.edit",
             "view_unresolved_assignments": "task.review",
         }, facts=facts)
     desc_body = ""
@@ -2319,6 +2349,7 @@ def _comment_orm_to_dc(session: Session, c: CommentORM, current_user_id: Optiona
 
     return CommentDC(
         comment_id=c.comment_id,
+        revision=c.revision,
         task_id=c.task_id,
         author=author_ref,
         content=RichTextDC(format="markdown", body=content_body),
@@ -2531,6 +2562,7 @@ def _recalculate_assignment_contribution(session: Session, a: AssignmentORM, t: 
                 eff_comp = last_sub.submitted_at if last_sub else None
             if eff_comp and record_completion:
                 a.effective_completed_at = eff_comp
+                a.completion_overridden = False
         from season_formula import season_rules
         from task_completion import kkr_issue_date
         rules, version = season_rules(session, t.season_id)
@@ -2684,21 +2716,21 @@ def _recalculate_merit_contribution(session: Session, m: MeritORM):
             session.delete(c)
 
 
-class _SeasonSummaryData:
+class _SeasonBonusInputs:
     """One explicit projection's inputs, valid only during this service call.
 
     Mark writes cannot use the read-only UOW memo. These materialized identities
     and facts avoid repeated negative PK/ACL queries without a reusable cache.
     Authorization still runs against the central task policy after calculation.
     """
-    def __init__(self, session, season_id):
+    def __init__(self, session, season_id, *, users=None, contributions=None):
         from collections import defaultdict
-        from domain_models import AccountArchiveORM, BlockMetaORM, MembershipORM, ParticipationORM, KkrControlEpicORM
+        from domain_models import AccountArchiveORM, BlockMetaORM, MembershipORM
         from directory import avatar_urls
         self.session=session
         self.season=session.get(SeasonORM,season_id)
         from service_account import visible
-        self.users=session.query(UserORM).options(joinedload(UserORM.contact)).filter(visible()).all()
+        self.users = users if users is not None else session.query(UserORM).options(joinedload(UserORM.contact)).filter(visible()).all()
         self.users_by_id={user.user_id:user for user in self.users}
         avatars=avatar_urls(session,self.users)
         self.refs={user.user_id:_user_ref_with_avatar(user,avatars[user.user_id]) for user in self.users}
@@ -2714,26 +2746,29 @@ class _SeasonSummaryData:
         self.master_users.update(block.master_user_id for block in self.blocks if block.master_user_id is not None)
         self.memberships=defaultdict(list)
         for row in session.query(MembershipORM):self.memberships[row.block_id].append(row)
-        self.contributions=session.query(ContributionORM).filter_by(season_id=season_id).all()
-        self.by_user=defaultdict(list);self.by_participant=defaultdict(list);self.by_source=defaultdict(list)
+        self.contributions = contributions if contributions is not None else session.query(ContributionORM).filter_by(season_id=season_id).all()
+        self.by_source = defaultdict(list)
         for row in self.contributions:
-            self.by_user[row.user_id].append(row);self.by_participant[row.participant_id].append(row)
-            self.by_source[(row.source_kind,row.source_id)].append(row)
-        self.accounting_task_ids=session.query(TaskORM.task_id).filter(TaskORM.season_id==season_id,
-            TaskORM.scope_kind.in_(("block","subevent","event","chair")),
-            ~TaskORM.task_id.in_(session.query(KkrControlEpicORM.task_id)))
-        self.assigned_users={uid for (uid,) in session.query(AssignmentORM.assignee_user_id).filter(AssignmentORM.task_id.in_(self.accounting_task_ids)).distinct()}
-        self.evaluated_counts=dict(session.query(AssignmentORM.assignee_user_id,func.count()).filter(
-            AssignmentORM.task_id.in_(self.accounting_task_ids),AssignmentORM.status.in_(["accepted","not_completed"]),
-            AssignmentORM.evaluation.isnot(None)).group_by(AssignmentORM.assignee_user_id))
-        archived_ids={self.participant_id(user.user_id) for user in self.users if user.banned or user.account_state!="active"}
-        self.participation=defaultdict(list)
-        if archived_ids:
-            from sqlalchemy import or_
-            predicate=ParticipationORM.participant_id.in_([identity for identity in archived_ids if identity is not None])
-            if None in archived_ids:predicate=or_(predicate,ParticipationORM.participant_id.is_(None))
-            for row in session.query(ParticipationORM).filter(predicate):
-                self.participation[row.participant_id].append(row)
+            self.by_source[(row.source_kind, row.source_id)].append(row)
+
+    def current_contributions(self):
+        """Raw credits for an unapproved season. Replace any recorded bonuses in memory.
+
+        Compute the full team basis before filtering by participant or source.
+        Both consumers apply the season coefficient to each resulting credit.
+        """
+        from leadership_bonuses import BONUSES, season_bonuses
+        season_id = self.season.season_id
+        masters = _calculate_master_bonuses_for_session(self.session, season_id, prepared=self)
+        extra, _ = season_bonuses(self.session, season_id, masters, self.contributions)
+        yield from (row for row in self.contributions if row.source_kind not in BONUSES)
+        for master in masters:
+            if master.recipient_participant_id and master.amount > 0:
+                yield ContributionORM(
+                    season_id=season_id, participant_id=master.recipient_participant_id,
+                    source_kind="master_bonus", source_id=master.block_id, score=master.amount,
+                )
+        yield from extra
 
     def participant_id(self, uid):
         if not isinstance(uid,int):return accounting_participant_id(uid,self.session)
@@ -2750,6 +2785,31 @@ class _SeasonSummaryData:
         ref=self.refs.get(uid)
         if ref is None:return _user_to_ref_dc(self.user(uid))
         return replace(ref)
+
+
+class _SeasonSummaryData(_SeasonBonusInputs):
+    def __init__(self, session, season_id):
+        from collections import defaultdict
+        from domain_models import ParticipationORM, KkrControlEpicORM
+        super().__init__(session, season_id)
+        self.by_user = defaultdict(list)
+        for row in self.contributions:
+            self.by_user[row.user_id].append(row)
+        self.accounting_task_ids=session.query(TaskORM.task_id).filter(TaskORM.season_id==season_id,
+            TaskORM.scope_kind.in_(("block","subevent","event","chair")),
+            ~TaskORM.task_id.in_(session.query(KkrControlEpicORM.task_id)))
+        self.assigned_users={uid for (uid,) in session.query(AssignmentORM.assignee_user_id).filter(AssignmentORM.task_id.in_(self.accounting_task_ids)).distinct()}
+        self.evaluated_counts=dict(session.query(AssignmentORM.assignee_user_id,func.count()).filter(
+            AssignmentORM.task_id.in_(self.accounting_task_ids),AssignmentORM.status.in_(["accepted","not_completed"]),
+            AssignmentORM.evaluation.isnot(None)).group_by(AssignmentORM.assignee_user_id))
+        archived_ids={self.participant_id(user.user_id) for user in self.users if user.banned or user.account_state!="active"}
+        self.participation=defaultdict(list)
+        if archived_ids:
+            from sqlalchemy import or_
+            predicate=ParticipationORM.participant_id.in_([identity for identity in archived_ids if identity is not None])
+            if None in archived_ids:predicate=or_(predicate,ParticipationORM.participant_id.is_(None))
+            for row in session.query(ParticipationORM).filter(predicate):
+                self.participation[row.participant_id].append(row)
 
     def ensure_block_meta(self, name):
         meta=self.block_meta.get(name)
@@ -2998,19 +3058,10 @@ def _calculate_season_summary_for_session(session: Session, season_id: str, is_a
         except Exception:
             curr_decisions[dr.user_id] = []
 
-    from leadership_bonuses import BONUSES, season_bonuses
-    if not is_approved:
-        masters = _calculate_master_bonuses_for_session(session, season_id, prepared=prepared)
-        extra, _ = season_bonuses(session, season_id, masters, prepared.contributions)
-        for pid, credits in prepared.by_participant.items():
-            prepared.by_participant[pid] = [c for c in credits if c.source_kind not in BONUSES]
-        for master in masters:
-            if master.recipient_participant_id and master.amount > 0:
-                prepared.by_participant[master.recipient_participant_id].append(ContributionORM(
-                    source_kind="master_bonus", source_id=master.block_id, score=master.amount,
-                ))
-        for credit in extra:
-            prepared.by_participant[credit.participant_id].append(credit)
+    from collections import defaultdict
+    by_participant = defaultdict(list)
+    for credit in prepared.contributions if is_approved else prepared.current_contributions():
+        by_participant[credit.participant_id].append(credit)
     rows: list[SummaryRowDC] = []
     for u in included_users:
         participant_id = prepared.participant_id(u.user_id)
@@ -3024,7 +3075,7 @@ def _calculate_season_summary_for_session(session: Session, season_id: str, is_a
 
         from season_summaries import totals
         source_scores = [SummaryRowSourceScoreDC(**x) for x in totals(
-            session, season_id, participant_id, contributions=prepared.by_participant[participant_id]
+            session, season_id, participant_id, contributions=by_participant[participant_id]
         )]
         total_score = math.fsum(source.score for source in source_scores)
 
@@ -3239,13 +3290,33 @@ class Database:
 
     # --- Sync Helpers ---
 
-    def _sync_blocks_for_user(self, session: Session, user_id: int, new_blocks_raw: str) -> str:
+    @staticmethod
+    def _check_departing_deputies(session, block_name, removed):
+        # Both legacy roster writers must keep a serving deputy in the block.
+        if removed and session.query(RoleAssignmentORM).filter_by(
+            scope_kind="block", scope_id=block_name, role="deputy_master"
+        ).filter(RoleAssignmentORM.user_id.in_(removed)).first():
+            raise Conflict("Remove the deputy appointment first", "active_block_leader")
+
+    def _sync_blocks_for_user(self, session: Session, user_id: int, new_blocks_raw: str, *, revoke_all=False) -> str:
         u = session.get(UserORM, user_id)
         c = session.get(ContactInfoORM, user_id)
         if not u and not c:
             return new_blocks_raw
 
         old_blocks = set(_parse_blocks(u.blocks if u else (c.blocks if c else "")))
+        if revoke_all:
+            # Archived rosters can still grant task and guide access even when
+            # users.blocks is empty. Closed Membership rows retain the history.
+            if new_blocks_raw:
+                raise InvalidInput("Cannot assign blocks while revoking all access")
+            for name, roster in session.query(BlockORM.name, BlockORM.arr_of_human):
+                try:
+                    roster_ids = json.loads(roster or "[]")
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(roster_ids, list) and user_id in roster_ids:
+                    old_blocks.add(name)
         from block_lifecycle import archived_identities
         archived = archived_identities(session)
         available_blocks = {b.name for b in session.query(BlockORM.name).all() if b.name not in archived}
@@ -3270,7 +3341,8 @@ class Database:
                     b_orm.cnt_of_human = len(user_ids)
 
         for b_name in removed:
-            if b_name in archived: continue  # frozen historical roster, not current membership
+            if b_name in archived and not revoke_all: continue
+            self._check_departing_deputies(session, b_name, [user_id])
             b_orm = session.get(BlockORM, b_name)
             if b_orm:
                 try:
@@ -3278,7 +3350,7 @@ class Database:
                 except json.JSONDecodeError:
                     user_ids = []
                 if user_id in user_ids:
-                    user_ids.remove(user_id)
+                    user_ids = [uid for uid in user_ids if uid != user_id]
                     b_orm.arr_of_human = json.dumps(user_ids)
                     b_orm.cnt_of_human = len(user_ids)
 
@@ -3315,6 +3387,7 @@ class Database:
         
         added = new_user_ids_set - old_user_ids
         removed = old_user_ids - new_user_ids_set
+        self._check_departing_deputies(session, block_name, removed)
         
         for u_id in added:
             u = session.get(UserORM, u_id)
@@ -4051,7 +4124,7 @@ class Database:
             if expected_revision is not None and row.revision != expected_revision:
                 raise revision_conflict()
 
-            new_chair = _roster_candidate(session, new_chair_user_id)
+            new_chair = _leadership_candidate(session, new_chair_user_id)
 
             if row.chair_user_id == new_chair_user_id:
                 raise Conflict("User is already the chair", "already_chair")
@@ -4098,6 +4171,11 @@ class Database:
                     dep.admin = has_block
                 delete_user_credentials(session, dep_id)
 
+            # A successor may still be logged in on an unintended device. Require
+            # fresh sign-in everywhere before any session can exercise chair rights.
+            if new_chair_user_id not in former_deputy_ids:
+                delete_user_credentials(session, new_chair_user_id)
+            new_chair.session_version += 1
             new_chair.super_user = True
             new_chair.admin = True
             from notifications import emit
@@ -4124,7 +4202,7 @@ class Database:
                 raise InvalidInput("Chair cannot be appointed as deputy", "self_deputy")
 
             for uid in deputy_user_ids:
-                u = _roster_candidate(session, uid)
+                _leadership_candidate(session, uid)
 
             try:
                 old_deputy_ids = set(json.loads(row.deputies_json or "[]"))
@@ -4336,37 +4414,75 @@ class Database:
                 raise NotFound("Season not found")
             from validation import timestamp
             from participation import dt
-            if row.state=="closed":raise season_closed("Conflict: closed season dates are immutable")
-            if (starts_at is not None or ends_at is not None) and (not reason or not reason.strip()):raise InvalidInput("Reason is required")
+            if row.state == "closed":
+                raise season_closed("Closed season parameters are immutable")
+            if not reason or not reason.strip():
+                raise InvalidInput("Reason is required")
             starts_at=timestamp(starts_at) if starts_at is not None else None
             ends_at=timestamp(ends_at) if ends_at is not None else None
             if dt(starts_at or row.starts_at)>=dt(ends_at or row.ends_at):raise InvalidInput("Season must have positive duration")
             from domain_models import KkrControlEpicORM
             controls={r.task_id for r in session.query(KkrControlEpicORM).filter_by(season_id=season_id)}
-            # Only an earlier end can leave saved work outside the season. Undated tasks and
-            # the managed KKR control epics (their deadline follows the season end) never block it.
-            shortened=ends_at is not None and dt(ends_at)<dt(row.ends_at)
+            # Tasks and events may start before the season. Merits must fit both bounds.
+            # Managed KKR control deadlines follow the season end below.
+            from validation import season_limit
+            shortened = ends_at is not None and season_limit(ends_at) < season_limit(row.ends_at)
             if shortened:
-                for task in session.query(TaskORM).filter_by(season_id=season_id):
-                    if task.task_id not in controls and task.deadline_at and dt(task.deadline_at)>dt(ends_at):
-                        raise InvalidInput("Cannot shorten season before task deadline","season_shorter_than_tasks",subject=task.title)
+                limit = season_limit(ends_at)
+                tasks = (
+                    session.query(
+                        TaskORM.task_id, TaskORM.title, TaskORM.deadline_at, TaskTrackerORM.starts_at
+                    )
+                    .outerjoin(TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id)
+                    .filter(TaskORM.season_id == season_id)
+                )
+                for task in tasks:
+                    if task.starts_at and dt(task.starts_at) > limit:
+                        raise InvalidInput(
+                            "Cannot shorten season before task start",
+                            "season_shorter_than_tasks",
+                            subject=task.title,
+                        )
+                    if (
+                        task.task_id not in controls
+                        and task.deadline_at
+                        and dt(task.deadline_at) > limit
+                    ):
+                        raise InvalidInput(
+                            "Cannot shorten season before task deadline",
+                            "season_shorter_than_tasks",
+                            subject=task.title,
+                        )
+            if shortened or (starts_at is not None and dt(starts_at) > dt(row.starts_at)):
+                from merit_rules import validate_saved_dates
                 for merit in session.query(MeritORM).filter_by(season_id=season_id):
-                    if merit.deadline_at and dt(merit.deadline_at)>dt(ends_at):
-                        raise InvalidInput("Cannot shorten season before merit deadline","season_shorter_than_tasks",subject=merit.title)
+                    validate_saved_dates(merit, starts_at or row.starts_at, ends_at or row.ends_at)
             if row.revision != expected_revision:
                 raise revision_conflict()
-            session.info["history_reason"] = reason
+            session.info["history_reason"] = reason.strip()
             if title is not None:
                 row.title = title
             if starts_at is not None:
                 row.starts_at = starts_at
             if ends_at is not None:
                 evs = session.query(EventORM).filter(EventORM.season_id == season_id).all() if shortened else []
-                for ev in evs:
-                    if ev.starts_at and dt(ev.starts_at) > dt(ends_at):
-                        raise InvalidInput("Cannot shorten season before event start", "season_shorter_than_tasks", subject=ev.title)
-                    if ev.ends_at and dt(ev.ends_at) > dt(ends_at):
-                        raise InvalidInput(f"Cannot shorten season ends_at before event '{ev.title}' deadline ({ev.ends_at})", "season_shorter_than_tasks", subject=ev.title)
+                if evs:
+                    from event_rules import event_after_end, subevent_after_end
+
+                    subject = event_after_end(session, evs, ends_at)
+                    if subject is not None:
+                        raise InvalidInput(
+                            "Cannot shorten season before event dates",
+                            "season_shorter_than_tasks",
+                            subject=subject,
+                        )
+                    subject = subevent_after_end(session, [ev.event_id for ev in evs], ends_at)
+                    if subject is not None:
+                        raise InvalidInput(
+                            "Cannot shorten season before subevent dates",
+                            "season_shorter_than_tasks",
+                            subject=subject,
+                        )
                 if dt(ends_at) != dt(row.ends_at):
                     # Control epics stay open until the season end; move them in the same unit.
                     for task in session.query(TaskORM).filter(TaskORM.task_id.in_(controls)) if controls else ():
@@ -4521,6 +4637,8 @@ class Database:
             from report_access import freeze_editors
             freeze_editors(session,season_id)
 
+            from event_workspace import close_season_events
+            close_season_events(session, season_id, actor_id.get(), now_iso)
             row.state = "closed"
             if row.is_current:
                 row.is_current = False
@@ -5022,10 +5140,18 @@ class Database:
             season = session.get(SeasonORM, ev.season_id)
             if season and season.state in ("summarizing", "closed"):
                 raise Conflict(f"Cannot create subevent in {season.state} season")
+            from event_rules import series_already_used
+            from access import actor_id, require_event_write
+            require_event_write(actor_id.get(), "event", event_id)
             if report_series_id:
                 rs = session.get(ReportSeriesORM, report_series_id)
                 if not rs or rs.owner_kind != "subevent" or rs.parent_series_id != ev.report_series_id:
                     raise InvalidInput("Invalid report_series_id for subevent: must be child series of parent event")
+                # The write transaction holds BEGIN IMMEDIATE through queue creation.
+                if session.query(SubeventORM.subevent_id).filter_by(
+                    event_id=event_id, report_series_id=report_series_id
+                ).first():
+                    raise series_already_used()
             else:
                 rs = ReportSeriesORM(
                     series_id=str(uuid.uuid4()),
@@ -5115,8 +5241,13 @@ class Database:
             if target_season.state not in ("planned", "open"):
                 raise Conflict(f"Cannot copy event to season with state '{target_season.state}'")
 
-            from event_rules import dates
+            from event_rules import dates, series_already_used
             starts_at,ends_at=dates(target_season,starts_at,ends_at)
+            subs = session.query(SubeventORM).filter_by(event_id=source_event_id).all()
+            # Do not propagate a legacy collision or silently split report history.
+            series_ids = [s.report_series_id for s in subs if s.report_series_id]
+            if len(series_ids) != len(set(series_ids)):
+                raise series_already_used()
             new_ev = EventORM(
                 event_id=str(uuid.uuid4()),
                 season_id=target_season_id,
@@ -5130,7 +5261,6 @@ class Database:
             session.add(new_ev)
             session.flush()
 
-            subs = session.query(SubeventORM).filter(SubeventORM.event_id == source_event_id).all()
             from task_queues import default_queue, now
             new_sub_dcs = []
             for s in subs:
@@ -5266,13 +5396,7 @@ class Database:
             sub.revision += 1
             from participation import record_roster
             record_roster(session,"subevent",subevent_id)
-            queue = session.query(TaskQueueORM).filter_by(scope_kind="subevent",scope_id=subevent_id,is_default=True,deleted_at=None).one_or_none()
-            if queue and queue.owner_user_id not in user_ids:
-                from task_queues import _default_owner
-                owner = _default_owner(session,"subevent",subevent_id)
-                if queue.owner_user_id != owner:
-                    queue.owner_user_id = owner
-                    queue.revision += 1
+            # queue_ownership reconciles every team queue together at the outer commit.
             session.commit()
             return _subevent_orm_to_dc(session, sub)
 
@@ -5325,6 +5449,9 @@ class Database:
             if not b:
                 raise NotFound(f"Block '{block_name}' not found")
             _roster_candidate(session, user_id)
+            contact = session.get(ContactInfoORM, user_id)
+            if not contact or not contact.in_profcom:
+                raise Conflict("Only a Profkom member can lead a block", "profcom_membership_required")
 
             old_a = session.query(RoleAssignmentORM).filter(
                 RoleAssignmentORM.scope_kind == "block",
@@ -5342,11 +5469,8 @@ class Database:
                 session.flush()
 
             b.master_user_id = user_id
-            c = session.get(ContactInfoORM, user_id)
-            display_name = ""
-            if c:
-                parts = [c.surname, c.name, c.patronymic]
-                display_name = " ".join([p for p in parts if p]).strip() or c.kkr_name
+            parts = [contact.surname, contact.name, contact.patronymic]
+            display_name = " ".join(p for p in parts if p).strip() or contact.kkr_name
             b.master = display_name or f"User #{user_id}"
 
             if not old_a or old_a.user_id != user_id:
@@ -5386,7 +5510,11 @@ class Database:
             if assignment.user_id in deputy_user_ids:
                 raise InvalidInput("Leader cannot be appointed as own deputy", "self_deputy")
             for uid in deputy_user_ids:
-                u = _roster_candidate(session, uid)
+                _roster_candidate(session, uid)
+                if assignment.role == "master" and not self.is_block_member(uid, assignment.scope_id):
+                    raise Conflict(
+                        "The deputy must join this block first", "block_membership_required"
+                    )
 
             existing = session.query(RoleAssignmentORM).filter(
                 RoleAssignmentORM.principal_assignment_id == role_assignment_id
@@ -5456,6 +5584,7 @@ class Database:
         starts_at: str,
         join_url: str,
         expected_revision: Optional[int] = None,
+        expected_meeting_id: Optional[str] = None,
     ) -> MeetingDC:
         with self._session() as session:
             event=session.get(EventORM,owner_id) if owner_kind=="event" else session.get(EventORM,session.get(SubeventORM,owner_id).event_id) if session.get(SubeventORM,owner_id) else None
@@ -5471,7 +5600,8 @@ class Database:
                 MeetingORM.owner_id == owner_id,
             ).first()
             if row:
-                if expected_revision is None or row.revision != expected_revision:
+                # A replacement announcement starts at revision 1 again.
+                if row.meeting_id != expected_meeting_id or row.revision != expected_revision:
                     raise revision_conflict()
                 if (row.title,row.starts_at,row.join_url)==(title,starts_at,join_url):return _meeting_orm_to_dc(row)
                 row.title = title
@@ -5479,7 +5609,8 @@ class Database:
                 row.join_url = join_url
                 row.revision += 1
             else:
-                if expected_revision is not None:raise Conflict("Conflict: meeting was deleted")
+                if expected_revision is not None or expected_meeting_id is not None:
+                    raise revision_conflict()
                 row = MeetingORM(
                     meeting_id=str(uuid.uuid4()),
                     owner_kind=owner_kind,
@@ -5496,20 +5627,16 @@ class Database:
             session.commit()
             return _meeting_orm_to_dc(row)
 
-    def delete_meeting(self, owner_kind: str, owner_id: str, expected_revision: Optional[int] = None) -> bool:
+    def delete_meeting(self, owner_kind: str, owner_id: str, expected_revision: int, expected_meeting_id: str) -> bool:
         with self._session() as session:
             event=session.get(EventORM,owner_id) if owner_kind=="event" else session.get(EventORM,session.get(SubeventORM,owner_id).event_id) if session.get(SubeventORM,owner_id) else None
             if not event:raise NotFound("Meeting owner not found")
             if session.get(SeasonORM,event.season_id).state=="closed":raise season_closed("Conflict: closed meetings are not available")
-            if expected_revision is not None:
-                # The confirmed announcement must still be the current one; an absent one is already removed.
-                row = session.query(MeetingORM).filter(MeetingORM.owner_kind == owner_kind, MeetingORM.owner_id == owner_id).first()
-                if row is not None and row.revision != expected_revision:
-                    raise revision_conflict()
-            deleted = session.query(MeetingORM).filter(
-                MeetingORM.owner_kind == owner_kind,
-                MeetingORM.owner_id == owner_id,
-            ).delete()
+            current = session.query(MeetingORM).filter_by(owner_kind=owner_kind, owner_id=owner_id)
+            deleted = current.filter_by(meeting_id=expected_meeting_id, revision=expected_revision).delete()
+            # Repeating a removal is harmless, unless another announcement now occupies the slot.
+            if not deleted and current.first() is not None:
+                raise revision_conflict()
             session.commit()
             return deleted > 0
 
@@ -5801,6 +5928,9 @@ class Database:
             if queue.key == "KKR":
                 raise Conflict("Accounting control queue is managed automatically", "control_epic_managed")
             if not can_read(session,queue,created_by_user_id):raise Forbidden("Queue access is required")
+            from support import is_support_queue
+            if is_support_queue(session, queue):
+                raise Forbidden("Support tickets must be created through the feedback forms")
             if queue.scope_kind!=scope_kind or queue.scope_id!=scope_id:raise InvalidInput("Queue scope mismatch")
             validate_parent(session,None,season_id,parent_task_id,created_by_user_id)
 
@@ -5825,14 +5955,13 @@ class Database:
                     raise Forbidden("Recording past tasks is unavailable", "task_backdating_disabled")
                 dates = planning or {}
                 start = task_time(dates.get("starts_at"), all_day=bool(dates.get("starts_all_day")))
-                if not deadline_at or dt(deadline_at) >= current or (start and dt(start) > dt(deadline_at)):
-                    raise InvalidInput("Past work requires a past deadline after any recorded assignment", "invalid_historical_dates")
+                if not start or not deadline_at or dt(deadline_at) >= current or dt(start) > dt(deadline_at):
+                    raise InvalidInput("Past work requires a start and a past deadline on or after it", "invalid_historical_dates")
                 if season is not None and dt(deadline_at) < dt(season.starts_at):
                     raise InvalidInput("Past deadline must fall within the selected season", "invalid_historical_dates")
-                if start and season is not None and dt(start) < dt(season.starts_at):
+                if season is not None and dt(start) < dt(season.starts_at):
                     raise InvalidInput("Past assignment must fall within the selected season", "invalid_historical_dates")
-                assigned_at = start or now_str
-                validation_start = start or deadline_at
+                assigned_at = validation_start = start
             if deadline_at is not None:
                 period(validation_start, deadline_at, season, start="assigned_at" if historical_entry else None)
             if len({a.get("user_id") for a in assignees})!=len(assignees):raise InvalidInput("Duplicate assignees", "duplicate_users")
@@ -5855,19 +5984,13 @@ class Database:
             check_attachments(session,file_ids,"task",None,created_by_user_id)
             if any(session.get(FileRecordORM,fid).purpose!="attachment" for fid in file_ids):raise Forbidden("Invalid task attachment purpose")
 
-            from support import is_support_queue
-            support_queue = is_support_queue(session, queue)
             invitees = []
             for a in assignees:
                 uid = a.get("user_id")
                 u = session.get(UserORM, uid)
                 if not u or u.banned or getattr(u, "account_state", "active") != "active":
                     raise InvalidInput(f"Invalid assignee user {uid}: user must be active and approved", "inactive_user")
-                if support_queue and uid != created_by_user_id and not self.is_member_or_leader_in_scope(uid, scope_kind, scope_id):
-                    raise InvalidInput("Participant is outside the original scope")
                 if not can_read(session, queue, uid):
-                    if support_queue:
-                        raise InvalidInput("Assignee must have access to this queue")
                     invitees.append(uid)
 
             task_id = f"task-{uuid.uuid4()}"
@@ -5889,7 +6012,7 @@ class Database:
             from tracker import metadata
             meta=metadata(session,t,queue)
             meta.deadline_all_day = deadline_all_day
-            meta.historical_entry = historical_entry and assigned_at != now_str
+            meta.historical_entry = historical_entry
             meta.parent_task_id=parent_task_id
             meta.roster_initialized=True
             meta.files_json=json.dumps(file_ids)
@@ -6021,11 +6144,14 @@ class Database:
                 validate_parent(session,task_id,t.season_id,parent_task_id,user_id)
                 meta=metadata(session,t)
                 if meta.parent_task_id!=parent_task_id:
-                    if meta.parent_task_id:
-                        from access import require_event_write
-                        parent = session.get(TaskORM, meta.parent_task_id)
-                        if parent:
-                            require_event_write(user_id, parent.scope_kind, parent.scope_id)
+                    # A direct PATCH must respect the same two-card access checks
+                    # as /relations, including when removing a hidden parent.
+                    from tracker import can_edit_public, visible_task
+                    for endpoint in (meta.parent_task_id, parent_task_id):
+                        if endpoint:
+                            parent = visible_task(session, endpoint, user_id, write=True)
+                            if not can_edit_public(session, t, user_id, relation_target=parent):
+                                raise Forbidden("Cannot edit the task's parent")
                     before=meta.parent_task_id;meta.parent_task_id=parent_task_id
                     activity(session,t,"task_updated",user_id,"Изменена родительская задача",
                         changes=[dict(field="parent_task_id",label="Родительская задача",before=before,after=parent_task_id)])
@@ -6441,9 +6567,13 @@ class Database:
         with self._session() as session:
             active_statuses = UNRESOLVED_STATUSES
             query = (
-                session.query(AssignmentORM, TaskORM)
+                session.query(AssignmentORM, TaskORM, TaskTrackerORM.roster_initialized,
+                              TaskRosterORM.assignment_id)
                 .join(TaskORM, AssignmentORM.task_id == TaskORM.task_id)
                 .outerjoin(TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id)
+                .outerjoin(TaskRosterORM, (TaskRosterORM.task_id == TaskORM.task_id)
+                           & (TaskRosterORM.user_id == AssignmentORM.assignee_user_id)
+                           & (TaskRosterORM.role == "assignee"))
                 .filter(or_(TaskTrackerORM.status.is_(None), TaskTrackerORM.status != "cancelled"))
             )
             if season_id:
@@ -6454,12 +6584,16 @@ class Database:
                 query = query.filter(TaskORM.scope_id == scope_id)
 
             pairs = query.all()
+            # Removed assignments still need a KKR decision. A new assignment for
+            # the same user must not make their previous one reassignable again.
+            former = {a.assignment_id for a, _, initialized, current_id in pairs
+                      if initialized and current_id != a.assignment_id}
             from tracker import is_control_task
             # The central batch task ACL records the same task_read decisions the
             # per-row checks below use (a no-op outside a clean read UOW).
             from task_queues import readable_tasks_many
             import access
-            candidates = [(a, t) for a, t in pairs
+            candidates = [(a, t) for a, t, _, _ in pairs
                           if t.scope_kind != "queue" and a.status in active_statuses and not is_control_task(session, t.task_id)]
             if current_user_id is not None:
                 readable_tasks_many(session, {current_user_id: list({t.task_id: t for _, t in candidates}.values())})
@@ -6514,6 +6648,8 @@ class Database:
                 unavail = reasons[a.assignment_id] if orphaned_only else unavailable(a, t)
                 a_dc=_assignment_orm_to_dc(session,a,current_user_id)
                 a_dc.assignee_unavailable_reason = unavail
+                if a.assignment_id in former and "reassign_assignment" in a_dc.capabilities:
+                    a_dc.capabilities.remove("reassign_assignment")
                 results.append(
                     UnresolvedAssignmentDC(
                         assignment=a_dc,
@@ -6862,6 +6998,7 @@ class Database:
                                     "Forbidden: only the chair, deputies and HR master can edit assessment inputs in a closed season")
             from participation import dt
             from validation import assessment, hours as check_hours, timestamp
+            manual_completion = effective_completed_at is not None and observed_closed_at is None
             if effective_completed_at is not None:effective_completed_at=timestamp(effective_completed_at)
             if observed_closed_at is not None:
                 from tracker import public_status
@@ -6869,7 +7006,8 @@ class Database:
                 meta = session.query(TaskTrackerORM).filter_by(task_id=t.task_id).first()
                 if not meta or public_status(meta.status) != "closed" or not meta.closed_at or observed_closed_at != meta.closed_at:
                     raise InvalidInput("A current observed task closure is required")
-                effective_completed_at = completion_at(session,t,meta)
+                # Acknowledging closure cannot erase a private correction.
+                effective_completed_at = a.effective_completed_at or completion_at(session,t,meta)
             else:
                 self.require_dates_right(user_id, t, season and season.state, ((effective_completed_at, a.effective_completed_at),))
             from tracker import require_closed_task
@@ -6912,6 +7050,7 @@ class Database:
                     a.status = "not_completed"
             if effective_completed_at is not None:
                 a.effective_completed_at = effective_completed_at
+                a.completion_overridden = manual_completion
 
             # Personal accounting outcomes do not change the joint workflow revision.
             # The shared task status and activity remain independent of private inputs.
@@ -7318,7 +7457,7 @@ class Database:
                     return res
 
             # The summary's prepared inputs: the same rows and reference policy, read once.
-            bonuses = _calculate_master_bonuses_for_session(session, season_id, prepared=_SeasonSummaryData(session, season_id))
+            bonuses = _calculate_master_bonuses_for_session(session, season_id, prepared=_SeasonBonusInputs(session, season_id))
             if block_id:
                 bonuses = [b for b in bonuses if b.block_id == block_id]
             return bonuses
@@ -7448,7 +7587,8 @@ class Database:
             session.commit()
             return _comment_orm_to_dc(session, c, author_user_id)
 
-    def patch_comment(self, comment_id: str, content: dict, user_id: int, file_ids: Optional[list[str]] = None) -> CommentDC:
+    def patch_comment(self, comment_id: str, content: dict, user_id: int, expected_revision: int,
+                      file_ids: Optional[list[str]] = None, mentioned_user_ids: tuple[int, ...] = ()) -> CommentDC:
         with self._session() as session:
             c = session.get(CommentORM, comment_id)
             if not c:
@@ -7461,6 +7601,8 @@ class Database:
             from tracker import can_edit_comment
             if not can_edit_comment(session,c,user_id):
                 raise Forbidden("Forbidden: cannot edit this comment")
+            if c.revision != expected_revision:
+                raise revision_conflict()
 
             body = content.get("body", "") if isinstance(content, dict) else str(content)
             previous_files = json.loads(c.files_json or '[]')
@@ -7485,7 +7627,10 @@ class Database:
             hist.append({"content": prev_content, "edited_at": now_str,
                 "attachments": __import__('tracker')._file_refs(session,previous_files)})
 
+            from task_comments import reconcile_mentions
+            reconcile_mentions(session, c, user_id, now_str, body, mentioned_user_ids)
             session.info["tracker_actor"]=user_id
+            c.revision += 1
             c.content_json = json.dumps({"format": "markdown", "body": body})
             c.files_json = json.dumps(selected_files)
             c.history_json = json.dumps(hist)

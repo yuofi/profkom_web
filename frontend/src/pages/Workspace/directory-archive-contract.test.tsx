@@ -7,9 +7,7 @@ import { installMockTransport } from "../../mocks/transport";
 import { createFixtures } from "../../mocks/fixtures";
 import { directoryApi } from "../../utils/api/directory.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
-import { ApiError } from "../../utils/api/request";
-import { userMessage } from "../../utils/api/messages";
-import { change, field, mountWorkspace, pick, submit, waitForPage } from "../../test/workspace";
+import { change, field, mountWorkspace, submit, waitForPage } from "../../test/workspace";
 import { AccountArchivePage, FormerContactsPage } from "./DirectoryPages";
 
 let page: Awaited<ReturnType<typeof mountWorkspace>> | undefined;
@@ -49,35 +47,22 @@ it("the former editor adopts its own returned revision for a second save and pre
   const keepDraft = Array.from(form.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Сохранить мой ввод с обновлённой версией")!;expect(keepDraft).toBeDefined();await act(async () => keepDraft.click());
   await submit(form);await waitForPage(page);expect(requests().at(-1).expected_revision).toBe(4);expect(mock.state.former[0].revision).toBe(5);expect(mock.state.former[0].surname).toBe("Мой несохранённый ввод");
 });
-it("restores legacy assignments only through explicit block IDs and retains their mapping through a master conflict", async () => {
-  adapter = new MockAdapter(api);const fixture = createFixtures("chair");
-  const blockId = "0d907796-189c-4bf6-b82b-7b121fa2bdeb", roleId = "archived-role-17";
-  const block = { ...fixture.blocks[0], block_id: blockId, name: "Старое совпадающее название" };
-  const account = { ...fixture.archived[0], master_conflicts: [] };
-  let restored = false, attempts = 0;
-  adapter.onGet("/accounts/archive").reply(() => [200, { items: restored ? [] : [account], next_cursor: null }]);adapter.onGet("/blocks").reply(200, [block]);
+it("restores an activist without reassigning previous roles", async () => {
+  adapter = new MockAdapter(api);
+  const account = createFixtures("chair").archived[0];
+  let restored = false;
+  adapter.onGet("/accounts/archive").reply(() => [200, { items: restored ? [] : [account], next_cursor: null }]);
   adapter.onPost(`/accounts/${account.user_id}/restore`).reply(() => {
-    attempts++;
-    if (attempts === 1) return [409, { detail: { code: "archive_scope_mapping_required", message: "Map archived scopes", fields: { assignments: [{ role_assignment_id: roleId, legacy_scope_id: block.name }] } } }];
-    if (attempts === 2) return [409, { detail: { code: "master_conflicts", message: "Resolve master conflicts", fields: { master_conflicts: [{ block_id: blockId, block_name: "Новое название блока", current_master: fixture.people[1] }] } } }];
-    restored = true;return [200, { account_state: "active" }];
+    restored = true;
+    return [200, { account_state: "active" }];
   });
-  page = await mountWorkspace(<AccountArchivePage />);await waitForPage(page);
-  const form = page.container.querySelector<HTMLFormElement>("form")!;await submit(form);await waitForPage(page);
-  expect(page.container.textContent).toContain("выберите блок вручную");expect(field(form, `mapping-${roleId}`).value).toBe("");
-  await submit(form);await waitForPage(page);expect(attempts).toBe(1);
-  await pick(form, `mapping-${roleId}`, blockId);await submit(form);await waitForPage(page);
-  expect(field(form, `mapping-${roleId}`).value).toBe(blockId);
-  const conflictLabel = Array.from(form.querySelectorAll("label")).find(label => label.textContent?.startsWith("Кто остаётся мастером"))!;
-  expect(conflictLabel.textContent).toContain("Новое название блока");expect(conflictLabel.textContent).not.toContain(blockId);
-  await pick(form, `master-${blockId}`, String(fixture.people[1].user_id));await submit(form);await waitForPage(page);
-  expect(restored).toBe(true);expect(page.container.textContent).toContain("Архив пуст");
-  const requests = adapter.history.post.map(request => JSON.parse(request.data));
-  expect(requests[0].block_scope_mappings).toEqual([]);
-  for (const request of requests.slice(1)) expect(request.block_scope_mappings).toEqual([{ role_assignment_id: roleId, block_id: blockId }]);
-  expect(requests[2].master_conflicts).toEqual([{ block_id: blockId, keep_user_id: fixture.people[1].user_id }]);
-  expect(JSON.stringify(requests)).not.toContain(block.name);
-  expect(userMessage(new ApiError("Map archived scopes", 409, "archive_scope_mapping_required"))).toBe("Для прежних назначений выберите действующие блоки.");
+  page = await mountWorkspace(<AccountArchivePage />);
+  await waitForPage(page);
+  expect(page.container.textContent).toContain("права обычного активиста");
+  await submit(page.container.querySelector<HTMLFormElement>("form")!);
+  await waitForPage(page);
+  expect(page.container.textContent).toContain("Архив пуст");
+  expect(JSON.parse(adapter.history.post[0].data)).toEqual({});
 });
 it("offers restore only for archived accounts that carry restore_account (PE-01)", async () => {
   adapter = new MockAdapter(api);const fixture = createFixtures("chair");
@@ -88,8 +73,8 @@ it("offers restore only for archived accounts that carry restore_account (PE-01)
   const card = (name: string) => Array.from(page!.container.querySelectorAll("section")).find(section => section.querySelector(":scope > h2")?.textContent === name)!;
   expect(card(ordinary.display_name).querySelector("form")).not.toBeNull();
   expect(card(deputy.display_name).querySelector("form")).toBeNull();
-  expect(card(deputy.display_name).textContent).toContain("Заместителя председателя восстанавливает только председатель.");
-  expect(card(ordinary.display_name).textContent).not.toContain("восстанавливает только председатель");
+  expect(card(deputy.display_name).textContent).toContain("Восстановление этого аккаунта недоступно.");
+  expect(card(ordinary.display_name).textContent).not.toContain("Восстановление этого аккаунта недоступно.");
   expect(adapter.history.post).toHaveLength(0);
 });
 it("mock readiness reads the private workflow and matches close blockers without mutating state", async () => {
@@ -126,7 +111,9 @@ it("linked cards open the previous profile and their editor never sends private 
   const body = JSON.parse(mock.adapter.history.patch.at(-1)!.data);
   expect(Object.keys(body).sort()).toEqual(["expected_revision", "name", "patronymic", "surname", "tg", "vk"]);
   expect((await directoryApi.formerProfile(105))?.tg).toBe("@former105");
-  await directoryApi.restore(105, []);
+  await directoryApi.restore(105);
   expect(await directoryApi.formerProfile(105)).toBeNull();
+  expect(mock.state.blocks[0].members.some(member => member.user.user_id === 105)).toBe(false);
+  expect(mock.state.blocks[0].master!.deputy_user_ids).not.toContain(105);
   expect((await directoryApi.former()).items).toHaveLength(0);
 });

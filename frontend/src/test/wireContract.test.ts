@@ -313,6 +313,34 @@ it("keeps the demo queues' team, season and creation hint on the wire contract, 
   } finally { mock.restore(); }
 });
 
+it("keeps the demo event, team, queue and series rules aligned through close and reopen", async () => {
+  const { installMockTransport } = await import("../mocks/transport");
+  const { taskQueuesApi } = await import("../utils/api/taskQueues.api");
+  const { eventsApi } = await import("../utils/api/events.api");
+  const mock = installMockTransport("chair", { delay: 0 });
+  try {
+    const event = mock.state.events[0], child = mock.state.subevents[0];
+    const data = { title: "Новая команда", description: child.description };
+    await expect(eventsApi.createSubevent(event.event_id, { ...data, report_series_id: child.report_series_id! }))
+      .rejects.toMatchObject({ status: 409, code: "subevent_series_used" });
+    const closed = await eventsApi.setClosed(event.event_id, true, { expected_revision: event.revision });
+    expect(closed.capabilities).not.toContain("create_subevent");
+    const sub = await eventsApi.subevent(child.subevent_id);
+    expect(sub.event_closed).toBe(true);
+    expect(wireIssues("Subevent", sub)).toEqual([]);
+    await expect(eventsApi.createSubevent(event.event_id, data)).rejects.toMatchObject({ status: 403, code: "forbidden" });
+    const catalog = await taskQueuesApi.catalog();
+    expect(wireIssues("TaskQueueCatalog", catalog)).toEqual([]);
+    expect(catalog.items.find(q => q.queue_id === "queue-tasks")?.task_creation)
+      .toBeNull();
+    expect(catalog.create_scopes?.some(scope => [child.subevent_id, event.event_id].includes(scope.id))).toBe(false);
+    await eventsApi.setClosed(event.event_id, false, { expected_revision: closed.revision });
+    expect((await eventsApi.subevent(child.subevent_id)).event_closed).toBe(false);
+    expect((await taskQueuesApi.get("queue-tasks")).task_creation?.available).toBe(true);
+    await eventsApi.createSubevent(event.event_id, data);
+  } finally { mock.restore(); }
+});
+
 it("checks GET /merits/history: each edit as GET /history shows it, its record and team, and the totals of every page (B9)", () => {
   const user = { user_id: 101, display_name: "Анна Смирнова", avatar_url: null };
   const entry = { id: "audit:12", source_kind: "audit", source_id: "12", target: { kind: "merit", id: "merit-1" }, changed_by: user,

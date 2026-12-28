@@ -138,10 +138,12 @@ def meeting_changed(session, meeting, actor):
 
 
 def comment_added(session, comment, task, actor):
-    from tracker import participants,roster
+    from tracker import current_author, participants, roster
     recipients = {
         a.assignee_user_id for a in participants(session,task.task_id)
-    } | {m.user_id for m in roster(session,task.task_id) if m.role=="watcher"} | {task.created_by_user_id} | set(db.get_scope_leads(task.scope_kind, task.scope_id))
+    } | {m.user_id for m in roster(session,task.task_id) if m.role=="watcher"} | set(db.get_scope_leads(task.scope_kind, task.scope_id))
+    if author := current_author(session, task):
+        recipients.add(author)
     from task_queues import readers_of
     readable = readers_of(session, task, recipients)
     emit(

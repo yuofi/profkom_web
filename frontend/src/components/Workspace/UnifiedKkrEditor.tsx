@@ -238,11 +238,7 @@ function BatchEditor({
   const correctingDate =
     !baseline.historical_entry && command.assignments.some((row) => row.effective_completed_at);
   const needsReason = saved.season_closed || correctingDate || datesChanged;
-  const completion = deadlineChanged
-    ? showPreview
-      ? preview.data?.completion_at
-      : null
-    : (saved.completion_at ?? saved.closed_at);
+  const completion = saved.completion_at ?? saved.closed_at;
   const save = async (withoutTemplate = false) => {
     if (busy || !editable || stale) return false;
     if (dateError) {
@@ -391,9 +387,9 @@ function BatchEditor({
             Дата выполнения по умолчанию — {completion ? displayTaskDate(completion, true) : "—"}.
             {!saved.closed_at
               ? " У прежней закрытой задачи дата закрытия не зафиксирована. Сохраняется известная расчётная дата."
-              : can(saved, "edit_assessment_completion")
-                ? " Если работу отметили позже, исправьте дату у исполнителя."
-                : ""}
+              : " Берётся последний переход в статус «Выполнена». Если его не было, используется дата закрытия."}
+            {can(saved, "edit_assessment_completion") &&
+              " Для каждого исполнителя можно указать фактическую дату с причиной исправления."}
           </p>
         )}
         {saved.season_closed && (
@@ -459,11 +455,7 @@ function BatchEditor({
         <KkrExecutors
           rows={draft.assignments}
           scores={scores}
-          baseline={
-            datesChanged
-              ? { ...baseline, completion_min: issueAt, completion_at: completion }
-              : baseline
-          }
+          baseline={datesChanged ? { ...baseline, completion_min: issueAt } : baseline}
           historical={
             saved.historical_entry
               ? { min: saved.assigned_at, max: saved.closed_at ?? new Date().toISOString() }

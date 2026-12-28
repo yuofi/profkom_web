@@ -4,6 +4,8 @@ import type { ContactInfoOut, ContactSummary, Gender } from "./types";
 import { normalizeApiError, idPath, allPages as page, request } from "./request";
 export type ContactColumn = "name" | "group_number" | "blocks" | "email" | "tg" | "vk";
 export const directoryApi = {
+  candidates: () =>
+    request<Pick<ContactSummary, "user_id" | "surname" | "name" | "photo_url">[]>("get", "/accounts/candidates"),
   contacts: () => request<ContactSummary[]>("get", "/contacts"),
   search: (filters: { q?: string; budget?: boolean; gender?: Gender }, signal?: AbortSignal) =>
     request<ContactSummary[]>("post", "/contacts/filter", { ...filters, in_profcom: true }, undefined, signal),
@@ -37,9 +39,5 @@ export const directoryApi = {
   archived: () => page<ArchivedAccount>("/accounts/archive"),
   archive: (id: number, reason: string) =>
     request<void>("post", `/accounts/${id}/archive`, { reason }),
-  restore: (
-    id: number,
-    master_conflicts: { block_id: string; keep_user_id: number }[],
-    block_scope_mappings: { role_assignment_id: string; block_id: string }[] = [],
-  ) => request<void>("post", `/accounts/${id}/restore`, { master_conflicts, block_scope_mappings }),
+  restore: (id: number) => request<void>("post", `/accounts/${id}/restore`, {}),
 };

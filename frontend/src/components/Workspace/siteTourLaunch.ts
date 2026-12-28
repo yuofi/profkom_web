@@ -17,13 +17,11 @@ export type KkrPracticeRole = "master" | "responsible";
 
 export function kkrPracticeRoles(session: Session | null | undefined): KkrPracticeRole[] {
   if (!session || !isWorkingSession(session)) return [];
-  const roles = new Set<KkrPracticeRole>();
-  for (const { role, scope_kind, scope_id } of session.assignments ?? []) {
-    if (!scope_id) continue;
-    if (scope_kind === "block" && (role === "master" || role === "block_master")) roles.add("master");
-    if (scope_kind === "subevent" && role === "subevent_leader") roles.add("responsible");
-  }
-  return [...roles];
+  // The server also knows curator scopes and whether a role belongs to a closed season.
+  const roles: KkrPracticeRole[] = [];
+  if (session.capabilities.includes("practice_kkr_block")) roles.push("master");
+  if (session.capabilities.includes("practice_kkr_subevent")) roles.push("responsible");
+  return roles;
 }
 
 export function requestKkrPractice(): void {

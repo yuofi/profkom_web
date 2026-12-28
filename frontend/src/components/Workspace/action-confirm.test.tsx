@@ -63,7 +63,10 @@ it("a refused confirmed command asks again before the next attempt", async () =>
 it("removing a meeting announcement is confirmed with its title and carries the seen revision", async () => {
   mock = installMockTransport("chair", { delay: 0 });
   const sub = mock.state.subevents[0];
-  const seen = await eventsApi.saveMeeting("subevents", sub.subevent_id, { title: "Созвон лекций", starts_at: "2026-11-02T15:00:00Z", join_url: "https://telemost.yandex.ru/j/1", ...(mock.state.meetings.find(item => item.owner_id === sub.subevent_id) ? { expected_revision: mock.state.meetings.find(item => item.owner_id === sub.subevent_id)!.revision } : {}) });
+  const prior = mock.state.meetings.find(item => item.owner_id === sub.subevent_id);
+  const fields = { title: "Созвон лекций", starts_at: "2026-11-02T15:00:00Z", join_url: "https://telemost.yandex.ru/j/1" };
+  const seen = await eventsApi.saveMeeting("subevents", sub.subevent_id,
+    prior ? { ...fields, expected_revision: prior.revision, expected_meeting_id: prior.meeting_id } : fields);
   const remove = vi.spyOn(eventsApi, "deleteMeeting");
   page = await mountWorkspace(<Routes><Route path="/meetings/:kind/:id" element={<MeetingPage />} /></Routes>, { role: "chair", path: `/meetings/subevent/${sub.subevent_id}` });
   await waitForPage(page, () => !!button("Снять объявление"));
@@ -72,7 +75,7 @@ it("removing a meeting announcement is confirmed with its title and carries the 
   expect(page.container.textContent).toContain("Снять объявление «Созвон лекций»?");
   await click("Да, снять");
   await waitForPage(page, () => page!.container.textContent!.includes("Созвон пока не назначен."));
-  expect(remove).toHaveBeenCalledWith("subevents", sub.subevent_id, { expected_revision: seen.revision });
+  expect(remove).toHaveBeenCalledWith("subevents", sub.subevent_id, { expected_revision: seen.revision, expected_meeting_id: seen.meeting_id });
   expect(mock.state.meetings.some(item => item.owner_id === sub.subevent_id)).toBe(false);
 });
 

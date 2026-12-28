@@ -226,7 +226,7 @@ const fullName = (p: { surname: string; name: string }) => `${p.surname} ${p.nam
 function BroadcastSenders() {
   const client = useQueryClient();
   const senders = useQuery({ queryKey: broadcastKeys.senders, queryFn: broadcastsApi.senders });
-  const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts });
+  const people = useQuery({ queryKey: ["contacts", "candidates"], queryFn: directoryApi.candidates });
   const current = new Set(senders.data?.items.map((person) => person.user_id));
   const choices = people.data
     ?.filter((person) => !current.has(person.user_id))

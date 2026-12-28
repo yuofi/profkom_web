@@ -44,6 +44,14 @@ export async function liveCloseSeasons() {
   const chair = await liveLogin();
   for (const season of (await seasonsApi.list()).items.sort((a, b) => a.sequence_number - b.sequence_number)) {
     if (season.state === "closed") continue;
+    // Previous scenarios may leave manually frozen teams. Reopen through the public
+    // API before assigning report editors or settling the synthetic assignments.
+    const events = (await eventsApi.list({ season_id: season.season_id })).items;
+    for (const [index, event] of events.entries()) {
+      if (event.is_closed) {
+        events[index] = await eventsApi.setClosed(event.event_id, false, { expected_revision: event.revision });
+      }
+    }
     for (const task of (await tasksApi.list({ season_id: season.season_id, mine: false })).items) {
       if (task.scope.kind === "queue" || !task.capabilities.includes("view_assessment_inputs")) continue;
       for (const assignment of task.assignments) {
@@ -53,7 +61,7 @@ export async function liveCloseSeasons() {
           await tasksApi.command(assignment.assignment_id, "cancel", { expected_revision: inputs.workflow_revision, reason: "Finish disposable private accounting fixture" });
       }
     }
-    for (const event of (await eventsApi.list({ season_id: season.season_id })).items) {
+    for (const event of events) {
       await eventsApi.leaders("events", event.event_id, [chair.user_id], { expected_revision: event.revision });
       const owners: { owner_kind: "event" | "subevent"; owner_id: string }[] = [{ owner_kind: "event", owner_id: event.event_id }];
       for (const sub of (await eventsApi.subevents(event.event_id)).items) {

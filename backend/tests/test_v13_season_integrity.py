@@ -263,7 +263,7 @@ def test_event_season_correction_moves_reports_merits_and_tasks(
         json=dict(
             title="Target",
             type="autumn_winter",
-            starts_at=now.isoformat(),
+            starts_at=merit["assigned_at"],
             ends_at=(now + timedelta(days=2)).isoformat(),
         ),
     ).json()

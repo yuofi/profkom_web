@@ -63,17 +63,28 @@ it("sets a guide audience to current leaders without publishing its draft", asyn
 it("opens published content read-only and only the pencil reveals the stored editing source", async () => {
   mock = installMockTransport("chair", { delay: 0 });
   const m = mock.state.materials[0];m.published_content = richText("ОПУБЛИКОВАННЫЙ ТЕКСТ");m.draft_content = richText("СЫРОЙ ЧЕРНОВИК [файл](file:local-source)");
+  m.title = "Опубликованное название";
+  m.original_link = "https://example.test/old";
+  m.draft_metadata = { title: "Заголовок черновика", description: "Новая аннотация", original_link: null };
   await open();
   expect(page!.container.querySelector("form")).toBeNull();
   expect(page!.container.textContent).toContain("ОПУБЛИКОВАННЫЙ ТЕКСТ");
   expect(page!.container.textContent).not.toContain("СЫРОЙ ЧЕРНОВИК");
+  expect(page!.container.textContent).toContain(m.title);
+  expect(page!.container.textContent).not.toContain(m.draft_metadata.title);
+  expect(page!.container.querySelector('a[href="https://example.test/old"]')).not.toBeNull();
   await click(button(page!.container, "Редактировать материал"));
+  expect(field(page!.container, "title").value).toBe(m.draft_metadata.title);
+  expect(field(page!.container, "description").value).toBe(m.draft_metadata.description);
+  expect(field(page!.container, "original").value).toBe("");
   expect(field(page!.container, "body").value).toBe(m.draft_content.body);
   expect(page!.container.textContent).not.toContain("Справка по Markdown");
   const publication = form(page!.container, "Опубликовать сохранённый черновик");
   await change(field(page!.container, "body"), "НЕСОХРАНЁННЫЙ ВВОД");
   await submit(publication);
   expect(m.published_content?.body).toBe("СЫРОЙ ЧЕРНОВИК [файл](file:local-source)");
+  expect(m.title).toBe("Заголовок черновика");
+  expect(m.original_link).toBeNull();
   expect(field(page!.container, "body").value).toBe("НЕСОХРАНЁННЫЙ ВВОД");
 });
 
@@ -166,7 +177,8 @@ it.each(["discard", "save"])("guards leaving edit mode and can %s without publis
   await click(button(dataPage.container, "Остаться"));expect(field(dataPage.container, "description").value).toBe("Новая метаинформация");
   await click(button(dataPage.container, "Готово"));await click(button(dataPage.container, choice === "save" ? "Сохранить и перейти" : "Уйти без сохранения"));await waitForPage(dataPage);
   expect(dataPage.container.querySelector("form")).toBeNull();expect(publish).not.toHaveBeenCalled();
-  expect(mock.state.materials[0].description).toBe(choice === "save" ? "Новая метаинформация" : before);
+  expect(mock.state.materials[0].description).toBe(before);
+  expect(mock.state.materials[0].draft_metadata?.description).toBe(choice === "save" ? "Новая метаинформация" : undefined);
   expect(update).toHaveBeenCalledTimes(choice === "save" ? 1 : 0);
 });
 

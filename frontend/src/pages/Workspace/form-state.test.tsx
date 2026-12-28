@@ -11,6 +11,7 @@ import { AccountStatePage } from "./SessionPages";
 import { MeetingPage } from "./ReportPages";
 import { SeasonPage } from "./SeasonPages";
 import { seasonsApi } from "../../utils/api/seasons.api";
+import type { directoryApi } from "../../utils/api/directory.api";
 import { eventsApi } from "../../utils/api/events.api";
 import { QueryState } from "../../components/Workspace/WorkspaceUI";
 import { ApiError } from "../../utils/api/request";
@@ -168,6 +169,9 @@ it("A05: a failed refresh retains the same editor; a denied read removes it", as
   expect(page.container.querySelector("form")).toBeNull();
 });
 
+type Candidates = Awaited<ReturnType<typeof directoryApi.candidates>>;
+const candidateKey = ["contacts", "candidates"] as const;
+
 async function meritBase(container: HTMLElement) {
   for (const [name, value] of Object.entries({ title: "Помощь", body: "Выполненная работа", assigned: "2026-10-01T13:00", deadline: "2026-10-10T13:00" })) await change(field(container, name), value);
 }
@@ -175,7 +179,8 @@ it("A06: selected missing recipients keep their fields and values until explicit
   mock = installMockTransport("chair", { delay: 0 });
   page = await mountWorkspace(<MeritForm seasonId="season-1" initialSource="block_volunteer" initialScopeId={mock.state.blocks[0].block_id} />);
   await settle(); await settle();
-  const ids = mock.state.people.slice(0, 3).map((p) => p.user_id!);
+  const candidates = page.client.getQueryData<Candidates>(candidateKey)!;
+  const ids = candidates.slice(0, 3).map((p) => p.user_id);
   for (const id of ids.slice(0, 2)) await pick(page!.container, "users", String(id));
   // Each recipient's own values: «Одинаково для всех», ticked by default, is unticked.
   await change(field(page.container, "same_for_all"), "false");
@@ -183,8 +188,7 @@ it("A06: selected missing recipients keep their fields and values until explicit
   for (const id of ids.slice(0, 2)) { await change(field(page.container, `hours_${id}`), "7"); await change(field(page.container, `evaluation_${id}`), "0"); }
   await change(field(page.container, `evaluation_${ids[0]}`), "1");
   await change(field(page.container, `completed_${ids[0]}`), "2026-10-05T13:00");
-  const contacts = page.client.getQueryData<{ user_id: number }[]>(["contacts"])!;
-  await act(async () => page!.client.setQueryData(["contacts"], contacts.filter((p) => p.user_id !== ids[0] && p.user_id !== ids[2])));
+  await act(async () => page!.client.setQueryData(candidateKey, candidates.filter((p) => p.user_id !== ids[0] && p.user_id !== ids[2])));
   await settle();
   expect(field(page.container, `hours_${ids[0]}`).value).toBe("7");
   expect(field(page.container, `evaluation_${ids[0]}`).value).toBe("1");
@@ -193,7 +197,7 @@ it("A06: selected missing recipients keep their fields and values until explicit
   expect(document.querySelector(`[role="option"][data-option-value="${ids[2]}"]`)).toBeNull();
   await submit(page.container.querySelector("form")!);
   expect(mock.state.merits[0].recipients.map((r) => r.user_id)).toEqual(ids.slice(0, 2));
-  await act(async () => page!.client.setQueryData(["contacts"], contacts.filter((p) => p.user_id !== ids[0]))); await settle();
+  await act(async () => page!.client.setQueryData(candidateKey, candidates.filter((p) => p.user_id !== ids[0]))); await settle();
   await pick(page!.container, "users", String(ids[0]), false);
   expect(page.container.querySelector(`[name="hours_${ids[0]}"]`)).toBeNull();
   await submit(page.container.querySelector("form")!);
@@ -204,9 +208,11 @@ it("A06: a newly fetched recipient gets valid empty optional fields", async () =
   mock = installMockTransport("chair", { delay: 0 });
   page = await mountWorkspace(<MeritForm seasonId="season-1" initialScopeId={mock.state.blocks[0].block_id} />);
   await settle(); await settle();
-  const contacts = page.client.getQueryData<object[]>(["contacts"])!;
-  const template = contacts[0];
-  await act(async () => page!.client.setQueryData(["contacts"], [...contacts, { ...template, user_id: 9999, in_profcom: true }])); await settle();
+  const candidates = page.client.getQueryData<Candidates>(candidateKey)!;
+  await act(async () => page!.client.setQueryData<Candidates>(candidateKey, [
+    ...candidates, { ...candidates[0], user_id: 9999 },
+  ]));
+  await settle();
   await pick(page!.container, "users", "9999");
   expect(field(page.container, "completed_9999").value).toBe("");
   await meritBase(page.container);

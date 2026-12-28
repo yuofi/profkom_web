@@ -18,8 +18,27 @@ function reader(closed = false) {
 }
 function privateData() { return structuredClone({ inputs: mock!.state.inputs, assessments: mock!.state.assessments, summary: mock!.state.summary }); }
 
-it.each([false, true])("lets an unassigned reader toggle the checklist but protects metadata in a closed=%s season", async closed => {
-  const { state, task } = reader(closed), initial = await tasksApi.get(task.task_id), beforePrivate = privateData();
+it("allows a queue member to edit ordinary tasks until the season closes", async () => {
+  const { state, task } = reader(), initial = await tasksApi.get(task.task_id), beforePrivate = privateData();
+  const fields = ["edit_task", "edit_task_metadata", "edit_task_checklist", "manage_task_links", "attach_task_file", "change_task_type", "change_task_priority"];
+  expect(initial.capabilities).toEqual(expect.arrayContaining(fields));
+  const saved = await tasksApi.update(task.task_id, { expected_revision: initial.revision, title: "Правка", priority: "urgent", task_type: "epic" });
+  expect(saved).toMatchObject({ title: "Правка", priority: "urgent", task_type: "epic" });
+  state.seasons.find(season => season.season_id === task.season_id)!.state = "closed";
+  expect((await tasksApi.get(task.task_id)).capabilities.filter(cap => fields.includes(cap))).toEqual([]);
+  expect(privateData()).toEqual(beforePrivate);
+});
+it.each(["WEBSUPPORT", "ACHIEVEMENTS", "KKR"])("keeps ordinary editing out of %s for a non-staff user", async key => {
+  const { state, task } = reader();
+  const queue = state.queues.find(item => item.queue_id === task.queue?.queue_id)!;
+  queue.key = task.queue!.key = key;
+  task.created_by = state.user;
+  const current = await tasksApi.get(task.task_id);
+  expect(current.capabilities).not.toContain("edit_task");
+  await expect(tasksApi.update(task.task_id, { expected_revision: current.revision, title: "Правка" })).rejects.toMatchObject({ status: 403 });
+});
+it("lets an unassigned reader toggle the checklist but protects metadata in a closed season", async () => {
+  const { state, task } = reader(true), initial = await tasksApi.get(task.task_id), beforePrivate = privateData();
   expect(initial.capabilities).toContain("toggle_task_checklist");expect(initial.capabilities).not.toContain("change_task_type");expect(initial.capabilities).not.toContain("change_task_priority");
   expect(initial.capabilities).not.toEqual(expect.arrayContaining(["edit_task_metadata", "edit_task_checklist"]));
   await expect(tasksApi.update(task.task_id, { expected_revision: initial.revision, priority: "urgent" })).rejects.toMatchObject({ status: 403 });
@@ -34,8 +53,8 @@ it.each([false, true])("lets an unassigned reader toggle the checklist but prote
   expect(events.at(-1)).toMatchObject({ kind: "task_updated", description: "Изменена отметка чеклиста", actor: { user_id: state.session.user_id }, changes: [{ field: "checklist", label: "Чеклист", before: ["- [ ] Первый пункт", "- [ ] Второй пункт"], after: ["- [x] Первый пункт", "- [ ] Второй пункт"] }] });
 });
 
-it("rejects protected mixed patches atomically and retains old field permissions", async () => {
-  const { task } = reader();const before = await tasksApi.get(task.task_id), beforePrivate = privateData();
+it("rejects protected mixed patches atomically in a closed season", async () => {
+  const { task } = reader(true);const before = await tasksApi.get(task.task_id), beforePrivate = privateData();
   for (const extra of [{ starts_at: null }, { checklist: [{ text: "Подмена текста", checked: true }] }, { title: "Подмена названия" }, { description: richText("Подмена описания") }, { file_ids: [] }, { parent_task_id: null }]) {
     await expect(tasksApi.update(task.task_id, { expected_revision: before.revision, priority: "urgent", ...extra })).rejects.toMatchObject({ status: 403 });
     expect(await tasksApi.get(task.task_id)).toEqual(before);

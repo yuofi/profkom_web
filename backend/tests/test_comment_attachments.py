@@ -30,7 +30,7 @@ def test_upload_file_only_comment_reread_draft_acl_and_task_files_unchanged(clie
     r=client.get('/api/files/'+fid+'/content',headers=reader.headers);assert r.status_code==200 and r.content==DATA
     assert client.get('/api/files/'+fid+'/download',headers=reader.headers).json()['download_url'].endswith('/'+fid+'/content')
     assert client.get('/api/tasks/'+tid,headers=reader.headers).json()['attachments']==[]
-    assert 'attach_task_file' not in client.get('/api/tasks/'+tid,headers=author.headers).json()['capabilities']
+    assert 'attach_task_file' in client.get('/api/tasks/'+tid,headers=author.headers).json()['capabilities']
 
 
 def test_task_description_images_use_task_attachment_permissions(client, work, mock_s3):
@@ -74,10 +74,12 @@ def test_task_description_images_use_task_attachment_permissions(client, work, m
 def test_edit_other_comment_preserves_files_and_removal_revokes_historical_bytes(client,work,mock_s3):
     tid=work['task']['task_id'];author=work['member'];editor=work['master'];fid=upload(client,author,mock_s3,tid)
     made=post(client,author,tid,[fid]).json();path='/api/comments/'+made['comment_id']
+    revision = made['revision']
     for payload in [dict(content='Правка другого редактора'),dict(content='Правка с сохранением списка',file_ids=[fid])]:
-        r=client.patch(path,headers=editor.headers,json=payload);assert r.status_code==200,r.text
+        r=client.patch(path,headers=editor.headers,json=dict(**payload,expected_revision=revision));assert r.status_code==200,r.text
+        revision = r.json()['revision']
         assert [f['file_id'] for f in r.json()['attachments']]==[fid]
-    r=client.patch(path,headers=editor.headers,json=dict(content='Теперь без файла',file_ids=[]));assert r.status_code==200,r.text
+    r=client.patch(path,headers=editor.headers,json=dict(expected_revision=revision,content='Теперь без файла',file_ids=[]));assert r.status_code==200,r.text
     assert r.json()['attachments']==[]
     history=r.json()['history'][-1]['attachments'];assert history==[dict(file_id=fid,name='comment.pdf',mime_type='application/pdf',size_bytes=len(DATA))]
     for suffix in ['/content','/download']:assert client.get('/api/files/'+fid+suffix,headers=editor.headers).status_code==404
@@ -90,7 +92,7 @@ def test_edit_other_comment_preserves_files_and_removal_revokes_historical_bytes
 def test_file_only_change_has_real_attachment_diff(client,work,mock_s3):
     tid=work['task']['task_id'];actor=work['member'];first=upload(client,actor,mock_s3,tid);second=upload(client,actor,mock_s3,tid,name='second.pdf')
     made=post(client,actor,tid,[first]).json()
-    r=client.patch('/api/comments/'+made['comment_id'],headers=actor.headers,json=dict(content='Комментарий',file_ids=[second]));assert r.status_code==200,r.text
+    r=client.patch('/api/comments/'+made['comment_id'],headers=actor.headers,json=dict(expected_revision=made['revision'],content='Комментарий',file_ids=[second]));assert r.status_code==200,r.text
     with db._session() as s:
         changes=json.loads(s.query(TaskActivityORM).filter_by(task_id=tid,kind='comment_edited').one().changes_json)
         assert len(changes)==1 and changes[0]['field']=='comment_attachments'
@@ -113,7 +115,7 @@ def test_hiding_comment_version_redacts_only_its_own_attachment_history(client,w
     tid=work['task']['task_id'];actor=work['member'];first=upload(client,actor,mock_s3,tid);second=upload(client,actor,mock_s3,tid,name='second.pdf')
     own=post(client,actor,tid,[first]).json();other=post(client,actor,tid,[second]).json()
     for comment in [own,other]:
-        response=client.patch('/api/comments/'+comment['comment_id'],headers=actor.headers,json=dict(content='Новая версия',file_ids=[]));assert response.status_code==200,response.text
+        response=client.patch('/api/comments/'+comment['comment_id'],headers=actor.headers,json=dict(expected_revision=comment['revision'],content='Новая версия',file_ids=[]));assert response.status_code==200,response.text
     history=client.get('/api/history?target_kind=task&target_id='+tid,headers=actor.headers).json()['items']
     event=next(event for event in history if any(change['field']=='comment_attachments' and change['after']==['comment.pdf'] for change in event['changes']))
     response=client.post('/api/history/'+event['source_kind']+'/'+event['source_id']+'/hide',headers=actor.headers,json=dict(expected_revision=1));assert response.status_code==200,response.text
@@ -140,7 +142,7 @@ def test_invalid_attachment_rolls_back_every_comment_side_effect(client,work,moc
             return (c.content_json,c.files_json,c.history_json,c.updated_at,s.query(CommentORM).count(),s.query(TaskActivityORM).count(),s.query(NotificationORM).count())
     before=snapshot()
     for command in ['post','patch']:
-        r=post(client,actor,tid,[owned,bad]) if command=='post' else client.patch('/api/comments/'+made['comment_id'],headers=actor.headers,json=dict(content='Невалидная правка',file_ids=[owned,bad]))
+        r=post(client,actor,tid,[owned,bad]) if command=='post' else client.patch('/api/comments/'+made['comment_id'],headers=actor.headers,json=dict(expected_revision=made['revision'],content='Невалидная правка',file_ids=[owned,bad]))
         assert r.status_code in (403,422),r.text
         assert snapshot()==before
 

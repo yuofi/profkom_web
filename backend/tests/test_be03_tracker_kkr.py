@@ -326,7 +326,8 @@ def test_полный_цикл_назначения_сдача_приемка_д
     assert res_acc.json()["status"] == next(a for a in public_closed["assignments"] if a["assignment_id"] == asgn_id)["status"]
     accepted = client.get(f"{ASSIGNMENTS_URL}/{asgn_id}/assessment-inputs", headers=master.headers).json()
     assert accepted["workflow_status"] == "accepted" and accepted["evaluation"] == 1.5
-    assert accepted["effective_completed_at"] == public_closed["deadline_at"]
+    # При второй сдаче статус остался «Выполнена». Нового перехода не было.
+    assert accepted["effective_completed_at"] == public_before_review["submissions"][0]["submitted_at"]
     assert client.get(f"{TASKS_URL}/{task['task_id']}", headers=member.headers).json() == public_closed
 
 
@@ -527,7 +528,7 @@ def test_закрытие_сезона_бонус_мастера_и_сохран
     assert res_acc.status_code == 200
     accounted = client.get(f"{ASSIGNMENTS_URL}/{asgn['assignment_id']}/assessment-inputs", headers=master.headers).json()
     assert accounted["workflow_status"] == "accepted"
-    assert accounted["effective_completed_at"] == public_before["deadline_at"]
+    assert accounted["effective_completed_at"] == public_before["submissions"][-1]["submitted_at"]
     assert client.get(f"{TASKS_URL}/{res_t.json()['task_id']}", headers=member.headers).json() == public_before
 
     # 2. Переводим сезон в summarizing

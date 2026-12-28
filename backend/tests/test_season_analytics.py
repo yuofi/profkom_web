@@ -87,7 +87,9 @@ def test_two_assignees_count_one_task_sum_hours_and_moscow_week(client, work, su
     assert result['coverage']['accepted_assignments']==2
     nonzero=[row for row in result['weekly'] if row['completed_tasks']]
     assert len(nonzero)==1 and nonzero[0]['starts_on']==expected_week
-    assert nonzero[0]['credited_hours']==5 and nonzero[0]['kkr']==pytest.approx(result['totals']['kkr'])
+    assert nonzero[0]['credited_hours']==5
+    assert result['unallocated']['kkr']==pytest.approx(nonzero[0]['kkr']/2)
+    assert nonzero[0]['kkr'] + result['unallocated']['kkr']==pytest.approx(result['totals']['kkr'])
     selected=analytics(client,w,superuser,participant_id='participant-'+str(other.user_id), block_id=w['block']['block_id'])
     assert selected['totals']['completed_tasks']==1 and selected['totals']['credited_hours']==3
     assert selected['filters']==dict(participant_id='participant-'+str(other.user_id),block_id=w['block']['block_id'])
@@ -95,7 +97,48 @@ def test_two_assignees_count_one_task_sum_hours_and_moscow_week(client, work, su
     assert client.get('/api/seasons/'+w['task']['season_id']+'/analytics', headers=superuser.headers, params={'block_id':'not-a-block'}).status_code==404
 
 
-def test_negative_credits_merits_and_bonus_are_in_kkr_but_not_accepted_hours(client, work, superuser):
+def test_current_leadership_bonuses_match_summary_and_keep_full_basis_under_filters(client, work, superuser):
+    from test_task_guest_assignment import set_deputies
+    from test_v13_season_integrity import accept
+
+    set_deputies(work['master'], [work['outside']])
+    accept(client, work)
+    sid = work['task']['season_id']
+    path = f'/api/seasons/{sid}'
+    block_id = work['block']['block_id']
+    with db._session() as session:
+        raw = session.query(ContributionORM).filter_by(season_id=sid, source_kind='block_task').one().score
+    assert raw > 0
+    response = client.put(path + '/coefficients', headers=superuser.headers,
+                          json=dict(source_kind='block', source_id=block_id, value=2.5, expected_revision=1))
+    assert response.status_code == 200, response.text
+    weighted = raw * 2.5
+    for action, revision in [(None, None), ('begin-summary', 2), ('close', 3)]:
+        if action:
+            response = client.post(path + '/' + action, headers=superuser.headers,
+                                   json=dict(expected_revision=revision))
+            assert response.status_code == 200, response.text
+        summary = client.get(path + '/summary', headers=superuser.headers).json()
+        scores = {row['participant_id']: row['total_score'] for row in summary['rows']}
+        result = analytics(client, work, superuser)
+        assert result['totals']['kkr'] == pytest.approx(sum(scores.values()))
+        assert result['totals']['kkr'] == pytest.approx(weighted * 2.5)
+        assert result['unallocated']['kkr'] == pytest.approx(weighted * 1.5)
+        for person, kind, expected in [(work['master'], 'master_bonus', weighted),
+                                       (work['outside'], 'block_deputy_bonus', weighted / 2)]:
+            pid = 'participant-' + str(person.user_id)
+            filtered = analytics(client, work, superuser, participant_id=pid, block_id=block_id)
+            assert scores[pid] == pytest.approx(expected)
+            assert filtered['totals'] == dict(completed_tasks=0, credited_hours=0, kkr=pytest.approx(expected))
+            assert filtered['source_breakdown'] == [dict(source_kind=kind, kkr=pytest.approx(expected),
+                                                        contribution_count=1)]
+            assert filtered['unallocated']['kkr'] == pytest.approx(expected)
+            assert all(row['kkr'] == 0 for row in filtered['weekly'])
+            comparison = next(row for row in filtered['season_comparison'] if row['season_id'] == sid)
+            assert comparison['totals'] == filtered['totals']
+
+
+def test_negative_credits_and_merits_count_in_kkr_but_stale_bonus_is_replaced(client, work, superuser):
     w=work; aid=w['task']['assignments'][0]['assignment_id']
     private_input(client,aid,superuser,w['master'],evaluation=-1)
     start=datetime.now(timezone.utc)-timedelta(days=2); completed=datetime.now(timezone.utc)-timedelta(days=1)
@@ -104,15 +147,15 @@ def test_negative_credits_merits_and_bonus_are_in_kkr_but_not_accepted_hours(cli
     with db._session() as session:
         session.add(ContributionORM(contribution_id='synthetic-bonus',season_id=w['task']['season_id'],participant_id='participant-'+str(w['member'].user_id),user_id=w['member'].user_id,source_kind='master_bonus',source_id='IT',source_title='Synthetic bonus',score=7,created_at=datetime.now(timezone.utc).isoformat()))
         session.commit()
-        expected=sum(row.score or 0 for row in session.query(ContributionORM))
+        expected=sum(row.score or 0 for row in session.query(ContributionORM) if row.source_kind != 'master_bonus')
     result=analytics(client,w,superuser)
     assert result['totals']==dict(completed_tasks=0,credited_hours=0,kkr=pytest.approx(expected))
     sources={row['source_kind']:row for row in result['source_breakdown']}
-    assert sources['block_task']['kkr']<0 and sources['chair_merit']['kkr']>0 and sources['master_bonus']['kkr']==7
-    assert result['unallocated']['kkr']==pytest.approx(sources['block_task']['kkr']+7)
+    assert sources['block_task']['kkr']<0 and sources['chair_merit']['kkr']>0 and 'master_bonus' not in sources
+    assert result['unallocated']['kkr']==pytest.approx(sources['block_task']['kkr'])
     block=analytics(client,w,superuser,block_id=w['block']['block_id'])
-    assert block['totals']['kkr']==pytest.approx(sources['block_task']['kkr']+7)
-    assert {row['source_kind'] for row in block['source_breakdown']}=={'block_task','master_bonus'}
+    assert block['totals']['kkr']==pytest.approx(sources['block_task']['kkr'])
+    assert {row['source_kind'] for row in block['source_breakdown']}=={'block_task'}
 
 
 def test_legacy_missing_hours_dates_are_unknown_not_zero_or_created_at(client, work, superuser):
@@ -274,3 +317,83 @@ def test_block_task_season_move_uses_public_revision_and_history_and_rolls_back_
     assert response.status_code==409,response.text
     assert client.get('/api/tasks/'+tid,headers=superuser.headers).json()==before
     assert client.get('/api/tasks/'+child['task_id'],headers=superuser.headers).json()['season_id']==target['season_id']
+
+
+@pytest.mark.parametrize("action", ["cancel", "exclude", "remove"])
+def test_statistics_and_weekly_hours_follow_accounted_work_before_and_after_closure(
+    client, work, superuser, action
+):
+    from test_kkr_iteration import batch, payload
+
+    task, author = work["task"], work["master"]
+    path = "/api/tasks/" + task["task_id"]
+    close_by_author(client, task["task_id"], author)
+    before = batch(client, task, superuser)
+    cmd = payload(before)
+    assert client.put(path + "/accounting-batch", headers=superuser.headers, json=cmd).status_code == 200
+    assert analytics(client, work, superuser)["totals"]["credited_hours"] == 2
+
+    if action == "exclude":
+        cmd = payload(batch(client, task, superuser))
+        cmd["assignments"][0]["excluded"] = True
+        assert client.put(path + "/accounting-batch", headers=superuser.headers, json=cmd).status_code == 200
+    else:
+        rev = client.get(path, headers=author.headers).json()["revision"]
+        url, values = (("/status", {"status": "cancelled"}) if action == "cancel"
+                       else (f"/assignees/{work['member'].user_id}/remove", {}))
+        assert client.post(path + url, headers=author.headers,
+                           json={"expected_revision": rev, **values}).status_code == 200
+
+    def observed():
+        result = analytics(client, work, superuser)
+        totals = result["totals"]
+        stats = client.get(f"/api/seasons/{task['season_id']}/statistics", headers=superuser.headers)
+        row = next(item for item in stats.json()["items"] if item["source_id"] == work["block"]["block_id"])
+        return (totals["completed_tasks"], totals["credited_hours"], row["task_count"],
+                row["people_count"], row["mean_person_hours"])
+
+    # Excluding an assignment removes the person but does not cancel the closed ticket.
+    expected = {"cancel": (0, 0, 0, 0, None), "exclude": (0, 0, 1, 0, None), "remove": (1, 2, 1, 1, 2)}
+    assert observed() == expected[action]
+    close(client, work, superuser)
+    assert observed() == expected[action]
+
+
+@pytest.mark.parametrize("epic_kind", ["working", "grouping", "excluded"])
+def test_statistics_count_epic_once_for_own_work_and_child_separately(
+    client, work, superuser, epic_kind
+):
+    from test_tracker_stage2 import link, second
+    from test_kkr_iteration import batch, payload
+
+    author, child = work["master"], work["task"]
+    people = [] if epic_kind == "grouping" else [work["member"], author]
+    epic = second(client, work, task_type="epic",
+                  assignees=[dict(user_id=p.user_id, hours=2) for p in people])
+    assert link(client, child, author, epic, "epic").status_code == 200
+    for task in (child, epic):
+        tid = task["task_id"]
+        close_by_author(client, tid, author)
+        if task == epic and not people:
+            continue
+        data = payload(batch(client, task, author))
+        if task == epic and epic_kind == "excluded":
+            for entry in data["assignments"]:
+                entry.update(excluded=True, evaluation=None, hours=None)
+        response = client.put(f"/api/tasks/{tid}/accounting-batch", headers=author.headers, json=data)
+        assert response.status_code == 200
+
+    def check_counts():
+        path = f"/api/seasons/{child['season_id']}/statistics"
+        items = client.get(path, headers=superuser.headers).json()["items"]
+        block = next(r for r in items if r["source_id"] == work["block"]["block_id"])
+        totals = analytics(client, work, superuser)["totals"]
+        count, hours = (2, 6) if epic_kind == "working" else (1, 2)
+        assert block["task_count"] == totals["completed_tasks"] == count
+        assert block["people_count"] == count
+        assert totals["credited_hours"] == hours
+        assert block["mean_person_hours"] == hours / count
+
+    check_counts()
+    close(client, work, superuser)
+    check_counts()

@@ -8,6 +8,8 @@ import { meritTeam, teamLabel, teamTitle, teamValue, type TeamNames } from "./me
 import { metricValue } from "./seasonAnalyticsView";
 
 export type MeritKind = Merit["source_kind"];
+export type MeritContact = Pick<ContactSummary, "user_id" | "surname" | "name" | "photo_url">
+  & Partial<Pick<ContactSummary, "patronymic">>;
 /** `key` tells people apart in the filters; a former account without an id is keyed by its name. */
 export interface Person {
   key: string;
@@ -75,7 +77,7 @@ const hundredths = (value: number) =>
 const DEFAULT_AVATAR = "/avatars/default.svg";
 function personOf(
   id: number | null,
-  contacts: Map<number, ContactSummary>,
+  contacts: Map<number, MeritContact>,
   ref?: { display_name: string; avatar_url?: string | null },
 ): Person {
   const contact = id === null ? undefined : contacts.get(id);
@@ -108,7 +110,7 @@ export function teamOf(merit: Merit, names?: TeamNames) {
 export function buildRows(
   items: Merit[],
   contributions: Contribution[] | undefined,
-  contacts: ContactSummary[] | undefined,
+  contacts: MeritContact[] | undefined,
   names?: TeamNames,
 ): RecordRow[] {
   const known = new Map((contacts ?? []).map((contact) => [contact.user_id, contact]));

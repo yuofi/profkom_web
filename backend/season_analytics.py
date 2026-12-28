@@ -1,4 +1,4 @@
-"""Read-only accounting analytics; public tracker workflow is never an input.
+"""Read-only accounting analytics. A cancellation removes work from current totals.
 
 Weekly values are a retrospective allocation of today's ledger by observed work
 completion dates, in Moscow time. They are not a reconstructed historical balance.
@@ -17,15 +17,14 @@ import access
 from auth import get_current_user
 from block_work import BlockWorkRoster
 from database import (db, SeasonORM, SeasonSummaryORM, AssignmentORM, TaskORM, TaskTrackerORM, criteria_flags,
-    ContributionORM, MeritORM, UserORM, _user_to_ref_dc)
+    ContributionORM, MeritORM, UserORM, _SeasonBonusInputs, _user_to_ref_dc)
 from domain_models import BlockMetaORM, SummaryVersionORM, AccountArchiveORM
 from errors import Forbidden, NotFound
 from models import User
-from season_coefficients import factor_for, weighted_score
+from season_coefficients import BLOCK_SOURCES, factor_for, weighted_score
 from task_completion import kkr_issue_date
 
 MOSCOW = timezone(timedelta(hours=3))
-BLOCK_SOURCES = {"block_task", "block_volunteer", "master_bonus", "block_deputy_bonus"}
 FACTS_KEY = "analytics_facts"
 
 
@@ -49,7 +48,10 @@ def _sum(values):
     values = list(values)
     if any(value is None or not isinstance(value, (float, int)) or not math.isfinite(value) for value in values):
         return None
-    return sum(values)
+    try:
+        return math.fsum(values)
+    except OverflowError:
+        return None
 
 
 def _block_maps(session):
@@ -58,14 +60,18 @@ def _block_maps(session):
             {row.block_id: row.legacy_name for row in rows})
 
 
-def _facts(session, tasks, assignments, contributions, merits, participant_ids, block_ids):
+def _facts(session, tasks, assignments, contributions, merits, participant_ids, block_ids, cancelled):
     """Only accounting facts, without titles/names/notes/private raw audit."""
     from domain_models import KkrControlEpicORM
     control_ids = {r.task_id for r in session.query(KkrControlEpicORM)}
     accepted = []
     for assignment in assignments:
         task = tasks.get(assignment.task_id)
-        if not task or task.task_id in control_ids or task.scope_kind not in ("block", "subevent", "event", "chair") or assignment.status != "accepted" or assignment.evaluation is None:
+        if (
+            not task or task.task_id in control_ids or task.task_id in cancelled
+            or task.scope_kind not in ("block", "subevent", "event", "chair")
+            or assignment.status != "accepted" or assignment.evaluation is None
+        ):
             continue
         accepted.append(dict(task_id=task.task_id,
             participant_id=participant_ids.get(assignment.assignee_user_id, "participant-" + str(assignment.assignee_user_id)),
@@ -113,7 +119,8 @@ def snapshot_facts(session, season_id):
     anonymous = {row.user_id: row.anonymous_participant_id for row in session.query(AccountArchiveORM) if row.purged_at}
     participant_ids = {row.assignee_user_id: anonymous.get(row.assignee_user_id) or "participant-" + str(row.assignee_user_id) for row in assignments}
     block_ids, _ = _block_maps(session)
-    facts = _facts(session, tasks, assignments, contributions, merits, participant_ids, block_ids)
+    cancelled = {tid for tid, meta in metadata.items() if meta and meta.status == "cancelled"}
+    facts = _facts(session, tasks, assignments, contributions, merits, participant_ids, block_ids, cancelled)
     task_blocks = {
         task.task_id: block_ids.get(task.scope_id, task.scope_id)
         for task in tasks.values() if task.scope_kind == "block"
@@ -251,7 +258,9 @@ def analytics(season_id, uid, participant_id=None, block_id=None):
         participant_ids = {row.user_id: anonymous.get(row.user_id) or "participant-" + str(row.user_id) for row in users}
         refs = {participant_ids[row.user_id]: asdict(_user_to_ref_dc(row)) for row in users}
         visible_participants = {participant_ids[row.user_id] for row in users if not row.banned and row.account_state == "active"}
+        # No current-roster join: removing a person alone does not revoke earned credit.
         tasks = {row.task_id: row for row in session.query(TaskORM)}
+        cancelled = {tid for (tid,) in session.query(TaskTrackerORM.task_id).filter_by(status="cancelled")}
         assignments = session.query(AssignmentORM).all()
         merits = session.query(MeritORM).all()
         independent_assignment_ids = {row.assignment_id for row in assignments
@@ -299,11 +308,13 @@ def analytics(season_id, uid, participant_id=None, block_id=None):
                 season_tasks = {tid: task for tid, task in tasks.items() if task.season_id == season.season_id}
                 season_assignments = [row for row in assignments if row.task_id in season_tasks]
                 raw_credits = [row for row in contributions if row.season_id == season.season_id]
+                prepared = _SeasonBonusInputs(session, season.season_id, users=users, contributions=raw_credits)
                 credits = [dict(contribution_id=row.contribution_id, participant_id=row.participant_id,
-                    source_kind=row.source_kind, source_id=block_ids.get(row.source_id, row.source_id) if row.source_kind in BLOCK_SOURCES else row.source_id,
-                    score=weighted_score(session, season.season_id, row.source_kind, row.source_id, row.score)) for row in raw_credits]
+                    source_kind=row.source_kind, source_id=row.source_id,
+                    score=weighted_score(session, season.season_id, row.source_kind, row.source_id, row.score))
+                    for row in prepared.current_contributions()]
                 facts = _facts(session, season_tasks, season_assignments, raw_credits,
-                    [row for row in merits if row.season_id == season.season_id], participant_ids, block_ids)
+                    [row for row in merits if row.season_id == season.season_id], participant_ids, block_ids, cancelled)
                 basis = dict(kind="current_ledger", version=None, approved_at=None)
                 visible_participants.update(participant_ids[row.assignee_user_id] for row in season_assignments if tasks[row.task_id].scope_kind in ("block", "subevent", "event", "chair"))
             # Versions from before stable block IDs may still use their legacy

@@ -834,3 +834,32 @@ def test_service_account_changes_ordinary_membership_but_cannot_add_a_master(
     card = client.get(f"/api/blocks/{bid}", headers=headers).json()
     assert card["members"] == [] and card["master"]["user"]["user_id"] == target.user_id
     assert not db.is_block_member(target.user_id, "Roster") and db.is_block_master(target.user_id, "Roster")
+
+
+def test_service_must_remove_deputy_office_before_block_membership(client, configured, make_user):
+    from database import Conflict
+    from models import Block
+
+    _, headers = service(client)
+    master, deputy = make_user(), make_user()
+    db.create_block(Block(name="Roster", master="", arr_of_human=[deputy.user_id]))
+    db.set_block_leader("Roster", master.user_id)
+    card = client.get("/api/blocks/Roster", headers=headers).json()
+    leader = card["master"]
+    role = f"/api/role-assignments/{leader['role_assignment_id']}/deputies"
+    saved = client.put(role, headers=headers,
+                       json={"expected_revision": leader["revision"], "user_ids": [deputy.user_id]})
+    assert saved.status_code == 200
+    path = f"/api/blocks/{card['block_id']}/members/{deputy.user_id}"
+    blocked = client.delete(path, headers=headers)
+    assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "active_block_leader"
+    with pytest.raises(Conflict):
+        db.exit_user_from_block(deputy.user_id, "Roster")
+    with pytest.raises(Conflict):
+        db.update_block("Roster", arr_of_human=[])
+    assert db.is_block_member(deputy.user_id, "Roster")
+    assert db.is_block_master_deputy(deputy.user_id, "Roster")
+    removed = client.put(role, headers=headers, json={"expected_revision": saved.json()["revision"], "user_ids": []})
+    assert removed.status_code == 200
+    assert client.delete(path, headers=headers).status_code == 200
+    assert not db.is_block_member(deputy.user_id, "Roster")

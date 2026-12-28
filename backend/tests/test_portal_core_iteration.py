@@ -7,6 +7,7 @@ from database import (db, calculate_kkr_score, TaskORM, TaskQueueORM, TaskTracke
 from errors import NotFound
 from test_v13_tracker import work  # noqa: F401
 from test_event_workspace import setup_event  # noqa: F401
+from test_v13_reports import _advance, _call, series  # noqa: F401
 
 
 @pytest.mark.parametrize("evaluation", [-1, 0, 1, 1.5])
@@ -55,6 +56,30 @@ def test_explicit_event_closure_only_chair_revisions_and_merit_acl(client, setup
     assert reopened.status_code == 200 and not reopened.json()["is_closed"]
     assert reopened.json()["closed_at"] is None
     assert can_create(head.user_id, "head_merit", event["event_id"], None)
+
+
+@pytest.mark.parametrize("command", ["close", "reopen"])
+def test_archived_event_status_is_frozen(client, superuser, series, command):
+    eid = series["event"]["event_id"]
+    path = f"/events/{eid}"
+    _advance(client, superuser, series["past"], "begin-summary")
+    if command == "reopen":
+        current = _call(client, "GET", superuser, path)
+        _call(client, "POST", superuser, path + "/close", expected_revision=current["revision"])
+    _advance(client, superuser, series["past"], "close")
+    before = _call(client, "GET", superuser, path)
+    assert before["is_closed"] and before["closed_at"]
+    assert not {"close_event", "reopen_event"}.intersection(before["capabilities"])
+
+    def changes():
+        with db._session() as session:
+            return session.query(AuditLogORM).filter_by(target_kind="event", target_id=eid).count()
+
+    count = changes()
+    refused = _call(client, "POST", superuser, f"{path}/{command}", 409, expected_revision=before["revision"])
+    assert refused["detail"]["code"] == "season_closed"
+    assert _call(client, "GET", superuser, path) == before
+    assert changes() == count
 
 
 def legacy_queue(work):

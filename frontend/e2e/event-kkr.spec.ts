@@ -17,7 +17,9 @@ test("ККР по людям — кнопки в шапках мероприят
   }));
   const responses: Record<string, unknown> = {
     "/session": { ...fixtures.session, site_tour_pending: false }, "/profile/me": fixtures.profile,
-    "/contacts": [], "/blocks": [], "/notifications/unread-count": { count: 0 }, "/seasons": { ...empty, items: fixtures.seasons },
+    // The fixtures have deputy and organizer IDs only. Their lookup returns an array, not a paginated list.
+    "/accounts/candidates": [], "/contacts": [], "/blocks": [],
+    "/notifications/unread-count": { count: 0 }, "/seasons": { ...empty, items: fixtures.seasons },
     [parent]: event, [child]: sub, [parent + "/subevents"]: { ...empty, items: [sub] },
     [parent + "/kkr"]: { season_id: event.season_id, includes_volunteering: true, people: rows },
     [child + "/kkr"]: { season_id: event.season_id, includes_volunteering: false,

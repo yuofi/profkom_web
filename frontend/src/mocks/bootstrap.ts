@@ -47,6 +47,8 @@ export async function startDevelopmentMocks(): Promise<void> {
     const responsible = (practice ?? viewer) === "responsible";
     if(responsible) queues.sort((a,b)=>Number(b.key==="INFO")-Number(a.key==="INFO"));
     if(master || responsible) {
+      session.capabilities = session.capabilities.filter((cap) => !cap.startsWith("practice_kkr_"));
+      session.capabilities.push(master ? "practice_kkr_block" : "practice_kkr_subevent");
       Object.assign(session.assignments![0], master
         ? {role:"master",scope_kind:"block",scope_id:"block-info"}
         : {role:"subevent_leader",scope_kind:"subevent",scope_id:"subevent-1"});

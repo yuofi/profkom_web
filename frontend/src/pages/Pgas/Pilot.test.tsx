@@ -4,6 +4,7 @@ import { afterEach, it, expect, vi } from "vitest";
 import { mountWorkspace, waitForPage } from "../../test/workspace";
 import { createFixtures } from "../../mocks/fixtures";
 import { pilotApi } from "../../utils/api/pgasPilot.api";
+import { api } from "../../utils/api";
 import { targetRoute } from "../../utils/routes";
 import { Pilot } from "./Pilot";
 import { PilotEditor } from "./PilotEditor";
@@ -62,6 +63,48 @@ it("keeps review notices separate from the shared archive", () => {
   expect(targetRoute({ kind: "pgas_review", id: "review-id" })).toBe("/pgas/review/review-id");
   expect(targetRoute({ kind: "pgas_pilot", id: "doc-id" })).toBe("/pgas/collection/doc-id");
   expect(targetRoute({ kind: "pgas", id: "1" })).toBe("/pgas");
+});
+
+it("keeps all versions from the discard confirmation until the administrator reopens it", async () => {
+  const item = {
+    key: "team", kind: "sub" as const, section: "Команды", name: "IT", title: "ИТ",
+    batch: "new", id: "it", revision: 6, status: "approved" as const, season: "Осень",
+    started: "2026-10-10T12:00:00Z", due: null, file: null, count: 10, changes: 0,
+  };
+  const data = (revision: number) => ({
+    seasons: [], options: [], settings: { revision: 0, signers: [] },
+    documents: [item, { ...item, id: "hidden", status: "signing" as const, revision },
+      { ...item, batch: "another", id: "other" }],
+  });
+  const get = registry().mockResolvedValue(data(2));
+  const post = vi.spyOn(api, "post").mockRejectedValueOnce({
+    response: { status: 409, data: { detail: "Сбор изменился" } },
+  }).mockResolvedValue({});
+  page = await mountWorkspace(<Pilot />, {
+    path: "/pgas", session: { ...createFixtures("organizer").session, pgas_admin: true },
+  });
+  await waitForPage(page);
+  const button = (label: string, scope = "") =>
+    [...page!.container.querySelectorAll<HTMLButtonElement>(scope + "button")]
+      .find((x) => x.textContent === label)!;
+  await act(async () => button("Удалить сбор").click());
+  expect(page.container.querySelector("dialog")?.textContent).toContain("(2)");
+  get.mockResolvedValue(data(3));
+  await act(async () => page!.client.invalidateQueries({ queryKey: ["pgas-pilot"] }));
+  await act(async () => button("Удалить сбор", "dialog ").click());
+  await waitForPage(page);
+  expect(post).toHaveBeenCalledWith("/pgas-pilot/it", {
+    action: "discard", revision: 6, documents: { it: 6, hidden: 2 },
+  });
+  expect(page.container.querySelector('dialog [role="alert"]')?.textContent).toContain("Сбор изменился");
+  expect(button("Удалить сбор", "dialog ").disabled).toBe(true);
+  await act(async () => button("Отмена").click());
+  await act(async () => button("Удалить сбор").click());
+  await act(async () => button("Удалить сбор", "dialog ").click());
+  await waitForPage(page);
+  expect(post).toHaveBeenLastCalledWith("/pgas-pilot/it", {
+    action: "discard", revision: 6, documents: { it: 6, hidden: 3 },
+  });
 });
 
 it("publishes the selected signing document from an empty current tab", async () => {

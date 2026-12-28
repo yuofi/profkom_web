@@ -12,6 +12,14 @@ def timestamp(value):
     return dt(value).isoformat()
 
 
+def season_limit(value):
+    """Include the selected final minute. Keep precise API and imported times intact."""
+    end = dt(value)
+    if not end.second and not end.microsecond:
+        return end.replace(second=59)
+    return end
+
+
 def task_time(value, *, all_day=False, end=False):
     if not all_day:
         return timestamp(value) if value is not None else None
@@ -35,7 +43,7 @@ def validate_planned_start(start, deadline, season):
         return
     if deadline is not None and dt(start) > dt(deadline):
         raise InvalidInput("Task start must not be after the deadline", "task_start_after_deadline")
-    if season is not None and dt(start) > dt(season.ends_at):
+    if season is not None and dt(start) > season_limit(season.ends_at):
         raise InvalidInput("Task start must not be after the season ends", "task_season_dates")
 
 
@@ -47,7 +55,7 @@ def period(assigned, deadline, season_end, start="assigned_at", start_moved=Fals
     end. With ``start=None`` the start is now (a new task): when the season has already
     ended there is no allowed deadline, which ``season_ended`` says.
     """
-    a, d, e = map(dt, (assigned, deadline, season_end))
+    a, d, e = dt(assigned), dt(deadline), season_limit(season_end)
     if a <= d <= e:
         return
     message = "Dates must satisfy assigned_at <= deadline_at <= season ends_at"

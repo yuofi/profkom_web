@@ -3,7 +3,7 @@ import { act } from "react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
-import { mountWorkspace, settle, change, field, pick, submit } from "../../test/workspace";
+import { mountWorkspace, settle, change, field, pick, submit, waitForPage } from "../../test/workspace";
 import { MaterialPage } from "./MaterialPages";
 import { ReportPage } from "./ReportPages";
 import { TaskInputsPanel, AssessmentPanel } from "../../components/Workspace/AssessmentPanel";
@@ -37,9 +37,12 @@ it.each(["material", "report", "task"] as const)("holds its baseline through bac
   const id = kind === "material" ? material.material_id : kind === "report" ? report.report_id : task.task_id;
   const prefix = kind === "material" ? "materials" : kind === "report" ? "reports" : "tasks";
   page = await mountWorkspace(<Routes><Route path={`/${prefix}/:id`} element={kind === "material" ? <MaterialPage /> : kind === "report" ? <ReportPage /> : kind === "task-inputs" ? <TaskInputsPanel task={mock.state.tasks[0]} /> : kind === "assessment" ? <AssessmentPanel assignment={mock.state.tasks[0].assignments[0]} open /> : <TaskPage />} /></Routes>, {path: `/${prefix}/${id}`});
-  await settle(); await settle();
+  await waitForPage(page);
   if (kind === "task") await click(page.container, "Редактировать");
-  if (kind === "material") { await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Редактировать материал"]')!.click());await settle(); }
+  if (kind === "material") {
+    await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Редактировать материал"]')!.click());
+    await waitForPage(page, () => !!page!.container.querySelector('[name="title"]'));
+  }
   let form = kind === "bulk" ? forms().find(f => f.querySelector('[data-entity-picker][data-field-name="assignments"]'))!
     : kind === "assessment" ? forms().find(f => f.querySelector('[name="evaluation"]'))!
     : field(page.container, kind === "task-inputs" ? "assigned" : "title").closest("form")!;

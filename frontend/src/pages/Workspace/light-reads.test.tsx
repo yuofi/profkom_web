@@ -78,16 +78,18 @@ it("offers the report series of a new subevent and event from one read, not one 
   expect(gets("/events")).toHaveLength(0);expect(gets("/report-series")).toHaveLength(0);
 });
 
-it("shows event and subevent deputies from the response and reads the directory only for an editor (PF-13)", async () => {
+it("shows event and subevent deputies from the response and reads minimal candidates only for an editor (PF-13)", async () => {
   mock = installMockTransport("chair", { delay: 0 });
   page = await mountWorkspace(<Routes><Route path="/events/:id" element={<EventPage />} /><Route path="/subevents/:id" element={<SubeventPage />} /></Routes>, { path: "/events/event-1" });
   await waitForPage(page, () => page!.container.textContent!.includes("День математика"));
   expect(gets("/events/event-1").every(request => request.params?.include_deputies === true)).toBe(true);
   expect(page.container.textContent).toContain("Дарья Белова");expect(page.container.textContent).not.toContain("Участник #105");
   expect(gets("/contacts")).toHaveLength(0);
-  // The pencil opens the deputies dialog; only its form reads the directory.
+  expect(gets("/accounts/candidates")).toHaveLength(0);
+  // The pencil opens the deputies dialog; only its form requests candidates.
   await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label^="Изменить заместителей"]')!.click());await waitForPage(page);
-  expect(gets("/contacts")).toHaveLength(1);
+  expect(gets("/contacts")).toHaveLength(0);
+  expect(gets("/accounts/candidates")).toHaveLength(1);
   expect(document.querySelector("dialog form")).not.toBeNull();
   await page.cleanup();
   mock.restore();mock = installMockTransport("chair", { delay: 0 });
@@ -96,8 +98,10 @@ it("shows event and subevent deputies from the response and reads the directory 
   expect(gets("/subevents/subevent-1")[0].params).toEqual({ include_deputies: true });
   expect(page.container.textContent).toContain("Дарья Белова");
   expect(gets("/contacts")).toHaveLength(0);
+  expect(gets("/accounts/candidates")).toHaveLength(0);
   await act(async () => page!.container.querySelector<HTMLButtonElement>('[aria-label="Изменить состав организаторов"]')!.click());await waitForPage(page);
-  expect(gets("/contacts")).toHaveLength(1);
+  expect(gets("/contacts")).toHaveLength(0);
+  expect(gets("/accounts/candidates")).toHaveLength(1);
 });
 
 it("reads only the own requests to a block and no directory without the master form (PB-22, PF-13)", async () => {
@@ -107,6 +111,7 @@ it("reads only the own requests to a block and no directory without the master f
   const requests = gets("/block-requests");
   expect(requests).toHaveLength(1);expect(String(requests[0].params)).toBe("block_id=block-info&mine=true");
   expect(gets("/contacts")).toHaveLength(0);
+  expect(gets("/accounts/candidates")).toHaveLength(0);
 });
 
 it("decides from the open list, keeps own closed requests and pages the rest of the history (PB-22)", async () => {

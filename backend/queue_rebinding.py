@@ -51,6 +51,9 @@ def apply_bindings(bindings, actor_uid):
                     event = session.get(EventORM, sub.event_id)
                 if kind in {"event", "subevent"} and event is None:
                     raise NotFound("Mapped event source not found")
+                if event:
+                    from task_queues import require_queue_event
+                    require_queue_event(session, event, actor_uid)
                 for task in tasks:
                     season = session.get(SeasonORM, task.season_id)
                     if not season or season.state == "closed":

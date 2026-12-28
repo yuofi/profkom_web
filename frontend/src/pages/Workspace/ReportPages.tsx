@@ -100,6 +100,19 @@ export function ReportsPage() {
           <Card title={finalOnly ? "Финальный отчёт" : "Новый отчёт"}>
             {finalOnly && <p>Мероприятие закрыто. К черновику финального отчёта можно прикрепить файлы.</p>}
             <ActionForm
+              beforeFields={(form) => (
+                <button
+                  type="button"
+                  className={s.button}
+                  disabled={!!form.values.body}
+                  onClick={(event) => {
+                    void form.setFieldValue("body", template);
+                    event.currentTarget.form?.querySelector("textarea")?.focus();
+                  }}
+                >
+                  Вставить шаблон отчёта
+                </button>
+              )}
               fields={[
                 { name: "title", label: "Название", required: true },
                 ...(finalOnly ? [] : [{
@@ -117,8 +130,7 @@ export function ReportsPage() {
                   name: "body",
                   label: "Текст в Markdown",
                   type: "textarea",
-                  value: template,
-                  required: true,
+                  hint: "Файлы можно прикрепить после создания черновика.",
                 },
               ]}
               onSubmit={async (v) => {
@@ -144,12 +156,21 @@ export function ReportsPage() {
 }
 function ReportEditor({ report }: { report: Report }) {
   const { perform, refresh } = useWorkspaceActions();
-  const [files, setFiles] = useState<FileRef[]>(
-    report.draft_files ?? report.files,
-  );
+  // The publish form follows our own revision immediately, even while the GET is pending.
+  const [saved, setSaved] = useState<Report>();
+  const latest = saved && saved.revision > report.revision ? saved : report;
+  const draft = latest.draft_content ?? latest.content;
+  const savedFiles = latest.draft_files ?? latest.files;
+  const hasContent = !!draft.body.trim() || savedFiles.length > 0;
+  const [files, setFiles] = useState<FileRef[]>(savedFiles);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
-  const draft = report.draft_content ?? report.content;
+  const savedPreview = (
+    <>
+      <Markdown content={draft} />
+      <Attachments files={savedFiles} />
+    </>
+  );
   return (
     <Card title="Следующая редакция">
       <p>
@@ -160,30 +181,29 @@ function ReportEditor({ report }: { report: Report }) {
       <ActionForm
         disabled={busy}
         externalState={files}
-        savedExternalState={report.draft_files ?? report.files}
+        savedExternalState={savedFiles}
         externalBusy={busy}
-        revision={report.revision}
+        revision={latest.revision}
         record={`report:${report.report_id}`}
-        savedDetails={<Attachments files={report.draft_files ?? report.files} />}
-        onReplaceWithSaved={() => setFiles(report.draft_files ?? report.files)}
+        savedDetails={<Attachments files={savedFiles} />}
+        onReplaceWithSaved={() => setFiles(savedFiles)}
         fields={[
           {
             name: "title",
             label: "Название",
             required: true,
-            value: report.draft_title ?? report.title,
+            value: latest.draft_title ?? latest.title,
           },
           {
             name: "body",
             label: "Текст в Markdown",
             type: "markdown",
             rows: 12,
-            required: true,
             value: draft.body,
           },
         ]}
         onSubmit={async (v, expectedRevision) => {
-          return perform(() =>
+          const updated = await perform(() =>
             reportsApi.update(report.report_id, {
               expected_revision: expectedRevision!,
               title: text(v, "title"),
@@ -191,6 +211,8 @@ function ReportEditor({ report }: { report: Report }) {
               file_ids: files.map((f) => f.file_id),
             }),
           );
+          setSaved(updated);
+          return updated;
         }}
         onConflict={refresh}
         submitLabel="Сохранить черновик"
@@ -215,13 +237,14 @@ function ReportEditor({ report }: { report: Report }) {
           uploadLabel="Прикрепить файлы"
         />
       </ActionForm>
-      {preview && <Markdown content={draft} />}
+      {preview && savedPreview}
       {can(report, "publish_report") && (
         <ActionForm
-          revision={report.revision}
+          revision={latest.revision}
           record={`report:${report.report_id}`}
-          savedDetails={<><Markdown content={draft} /><Attachments files={report.draft_files ?? report.files} /></>}
+          savedDetails={savedPreview}
           fields={[]}
+          submitDisabled={busy || !hasContent}
           submitLabel="Опубликовать сохранённый отчёт"
           onSubmit={async (_v, expectedRevision) => {
             return perform(() =>
@@ -231,7 +254,13 @@ function ReportEditor({ report }: { report: Report }) {
             );
           }}
           onConflict={refresh}
-        />
+        >
+          {!hasContent && (
+            <p className={s.muted} role="status">
+              Для публикации добавьте текст или прикрепите файл и сохраните черновик.
+            </p>
+          )}
+        </ActionForm>
       )}
     </Card>
   );
@@ -507,6 +536,7 @@ export function MeetingPage() {
               <ActionForm
                 key={`${apiKind}/${id}/${removed}`}
                 revision={meeting?.revision ?? 0}
+                revisionKey={meeting?.meeting_id ?? ""}
                 // One announcement's own saves move its removal's baseline. A removed and newly
                 // announced meeting is another record: its counter starts again (new meeting_id).
                 record={meeting ? `meeting:${meeting.meeting_id}` : undefined}
@@ -532,22 +562,28 @@ export function MeetingPage() {
                     value: meeting?.join_url ?? "",
                   },
                 ]}
-                onSubmit={async (v, expectedRevision) => {
-                  return perform(() =>
-                    eventsApi.saveMeeting(apiKind, id, {
-                      title: text(v, "title"),
-                      starts_at: toUtc(text(v, "starts")),
-                      join_url: text(v, "url"),
-                      ...(meeting
-                        ? { expected_revision: expectedRevision! }
-                        : {}),
-                    }),
+                onSubmit={async (v, expectedRevision, expectedId) => {
+                  const fields = {
+                    title: text(v, "title"),
+                    starts_at: toUtc(text(v, "starts")),
+                    join_url: text(v, "url"),
+                  };
+                  const saved = await perform(() =>
+                    eventsApi.saveMeeting(
+                      apiKind,
+                      id,
+                      expectedId
+                        ? { ...fields, expected_revision: expectedRevision!, expected_meeting_id: expectedId }
+                        : fields,
+                    ),
                   );
+                  return { revision: saved.revision, revisionKey: saved.meeting_id };
                 }}
                 onConflict={refresh}
               />
               {meeting && can(meeting, "delete_meeting") && (
                 <ActionForm
+                  key={meeting.meeting_id}
                   revision={meeting.revision}
                   record={`meeting:${meeting.meeting_id}`}
                   onConflict={refresh}
@@ -562,7 +598,10 @@ export function MeetingPage() {
                     // The answer itself says there is no announcement: the form starts anew from
                     // revision 0 at once, not from the removed one until the reread (PF-02).
                     await perform(async () => {
-                      await eventsApi.deleteMeeting(apiKind, id, { expected_revision: expectedRevision! });
+                      await eventsApi.deleteMeeting(apiKind, id, {
+                        expected_revision: expectedRevision!,
+                        expected_meeting_id: meeting.meeting_id,
+                      });
                       client.setQueryData(["events", "meeting", kind, id], null);
                     });
                     setRemoved((n) => n + 1);

@@ -144,7 +144,7 @@ def test_comment_versions_are_erased_only_for_the_same_comment(client, work):
     path=f"/api/tasks/{work['task']['task_id']}/comments"
     first=ok(client.post(path, headers=work['worker'].headers, json=dict(content='СЕКРЕТ_ОДНОГО_КОММЕНТАРИЯ')))
     second=ok(client.post(path, headers=work['reader'].headers, json=dict(content='СЕКРЕТ_ОДНОГО_КОММЕНТАРИЯ')))
-    ok(client.patch('/api/comments/'+first['comment_id'], headers=work['worker'].headers, json=dict(content='Безопасный комментарий')))
+    ok(client.patch('/api/comments/'+first['comment_id'], headers=work['worker'].headers, json=dict(expected_revision=first['revision'],content='Безопасный комментарий')))
     target=next(item for item in ok(get(client,work['worker'],'task',work['task']['task_id']))['items'] if item['source_kind']=='activity' and any(change['field']=='comment' and change['after']=='СЕКРЕТ_ОДНОГО_КОММЕНТАРИЯ' for change in item['changes']) and item['changed_by']['user_id']==work['worker'].user_id)
     ok(hide(client,work['worker'],target))
     with db._session() as session:

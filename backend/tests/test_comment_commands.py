@@ -4,6 +4,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from database import db, CommentORM, FileRecordORM, TaskActivityORM, NotificationORM
@@ -57,6 +58,7 @@ def test_any_reader_ticks_a_comment_mark_without_editing_it(client, work):
     assert r.status_code == 200, r.text
     ticked = BODY.replace('- [ ] Купить', '- [x] Купить')
     saved = r.json()
+    assert made['revision'] == 1 and saved['revision'] == 2
     assert saved['content']['body'] == ticked and saved['updated_at'] is None and saved['history'] == []
     assert comments(client, author, tid)[0]['content']['body'] == ticked
     with db._session() as s:
@@ -91,11 +93,13 @@ def test_stale_repeat_foreign_and_invalid_marks(client, work):
     r = tick(client, author, cid, ticked, offset)
     assert r.status_code == 200 and r.json()['content']['body'] == ticked
     assert len(activities(tid, 'comment_checklist_toggled')) == 1
+    revision = r.json()['revision']
+    assert revision == 2
     # Another change since the read is a conflict and changes nothing.
     r = tick(client, author, cid, BODY, mark('Позвонить в типографию'), False)
     assert r.status_code == 409 and r.json()['detail']['code'] == 'comment_changed', r.text
     edited = ticked + '\n\nДобавлено позже'
-    assert client.patch('/api/comments/' + cid, headers=author.headers, json={'content': edited}).status_code == 200
+    assert client.patch('/api/comments/' + cid, headers=author.headers, json={'expected_revision': revision, 'content': edited}).status_code == 200
     r = tick(client, reader, cid, ticked, offset, False)
     assert r.status_code == 409 and r.json()['detail']['code'] == 'comment_changed'
     assert comments(client, author, tid)[0]['content']['body'] == edited
@@ -108,6 +112,51 @@ def test_stale_repeat_foreign_and_invalid_marks(client, work):
                     {'expected_body': edited, 'offset': 5, 'checked': True, 'body': edited}):
         assert client.post('/api/comments/' + cid + '/checklist', headers=reader.headers, json=invalid).status_code == 422
     assert comments(client, author, tid)[0]['content']['body'] == edited
+
+
+def test_edit_requires_seen_comment_revision_and_preserves_winning_files_and_marks(client, work, mock_s3):
+    tid, author, reader = work['task']['task_id'], work['member'], work['master']
+    original = comment(client, author, tid)
+    path = '/api/comments/' + original['comment_id']
+    for version in ({}, {'expected_revision': 0}, {'expected_revision': True}):
+        assert client.patch(path, headers=author.headers, json={'content': 'Слепая запись', **version}).status_code == 422
+    first = tick(client, reader, original['comment_id'], BODY, mark('Купить бумагу')).json()
+    stale = dict(content='Затёртая отметка', expected_revision=original['revision'])
+    refused = client.patch(path, headers=author.headers, json=stale)
+    assert refused.status_code == 409 and refused.json()['detail']['code'] == 'revision_conflict'
+    assert comments(client, author, tid) == [first]
+
+    fid = upload(client, author, mock_s3, tid)
+    file_only = dict(content=first['content'], expected_revision=first['revision'], file_ids=[fid])
+    winner = client.patch(path, headers=author.headers, json=file_only).json()
+    assert winner['revision'] == first['revision'] + 1 and winner['attachments'][0]['file_id'] == fid
+    stale = dict(content='Черновик', expected_revision=first['revision'], file_ids=[],
+                 mentioned_user_ids=[work['outside'].user_id])
+    refused = client.patch(path, headers=reader.headers, json=stale)
+    assert refused.status_code == 409 and refused.json()['detail']['code'] == 'revision_conflict'
+    assert comments(client, author, tid) == [winner]
+    assert len(activities(tid, 'comment_edited')) == 1
+    assert client.get('/api/tasks/' + tid + '/mentions', headers=reader.headers).json()['items'] == []
+    saved = client.patch(path, headers=reader.headers, json=dict(content='Сверенная правка', expected_revision=winner['revision']))
+    assert saved.status_code == 200 and saved.json()['revision'] == winner['revision'] + 1
+    assert saved.json()['attachments'] == winner['attachments']
+
+
+def test_concurrent_reader_edits_have_one_winner(client, work):
+    tid = work['task']['task_id']
+    original = comment(client, work['member'], tid)
+
+    def edit(role):
+        return client.patch('/api/comments/' + original['comment_id'], headers=work[role].headers,
+                            json=dict(content=role, expected_revision=original['revision']))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(edit, ('master', 'member')))
+    winner, loser = sorted(results, key=lambda response: response.status_code)
+    assert winner.status_code == 200 and winner.json()['revision'] == 2
+    assert loser.status_code == 409 and loser.json()['detail']['code'] == 'revision_conflict'
+    assert comments(client, work['master'], tid) == [winner.json()]
+    assert len(activities(tid, 'comment_edited')) == 1
 
 
 def test_any_commentator_deletes_and_history_names_who_without_placeholder(client, work):
@@ -132,10 +181,10 @@ def test_any_commentator_deletes_and_history_names_who_without_placeholder(clien
     assert deleted['actor']['user_id'] == reader.user_id and deleted['changes'][0]['before'] == 'Лишний комментарий'
     # Earlier entries of the comment keep their visibility.
     assert any(item['kind'] == 'comment_added' and item['changes'][0]['after'] == 'Лишний комментарий' for item in history)
-    for response in (client.patch('/api/comments/' + cid, headers=author.headers, json={'content': 'Правка'}),
+    for response in (client.patch('/api/comments/' + cid, headers=author.headers, json={'expected_revision': 1, 'content': 'Правка'}),
                      tick(client, author, cid, 'Лишний комментарий', 0)):
         assert response.status_code == 404 and response.json()['detail']['code'] == 'comment_deleted', response.text
-    assert client.patch('/api/comments/' + cid, headers=work['outside'].headers, json={'content': 'Правка'}).json()['detail']['code'] == 'not_found'
+    assert client.patch('/api/comments/' + cid, headers=work['outside'].headers, json={'expected_revision': 1, 'content': 'Правка'}).json()['detail']['code'] == 'not_found'
 
 
 def test_deleted_comment_files_leave_the_task_but_stay_stored(client, work, mock_s3):
@@ -298,6 +347,8 @@ def test_legacy_sqlite_gets_deletion_columns_once_and_keeps_rows_twice(tmp_path)
                         'CREATE TRIGGER custom_comment_trigger AFTER UPDATE ON task_comments BEGIN SELECT 1;END;')
         c.execute('INSERT INTO task_comments VALUES(?,?,?,?,?,?,?,?)', ('historic', 'task-old', 7, '{"format":"markdown","body":"old"}', '["file-1"]', '[]', 'unknown', None))
         before = c.execute('SELECT * FROM task_comments').fetchone()
+        c.execute('CREATE TABLE task_mention_requests(request_id TEXT PRIMARY KEY, comment_id TEXT, status TEXT)')
+        c.execute("INSERT INTO task_mention_requests VALUES('old-request', 'historic', 'pending')")
         schema = c.execute("SELECT name,sql FROM sqlite_master WHERE name LIKE 'custom_comment_%' ORDER BY name").fetchall()
     for _ in range(2):
         r = subprocess.run([sys.executable, '-c', 'import database; database._ensure_sqlite_comment_deletion_columns()'],
@@ -305,8 +356,10 @@ def test_legacy_sqlite_gets_deletion_columns_once_and_keeps_rows_twice(tmp_path)
         assert r.returncode == 0, r.stderr
         with sqlite3.connect(path) as c:
             names = [row[1] for row in c.execute('PRAGMA table_info(task_comments)')]
-            assert names.count('deleted_at') == 1 and names.count('deleted_by_user_id') == 1
+            assert names.count('revision') == 1 and names.count('deleted_at') == 1 and names.count('deleted_by_user_id') == 1
             assert c.execute('SELECT comment_id,task_id,author_user_id,content_json,files_json,history_json,created_at,updated_at FROM task_comments').fetchone() == before
+            assert c.execute('SELECT revision FROM task_comments').fetchone() == (1,)
+            assert c.execute('SELECT comment_id, status, source_comment_ids_json FROM task_mention_requests').fetchone() == ('historic', 'pending', None)
             assert c.execute('SELECT deleted_at,deleted_by_user_id FROM task_comments').fetchone() == (None, None)
             assert c.execute("SELECT name,sql FROM sqlite_master WHERE name LIKE 'custom_comment_%' ORDER BY name").fetchall() == schema
 

@@ -118,7 +118,8 @@ POLICY = {
     "task.close_team": ByState({"*": BLOCK_LEADS | SUB_LEADS, "closed": frozenset()}),
     "task.invite_assignee": ByState({"*": BLOCK_LEADS | SUB_LEADS, "closed": frozenset()}),
     "kkr.formula.edit": TACHKI | {HR_MASTER},
-    "task.edit": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY} | AREA_LEADS, "closed": CLOSED_SEASON}),  # public task editing
+    # Restricted contexts only. Object access to ordinary tasks is handled by tracker.can_edit_public.
+    "task.edit": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY} | AREA_LEADS, "closed": CLOSED_SEASON}),
     "task.review": ByState({"*": TACHKI | {HR_MASTER,HR_DEPUTY,BLOCK_HR,SUBEVENT_HR} | AREA_LEADS, "closed": CLOSED_SEASON}),
     # A new assignment row for someone's work: a reassignment; in a closed season also the
     # roster's join/take/assign. A closed season's rows are added by its circle: the chair,
@@ -184,6 +185,7 @@ POLICY = {
     "account.archive": TACHKI,  # АВ-2
     "account.restore": TACHKI,
     "account.view_archive": TACHKI,
+    "account.pick_nonmembers": TACHKI | {QUEUE_HOLDER},
     "leadership.transfer": {CHAIR},
     "leadership.deputies": {CHAIR},
     # Materials and PGAS
@@ -560,6 +562,9 @@ def _material(uid, material_id):
         if not m or m.deleted:
             return set()
         meta = session.get(BlockMetaORM, m.owner_block_id) if m.owner_block_id else None
+        if meta and meta.archived_at:
+            # Keep roster-based reading, but only the chair's team may edit an archive.
+            return set()
         # A clean read UOW answers the editor check from the persisted role snapshot.
         snapshot = _plain_uid(uid) and isinstance(material_id, str) and _role_facts() is not None
         editor = bool(meta and _block(uid, meta.legacy_name) & BLOCK_LEADS) or (
@@ -650,11 +655,40 @@ EVENT_WRITES = {
 def allowed(uid, action, kind=None, scope_id=None, *, state=None, rel=None):
     """Whether `uid` may perform `action` on the object; `rel` reuses computed relations."""
     rel = relations(uid, kind, scope_id) if rel is None else rel
-    if not rel & roles_for(action, state):
+    if not (rel & roles_for(action, state)):
         return False
+    if action in {"scope.chat.manage", "task.chat_announce"} and _closed_scope(kind, scope_id):
+        # The remaining management action is disconnecting the archived chat.
+        return action == "scope.chat.manage" and bool(rel & TACHKI)
+    if action in {"material.read_leadership_guide", "account.pick_nonmembers"} and not rel & (TACHKI | {BLOCK_LEAD_ANYWHERE}):
+        return _current_event_lead(uid)
+    if action == "material.create_guide" and not rel & TACHKI:
+        return not _archived_block(scope_id)
+    if action == "achievement.manage" and not rel & (TACHKI | {HR_MASTER}):
+        # A closed event still has a working team until its season closes.
+        if kind == "event":
+            return _current_event_scope(kind, scope_id)
+        if kind == "block":
+            return not _archived_block(scope_id)
     if action in EVENT_WRITES and event_locked(uid, kind, scope_id):
         return action in EVENT_KKR_WRITES and HR_MASTER in rel
     return True
+
+
+@memoized("access.current_event_lead", copy_result=False)
+def _current_event_lead(uid):
+    """Historical event roles can still open reports, but no longer grant guide access."""
+    return any(
+        kind in ("event", "subevent") and role in QUEUE_ROLES[kind]
+        and _current_event_scope(kind, scope_id)
+        for kind, scope_id, role in _scoped_roles(uid)
+    )
+
+
+def _current_event_scope(kind, scope_id):
+    event_id = _subevent_event_id(scope_id) if kind == "subevent" else scope_id
+    event = _event_row(event_id) if event_id else None
+    return bool(event and season_state(event.season_id) in {"planned", "open", "summarizing"})
 
 
 @memoized("access.season_state", copy_result=False)
@@ -691,7 +725,10 @@ def scope_access_revision(uid):
         ]
         # Privacy/owner/grant changes invalidate client caches independently of role assignments.
         scopes.append(all_queue_reader(uid))
+        from queue_ownership import event_owner_map
         scopes.append(sorted((q.queue_id,q.owner_user_id,q.is_private,q.revision) for q in session.query(TaskQueueORM)))
+        # Adding or removing another principal need not change the stored representative.
+        scopes.append(sorted(event_owner_map(session).items()))
         scopes.append(sorted((m.queue_id,m.active,m.request_id,m.revoked_at) for m in session.query(TaskQueueMemberORM).filter_by(user_id=uid)))
         from tracker_collaboration_models import TaskAccessGrantORM
         scopes.append(sorted((g.task_id,g.active,g.granted_at,g.revoked_at) for g in session.query(TaskAccessGrantORM).filter_by(user_id=uid)))
@@ -701,6 +738,8 @@ def scope_access_revision(uid):
         from support_models import SupportConfigORM, SupportStaffORM
         scopes.append(sorted((row.config_id, row.block_id, row.queue_id, row.revision) for row in session.query(SupportConfigORM)))
         scopes.append(sorted((row.user_id, row.active) for row in session.query(SupportStaffORM)))
+        # A season closure can revoke guide access without removing any assignments.
+        scopes.append((allowed(uid, "material.read_leadership_guide"), sorted(kkr_practice_caps(uid))))
     return hashlib.sha256(json.dumps(scopes, ensure_ascii=True).encode()).hexdigest()
 
 
@@ -748,18 +787,48 @@ GLOBAL_CAPS = {
 def global_caps(uid):
     if not uid:
         return []
-    return sorted({*_caps(GLOBAL_CAPS, uid), *curated_merit_caps(uid)})
+    return sorted({*_caps(GLOBAL_CAPS, uid), *curated_merit_caps(uid), *kkr_practice_caps(uid)})
+
+
+@memoized("access.curated_scopes", copy_result=False)
+def _curated_scopes(uid):
+    from domain_models import BlockMetaORM
+    from event_workspace_models import EventWorkspaceMetaORM
+
+    with db._session() as session:
+        blocks = tuple(row[0] for row in session.query(BlockMetaORM.legacy_name).filter_by(hr_user_id=uid))
+        subevents = tuple(row[0] for row in session.query(EventWorkspaceMetaORM.owner_id).filter_by(
+            owner_kind="subevent", hr_user_id=uid))
+    return blocks, subevents
+
+
+@memoized("access.kkr_practice", copy_result=False)
+def kkr_practice_caps(uid):
+    """Exercises available to this evaluator, independently of any one task's visibility."""
+    if not uid:
+        return frozenset()
+    rel = relations(uid)
+    if rel & SUMMARY:
+        return frozenset({"practice_kkr_block", "practice_kkr_subevent"})
+    blocks, subevents = _curated_scopes(uid)
+    caps = set()
+    if BLOCK_LEAD_ANYWHERE in rel or any(
+        not _archived_block(name) and allowed(uid, "task.review", "block", name)
+        for name in blocks
+    ):
+        caps.add("practice_kkr_block")
+    if (QUEUE_HOLDER in rel and _current_event_lead(uid)) or any(
+        _current_event_scope("subevent", sid) and allowed(uid, "task.review", "subevent", sid)
+        for sid in subevents
+    ):
+        caps.add("practice_kkr_subevent")
+    return frozenset(caps)
 
 
 def curated_merit_caps(uid):
     """`view_merits` of an HR curator: a block or subevent HR holds no role assignment there,
     yet merit.view.* lets them read that area's saved merits (SE-05)."""
-    from domain_models import BlockMetaORM
-    from event_workspace_models import EventWorkspaceMetaORM
-
-    with db._session() as session:
-        blocks = [row[0] for row in session.query(BlockMetaORM.legacy_name).filter_by(hr_user_id=uid)]
-        subevents = [row[0] for row in session.query(EventWorkspaceMetaORM.owner_id).filter_by(owner_kind="subevent", hr_user_id=uid)]
+    blocks, subevents = _curated_scopes(uid)
     readable = any(allowed(uid, "merit.view.block_volunteer", "block", name) for name in blocks) or any(
         allowed(uid, "merit.view.subevent_volunteer", "subevent", sid) for sid in subevents)
     return ["view_merits"] if readable else []
@@ -770,13 +839,14 @@ def season_caps(season, uid=None):
     by_state = {
         "planned": {"open_season": "season.open", "edit_season": "season.edit", "create_event": "event.create"},
         "open": {"edit_season": "season.edit", "begin_summary": "season.begin_summary", "create_event": "event.create"},
-        "summarizing": {"close_season": "season.close"},
+        "summarizing": {"edit_season": "season.edit", "close_season": "season.close"},
     }
     return _caps({**by_state.get(season.state, {}), "view_summary": "summary.view", "view_readiness": "summary.view", "remind_kkr": "kkr.remind"}, uid, state=season.state)
 
 
 EVENT_CAPS = {
     "view_event_kkr": "event.kkr.view",
+    "view_tasks": "task.view",
     "manage_chat": "scope.chat.manage",
     "edit_event": "event.edit",
     "close_event": "event.close",
@@ -798,7 +868,14 @@ def event_caps(event, uid=None):
     if state is None:
         return []
     if state == "closed":
-        return _caps({"view_event_kkr": "event.kkr.view"}, uid, "event", event.event_id, state)
+        table = {"view_event_kkr": "event.kkr.view"}
+        if allowed(uid, "scope.chat.manage", "event", event.event_id):
+            from task_chat import binding_for
+            with db._session() as session:
+                binding = binding_for(session, {"kind": "event", "id": event.event_id})
+                if binding and binding.state != "unlinked":
+                    table["manage_chat"] = "scope.chat.manage"
+        return _caps(table, uid, "event", event.event_id, state)
     table = dict(EVENT_CAPS)  # manage_organizers on the event card: for its subevents
     if state in ("planned", "open"):
         table["create_subevent"] = "event.create_subevent"
@@ -923,6 +1000,23 @@ def _subevent_event_id(subevent_id):
     with db._session() as session:
         sub = orm_get(session, SubeventORM, subevent_id)
         return sub.event_id if sub else None
+
+
+def last_restored_at(session, uid):
+    """Authority from a previous period of participation ends at restoration."""
+    from domain_models import AccountArchiveORM
+    from read_context import cached, reusable
+
+    if not reusable(session):
+        return session.query(AccountArchiveORM.restored_at).filter_by(user_id=uid).scalar()
+
+    # A task page may have many different authors. Read only the cutoffs once.
+    def cutoffs():
+        rows = session.query(AccountArchiveORM.user_id, AccountArchiveORM.restored_at).filter(
+            AccountArchiveORM.restored_at.isnot(None))
+        return MappingProxyType({user_id: stamp for user_id, stamp in rows})
+
+    return cached(session, "access.restorations", None, cutoffs, copy_result=False).get(uid)
 
 
 def _closed_scope(kind, scope_id):

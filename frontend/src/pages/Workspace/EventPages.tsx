@@ -62,6 +62,7 @@ import { eventLogo } from "../../utils/teamLogos";
 import { moscowDay } from "../../utils/calendar";
 import { initials } from "../../utils/initials";
 import { canRetainData } from "../../utils/api/request";
+import { isStale, userMessage } from "../../utils/api/messages";
 import c from "./EventCatalogue.module.css";
 
 /** Event and subevent pages show deputies from the response, without the whole directory (PF-13). */
@@ -241,7 +242,11 @@ export function EventsListPage() {
         event.title.toLocaleLowerCase("ru").includes(search.toLocaleLowerCase("ru").trim()),
     )
     .sort(eventOrder);
-  const phaseOf = (event: Event) => (validEventStart(event) ? eventPhase(event, now) : "undated");
+  // Closed events stay in the dated stream until their season moves to the archive.
+  const phaseOf = (event: Event) => {
+    if (!validEventStart(event)) return "undated";
+    return event.is_closed || archive ? "closed" : eventPhase(event, now);
+  };
   const shown = matching.filter((event) => phase === "all" || phaseOf(event) === phase),
     current = shown.filter((event) => phaseOf(event) === "current"),
     undated = shown.filter((event) => phaseOf(event) === "undated");
@@ -253,7 +258,7 @@ export function EventsListPage() {
   }
   const mineInPeriod = periodEvents.filter((event) => own.has(event.event_id)).sort(eventOrder);
   const next = [...periodEvents]
-    .filter((event) => phaseOf(event) === "upcoming" && !event.is_closed)
+    .filter((event) => phaseOf(event) === "upcoming")
     .sort(eventOrder)[0];
   const nextDay = next?.starts_at
     ? Math.round(
@@ -806,9 +811,10 @@ export function EventKkrPage({ kind }: { kind: "event" | "subevent" }) {
 export function EventPage() {
   const { id = "" } = useParams(),
     { session } = useSession();
-  const { perform } = useWorkspaceActions();
+  const { perform, refresh } = useWorkspaceActions();
   const [statePending, setStatePending] = useState(false),
-    [stateError, setStateError] = useState(false);
+    [stateError, setStateError] = useState(""),
+    [confirmClose, setConfirmClose] = useState<{ id: string; revision: number } | null>(null);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -826,18 +832,30 @@ export function EventPage() {
   const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
   const [editor, setEditor] = useState<"leaders" | "season" | null>(null);
   const event = query.data,
+    season = seasons.data?.items.find((item) => item.season_id === event?.season_id),
+    canMove =
+      can(session, "correct_season") && !can(event, "event_read_only") && !!season && season.state !== "closed",
+    canChangeStatus =
+      season?.state !== "closed" && can(event, event?.is_closed ? "reopen_event" : "close_event"),
+    asking =
+      canChangeStatus &&
+      !event?.is_closed &&
+      confirmClose?.id === id &&
+      confirmClose.revision === event?.revision,
     reportsLink = useReportsLink("event", id, event);
   const changeClosed = async () => {
-    if (!event || statePending) return;
+    if (!event || statePending || !canChangeStatus) return;
     setStatePending(true);
-    setStateError(false);
+    setStateError("");
     try {
       await perform(() =>
         eventsApi.setClosed(id, !event.is_closed, { expected_revision: event.revision }),
       );
-    } catch {
-      setStateError(true);
+    } catch (failure) {
+      setStateError(userMessage(failure));
+      if (isStale(failure)) await refresh();
     } finally {
+      setConfirmClose(null);
       setStatePending(false);
     }
   };
@@ -881,10 +899,7 @@ export function EventPage() {
                 {event.is_closed && <Badge>Мероприятие закрыто</Badge>}
                 <EventTabs item={event} current="overview" />
               </div>
-              {(can(event, "view_event_kkr") ||
-                can(event, "manage_chat") ||
-                can(event, "close_event") ||
-                can(event, "reopen_event")) && (
+              {(can(event, "view_event_kkr") || can(event, "manage_chat") || canChangeStatus) && (
                 <div
                   className={`${s.row} ${e.headerActions}`}
                   role="group"
@@ -899,12 +914,16 @@ export function EventPage() {
                   {can(event, "manage_chat") && (
                     <TaskChatSettingsAction scope={{ kind: "event", id: event.event_id }} />
                   )}
-                  {(can(event, "close_event") || can(event, "reopen_event")) && (
+                  {canChangeStatus && (
                     <button
                       type="button"
                       className={s.button}
                       disabled={statePending}
-                      onClick={() => void changeClosed()}
+                      aria-haspopup={event.is_closed ? undefined : "dialog"}
+                      onClick={() => {
+                        if (event.is_closed) void changeClosed();
+                        else setConfirmClose({ id, revision: event.revision });
+                      }}
                     >
                       {event.is_closed ? "Открыть мероприятие" : "Закрыть мероприятие"}
                     </button>
@@ -912,18 +931,46 @@ export function EventPage() {
                 </div>
               )}
             </BrandedHeader>
-            {stateError && (
-              <p role="alert">
-                Не удалось изменить состояние мероприятия. Обновите страницу и повторите попытку.
-              </p>
+            {asking && (
+              <TrackerTaskDialog
+                title="Закрыть мероприятие?"
+                onClose={() => setConfirmClose(null)}
+                busy={statePending}
+              >
+                <p>
+                  «{event.title}» можно закрыть с незавершёнными задачами и без финальных отчётов.
+                  Отчёты останутся доступны. Мастер HR сможет закрыть задачи и заполнить ККР.
+                </p>
+                <p>
+                  Изменения в мероприятии, подмероприятиях, очередях, задачах и созвонах будут
+                  заблокированы даже для председателя. Ожидающие отправки в чат отменятся.
+                </p>
+                <p>До закрытия сезона председатель или его заместитель сможет открыть мероприятие снова.</p>
+                <div className={s.row}>
+                  <button
+                    type="button"
+                    className={s.button}
+                    disabled={statePending}
+                    onClick={() => setConfirmClose(null)}
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="button"
+                    className={`${s.button} ${s.danger}`}
+                    disabled={statePending}
+                    onClick={() => void changeClosed()}
+                  >
+                    Да, закрыть мероприятие
+                  </button>
+                </div>
+              </TrackerTaskDialog>
             )}
+            {stateError && <p role="alert">{stateError}</p>}
             <Card>
               <div className={e.seasonLabel}>
-                <Badge>
-                  {seasons.data?.items.find((season) => season.season_id === event.season_id)
-                    ?.title ?? "Сезон"}
-                </Badge>
-                {can(session, "correct_season") && !can(event, "event_read_only") && (
+                <Badge>{season?.title ?? "Сезон"}</Badge>
+                {canMove && (
                   <button
                     type="button"
                     className={e.iconButton}
@@ -979,7 +1026,7 @@ export function EventPage() {
               error={subs.error}
               retry={() => void subs.refetch()}
             >
-              {nearest.length > 0 && (
+              {!event.is_closed && season?.state !== "closed" && nearest.length > 0 && (
                 <Card title="Ближайшие подмероприятия">
                   <SubeventList rows={nearest} label="Ближайшие подмероприятия" />
                 </Card>
@@ -987,14 +1034,14 @@ export function EventPage() {
               <SubeventsCard key={event.event_id} event={event} rows={childRows} />
             </QueryState>
             <HistoryDisclosure kind="event" id={id} />
-            {editor === "leaders" && (
+            {editor === "leaders" && can(event, "manage_leaders") && (
               <UnsavedChangesScope>
                 <TrackerTaskDialog title="Главорги мероприятия" onClose={() => setEditor(null)}>
                   <LeadersEditor owner={event} kind="events" onSaved={() => setEditor(null)} />
                 </TrackerTaskDialog>
               </UnsavedChangesScope>
             )}
-            {editor === "season" && (
+            {editor === "season" && canMove && (
               <UnsavedChangesScope>
                 <TrackerTaskDialog title="Сезон мероприятия" onClose={() => setEditor(null)}>
                   <SeasonPlacementEditor
@@ -1025,10 +1072,11 @@ export function SubeventPage() {
   const working = sub?.working_access ?? !!sub?.capabilities.length;
   const reportsLink = useReportsLink("subevent", id, sub, working);
   const [editor, setEditor] = useState<"leaders" | "organizers" | "hr" | null>(null);
+  const canEdit = editor !== null && can(sub, editor === "hr" ? "assign_subevent_hr" : `manage_${editor}`);
   // The directory is read for an open organizer/HR editor or a response without organizer references (PF-13).
   const people = usePeopleOptions({
     includeNonMembers: true,
-    enabled: editor === "organizers" || editor === "hr" || (!!sub && !sub.organizers),
+    enabled: (canEdit && editor !== "leaders") || (!!sub && !sub.organizers),
   });
   if (query.error && !sub)
     return (
@@ -1089,8 +1137,8 @@ export function SubeventPage() {
                 <SectionHomeLink to="/events" label="Мероприятия" />
                 <EventBreadcrumbs item={sub} current="overview" />
                 <h1 className={s.title}>{sub.title}</h1>
-                {can(sub, "event_read_only") && <Badge>Мероприятие закрыто</Badge>}
                 <p className={e.period}>{eventPeriod(sub)}</p>
+                {sub.event_closed && <Badge>Главное мероприятие закрыто</Badge>}
                 <EventTabs item={sub} current="overview" />
                 {actions.length > 0 && (
                   <div
@@ -1181,7 +1229,7 @@ export function SubeventPage() {
               </div>
             </Card>
             {working && <HistoryDisclosure kind="subevent" id={id} />}
-            {editor && (
+            {canEdit && (
               <UnsavedChangesScope>
                 <TrackerTaskDialog
                   title={

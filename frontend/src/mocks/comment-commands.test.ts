@@ -18,6 +18,9 @@ it("the demo ticks a comment mark like the server: not an edit, guarded by the b
   const ticked = await tasksApi.commentChecklist(made.comment_id, { expected_body: BODY, offset: offset(BODY, "Купить"), checked: true });
   expect(wireIssues("Comment", ticked)).toEqual([]);
   expect(ticked.content.body).toBe(BODY.replace("[ ] Купить", "[x] Купить"));expect(ticked.updated_at).toBeNull();
+  expect(ticked.revision).toBe(made.revision + 1);
+  await expect(tasksApi.editComment(made.comment_id, richText("Черновик"), made.revision))
+    .rejects.toMatchObject({ status: 409, code: "revision_conflict" });
   // A repeat after a lost answer is accepted; another change since the read is not.
   await expect(tasksApi.commentChecklist(made.comment_id, { expected_body: BODY, offset: offset(BODY, "Купить"), checked: true })).resolves.toMatchObject({ content: { body: ticked.content.body } });
   await expect(tasksApi.commentChecklist(made.comment_id, { expected_body: BODY, offset: offset(BODY, "Позвонить"), checked: false })).rejects.toMatchObject({ status: 409, code: "comment_changed" });
@@ -37,7 +40,7 @@ it("the demo deletes a comment without a placeholder, withdraws its files and ca
   await tasksApi.deleteComment(made.comment_id);
   expect((await tasksApi.comments(task.task_id)).items.some(item => item.comment_id === made.comment_id)).toBe(false);
   await tasksApi.deleteComment(made.comment_id);// a repeat after a lost answer is no error
-  await expect(tasksApi.editComment(made.comment_id, richText("Правка"))).rejects.toMatchObject({ status: 404, code: "comment_deleted" });
+  await expect(tasksApi.editComment(made.comment_id, richText("Правка"), made.revision)).rejects.toMatchObject({ status: 404, code: "comment_deleted" });
   await expect(tasksApi.commentChecklist(made.comment_id, { expected_body: "Лишний", offset: 0, checked: true })).rejects.toMatchObject({ status: 404, code: "comment_deleted" });
   await expect(filesApi.content(file.file_id)).rejects.toMatchObject({ status: 404 });
   const requests = (await taskCollaborationApi.mentions(task.task_id)).items.filter(row => row.comment_id === made.comment_id);
@@ -87,6 +90,23 @@ it("the demo moves a pending mention to a live comment that still calls the pers
   expect(await pending()).toMatchObject([{ status: "cancelled", comment_id: second.comment_id, revision: 3, capabilities: [] }]);
 });
 
+it("the demo withdraws a removed explicit mention even when another comment links the same person", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const task = mock.state.tasks[0];
+  task.created_by = mock.state.user;
+  const uid = mock.state.people.find(person => person.user_id !== mock!.state.session.user_id)!.user_id!;
+  const text = richText(`Призыв [Гость](/contacts/${uid})`);
+  const first = await tasksApi.comment(task.task_id, text, [uid]);
+  await tasksApi.comment(task.task_id, text);
+  const second = await tasksApi.comment(task.task_id, richText("Черновик"));
+  const edited = await tasksApi.editComment(second.comment_id, text, second.revision, [uid]);
+  await tasksApi.deleteComment(first.comment_id);
+  const requests = async () => (await taskCollaborationApi.mentions(task.task_id)).items;
+  expect(await requests()).toMatchObject([{ status: "pending", comment_id: second.comment_id }]);
+  await tasksApi.editComment(second.comment_id, richText("Убрали призыв"), edited.revision);
+  expect(await requests()).toMatchObject([{ status: "cancelled", revision: 3 }]);
+});
+
 it("the demo gives every reader of a task the three comment commands on any comment, as the server does", async () => {
   const all = ["edit_comment", "toggle_comment_checklist", "delete_comment"];
   // Chair and HR read task-1 but are not the seeded comment's author (owner 2026-11-08, V4/V5).
@@ -96,7 +116,7 @@ it("the demo gives every reader of a task the three comment commands on any comm
     const seeded = (await tasksApi.comments("task-1")).items.find(item => item.comment_id === "comment-1")!;
     expect(seeded.capabilities, role).toEqual(all);expect(wireIssues("Comment", seeded)).toEqual([]);
     const body = seeded.content.body + "\n- [ ] Пункт";
-    const edited = await tasksApi.editComment(seeded.comment_id, richText(body));
+    const edited = await tasksApi.editComment(seeded.comment_id, richText(body), seeded.revision);
     expect(edited.capabilities, role).toEqual(all);
     const ticked = await tasksApi.commentChecklist(seeded.comment_id, { expected_body: body, offset: offset(body, "Пункт"), checked: true });
     expect(ticked.capabilities, role).toEqual(all);

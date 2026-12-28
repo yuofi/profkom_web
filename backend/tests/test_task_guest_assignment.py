@@ -1,6 +1,7 @@
 """Scope leads may invite an assignee to one existing task, without sharing its queue."""
 import pytest
 
+from conftest import admit_to_block
 from database import db, RoleAssignmentORM, SeasonORM
 from tracker_collaboration_models import TaskAccessGrantORM, TaskMentionRequestORM
 from test_be04_reports_dashboard_calendar import test_event_hierarchy, test_season  # noqa: F401
@@ -12,6 +13,9 @@ def set_deputies(leader, deputies):
     with db._session() as session:
         role = session.query(RoleAssignmentORM).filter_by(user_id=leader.user_id).one()
         key, revision = role.role_assignment_id, role.revision
+        if role.scope_kind == "block":
+            from membership import block_id_for
+            admit_to_block(block_id_for(role.scope_id), *(u.user_id for u in deputies))
     db.set_deputies(key, [person.user_id for person in deputies], revision)
 
 
@@ -30,14 +34,16 @@ def check_invitation(client, task, sibling, actor, guest):
     path = "/api/tasks/" + task["task_id"]
     before = client.get(path, headers=actor.headers).json()
     assert "assign_task_participants" in before["capabilities"]
-    assert "manage_task_access" not in before["capabilities"]
+    assert ("manage_task_access" in before["capabilities"]) == ("manage_queue" in client.get(
+        "/api/task-queues/" + task["queue"]["queue_id"], headers=actor.headers).json()["capabilities"])
     assert offered(client, path, actor, guest)
     assert client.get(path, headers=guest.headers).status_code == 404
     added = assign(client, path, actor, guest, before["revision"])
     assert added.status_code == 200, added.text
     view = client.get(path, headers=guest.headers).json()
     assert guest.user_id in {person["user_id"] for person in view["assignees"]}
-    assert "assign_task_participants" not in view["capabilities"]
+    assert "assign_task_participants" in view["capabilities"]
+    assert "manage_task_access" not in view["capabilities"]
     assert not view["queue"]["readable"]
     assert client.get("/api/tasks/" + sibling["task_id"], headers=guest.headers).status_code == 404
     assert client.get("/api/task-queues/" + task["queue"]["queue_id"], headers=guest.headers).status_code == 403
@@ -56,7 +62,7 @@ def test_subevent_guest_assignment(client, test_event_hierarchy, superuser, make
     if deputy:
         set_deputies(leader, [actor])
     # Reproduce a deputy already assigned to the task. For the lead case the
-    # chair creates and owns the queue so that authorship cannot mask the rule.
+    # chair creates the task so that authorship cannot mask the rule.
     creator = leader if deputy else superuser
     context = {"master": creator, "payload": {
         "scope": {"kind": "subevent", "id": team["subevent_id"]},
@@ -80,8 +86,11 @@ def test_block_lead_can_invite_only_with_access_to_private_queue(client, work, s
     author = {**work, "master": superuser}
     task = create_in(client, author, queue, assignees=[])
     sibling = create_in(client, author, queue, assignees=[], title="Другая задача")
-    assert client.get("/api/tasks/" + task["task_id"], headers=actor.headers).status_code == 404
-    request_grant(client, queue, actor, superuser)
+    if deputy:
+        assert client.get("/api/tasks/" + task["task_id"], headers=actor.headers).status_code == 404
+        request_grant(client, queue, actor, work["master"])
+    else:
+        assert queue["owner"]["user_id"] == actor.user_id
     check_invitation(client, task, sibling, actor, work["outside"])
 
 

@@ -182,6 +182,23 @@ def test_work(client, work):
 
 
 @pilot
+def test_pending_idea_enforces_its_own_limits_and_keeps_revision_on_rejection(client, make_user):
+    author = make_user()
+    data = dict(title="И" * 100, body="А" * 2000, token=str(uuid.uuid4()))
+    receipt = ok(client.post(url + "/ideas", headers=author.headers, json=data))
+    assert receipt["state"] == "pending"
+    path = "/api/feedback/" + receipt["report_id"]
+    update = dict(expected_revision=receipt["revision"], title="Т" * 100, body="Б" * 2000)
+    for key in ("title", "body"):
+        too_long = {**update, key: update[key] + "!"}
+        assert client.patch(path, headers=author.headers, json=too_long).status_code == 422
+    result = ok(client.patch(path, headers=author.headers, json=update))
+    assert result["revision"] == receipt["revision"] + 1
+    stored, = ok(client.get("/api/feedback/mine", headers=author.headers))["items"]
+    assert stored["title"] == update["title"] and stored["body"] == update["body"]
+
+
+@pilot
 def test_idea(client, work, superuser, configured, monkeypatch):
     import support
     from test_service_account import service_id
@@ -249,9 +266,16 @@ def test_count_only_closed_bugs(client, work, superuser):
     data = dict(kind="bug", title="Тест", body="Ошибка", idempotency_key=str(uuid.uuid4()))
     receipt = ok(client.post("/api/feedback", headers=u.headers, json=data))
     assert "bug" not in ok(act(client, u))["earned"]
-    with db._session() as s:
-        s.query(TaskTrackerORM).filter_by(task_id=receipt["task_id"]).one().status = "closed"
-        s.commit()
+    path = "/api/tasks/" + receipt["task_id"]
+    task = ok(client.get(path, headers=u.headers))
+    ok(client.post(path + "/status", headers=u.headers,
+                   json=dict(status="cancelled", expected_revision=task["revision"])))
+    assert "bug" not in ok(act(client, u))["earned"]
+    task = ok(client.get(path, headers=u.headers))
+    task = ok(client.post(path + "/status", headers=u.headers,
+                          json=dict(status="open", expected_revision=task["revision"])))
+    ok(client.post(path + "/status", headers=u.headers,
+                   json=dict(status="closed", expected_revision=task["revision"])))
     assert "bug" in ok(act(client, u))["earned"]
     assert "sanitary" not in ok(act(client, u))["earned"]
     for _ in range(9):

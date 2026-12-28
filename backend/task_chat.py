@@ -158,6 +158,10 @@ def settings_view(session, uid, ref, acl_id):
     from block_lifecycle import is_archived
     archived = ref["kind"] == "block" and is_archived(session,ref["id"])
     if archived: return dict(scope=ref,revision=row.revision if row else 0,binding=binding_view(row),capabilities=[])
+    if access._closed_scope(ref["kind"], acl_id):
+        # Even a chair may only disconnect an existing binding after season close.
+        caps = ["unlink_chat"] if row and row.state != "unlinked" else []
+        return dict(scope=ref, revision=row.revision if row else 0, binding=binding_view(row), capabilities=caps)
     if not user.is_service: caps.append("link_chat")
     if row and row.state != "unlinked": caps.append("unlink_chat")
     policy = session.get(Audience, row.binding_id) if row and row.state == "linked" and ref["kind"] == "block" else None
@@ -170,7 +174,7 @@ def issue_code(session, uid, ref, acl_id, revision, at):
         from block_lifecycle import require_active
         require_active(session,ref["id"])
     view = settings_view(session, uid, ref, acl_id)
-    if "link_chat" not in view["capabilities"]: raise Forbidden("Service accounts cannot impersonate a VK user")
+    if "link_chat" not in view["capabilities"]: raise Forbidden("Linking this chat is not allowed")
     if view["revision"] != revision: raise revision_conflict()
     link = session.get(BotLinkORM, uid)
     if link is None: raise Conflict("Link your VK account before binding a conversation", "missing_vk")
@@ -198,7 +202,8 @@ def confirm(session, payload, at):
     if ref["kind"] == "block":
         from block_lifecycle import require_active
         require_active(session,ref["id"])
-    if not permitted(code.user_id, ref, acl): raise Forbidden("Scope permission changed")
+    if access._closed_scope(ref["kind"], acl) or not permitted(code.user_id, ref, acl):
+        raise Forbidden("Scope permission changed")
     user, link = session.get(UserORM, code.user_id), session.get(BotLinkORM, code.user_id)
     if not user or user.is_service or not link or link.vk_user_id != payload.vk_user_id:
         raise Forbidden("VK identity changed")
@@ -240,6 +245,27 @@ def cancel_binding(session, binding, at):
         job.state, job.error_code, job.revision = "cancelled", "binding_changed", job.revision+1
 
 
+def cancel_event_announcements(session, event_id: str | list[str]):
+    """Stop delivery in the closing transaction, retaining the lease for late receipts."""
+    event_ids = [event_id] if isinstance(event_id, str) else event_id
+    if not event_ids:
+        return
+    bindings = session.query(Binding.binding_id).filter(
+        Binding.scope_kind == "event", Binding.scope_id.in_(event_ids)
+    )
+    sent = exists().where(Part.announcement_id == Job.announcement_id, Part.state == "sent").correlate(Job)
+    session.query(Job).filter(
+        Job.binding_id.in_(bindings), Job.state.in_(("pending", "sending"))
+    ).update({
+        Job.state: case((sent, "partial"), else_="cancelled"),
+        Job.error_code: "event_closed",
+        Job.revision: Job.revision + 1,
+        # A partial delivery must not become retryable when the event reopens.
+        Job.payload_json: RETIRED_PAYLOAD,
+        Job.recipient_user_ids_json: "[]",
+    }, synchronize_session="fetch")
+
+
 def bot_state(session, at):
     from bot_api import online
     status = session.get(BotStatusORM, 1)
@@ -257,42 +283,53 @@ def identities(session, ids):
 
 def context(session, uid, queue_id=None, kind=None, ident=None, ids=(), at=None, include_audience=False):
     from task_queues import can_read
-    at = at or now()
-    reason, ref, binding, manage, queue, row = None, None, None, False, None, None
     if queue_id:
         queue = session.get(TaskQueueORM, queue_id)
-        if not queue or queue.deleted_at or not can_read(session, queue, uid): raise NotFound("Queue not found")
+        if not queue or queue.deleted_at or not can_read(session, queue, uid):
+            raise NotFound("Queue not found")
+        if queue.is_private or queue.key in ("WEBSUPPORT", "KKR"):
+            return dict(available=False, reason="private_queue")
         kind, ident = queue.scope_kind, queue.scope_id
-        if queue.is_private or queue.key in ("WEBSUPPORT", "KKR"): reason = "private_queue"
     if kind not in ("block", "event"):
-        reason = reason or "unsupported_scope"
-    else:
-        ref, acl = scope(session, kind, ident)
-        if not queue_id and not access.allowed(uid, "task.view", ref["kind"], acl): raise NotFound("Scope not found")
-        manage = permitted(uid, ref, acl)
-        if ref["kind"] == "block":
-            from block_lifecycle import is_archived
-            if is_archived(session,ref["id"]):
-                reason, manage = reason or "block_archived", False
-        if not manage: reason = reason or "forbidden"
-        row = binding_for(session, ref)
-        binding = binding_view(row)
-        if binding is None: reason = reason or "no_chat"
-        elif row.state != "linked": reason = reason or "chat_unavailable"
+        return dict(available=False, reason="unsupported_scope")
+
+    ref, acl = scope(session, kind, ident)
+    if not queue_id and not access.allowed(uid, "task.view", ref["kind"], acl):
+        raise NotFound("Scope not found")
+    if ref["kind"] == "block":
+        from block_lifecycle import is_archived
+        if is_archived(session, ref["id"]):
+            return dict(available=False, reason="block_archived")
+    if access._closed_scope(ref["kind"], acl) or access.event_locked(uid, ref["kind"], acl):
+        return dict(available=False, reason="event_closed")
+    # A queue reader must not be able to tell whether a VK chat is linked.
+    if not permitted(uid, ref, acl):
+        return dict(available=False, reason="forbidden")
+
+    at = at or now()
+    reason = None
+    if ref["kind"] == "event":
+        from event_workspace import event_closed
+        season = session.get(SeasonORM, session.get(EventORM, acl).season_id)
+        if not season or season.state == "closed" or event_closed(session, acl):
+            reason = "event_closed"
+    row = binding_for(session, ref)
+    binding = binding_view(row)
+    if binding is None: reason = reason or "no_chat"
+    elif row.state != "linked": reason = reason or "chat_unavailable"
     enabled, online, supports_audience = bot_state(session, at)
     if not enabled: reason = reason or "bot_unavailable"
     actor = session.get(UserORM, uid)
     if actor and not actor.is_service and session.get(BotLinkORM, uid) is None:
         reason = reason or "missing_vk"
-    if manage and ref and reason != "private_queue":
-        for candidate in ids:
-            # An external assignee receives task access only when the ticket is created.
-            user = session.get(UserORM, candidate)
-            if not user or user.banned or user.account_state != "active" or user.is_service:
-                raise InvalidInput("Recipient is not an active participant", "invalid_assignee")
-    found, missing = identities(session, ids) if manage else ({}, [])
+    for candidate in ids:
+        # An external assignee receives task access only when the ticket is created.
+        user = session.get(UserORM, candidate)
+        if not user or user.banned or user.account_state != "active" or user.is_service:
+            raise InvalidInput("Recipient is not an active participant", "invalid_assignee")
+    found, missing = identities(session, ids)
     audience = None
-    if not reason and manage and row:
+    if not reason and row:
         policy = session.get(Audience, row.binding_id)
         constrained = bool(audiences.excluded_ids(policy))
         if supports_audience and (include_audience or constrained):
@@ -301,7 +338,7 @@ def context(session, uid, queue_id=None, kind=None, ident=None, ids=(), at=None,
             reason = "chat_audience_unavailable"
     if missing and not (include_audience and audience): reason = reason or "missing_vk"
     return dict(scope=ref, binding=binding, available=reason is None, reason=reason,
-                can_manage=manage, bot_online=online, recipient_mode="assignees" if ids else "all",
+                can_manage=True, bot_online=online, recipient_mode="assignees" if ids else "all",
                 missing_vk_user_ids=missing, audience=audience if include_audience else None)
 
 
@@ -510,6 +547,10 @@ def apply_results(session, results, at):
     for result in results:
         job = session.get(Job, result.job_id)
         if not job or not lease_matches(job, result.lease_token, result.fence): continue
+        # A send authorized before closure can still succeed. A delayed failure must
+        # neither requeue an unsent part nor replace the reason for cancellation.
+        if job.error_code == "event_closed" and result.status != "sent":
+            continue
         if result.part_number is None:
             if result.status == "sent" or result.random_id is not None or result.part_hash is not None: continue
             part = None

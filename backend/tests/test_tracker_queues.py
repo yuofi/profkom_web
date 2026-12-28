@@ -14,7 +14,7 @@ def get(client,w,actor=None):
 
 def make_queue(client,w,key='TEST',private=False,owner=None):
     r=client.post('/api/task-queues',headers=(owner or w['master']).headers,json=dict(name='Синтетическая очередь',key=key,
-        scope=w['payload']['scope'],owner_user_id=(owner or w['master']).user_id,is_private=private))
+        scope=w['payload']['scope'],is_private=private))
     assert r.status_code==200,r.text
     return r.json()
 
@@ -56,7 +56,7 @@ def test_move_changes_queue_key_keeps_alias_and_checks_target_access(client, wor
     task = get(client, work)
     source = task["queue"]["queue_id"]
     actor, reader = work["master"], work["member"]
-    private = legacy_queue(client, reader, key="PRIVATE", private=True, scope=work["payload"]["scope"])
+    private = legacy_queue(client, reader, key="PRIVATE", private=True)
     target = make_queue(client, work, key="TARGET")
     path = f"/api/tasks/{task['task_id']}"
     targets = client.get(path + "/move-targets", headers=actor.headers)
@@ -68,13 +68,14 @@ def test_move_changes_queue_key_keeps_alias_and_checks_target_access(client, wor
                            json={"queue_id": queue["queue_id"], "expected_revision": revision})
 
     assert move(private).status_code == 404
-    assert move(target, user=reader).status_code == 403
+    assert move(target, user=work["outside"]).status_code == 404
+    assert "move_task" in get(client, work, reader)["capabilities"]
     assert move(target, revision=task["revision"] + 1).status_code == 409
-    response = move(target)
+    response = move(target, user=reader)
     assert response.status_code == 200, response.text
     updated = response.json()
     assert updated["task_key"] == "TARGET-1"
-    assert updated["assignments"] == task["assignments"]
+    assert get(client, work)["assignments"] == task["assignments"]
     assert updated["season_id"] == task["season_id"]
     assert not client.get("/api/tasks", params={"queue_id": source}, headers=actor.headers).json()["items"]
     for key in (task["task_key"], updated["task_key"]):
@@ -82,6 +83,33 @@ def test_move_changes_queue_key_keeps_alias_and_checks_target_access(client, wor
         assert result.status_code == 200 and result.json()["task_key"] == "TARGET-1"
     history = client.get(path + "/history", headers=actor.headers).json()["items"]
     assert any(item["kind"] == "task_moved" for item in history)
+
+
+def test_private_task_editor_needs_source_queue_access_to_share_history_by_moving(client, work):
+    master, guest, member = work["master"], work["outside"], work["member"]
+    source = make_queue(client, work, "RESTRICTED", private=True)
+    target = make_queue(client, work, "BROAD")
+    request_grant(client, target, guest, master)
+    task = create_in(client, work, source, assignees=[])
+    path = "/api/tasks/" + task["task_id"]
+    assert client.post(path + "/comments", headers=master.headers, json={"content": "Обсуждение"}).status_code == 200
+    revision = client.get(path, headers=master.headers).json()["revision"]
+    invited = client.post(path + "/watchers/" + str(guest.user_id) + "/add", headers=master.headers,
+                          json={"expected_revision": revision})
+    assert invited.status_code == 200
+    card = client.get(path, headers=guest.headers).json()
+    assert "edit_task" in card["capabilities"] and "move_task" not in card["capabilities"]
+    assert client.get(path + "/move-targets", headers=guest.headers).status_code == 403
+    payload = {"queue_id": target["queue_id"], "expected_revision": card["revision"]}
+    assert client.post(path + "/move", headers=guest.headers, json=payload).status_code == 403
+    assert client.get(path, headers=member.headers).status_code == 404
+
+    request_grant(client, source, guest, master)
+    assert "move_task" in client.get(path, headers=guest.headers).json()["capabilities"]
+    assert target["queue_id"] in {q["queue_id"] for q in client.get(path + "/move-targets", headers=guest.headers).json()}
+    assert client.post(path + "/move", headers=guest.headers, json=payload).status_code == 200
+    assert client.get(path, headers=member.headers).status_code == 200
+    assert "Обсуждение" in client.get(path + "/comments", headers=member.headers).text
 
 
 def test_queue_keys_catalog_scope_creation_and_default_compatibility(client,work):
@@ -225,15 +253,15 @@ def test_requests_are_durable_idempotent_and_owner_only(client,work):
 
 def test_assignees_description_checkboxes_and_actual_comment_editor(client,work):
     w=work;tid=w['task']['task_id'];before=get(client,w,w['member'])
-    assert 'edit_task_description' not in before['capabilities'] and 'edit_task' not in before['capabilities']
+    assert {'edit_task_description','edit_task'} <= set(before['capabilities'])
     r=client.patch('/api/tasks/'+tid,headers=w['master'].headers,json={'expected_revision':before['revision'],'description':{'format':'markdown','body':'- [x] Проверено'}})
     assert r.status_code==200,r.text
     assert r.json()['description']['body']=='- [x] Проверено'
     assert client.patch('/api/tasks/'+tid,headers=w['member'].headers,json={'expected_revision':before['revision'],'description':'stale'}).status_code==409
-    assert client.patch('/api/tasks/'+tid,headers=w['member'].headers,json={'expected_revision':r.json()['revision'],'title':'Denied'}).status_code==403
+    assert client.patch('/api/tasks/'+tid,headers=w['member'].headers,json={'expected_revision':r.json()['revision'],'title':'Общее название'}).status_code==200
     r=client.post('/api/tasks/'+tid+'/comments',headers=w['master'].headers,json={'content':{'format':'markdown','body':'Исходный комментарий'}})
     assert r.status_code==200,r.text;c=r.json()
-    r=client.patch('/api/comments/'+c['comment_id'],headers=w['member'].headers,json={'content':{'format':'markdown','body':'Совместная правка'}})
+    r=client.patch('/api/comments/'+c['comment_id'],headers=w['member'].headers,json={'expected_revision':c['revision'],'content':{'format':'markdown','body':'Совместная правка'}})
     assert r.status_code==200,r.text
     assert r.json()['author']['user_id']==w['master'].user_id
     history=client.get('/api/tasks/'+tid+'/history',headers=w['member'].headers).json()['items']
@@ -263,7 +291,9 @@ def test_cross_queue_parent_cycles_and_revocation_masking(client,work):
     assert r.status_code==200,r.text
     assert r.json()['parent_task'] is None and r.json()['parent_task_id'] is None and r.json()['parent_task_unavailable']
     assert parent['task_id'] not in r.text and parent['title'] not in r.text
-    assert client.patch('/api/tasks/'+child['task_id'],headers=w['member'].headers,json={'expected_revision':child['revision'],'description':'Checkbox only'}).status_code==403
+    command={'expected_revision':child['revision'],'description':'Общее описание'}
+    assert client.patch('/api/tasks/'+child['task_id'],headers=w['member'].headers,json={**command,'parent_task_id':None}).status_code==404
+    assert client.patch('/api/tasks/'+child['task_id'],headers=w['member'].headers,json=command).status_code==200
     assert client.get('/api/tasks/'+child['task_id'],headers=w['master'].headers).json()['parent_task']['task_id']==parent['task_id']
 
 
@@ -394,9 +424,8 @@ def test_season_correction_queue_acl_and_parent_invariant_before_revisions(clien
 
 def test_completed_file_bytes_are_revoked_even_for_uploaders_without_scope_leave(client,work,superuser,mock_s3):
     from test_tracker_shared import upload
-    w=work;q=make_queue(client,w,'FILES',True,owner=superuser)
-    master_grant=request_grant(client,q,w['master'],superuser)
-    member_grant=request_grant(client,q,w['member'],superuser)
+    w=work;q=make_queue(client,w,'FILES',True)
+    member_grant=request_grant(client,q,w['member'],w['master'])
     task=create_in(client,w,q);stand={**w,'task':task};tid=task['task_id']
     attachment,attachment_bytes=upload(client,stand,w['master'],mock_s3,'attachment')
     r=client.patch('/api/tasks/'+tid,headers=w['master'].headers,json={'expected_revision':task['revision'],'file_ids':[attachment]});assert r.status_code==200,r.text
@@ -406,8 +435,12 @@ def test_completed_file_bytes_are_revoked_even_for_uploaders_without_scope_leave
         for fid,data in [(attachment,attachment_bytes),(result,result_bytes)]:
             assert client.get('/api/files/'+fid+'/content',headers=actor.headers).content==data
             assert client.get('/api/files/'+fid+'/download',headers=actor.headers).status_code==200
-    for actor,grant,uploaded in [(w['master'],master_grant,attachment),(w['member'],member_grant,result)]:
-        assert client.post('/api/task-queues/'+q['queue_id']+'/members/'+str(actor.user_id)+'/revoke',headers=superuser.headers,json={'expected_revision':grant['revision']}).status_code==200
+    for actor,uploaded in [(w['member'],result),(w['master'],attachment)]:
+        if actor is w['member']:
+            assert client.post('/api/task-queues/'+q['queue_id']+'/members/'+str(actor.user_id)+'/revoke',
+                               headers=w['master'].headers,json={'expected_revision':member_grant['revision']}).status_code==200
+        else:
+            db.set_block_leader("IT", w['outside'].user_id)
         assert db.can_view_scope(actor.user_id,'block','IT')
         for fid in (attachment,result):
             assert client.get('/api/files/'+fid+'/content',headers=actor.headers).status_code==404

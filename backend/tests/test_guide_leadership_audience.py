@@ -3,20 +3,39 @@ import uuid
 
 import pytest
 
-from database import db, BlockORM, RoleAssignmentORM, UserORM
+from database import db, BlockORM, EventORM, RoleAssignmentORM, SeasonORM, SubeventORM, UserORM
 from domain_models import MaterialORM
 from models import Block
 from test_guide_audience import guide, listed
 from test_service_account import configured, service as service_headers  # noqa: F401
 
 
+def event_scope(s):
+    s.add(SeasonORM(season_id="guide-season", title="Season", state="open", sequence_number=101))
+    s.flush()
+    s.add(EventORM(event_id="guide-event", title="Event", season_id="guide-season", report_series_id="series"))
+    s.flush()
+    s.add(SubeventORM(subevent_id="guide-sub", event_id="guide-event", title="Team", report_series_id="child"))
+    s.flush()
+
+
 def assign(actor, scope, role, scope_id="synthetic-scope"):
     rid = str(uuid.uuid4())
     with db._session() as s:
+        if scope == "block" and scope_id == "synthetic-scope":
+            scope_id = "Медиа"
+        if scope in ("event", "subevent") and scope_id == "synthetic-scope":
+            event_scope(s)
+            scope_id = "guide-event" if scope == "event" else "guide-sub"
         s.add(RoleAssignmentORM(role_assignment_id=rid, user_id=actor.user_id,
                                scope_kind=scope, scope_id=scope_id, role=role, revision=1))
         s.commit()
     return rid
+
+
+def practice(client, actor):
+    current = client.get("/api/session", headers=actor.headers).json()
+    return {cap for cap in current["capabilities"] if cap.startswith("practice_kkr_")}
 
 
 def leadership_guide(client, superuser, make_guide):
@@ -42,6 +61,7 @@ def test_current_lead_reads_and_loses_access_on_revocation(client, superuser, ma
     actor = make_user()
     mid, old = leadership_guide(client, superuser, make_guide)
     rid = assign(actor, scope, role)
+    assert practice(client, actor) == {"practice_kkr_block" if scope == "block" else "practice_kkr_subevent"}
     for path in (f"/api/materials/{mid}", f"/api/materials/legacy-guides/{old.guide_id}"):
         assert client.get(path, headers=actor.headers).status_code == 200
     assert listed(client, actor, mid)
@@ -50,6 +70,92 @@ def test_current_lead_reads_and_loses_access_on_revocation(client, superuser, ma
     for path in (f"/api/materials/{mid}", f"/api/materials/legacy-guides/{old.guide_id}"):
         assert client.get(path, headers=actor.headers).status_code == 404
     assert not listed(client, actor, mid)
+    assert not practice(client, actor)
+
+
+@pytest.mark.parametrize("scope,role", [("event", "event_leader"), ("subevent", "deputy_subevent_leader")])
+def test_closed_season_revokes_leadership_reading_but_keeps_historical_role(
+    client, superuser, make_user, make_guide, scope, role,
+):
+    actor = make_user()
+    mid, _ = leadership_guide(client, superuser, make_guide)
+    rid = assign(actor, scope, role)
+    before = client.get("/api/session", headers=actor.headers).json()
+    assert listed(client, actor, mid)
+    with db._session() as s:
+        s.get(SeasonORM, "guide-season").state = "closed"
+        s.commit()
+        assert s.get(RoleAssignmentORM, rid)
+    after = client.get("/api/session", headers=actor.headers).json()
+    assert after["access_revision"] != before["access_revision"]
+    assert not practice(client, actor)
+    assert client.get(f"/api/materials/{mid}", headers=actor.headers).status_code == 404
+    assert not listed(client, actor, mid)
+
+
+@pytest.mark.parametrize("scope", ["block", "subevent"])
+def test_current_curator_reads_only_kkr_lesson(client, superuser, make_user, make_guide, scope):
+    from domain_models import BlockMetaORM
+    from event_workspace_models import EventWorkspaceMetaORM
+    from materials import KKR_GUIDE_ID
+    from registration import now
+
+    actor = make_user()
+    mid, _ = leadership_guide(client, superuser, make_guide)
+    with db._session() as s:
+        meta = s.query(BlockMetaORM).filter_by(legacy_name="Медиа").one()
+        s.add(MaterialORM(material_id=KKR_GUIDE_ID, kind="guide", title="ККР", created_at=now(),
+                          owner_block_id=meta.block_id, audience="leadership", published_body="Текст"))
+        if scope == "block":
+            meta.hr_user_id = actor.user_id
+        else:
+            event_scope(s)
+            s.add(EventWorkspaceMetaORM(owner_kind="subevent", owner_id="guide-sub", hr_user_id=actor.user_id))
+        s.commit()
+    assert practice(client, actor) == {"practice_kkr_" + scope}
+    assert practice(client, superuser) == {"practice_kkr_block", "practice_kkr_subevent"}
+    assert listed(client, actor, KKR_GUIDE_ID)
+    assert not listed(client, actor, mid)
+    lesson = f"/api/materials/{KKR_GUIDE_ID}"
+    assert client.get(lesson, headers=actor.headers).status_code == 200
+    assert client.patch(lesson, headers=actor.headers, json={"expected_revision": 1, "title": "X"}).status_code == 403
+    saved = client.put(lesson + "/audience", headers=superuser.headers,
+                       json={"expected_revision": 1, "audience": "block"})
+    assert saved.status_code == 200 and saved.json()["audience"] == "block"
+    assert listed(client, actor, KKR_GUIDE_ID) and not listed(client, actor, mid)
+    assert client.get(lesson, headers=actor.headers).status_code == 200
+    with db._session() as s:
+        if scope == "block":
+            s.query(BlockMetaORM).filter_by(legacy_name="Медиа").one().archived_at = now()
+        else:
+            s.get(SeasonORM, "guide-season").state = "closed"
+        s.commit()
+    assert not practice(client, actor)
+    assert client.get(lesson, headers=actor.headers).status_code == 404
+
+
+def test_archived_block_guide_stays_readable_but_only_chair_team_can_write(
+    client, superuser, make_master, make_guide,
+):
+    from domain_models import BlockMetaORM
+    from registration import now
+    actor, block = make_master()
+    mid, _ = guide(client, superuser.headers, make_guide)
+    url = f"/api/materials/{mid}"
+    assert "edit_material" in client.get(url, headers=actor.headers).json()["capabilities"]
+    with db._session() as s:
+        meta = s.query(BlockMetaORM).filter_by(legacy_name=block.name).one()
+        bid = meta.block_id
+        meta.archived_at = now()
+        s.commit()
+    body = client.get(url, headers=actor.headers).json()
+    assert "edit_material" not in body["capabilities"]
+    payload = {"expected_revision": body["revision"], "title": "Correction"}
+    assert client.patch(url, headers=actor.headers, json=payload).status_code == 403
+    assert client.post("/api/materials", headers=actor.headers, json={
+        "owner_block_id": bid, "kind": "guide", "title": "Guide", "content": {"body": "Draft"},
+    }).status_code == 403
+    assert client.patch(url, headers=superuser.headers, json=payload).status_code == 200
 
 
 def test_chair_deputy_and_service_access_but_not_members_queue_owners_or_editors(client, superuser, make_user, make_block, make_guide, configured):

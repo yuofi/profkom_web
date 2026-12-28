@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from conftest import admit_to_block
 from database import db, AssignmentORM, ContributionORM, TaskORM, TaskTrackerORM, SeasonORM
 from models import Block
 from test_tracker_queues import legacy_queue
@@ -20,6 +21,7 @@ def hr_roles(client, superuser, make_user):
     assert response.status_code == 200, response.text
     session = client.get('/api/session', headers=master.headers).json()
     role = next(row for row in session['assignments'] if row['role'] == 'master' and row['scope_id'] == block['block_id'])
+    admit_to_block(block['block_id'], deputy.user_id)
     response = client.put('/api/role-assignments/' + role['role_assignment_id'] + '/deputies', headers=superuser.headers,
         json={'expected_revision': role['revision'], 'user_ids': [deputy.user_id]})
     assert response.status_code == 200, response.text
@@ -59,6 +61,10 @@ def private_task(client, work, superuser, kind, *, owner=None):
             json={'title': 'Синтетическая команда', 'description': ''})
         assert subevent.status_code == 200, subevent.text
         body['scope'] = {'kind': 'subevent', 'id': subevent.json()['subevent_id']}
+        assigned = client.put("/api/subevents/" + subevent.json()["subevent_id"] + "/leaders",
+                              headers=superuser.headers,
+                              json={"expected_revision": subevent.json()["revision"], "user_ids": [creator.user_id]})
+        assert assigned.status_code == 200
         creator = superuser
     if kind=='queue':
         from types import SimpleNamespace
@@ -159,8 +165,8 @@ def test_hr_master_role_revocation_removes_global_read_and_edit_immediately(clie
     assert private_snapshot() == before
 
 
-def test_ordinary_reader_still_cannot_edit_markdown_title_or_protected_fields(client, work):
+def test_ordinary_reader_edits_public_planning_without_hr_rights(client, work):
     actor = work['member'];task = work['task']
-    # This original assignee may edit description, but not the protected title/start.
-    assert patch(client, task, actor, title='Чужой заголовок').status_code == 403
-    assert patch(client, task, actor, starts_at=None).status_code == 403
+    result = patch(client, task, actor, title='Общий заголовок', starts_at=None)
+    assert result.status_code == 200 and result.json()['title'] == 'Общий заголовок'
+    assert {'edit_own_task_start', 'edit_assessment_dates', 'edit_assessment_inputs'}.isdisjoint(result.json()['capabilities'])

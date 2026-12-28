@@ -251,8 +251,16 @@ def permitted(session, fr, uid, write=False):
         return fr.file_id in published_file_ids(session, material)
     if fr.owner_kind == "pgas":
         import access
+        from database import PgasEntryORM
 
-        return access.allowed(uid, "pgas.manage") if write else True
+        if access.allowed(uid, "pgas.manage"):
+            return True
+        if write:
+            return False
+        # A completed upload may have no entry yet, or be shared by multiple entries.
+        return fr.uploaded_by_user_id == uid or session.query(
+            session.query(PgasEntryORM).filter_by(file_url="file:" + fr.file_id).exists()
+        ).scalar()
     return False
 
 

@@ -263,8 +263,13 @@ def card(s, b, uid, facts=None):
         master["capabilities"] = [] if m.archived_at else access.leader_caps(leaders[0], uid)
     members = []
     if m.archived_at:
-        historical = {member.user_id: member.category for member in s.query(MembershipORM).filter_by(block_id=m.block_id)}
-        rows = [(uid, historical.get(uid,"member")) for uid in json.loads(b.arr_of_human or "[]")]
+        # Account archive revokes roster access. Keep the historical card from
+        # intervals closed by this block's archive, including returning users.
+        historical = {row.user_id: row.category for row in s.query(MembershipORM).filter_by(
+            block_id=m.block_id, left_at=m.archived_at) if row.user_id is not None}
+        for member_id in json.loads(b.arr_of_human or "[]"):
+            historical.setdefault(member_id, "member")  # legacy roster without intervals
+        rows = historical.items()
     elif facts is not None and reusable(s):
         rows = facts["members"].get(m.block_id, [])
     else:
@@ -341,10 +346,16 @@ def catalog(uid):
 def with_guide_access(result, uid):
     """One block page: whether its guide link opens for this reader (GL-10). The list of
     all blocks does not pay one material ACL check per card."""
-    from materials import can_read
+    from materials import block_guides, can_read
 
     guide = result.get("guide_material_id")
-    if guide and can_read(guide, uid):
+    if guide and not can_read(guide, uid):
+        first = guide
+        with db._session() as session:
+            guide = next((item.material_id for item in block_guides(session, result["block_id"])
+                          if item.material_id != first and can_read(item.material_id, uid)), None)
+    if guide:
+        result["guide_material_id"] = guide
         result["capabilities"] = sorted({*result["capabilities"], "read_guide"})
     return result
 
@@ -359,6 +370,8 @@ def get_card(id, uid):
 def can_review(r, uid):
     if r.state not in ("pending_hr", "pending_block"):
         return False
+    # Самосогласование разрешено, если заявитель вправе принять решение
+    # на этом этапе. Это относится и к подмене после 72 часов ожидания.
     ready = now_dt() >= datetime.fromisoformat(r.stage_entered_at) + timedelta(hours=72)
     return access.can_review_request(uid, r.state, legacy_name(r.block_id), ready)
 
@@ -387,7 +400,10 @@ def request_approvals(s, r):
     result = []
     for entry in _request_history(r):
         old, state = entry.get("old_state"), entry.get("state")
-        if entry.get("manual") is True and old in ("pending_hr", "pending_block") and state == "approved":
+        approved = old in ("pending_hr", "pending_block") and state == "approved"
+        if approved and entry.get("master_assignment") is True:
+            stage = "master_assignment"
+        elif approved and entry.get("manual") is True:
             stage = "manual"
         elif old == "pending_hr" and state in ("pending_block", "approved"):
             stage = "hr"
@@ -575,22 +591,37 @@ def set_membership(s, uid, bid, joined, actor, reason, *, category=None):
 
 
 def transfer_master_membership(s, bid, previous_ids, new_id, actor):
-    set_membership(s, new_id, bid, False, actor, "Назначение мастером блока")
+    reason = "Назначение мастером блока"
+    set_membership(s, new_id, bid, False, actor, reason)
+    approve_open_request(s, bid, new_id, actor, reason, via="master_assignment")
     for uid in sorted(previous_ids - {new_id, None}):
         user = s.get(UserORM, uid)
         if user and user.account_state == "active" and not user.banned and not user.is_service:
             set_membership(s, uid, bid, True, actor, "Завершение назначения мастером блока", category="member")
 
 
-def record_request_transition(s, request, old, actor, reason=None, substitute=False, *, manual=False):
+def approve_open_request(s, bid, uid, actor, reason, *, via: Literal["manual", "master_assignment"]):
+    """Direct admission resolves only this person's pending request for this block."""
+    request = s.query(BlockApplicationORM).filter_by(user_id=uid, block_id=bid).filter(
+        BlockApplicationORM.state.in_(("pending_hr", "pending_block"))
+    ).one_or_none()
+    if request:
+        old = request.state
+        request.state = "approved"
+        record_request_transition(s, request, old, actor, reason, via=via)
+
+
+def record_request_transition(s, request, old, actor, reason=None, substitute=False, *, via=None):
     history = _request_history(request)
     outcome = dict(state=request.state, substitute=substitute)
-    if manual:
-        outcome["manual"] = True
+    if via:
+        outcome[via] = True
     history.append(dict(old_state=old, actor=actor, at=now(), reason=reason, **outcome))
     request.history_json = json.dumps(history, ensure_ascii=False)
     request.revision += 1
-    audit(s, "block_request", request.request_id, actor, reason, dict(state=old), outcome)
+    # A system assignment has no human reviewer. Audit uses 0 for system actions.
+    audit(s, "block_request", request.request_id, actor if actor is not None else 0,
+          reason, dict(state=old), outcome)
     kind = "block_request_" + request.state
     payload = {"request_id": request.request_id}
     s.add(NotificationORM(notification_id=str(uuid.uuid4()), user_id=request.user_id,
@@ -615,13 +646,7 @@ def add_member(id, uid, actor):
         bid = meta_for(s, name).block_id
         reason = "Added to block by the service account"
         if set_membership(s, uid, bid, True, actor, reason):
-            request = s.query(BlockApplicationORM).filter_by(user_id=uid, block_id=bid).filter(
-                BlockApplicationORM.state.in_(("pending_hr", "pending_block"))
-            ).one_or_none()
-            if request:
-                old = request.state
-                request.state = "approved"
-                record_request_transition(s, request, old, actor, reason, manual=True)
+            approve_open_request(s, bid, uid, actor, reason, via="manual")
         s.commit()
         return dict(block_id=bid, membership_state="joined")
 
@@ -637,9 +662,7 @@ def leave(id, uid, actor):
         if not access.allowed(actor, "block.remove_member", "block", name):
             fail(403, "Cannot remove member")
         block = s.get(BlockORM, name)
-        if not access.allowed(actor, "block.override_roster", "block", name) and (
-            db.is_block_master(uid, name) or db.is_block_master_deputy(uid, name)
-        ):
+        if db.is_block_master(uid, name) or db.is_block_master_deputy(uid, name):
             fail(409, "Transfer or remove the leadership appointment first", "active_block_leader")
         changed = set_membership(
             s,

@@ -16,8 +16,11 @@ from database import (
     SeasonCorrectionORM,
 )
 from models import SeasonCorrectionResult
+from event_rules import event_after_end, subevent_after_end
+from validation import season_limit
 from participation import dt
 from registration import now, audit
+from season_formula import reprice_moved_work
 from season_summaries import refresh
 
 
@@ -34,6 +37,8 @@ def preview_event(event_id, uid):
         season = session.get(SeasonORM, event.season_id)
         if not season or season.state == "closed":
             raise season_closed("Conflict: source season is closed")
+        from access import require_event_write
+        require_event_write(uid, "event", event_id)
         subs = [row.subevent_id for row in session.query(SubeventORM).filter_by(event_id=event_id)]
         return dict(
             object_id=event_id,
@@ -64,6 +69,20 @@ def preview_event(event_id, uid):
         )
 
 
+def record_correction(session, kind, object_id, source_id, target_id, reason, uid):
+    session.add(SeasonCorrectionORM(
+        correction_id=str(uuid.uuid4()),
+        object_kind=kind,
+        object_id=object_id,
+        source_season_id=source_id,
+        target_season_id=target_id,
+        changed_by_user_id=uid,
+        reason=reason,
+        created_at=now(),
+    ))
+    audit(session, kind, object_id, uid, reason, dict(season_id=source_id), dict(season_id=target_id))
+
+
 def correct(kind, id, revision, target_id, reason, uid):
     import access
 
@@ -71,18 +90,14 @@ def correct(kind, id, revision, target_id, reason, uid):
         with db._session() as s:
             carry_forward = not access.allowed(uid, "season.correct")
             if carry_forward:
-                from task_seasons import next_season_for_task
+                from task_seasons import can_carry_forward
                 if kind != "block_task":
                     raise Forbidden("Season correction requires leadership access")
                 task = s.get(TaskORM, id)
                 if not task or task.scope_kind != "block" or not db.can_read_task(uid, task, s):
                     raise NotFound("Block task not found")
-                if not target_id or next_season_for_task(s, task, uid) != target_id:
+                if not can_carry_forward(s, task, uid, target_id):
                     raise Forbidden("Cannot carry this task into the requested season")
-                # Include historical assignments too. Only leadership may move existing credits.
-                if s.query(ContributionORM).join(AssignmentORM, ContributionORM.assignment_id == AssignmentORM.assignment_id).filter(
-                        AssignmentORM.task_id == id).first():
-                    raise Forbidden("Cannot transfer existing credits")
             if not reason or not reason.strip():
                 raise InvalidInput("Reason is required")
             from domain_models import KkrControlEpicORM
@@ -101,6 +116,8 @@ def correct(kind, id, revision, target_id, reason, uid):
                 obj = s.get(EventORM, id)
                 if not obj:
                     raise NotFound("Event not found")
+                if s.get(SeasonORM, obj.season_id).state == "closed":
+                    raise season_closed("Conflict: source season is closed")
                 subs = [
                     r.subevent_id for r in s.query(SubeventORM).filter_by(event_id=id)
                 ]
@@ -133,10 +150,13 @@ def correct(kind, id, revision, target_id, reason, uid):
                     )
                     .all()
                 )
-                if obj.ends_at and dt(obj.ends_at) > dt(target.ends_at):
-                    raise InvalidInput("Event deadline exceeds target season")
-                if obj.starts_at and dt(obj.starts_at) > dt(target.ends_at):
-                    raise InvalidInput("Event start exceeds target season")
+                if event_after_end(s, [obj], target.ends_at) is not None:
+                    raise InvalidInput("Event dates exceed target season")
+                subject = subevent_after_end(s, [id], target.ends_at)
+                if subject is not None:
+                    raise InvalidInput(
+                        "Subevent dates exceed target season", "subevent_season_dates", subject=subject
+                    )
             elif kind == "block_task":
                 obj = s.get(TaskORM, id)
                 if not obj or obj.scope_kind != "block" or id in control_ids:
@@ -182,10 +202,13 @@ def correct(kind, id, revision, target_id, reason, uid):
                 raise season_closed("Conflict: source season is closed")
             if kind != "event" and target.state == "planned":
                 raise InvalidInput("Only event hierarchy can move to a planned season")
+            from merit_rules import validate_saved_dates
             for item in [*tasks, *merits]:
                 if item.season_id != source_id:
                     raise Conflict("Conflict: inconsistent hierarchy season")
-                if item.deadline_at and dt(item.deadline_at) > dt(target.ends_at):
+                if isinstance(item, MeritORM):
+                    validate_saved_dates(item, target.starts_at, target.ends_at)
+                elif item.deadline_at and dt(item.deadline_at) > season_limit(target.ends_at):
                     raise InvalidInput("Child deadline exceeds target season")
             if any(r.season_id != source_id for r in reports):
                 raise Conflict("Conflict: inconsistent report season")
@@ -206,45 +229,21 @@ def correct(kind, id, revision, target_id, reason, uid):
             for report in reports:
                 report.season_id = target_id
                 report.revision += 1
-            aids = [
-                a.assignment_id
-                for a in s.query(AssignmentORM).filter(
-                    AssignmentORM.task_id.in_([t.task_id for t in tasks])
-                )
-            ]
+            aids = s.query(AssignmentORM.assignment_id).filter(AssignmentORM.task_id.in_(moving))
             mids = [m.merit_id for m in merits]
             s.query(ContributionORM).filter(
                 (ContributionORM.assignment_id.in_(aids))
                 | (ContributionORM.merit_id.in_(mids))
-            ).update({"season_id": target_id}, synchronize_session=False)
+            ).update({"season_id": target_id}, synchronize_session="fetch")
             # The chair's independent works are one source table per season.
             # Moving a work must also move its stable source identity.
             from season_summaries import chair_merit_table_id
             s.query(ContributionORM).filter(
                 ContributionORM.merit_id.in_(mids),
                 ContributionORM.source_kind == "chair_merit",
-            ).update({"source_id": chair_merit_table_id(target_id)}, synchronize_session=False)
-            s.add(
-                SeasonCorrectionORM(
-                    correction_id=str(uuid.uuid4()),
-                    object_kind=kind,
-                    object_id=id,
-                    source_season_id=source_id,
-                    target_season_id=target_id,
-                    changed_by_user_id=uid,
-                    reason=reason,
-                    created_at=now(),
-                )
-            )
-            audit(
-                s,
-                kind,
-                id,
-                uid,
-                reason,
-                dict(season_id=source_id),
-                dict(season_id=target_id),
-            )
+            ).update({"source_id": chair_merit_table_id(target_id)}, synchronize_session="fetch")
+            reprice_moved_work(s, target, moving, mids)
+            record_correction(s, kind, id, source_id, target_id, reason, uid)
             refresh(s, source_id, uid, reason)
             refresh(s, target_id, uid, reason)
             s.commit()

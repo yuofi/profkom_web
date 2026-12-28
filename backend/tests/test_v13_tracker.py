@@ -129,7 +129,7 @@ def test_task_transitions_last_submission_and_hidden_inputs(client, work, superu
     inputs = client.get(
         f"/api/assignments/{aid}/assessment-inputs", headers=w["master"].headers
     ).json()
-    assert inputs["effective_completed_at"] == t["deadline_at"]
+    assert inputs["effective_completed_at"] == own["submissions"][-1]["submitted_at"]
     assert (
         client.get(
             f"/api/assignments/{aid}/assessment-inputs", headers=w["member"].headers
@@ -261,15 +261,15 @@ def test_event_merit_cannot_change_its_season(client, work, superuser):
         event_id=ev["event_id"],
         title="Merit",
         description="",
-        assigned_at="2026-10-01T00:00:00Z",
-        deadline_at="2026-10-02T00:00:00Z",
+        assigned_at=second["starts_at"],
+        deadline_at=second["ends_at"],
         criteria={},
         recipients=[
             dict(
                 user_id=w["outside"].user_id,
                 hours=1,
                 evaluation=1,
-                completed_at="2026-10-02T00:00:00Z",
+                completed_at=second["ends_at"],
             )
         ],
         reason="Postfactum",
@@ -393,10 +393,11 @@ def test_assessment_inputs_change_of_outcome_is_audited(client, work, status, ev
 @pytest.mark.parametrize("field,value", [("season_id", None), ("source_kind", "block_volunteer"), ("scope", None), ("event_id", None)])
 def test_merit_patch_refuses_fields_fixed_at_creation(client, work, superuser, field, value):
     w = work
+    done = (datetime.fromisoformat(w["season"]["starts_at"]) + timedelta(days=1)).isoformat()
     merit = dict(
         season_id=w["season"]["season_id"], source_kind="block_volunteer", scope=dict(kind="block", id=w["block"]["block_id"]),
-        title="Афиша", description="", assigned_at="2026-10-01T00:00:00Z", deadline_at="2026-10-02T00:00:00Z", criteria={},
-        recipients=[dict(user_id=w["outside"].user_id, hours=2, evaluation=1, completed_at="2026-10-02T00:00:00Z")], reason="Постфактум",
+        title="Афиша", description="", assigned_at=w["season"]["starts_at"], deadline_at=done, criteria={},
+        recipients=[dict(user_id=w["outside"].user_id, hours=2, evaluation=1, completed_at=done)], reason="Постфактум",
     )
     r = client.post("/api/merits", headers=superuser.headers, json=merit)
     assert r.status_code == 200, r.text
@@ -427,7 +428,9 @@ def test_area_lead_extends_deadline_without_other_date_rights(client, work, supe
     actor = w["master"]
     if role == "deputy":
         master = client.get(f"/api/blocks/{w['block']['block_id']}", headers=actor.headers).json()["master"]
+        from conftest import admit_to_block
         deputy = w["outside"]
+        admit_to_block(w["block"]["block_id"], deputy.user_id)
         assigned = client.put(f"/api/role-assignments/{master['role_assignment_id']}/deputies",
                               headers=actor.headers,
                               json={"expected_revision": master["revision"], "user_ids": [deputy.user_id]})

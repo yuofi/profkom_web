@@ -1,4 +1,4 @@
-"""Reader controls are narrow public commands, separate from editing and KKR."""
+"""Public task editing and checklist controls stay separate from KKR."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
@@ -61,24 +61,31 @@ def reader_case(client, work, make_user):
 
 
 @pytest.mark.parametrize('closed', [False, True])
-def test_ordinary_reader_checkmarks_work_but_classification_stays_editor_only(client, work, reader_case, closed):
+def test_ordinary_reader_edits_classification_until_season_closes(client, work, reader_case, closed):
     task, actor = reader_case
     if closed:
         with db._session() as session:
             session.get(SeasonORM, task['season_id']).state='closed';session.commit()
     task=get(client,task,actor);caps=set(task['capabilities'])
     assert 'toggle_task_checklist' in caps
-    assert not {'change_task_type','change_task_priority','edit_task','edit_task_metadata','edit_task_checklist','edit_task_description'}&caps
+    edits={'change_task_type','change_task_priority','edit_task','edit_task_metadata','edit_task_checklist','edit_task_description'}
     before=private();unchanged=snapshot()
-    assert patch(client,task,actor,priority='urgent',task_type='epic').status_code==403
-    assert snapshot()==unchanged
+    response=patch(client,task,actor,priority='urgent',task_type='epic')
+    if closed:
+        assert edits.isdisjoint(caps) and response.status_code==403
+        assert snapshot()==unchanged
+    else:
+        assert edits <= caps and response.status_code==200
+        task=response.json()
+        assert task['priority']=='urgent' and task['task_type']=='epic'
     response=toggle(client,task,actor);assert response.status_code==200,response.text
     saved=response.json();assert saved['revision']==task['revision']+1
     assert saved['checklist'][0]['checked'] and not saved['checklist'][1]['checked']
     assert private()==before
     history=client.get('/api/tasks/'+task['task_id']+'/history',headers=actor.headers).json()['items']
     changed=[event for event in history if event['actor'] and event['actor']['user_id']==actor.user_id]
-    assert {change['field'] for event in changed for change in event['changes']}=={'checklist'}
+    fields={change['field'] for event in changed for change in event['changes']}
+    assert fields==({'checklist'} if closed else {'checklist','task_type','priority'})
 
 
 def test_quick_type_change_cannot_turn_existing_work_into_a_backlog(client, work, reader_case):
@@ -86,27 +93,31 @@ def test_quick_type_change_cannot_turn_existing_work_into_a_backlog(client, work
     before = snapshot()
     response = patch(client, task, work['master'], task_type='backlog')
     assert response.status_code == 422 and response.json()['detail']['code'] == 'task_type_conflict'
-    assert patch(client, task, actor, starts_at=task['starts_at']).status_code == 403
-    assert patch(client, task, actor, starts_at=None).status_code == 403
+    assert patch(client, task, actor, task_type='backlog').status_code == 422
     assert snapshot() == before
 
 
 @pytest.mark.parametrize('protected', [{'starts_at': None}, {'title': 'Чужая правка'}, {'description': 'Чужое описание'},
     {'file_ids': []}, {'parent_task_id': None}, {'checklist': []}])
-def test_mixed_quick_and_protected_patch_is_rejected_atomically(client, reader_case, protected):
-    task, actor = reader_case;before = snapshot()
+def test_mixed_public_patch_is_rejected_atomically_in_closed_season(client, reader_case, protected):
+    task, actor = reader_case
+    with db._session() as session:
+        session.get(SeasonORM, task['season_id']).state='closed';session.commit()
+    before = snapshot()
     response = patch(client, task, actor, priority='urgent', **protected)
     assert response.status_code == 403, response.text
     assert snapshot() == before
 
 
-def test_readers_cannot_change_full_checklist_text_order_or_structure(client, reader_case):
-    task, actor = reader_case
-    for items in ([{**task['checklist'][0], 'text': 'Переписать'}], list(reversed(task['checklist'])),
+def test_queue_access_allows_full_checklist_text_order_and_structure(client, reader_case):
+    task, actor = reader_case;before = private()
+    for items in (list(reversed(task['checklist'])),
                   [{**item, 'checked': True} for item in task['checklist']], []):
-        before = snapshot();response = patch(client, task, actor, checklist=items)
-        assert response.status_code == 403, response.text
-        assert snapshot() == before
+        response = patch(client, task, actor, checklist=items)
+        assert response.status_code == 200, response.text
+        task = response.json()
+        assert task['checklist'] == items
+    assert private() == before
 
 
 def test_toggle_is_idempotent_strict_and_stale_first(client, reader_case):
@@ -163,8 +174,7 @@ def test_reader_type_change_preserves_grouping_constraints_and_uses_actionable_c
     response = client.post('/api/tasks/' + task['task_id'] + '/links', headers=work['master'].headers,
         json={'expected_revision': task['revision'], 'target_task_id': epic['task_id'], 'kind': 'epic'})
     assert response.status_code == 200;task = response.json();before = snapshot()
-    assert patch(client,task,actor,task_type='backlog').status_code==403
-    response = patch(client, task, work['master'], task_type='backlog')
+    response = patch(client, task, actor, task_type='backlog')
     assert response.status_code == 422 and response.json()['detail']['code'] == 'task_type_conflict'
     assert snapshot() == before
 
@@ -184,7 +194,7 @@ def test_stale_classification_and_competing_toggles_preserve_private_versions(cl
     assert snapshot() == stable
 
 
-def test_unassigned_reader_of_independent_queue_gets_same_narrow_controls(client, work):
+def test_unassigned_reader_of_independent_queue_can_edit_public_fields(client, work):
     q=legacy_queue(client,work['master'],'QUICKINDEPENDENT')
     response = client.post('/api/tasks', headers=work['master'].headers,
         json={'queue_id': q['queue_id'], 'season_id': work['task']['season_id'],
@@ -192,11 +202,12 @@ def test_unassigned_reader_of_independent_queue_gets_same_narrow_controls(client
             'assignees': [], 'checklist': [{'text': 'Проверить'}]})
     assert response.status_code == 200, response.text
     task = get(client, response.json(), work['outside']);assert task['scope']['kind'] == 'queue'
-    assert 'edit_task_metadata' not in task['capabilities'] and 'edit_task_checklist' not in task['capabilities']
+    assert {'edit_task_metadata', 'edit_task_checklist'} <= set(task['capabilities'])
     before = private()
-    stable=snapshot()
-    assert patch(client,task,work['outside'],task_type='epic',priority='high').status_code==403
-    assert snapshot()==stable
+    edit=patch(client,task,work['outside'],task_type='epic',priority='high')
+    assert edit.status_code==200
+    task=edit.json()
+    assert task['task_type']=='epic' and task['priority']=='high'
     response = toggle(client, task, work['outside'])
     assert response.status_code == 200 and response.json()['checklist'][0]['checked']
     assert private() == before

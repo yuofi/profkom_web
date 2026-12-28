@@ -6,11 +6,23 @@ import { canRetainData } from "../../utils/api/request";
 import { getTaskQueueRoute, getTaskRoute } from "../../utils/routes";
 import { usePeopleOptions, useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { ActionForm } from "../../components/Workspace/ActionForm";
-import { ids, text } from "../../components/Workspace/formValues";
+import { ids, text, type Values } from "../../components/Workspace/formValues";
 import { Page, Card, QueryState, Empty, Badge } from "../../components/Workspace/WorkspaceUI";
 import { displayDate } from "../../utils/dates";
 import { MarkdownContent } from "../../components/Workspace/MarkdownContent";
 import s from "../../components/Workspace/Workspace.module.css";
+
+function validateIdea(values: Values): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if ([...text(values, "title")].length > 100) errors.title = "Название идеи — до 100 символов";
+  if ([...text(values, "body")].length > 2000) errors.body = "Описание идеи — до 2 000 символов";
+  return errors;
+}
+
+function editableTitle({ kind, title }: { kind: string; title: string }) {
+  // The collection adds this label after validating the author's title.
+  return kind === "achievement" ? title.replace(/^\[Ачивка\] /, "") : title;
+}
 
 export function SupportPage() {
   const context = useQuery({ queryKey: ["supportContext"], queryFn: supportApi.context });
@@ -56,12 +68,16 @@ export function SupportPage() {
             )}
             {current.can_configure && (
               <Card title="Блок поддержки">
+                <p>
+                  Обеими очередями владеет мастер IT. Если он недоступен, владельцем становится
+                  председатель. Выбор блока определяет состав сотрудников.
+                </p>
                 <QueryState loading={blocks.isLoading} error={blocks.error}>
                   <ActionForm
                     fields={[
                       {
                         name: "block",
-                        label: "IT-блок",
+                        label: "Блок, отвечающий за поддержку",
                         type: "select",
                         entity: "block",
                         required: true,
@@ -87,8 +103,8 @@ export function SupportPage() {
             {current.configured && current.can_manage_staff && (
               <Card title="Сотрудники поддержки">
                 <p>
-                  Мастер и заместитель IT получают доступ по должности. Дополнительных сотрудников
-                  назначают явно.
+                  Мастер выбранного блока и его заместители получают доступ по должности.
+                  Дополнительных сотрудников назначают отдельно.
                 </p>
                 <ActionForm
                   fields={[
@@ -128,7 +144,9 @@ export function SupportPage() {
                         <p className={s.muted}>
                           {report.kind === "bug" ? "Ошибка" : "Предложение"}
                           {" · "}
-                          {report.task_key ?? "Ожидает создания тикета"}
+                          {report.state === "withdrawn"
+                            ? "Отозвано"
+                            : (report.task_key ?? "Ожидает создания тикета")}
                         </p>
                         <MarkdownContent body={report.body} />
                         {report.contact && <p>Контакт для ответа: {report.contact}</p>}
@@ -202,7 +220,7 @@ export function SupportPage() {
                                 name: "title",
                                 label: "Заголовок обращения",
                                 required: true,
-                                value: report.title,
+                                value: editableTitle(report),
                               },
                               {
                                 name: "body",
@@ -216,11 +234,14 @@ export function SupportPage() {
                             record={`feedback:${report.report_id}`}
                             onConflict={refresh}
                             submitLabel="Дополнить обращение"
+                            validateValues={report.kind === "achievement" ? validateIdea : undefined}
                             onSubmit={async (values, revision) =>
                               perform(() =>
                                 supportApi.pending(report.report_id, {
                                   expected_revision: revision!,
-                                  title: text(values, "title"),
+                                  ...(text(values, "title") !== editableTitle(report) && {
+                                    title: text(values, "title"),
+                                  }),
                                   body: text(values, "body"),
                                 }),
                               )

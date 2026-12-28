@@ -32,7 +32,8 @@ export function TrackerCalendar({
     <section className={s.calendar} aria-label="Календарь задач">
       <TrackerPlanningNavigation month={month} onMonth={onMonth} />
       <p className={s.caption}>
-        Плановые сроки задач. Задачи без начала показаны только в день дедлайна.
+        Задачи показаны от начала до дедлайна. Если начало не задано, берётся дата создания.
+        Если её нет или она позже дедлайна, показан только день дедлайна.
       </p>
       <div
         className={s.calendarScroll}

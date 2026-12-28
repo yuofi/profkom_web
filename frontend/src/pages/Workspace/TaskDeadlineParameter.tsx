@@ -7,7 +7,7 @@ import type { SeasonState, Task, TaskInputs } from "../../utils/api/contract";
 import { tasksApi } from "../../utils/api/tasks.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { toTaskDateUtc, displayDate, displayTaskDate, moscowInput } from "../../utils/dates";
-import { can, useSession } from "../../utils/session";
+import { can } from "../../utils/session";
 import { TaskDateField } from "./TaskDateField";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
 import { taskStatus } from "./trackerStatus";
@@ -19,7 +19,15 @@ function deadlineRestriction(task: Task, seasonState?: SeasonState) {
   if (seasonState === "closed")
     return "Сезон закрыт. Срок могут исправить председатель, его заместители и мастер HR.";
 
-  const editors = "председатель, его заместители, мастер HR и зам мастера HR";
+  const curator =
+    task.scope.kind === "block"
+      ? "HR-куратор блока"
+      : task.scope.kind === "subevent"
+        ? "HR-куратор подмероприятия"
+        : null;
+  const editors =
+    "председатель, его заместители, мастер HR" +
+    (curator ? ", зам мастера HR и " + curator : " и зам мастера HR");
   if (status === "closed")
     return "Задача закрыта. Срок закрытой задачи могут исправить " + editors + ".";
   if (seasonState === "planned")
@@ -42,18 +50,20 @@ export function TaskDeadlineParameter({
   now: number;
   onSaved?: () => void;
 }) {
-  const { session } = useSession();
   const accountable = can(task, "view_assessment_inputs") && task.scope.kind !== "queue";
   const canExtend = accountable && can(task, "extend_task_deadline");
+  const canEditDates = accountable && can(task, "edit_assessment_dates");
   const inputs = useQuery({
     queryKey: ["assessments", "task", task.task_id],
     queryFn: () => tasksApi.inputs(task.task_id),
-    enabled: accountable && (canExtend || can(session, "view_summary")),
+    enabled: canExtend || canEditDates,
   });
   const [moving, setMoving] = useState(false);
-  const canMove = accountable && can(inputs.data, "edit_assessment_dates");
+  const canMove = canEditDates && can(inputs.data, "edit_assessment_dates");
   const movable = canMove || canExtend;
-  const manager = accountable || can(task, "edit_task") || can(task, "edit_task_metadata");
+  const manager =
+    task.scope.kind !== "queue" &&
+    (accountable || can(task, "edit_task") || can(task, "edit_task_metadata"));
   // The task page reads the seasons with the task (PF-14); the hint joins that entry.
   const seasons = useQuery({
     queryKey: ["seasons"],
@@ -106,8 +116,7 @@ export function TaskDeadlineValue({ task, now }: { task: Task; now: number }) {
   const overdue =
     !!task.deadline_at &&
     Date.parse(task.deadline_at) < now &&
-    status !== "closed" &&
-    status !== "cancelled";
+    (status === "open" || status === "in_progress");
   return task.deadline_at ? (
     <time dateTime={task.deadline_at} className={overdue ? s.overdue : undefined}>
       {displayTaskDate(task.deadline_at, task.deadline_all_day)}

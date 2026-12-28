@@ -216,14 +216,11 @@ def test_current_series_leader_reads_history_but_not_draft_or_edit(
     )
 
 
-def test_file_access_is_revoked_with_report_role(client, reports, superuser, mock_s3):
-    r = reports
-    rid = r["rid"]
-    eid = r["event"]["event_id"]
+def _upload_pdf(client, author, rid, mock_s3):
     content = b"%PDF-1.4\nSynthetic"
     intent = client.post(
         "/api/files/upload-intents",
-        headers=r["author"].headers,
+        headers=author.headers,
         json=dict(
             owner_kind="report",
             owner_id=rid,
@@ -237,10 +234,18 @@ def test_file_access_is_revoked_with_report_role(client, reports, superuser, moc
     mock_s3["objects"]["private/" + fid] = (content, "application/pdf")
     assert (
         client.post(
-            f"/api/files/{fid}/complete", headers=r["author"].headers, json={}
+            f"/api/files/{fid}/complete", headers=author.headers, json={}
         ).status_code
         == 200
     )
+    return fid
+
+
+def test_file_access_is_revoked_with_report_role(client, reports, superuser, mock_s3):
+    r = reports
+    rid = r["rid"]
+    eid = r["event"]["event_id"]
+    fid = _upload_pdf(client, r["author"], rid, mock_s3)
     assert (
         client.patch(
             f"/api/reports/{rid}",
@@ -337,6 +342,24 @@ def series(client, superuser, make_user):
                 ev_report=ev_report["report_id"], sub_report=sub_report["report_id"])
 
 
+def test_restore_does_not_restore_frozen_reader_editor_or_author(client, superuser, series):
+    import auth
+
+    _advance(client, superuser, series["past"], "begin-summary", "close")
+    head = series["head"]
+    account = f"/api/accounts/{head.user_id}"
+    paths = ["/api/reports/" + series[key] for key in ("ev_report", "sub_report")]
+    for path in paths:
+        assert client.get(path, headers=head.headers).status_code == 200
+    assert client.post(account + "/archive", headers=superuser.headers, json={"reason": "Test"}).status_code == 200
+    assert client.post(account + "/restore", headers=superuser.headers, json={}).status_code == 200
+    renewed = {"Authorization": "Bearer " + auth.create_access_token(head.user_id)}
+    for path in paths:
+        assert client.get(path, headers=renewed).status_code == 404
+        assert client.get(path, headers=series["newhead"].headers).status_code == 200
+    assert client.patch(paths[0], headers=renewed, json={"expected_revision": 2, "title": "Changed"}).status_code == 404
+
+
 def test_a_history_reader_check_reads_only_the_leadership_of_related_events(client, superuser, series):
     """GL-16: deciding whether a lead of another instance reads a report never asks about the
     leadership of an unrelated event of the open seasons, so it does not grow with them.
@@ -394,6 +417,47 @@ def test_new_leads_read_the_past_instance_before_it_closes(client, superuser, se
     # The organizer of the copy leads nothing: no series and no history.
     assert x["sub_series"] not in [s["series_id"] for s in _call(client, "GET", x["neworg"], "/report-series")["items"]]
     _history(client, x["neworg"], x["sub_series"], 404)
+
+
+def test_only_saved_text_or_attachments_allow_publication(client, series, mock_s3):
+    author = series["newhead"]
+    report = _call(client, "POST", author, "/reports", owner_kind="event", owner_id=series["copy"]["event_id"],
+                   kind="final", title="Итоги", content={"format": "markdown", "body": ""})
+    path = f"/reports/{report['report_id']}"
+    publish = path + "/publish"
+    _call(client, "POST", author, publish, 422, expected_revision=report["revision"])
+    fid = _upload_pdf(client, author, report["report_id"], mock_s3)
+    draft = _call(client, "PATCH", author, path, expected_revision=report["revision"], file_ids=[fid])
+    first = _call(client, "POST", author, publish, expected_revision=draft["revision"])
+    assert first["published_version"] == 1 and not first["content"]["body"]
+    assert [f["file_id"] for f in first["files"]] == [fid]
+    draft = _call(client, "PATCH", author, path, expected_revision=first["revision"], content="  ", file_ids=[])
+    _call(client, "POST", author, publish, 422, expected_revision=draft["revision"])
+    reader = _call(client, "GET", series["head"], path)
+    assert reader["published_version"] == 1 and reader["files"] == first["files"]
+    draft = _call(client, "PATCH", author, path, expected_revision=draft["revision"], content="Итоги года")
+    second = _call(client, "POST", author, publish, expected_revision=draft["revision"])
+    assert second["published_version"] == 2 and not second["files"]
+
+
+def test_previous_head_loses_access_to_the_next_event_when_own_season_closes(client, superuser, series):
+    x = series
+    later = _publish(client, x["newhead"], "event", x["copy"]["event_id"], "Новый отчёт")
+    path = f"/reports/{later['report_id']}"
+    for phase in ("open", "begin-summary"):
+        if phase == "begin-summary":
+            _advance(client, superuser, x["past"], phase)
+        assert later["report_id"] in _history(client, x["head"], x["ev_series"])
+        read = _call(client, "GET", x["head"], path)
+        assert "edit_report" not in read["capabilities"] and "draft_content" not in read
+
+    _advance(client, superuser, x["past"], "close")
+    assert _history(client, x["head"], x["ev_series"]) == [x["ev_report"]]
+    _call(client, "GET", x["head"], path, 404)
+    _call(client, "GET", x["head"], path + "/versions", 404)
+    own = _call(client, "GET", x["head"], f"/reports/{x['ev_report']}")
+    assert "edit_report" in own["capabilities"]
+    assert x["ev_report"] in _history(client, x["newhead"], x["ev_series"])
 
 
 def test_every_listed_series_opens_its_history(client, superuser, series):

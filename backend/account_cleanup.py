@@ -54,6 +54,7 @@ JSON_COLUMNS = {
     "task_activity": {"changes_json"}, "task_submissions": {"text_json", "links_json", "files_json"},
     "submissions": {"text_json", "links_json", "files_json"},
     "task_comments": {"content_json", "history_json", "files_json"},
+    "task_mention_requests": {"source_comment_ids_json"},
     "merits": {"description_json", "criteria_json", "recipients_json"},
     "master_bonuses": {"basis_json"}, "season_summaries": {"rows_json"},
     "season_decisions": {"decisions_json"}, "reports": {"files_json", "draft_files_json"},
@@ -109,8 +110,7 @@ def _retention_policy():
     from task_reminders import TaskReminderScheduleORM, anonymize as anonymize_reminders
     external = set(RETENTION_TABLES) | DOCUMENT_TABLES | {TaskReminderScheduleORM.__tablename__}
     callbacks = [anonymize_chat, anonymize_reminders]
-    from database import ACHIEVEMENT_PILOT
-    if ACHIEVEMENT_PILOT:
+    if "achievement_pilot" in Base.metadata.tables:
         from achievement_pilot import anonymize
         external.add("achievement_pilot")
         callbacks.append(anonymize)

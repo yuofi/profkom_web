@@ -10,11 +10,11 @@ not marked edited and gets no version snapshot; the task activity records the ma
 
 Deletion is soft (``deleted_at``/``deleted_by_user_id``) and leaves no placeholder: the
 comment, its file bindings and its pending mention requests leave the task, earlier history
-entries stay as they are and one more entry says who deleted it. A pending request stays
-pending and moves to another live comment when one written or edited since the request was
-raised still links the person (one request serves them all). Access already granted by an
+entries stay as they are and one more entry says who deleted it. A pending request moves
+only to a comment that explicitly summoned the same person for that request. Access already granted by an
 approved mention stays. Repeating the deletion is a no-op.
 """
+from collections import Counter
 import json
 import re
 
@@ -99,6 +99,7 @@ def toggle_checklist(comment_id, uid, expected_body, offset, checked):
             if (before[index] != " ") == checked:
                 return _comment_orm_to_dc(session, comment, uid)
             body = _marked(before, index, checked)
+            comment.revision += 1
             comment.content_json = json.dumps({"format": "markdown", "body": body})
             session.info.setdefault("comment_activity_written", set()).add(comment.comment_id)
             label = _label(body, index)
@@ -109,10 +110,49 @@ def toggle_checklist(comment_id, uid, expected_body, offset, checked):
             return _comment_orm_to_dc(session, comment, uid)
 
 
+def _retained_targets(before, after):
+    """Only keep existing explicit calls whose profile tokens survived this edit.
+
+    A second (manually typed) link cannot stand in for a removed token. When
+    identical links are ambiguous, require another explicit call.
+    """
+    from tracker_collaboration import _comment_profile_links
+
+    old = Counter((int(link[1]), link[0]) for link in _comment_profile_links(before))
+    new = Counter((int(link[1]), link[0]) for link in _comment_profile_links(after))
+    return {uid for uid, _ in old} - {uid for uid, _ in old - new}
+
+
+def reconcile_mentions(session, comment, actor, stamp, body=None, explicit=()):
+    """Withdraw only this comment's sources. An approved grant survives independently."""
+    from tracker_collaboration_models import TaskMentionRequestORM
+
+    if body is not None and body == _body(comment):
+        return
+    retained = None
+    pending = session.query(TaskMentionRequestORM).filter_by(task_id=comment.task_id, status="pending")
+    for row in pending:
+        sources = row.source_ids()
+        if comment.comment_id not in sources or row.target_user_id in explicit:
+            continue
+        if body is not None:
+            if retained is None:
+                retained = _retained_targets(_body(comment), body)
+            if row.target_user_id in retained:
+                continue
+        sources.remove(comment.comment_id)
+        row.source_comment_ids_json = json.dumps(sources)
+        if row.comment_id != comment.comment_id:
+            continue
+        row.revision += 1
+        if sources:
+            row.comment_id = sources[0]
+        else:
+            row.status, row.decided_at, row.decided_by_user_id = "cancelled", stamp, actor
+
+
 def delete(comment_id, uid):
     from tracker import activity, can_comment, now, _file_refs
-    from tracker_collaboration import _comment_profile_ids
-    from tracker_collaboration_models import TaskMentionRequestORM
     with db.atomic():
         with db._session() as session:
             comment, task = _readable(session, comment_id, uid)
@@ -127,18 +167,5 @@ def delete(comment_id, uid):
             if files:
                 changes.append(dict(field="comment_attachments", label="Вложения комментария", comment_id=comment.comment_id, before=files, after=[]))
             activity(session, task, "comment_deleted", uid, "Комментарий удалён", at=stamp, changes=changes)
-            pending = session.query(TaskMentionRequestORM).filter_by(comment_id=comment.comment_id, status="pending").all()
-            live = session.query(CommentORM).filter(
-                CommentORM.task_id == task.task_id, CommentORM.deleted_at.is_(None), CommentORM.comment_id != comment.comment_id,
-            ).order_by(CommentORM.created_at, CommentORM.comment_id).all() if pending else []
-            for row in pending:
-                row.revision += 1
-                # One pending request per task and person serves every comment that calls them since it
-                # was raised (tracker_collaboration._sync); it moves to the first such comment still live.
-                heir = next((other.comment_id for other in live if max(other.created_at or "", other.updated_at or "") >= row.created_at
-                             and row.target_user_id in _comment_profile_ids(_body(other))), None)
-                if heir:
-                    row.comment_id = heir
-                else:
-                    row.status, row.decided_at, row.decided_by_user_id = "cancelled", stamp, uid
+            reconcile_mentions(session, comment, uid, stamp)
             session.flush()

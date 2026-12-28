@@ -237,3 +237,27 @@ def test_service_browser_session_expires_earlier_and_is_revoked_on_rotation(clie
     monkeypatch.setattr(settings, "ROOT_PASSWORD_HASH", hash_password(password + "-rotated"))
     service_account.sync()
     assert client.get(SECURE + "/api/session").status_code == 401
+
+
+@pytest.mark.parametrize("already_deputy", [False, True])
+def test_chair_transfer_expires_every_device_of_successor(client, superuser, make_user, already_deputy):
+    successor = make_user()
+    if already_deputy:
+        db.set_chair_deputies([successor.user_id], db.get_leadership().revision)
+    sessions = []
+    for _ in range(2):
+        client.cookies.clear()
+        sign_in(client, successor)
+        sessions.append(dict(client.cookies))
+    client.cookies.clear()
+    response = client.post("/api/leadership/transfer", headers=superuser.headers,
+                           json={"expected_revision": db.get_leadership().revision,
+                                 "new_chair_user_id": successor.user_id})
+    assert response.status_code == 200
+    for cookies in sessions:
+        client.cookies.clear()
+        client.cookies.update(cookies)
+        assert client.get(SECURE + "/api/session").status_code == 401
+    client.cookies.clear()
+    sign_in(client, successor)
+    assert "transfer_chair" in client.get(SECURE + "/api/session").json()["capabilities"]

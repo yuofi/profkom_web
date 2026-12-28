@@ -1,4 +1,4 @@
-"""Season accounting is a projection of real work, independent of tracker epics."""
+"""Season controls and reminders share one projection of readable work."""
 from collections import defaultdict
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
@@ -16,6 +16,7 @@ from errors import Conflict, Forbidden, NotFound
 from models import User
 from notifications import emit
 from participation import dt
+from read_context import cached
 from service_account import visible
 from task_queues import readable_tasks
 from tracker_status import public_status
@@ -28,18 +29,43 @@ def now():
     return datetime.now(timezone.utc)
 
 
-def _scopes(session, season_id):
+def _block_fallback(session):
+    """Without a current team lead, prefer the active HR master to site leadership."""
+    from notifications import recipients_among
+
+    candidates = access.holders(["task.review"])
+    reviewers = recipients_among(session, candidates, lambda uid: access.allowed(uid, "task.review"))
+    masters = {uid for uid in reviewers if access.HR_MASTER in access.relations(uid)}
+    return masters or {uid for uid in reviewers if access.TACHKI & access.relations(uid)}
+
+
+def _block_scopes(session, roles, active_ids, work):
+    fallback = None
+    for block, meta in session.query(BlockORM, BlockMetaORM).join(
+        BlockMetaORM, BlockMetaORM.legacy_name == BlockORM.name
+    ):
+        key = ("block", block.name)
+        archived = bool(meta.archived_at)
+        # A saved roster documents the archive. It cannot receive a new summons.
+        if archived and work is not None and key not in work:
+            continue
+        leaders = set() if archived else (roles[key] | {block.master_user_id}) & active_ids
+        if not leaders and (work is None or key in work):
+            if fallback is None:
+                fallback = _block_fallback(session)
+            leaders = fallback
+        title = f"Блок {block.name}" + (" (архив)" if archived else "")
+        yield key, meta.block_id, title, leaders
+
+
+def _scopes(session, season_id, active_ids, work):
     """Current leaders of each team. A parent event does not inherit child obligations."""
     roles = defaultdict(set)
     for row in session.query(RoleAssignmentORM).filter(RoleAssignmentORM.role.in_(
         ("deputy_master", "event_leader", "deputy_event_leader", "subevent_leader", "deputy_subevent_leader")
     )):
         roles[row.scope_kind, row.scope_id].add(row.user_id)
-    for block, meta in session.query(BlockORM, BlockMetaORM).join(
-        BlockMetaORM, BlockMetaORM.legacy_name == BlockORM.name
-    ).filter(BlockMetaORM.archived_at.is_(None)):
-        key = ("block", block.name)
-        yield key, meta.block_id, f"Блок {block.name}", roles[key] | {block.master_user_id}
+    yield from _block_scopes(session, roles, active_ids, work)
     events = {e.event_id: e.title for e in session.query(EventORM).filter_by(season_id=season_id)}
     for eid, title in events.items():
         key = ("event", eid)
@@ -51,11 +77,15 @@ def _scopes(session, season_id):
     yield ("chair", "chair"), "chair", "Работа председателя", {leadership.chair_user_id} if leadership else set()
 
 
-def _teams(session, season_id):
-    people = {u.user_id: u for u in session.query(UserORM).options(joinedload(UserORM.contact)).filter(
-        visible(), UserORM.banned.is_(False), UserORM.account_state == "active")}
+def _active_people(session):
+    return session.query(UserORM).filter(
+        visible(), UserORM.banned.is_(False), UserORM.account_state == "active")
+
+
+def _teams(session, season_id, work=()):
+    people = {u.user_id: u for u in _active_people(session).options(joinedload(UserORM.contact))}
     teams = {key: (identity, title, leaders.intersection(people))
-             for key, identity, title, leaders in _scopes(session, season_id)}
+             for key, identity, title, leaders in _scopes(session, season_id, people.keys(), work)}
     return people, teams
 
 
@@ -68,10 +98,16 @@ def _work(session, season_id, uid):
     ).filter(TaskORM.season_id == season_id, AssignmentORM.status != "cancelled",
              (AssignmentORM.hours.is_(None) | AssignmentORM.evaluation.is_(None))):
         missing[tid].append(person)
+    # A working epic has its own ledger. Never join children or multiply rows
+    # by the number of people assigned to the epic.
+    has_work = session.query(AssignmentORM.assignment_id).filter(
+        AssignmentORM.task_id == TaskORM.task_id, AssignmentORM.status != "cancelled"
+    ).exists()
     rows = session.query(TaskORM, TaskTrackerORM, TaskQueueORM.key).join(
         TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id
     ).outerjoin(TaskQueueORM, TaskQueueORM.queue_id == TaskTrackerORM.queue_id).filter(
-        TaskORM.season_id == season_id, TaskTrackerORM.task_type == "task"
+        TaskORM.season_id == season_id,
+        (TaskTrackerORM.task_type == "task") | ((TaskTrackerORM.task_type == "epic") & has_work)
     ).order_by(TaskORM.title, TaskORM.task_id).all()
     tasks = {t.task_id: t for t in readable_tasks(session, [r[0] for r in rows], uid)}
     work = defaultdict(list)
@@ -80,7 +116,8 @@ def _work(session, season_id, uid):
         if task.task_id not in tasks or not (status in PUBLIC_ACTIVE or (status == "closed" and missing[task.task_id])):
             continue
         key = f"{queue_key}-{meta.queue_number}" if queue_key else None
-        work[task.scope_kind, task.scope_id].append((task, key, missing[task.task_id] if status == "closed" else []))
+        item = dict(task_id=task.task_id, task_key=key, title=task.title, task_type=meta.task_type)
+        work[task.scope_kind, task.scope_id].append((task, item, missing[task.task_id] if status == "closed" else []))
     return work
 
 
@@ -108,15 +145,14 @@ def projection(season_id, uid, *, personal=False, timing_only=False):
         timing = _timing(session, season_id) if can_send else {}
         if timing_only:
             return timing
-        people, teams = _teams(session, season_id)
         work = _work(session, season_id, uid)
+        people, teams = _teams(session, season_id, work)
         result = []
         for key, (identity, title, leaders) in teams.items():
             if personal and (uid not in leaders or not work[key]):
                 continue
             open_tasks, incomplete = [], []
-            for task, task_key, missing in work[key]:
-                item = dict(task_id=task.task_id, task_key=task_key, title=task.title)
+            for _, item, missing in work[key]:
                 if missing:
                     item["missing_assignees"] = [] if personal else [
                         asdict(_user_to_ref_dc(people[i])) for i in missing if i in people]
@@ -144,8 +180,14 @@ def notification(session, uid, payload):
     from task_queues import active
     if not active(session, uid):
         return None
-    authorized = {(key[0], identity) for key, identity, _, leaders in _scopes(session, payload["season_id"])
-                  if uid in leaders}
+    # Keep historical counts after completion but recheck the current recipient.
+    def current_teams():
+        ids = _active_people(session).with_entities(UserORM.user_id)
+        scopes = _scopes(session, payload["season_id"], {row[0] for row in ids}, work=None)
+        return frozenset((key[0], identity) for key, identity, _, leaders in scopes if uid in leaders)
+
+    authorized = cached(session, "kkr.notification", (uid, payload["season_id"]),
+                        current_teams, copy_result=False)
     rows = [r for r in payload["teams"] if (r["kind"], r["id"]) in authorized]
     return _message(rows) if rows else None
 
@@ -161,8 +203,8 @@ def remind(season_id, uid):
         timing = _timing(session, season_id)
         if timing["next_allowed_at"] and dt(timing["next_allowed_at"]) > now():
             raise Conflict("Already sent", "kkr_reminder_cooldown", **timing)
-        _, teams = _teams(session, season_id)
         work = _work(session, season_id, uid)
+        _, teams = _teams(session, season_id, work)
         by_user = defaultdict(list)
         for key, (identity, title, leaders) in teams.items():
             if work[key]:

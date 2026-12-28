@@ -51,8 +51,10 @@ it('a support ticket author without manage_task_access asks for no mentions and 
 it('managed control links stay readable while only ordinary links expose removal',async()=>{
  const task={...createFixtures('chair').tasks[0],capabilities:['manage_task_links','edit_task'],links:[
    {link_id:'managed-link',kind:'related' as const,managed:true,task:{task_id:'control',task_key:'KKR-1',title:'Контроль ККР',status:'open' as const,task_type:'epic' as const,deadline_at:null,starts_at:null}},
+   {link_id:'support-link',kind:'related' as const,managed:false,task:{task_id:'support',task_key:'WEBSUPPORT-1',title:'Поддержка',status:'open' as const,task_type:'task' as const,deadline_at:null,starts_at:null,can_manage_relation:false}},
    {link_id:'ordinary-link',kind:'related' as const,managed:false,task:{task_id:'ordinary',task_key:'IT-2',title:'Обычная связь',status:'open' as const,task_type:'task' as const,deadline_at:null,starts_at:null}},
  ]};
  page=await mountWorkspace(<TrackerTaskRelations task={task} onEditParent={()=>{}}/>);
+ expect(page.container.querySelector('[aria-label="Действия со связью WEBSUPPORT-1"]')).toBeNull();
  expect(page.container.querySelector('a[href="/tasks/KKR-1"]')).not.toBeNull();expect(page.container.querySelector('[aria-label="Действия со связью KKR-1"]')).toBeNull();expect(page.container.querySelector('[aria-label="Действия со связью IT-2"]')).not.toBeNull();
 });

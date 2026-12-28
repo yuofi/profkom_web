@@ -101,7 +101,7 @@ def test_subevent_creation_sets_named_queue_and_responsible_atomically(client, h
     assert not any(item["title"] == "Дубль" for item in require(client.get(path, headers=head.headers))["items"])
 
 
-def test_move_closed_work_to_another_team_keeps_numbers_and_changes_source(client, hierarchy):
+def test_move_closed_work_to_another_team_requires_new_assessment(client, hierarchy):
     from test_kkr_iteration import batch, payload as batch_payload
     h = hierarchy
     head = h["head"]
@@ -122,6 +122,12 @@ def test_move_closed_work_to_another_team_keeps_numbers_and_changes_source(clien
     assert client.get(alias, headers=h["organizer_a"].headers).status_code == 404
     assert require(client.get(alias, headers=h["organizer_b"].headers))["task_key"] == moved["task_key"]
     aid = task["assignments"][0]["assignment_id"]
+    cleared = batch(client, moved, head)
+    assert moved["status"] == "closed"
+    assert cleared["assignments"][0]["score"] is None
+    with db._session() as session:
+        assert not session.query(ContributionORM).filter_by(assignment_id=aid).first()
+    require(client.put(path + "/accounting-batch", headers=head.headers, json=batch_payload(cleared)))
     with db._session() as session:
         entry = session.query(ContributionORM).filter_by(assignment_id=aid).one()
         assert entry.source_id == second["subevent_id"] and entry.score > 0

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
-import { mountWorkspace, waitForPage } from "../../test/workspace";
+import { change, field, mountWorkspace, submit, waitForPage } from "../../test/workspace";
 import { supportApi } from "../../utils/api/support.api";
 import { sectionOf } from "../../components/Workspace/sections";
 import { SupportPage } from "./SupportPage";
@@ -20,6 +20,56 @@ it("keeps /support inside the profile section, except for the support staff who 
   expect(sectionOf("/profile").label).toBe("Мой профиль");
   expect(sectionOf("/support", { supportStaff: true }).label).toBe("Рабочее пространство");
   expect(sectionOf("/profile", { supportStaff: true }).label).toBe("Мой профиль");
+});
+
+it("distinguishes withdrawn reports from pending ones in the staff list", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  vi.spyOn(supportApi, "context").mockResolvedValue({
+    configured: true, revision: 1, block_id: "block-info", queue_id: "support",
+    can_configure: true, can_manage_staff: true, can_triage: true, staff_user_ids: [],
+  });
+  vi.spyOn(supportApi, "mine").mockResolvedValue({ items: [], next_cursor: null });
+  vi.spyOn(supportApi, "reports").mockResolvedValue({
+    items: [
+      { ...report("a", "withdrawn", null), contact: null },
+      { ...report("b", "pending", null), contact: null },
+    ],
+    next_cursor: null,
+  });
+  page = await mountWorkspace(<SupportPage />);
+  await waitForPage(page, () => !!page!.container.textContent?.includes("Обращение b"));
+  const text = page.container.textContent ?? "";
+  expect(text).toContain("Мастер выбранного блока и его заместители");
+  expect(text).toContain("Обеими очередями владеет мастер IT");
+  expect(text).toMatch(/Обращение a.*Отозвано.*Обращение b.*Ожидает создания тикета/s);
+});
+
+it("keeps the original idea limits when amending pending feedback", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  vi.spyOn(supportApi, "context").mockResolvedValue({
+    configured: false, revision: 1, block_id: null, queue_id: null,
+    can_configure: false, can_manage_staff: false, can_triage: false, staff_user_ids: [],
+  });
+  const title = "И".repeat(100);
+  const item = { ...report("idea", "pending", null), kind: "achievement" as const, title: `[Ачивка] ${title}` };
+  vi.spyOn(supportApi, "mine").mockResolvedValue({ items: [item], next_cursor: null });
+  const pending = vi.spyOn(supportApi, "pending").mockResolvedValue({ ...item, revision: 2 });
+  page = await mountWorkspace(<SupportPage />);
+  await waitForPage(page, () => !!page!.container.querySelector('[name="title"]'));
+  const name = field(page.container, "title");
+  const body = field(page.container, "body");
+  expect(name.value).toBe(title);
+  const form = name.closest("form")!;
+  await change(name, title + "!");
+  await change(body, "Б".repeat(2001));
+  await submit(form);
+  expect(pending).not.toHaveBeenCalled();
+  expect(form.textContent).toContain("Название идеи — до 100 символов");
+  expect(form.textContent).toContain("Описание идеи — до 2 000 символов");
+  await change(name, title);
+  await change(body, "Б".repeat(2000));
+  await submit(form);
+  expect(pending).toHaveBeenCalledWith("idea", { expected_revision: 1, body: "Б".repeat(2000) });
 });
 
 it("shows the status and sending date of each own report", async () => {

@@ -59,7 +59,7 @@ export function TaskStatusMenu({
     : task.queue?.key === "KKR"
       ? "Статус контрольного эпика меняется автоматически."
       : state === "closed"
-        ? "Переоткрыть задачу может только её автор."
+        ? "Переоткрыть задачу может её автор. Если автор недоступен, это может сделать владелец очереди."
         : "Сменить статус этой задачи нельзя.";
   const menu = useRef<HTMLDivElement>(null),
     [alignEnd, setAlignEnd] = useState(false);

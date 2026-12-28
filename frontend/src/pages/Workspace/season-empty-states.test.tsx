@@ -42,6 +42,7 @@ it("shows a planned season as not open: no summary, no places and no mark menus"
   await mount("/seasons/season-next");
   const tab = page!.container.querySelector('section[aria-label="Участники и ККР"]')!;
   expect(tab.querySelector("h2")?.textContent).toBe("Сезон ещё не открыт");
+  expect(tab.textContent).toContain("Тогда же можно будет ставить отметки.");
   expect(tab.querySelector("a")?.getAttribute("href")).toBe("/seasons/season-next?tab=analytics");
   expect(requested(/\/seasons\/season-next\/summary/)).toBe(false);
   expect(page!.container.querySelector('button[aria-label^="Изменить отметки:"]')).toBeNull();

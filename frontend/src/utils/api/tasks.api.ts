@@ -25,6 +25,7 @@ export interface TaskMoveTarget {
   key: string;
   scope_title: string | null;
   season_title: string | null;
+  requires_reason: boolean;
 }
 /** Body of each assignment command, exactly as the server accepts it: extra keys are 422. */
 export interface AssignmentCommands {
@@ -56,7 +57,7 @@ export const tasksApi = {
   history: (id: string) => request<Page<TaskHistoryEvent>>("get", `/tasks/${idPath(id)}/history`),
   get: (id: string) => request<Task>("get", `/tasks/${idPath(id)}`),
   moveTargets: (id: string, signal?: AbortSignal) => request<TaskMoveTarget[]>("get", `/tasks/${idPath(id)}/move-targets`, undefined, undefined, signal),
-  move: (id: string, data: Revision & { queue_id: string }) => request<Task>("post", `/tasks/${idPath(id)}/move`, data),
+  move: (id: string, data: Revision & { queue_id: string; reason?: string }) => request<Task>("post", `/tasks/${idPath(id)}/move`, data),
   create: (data: TaskCreate) => request<Task>("post", "/tasks", data),
   update: (
     id: string,
@@ -142,8 +143,8 @@ export const tasksApi = {
   comments: (id: string) => page<Comment>(`/tasks/${idPath(id)}/comments`),
   comment: (id: string, content: RichText, mentioned_user_ids: number[] = [], file_ids?: string[], idempotency_key?: string) =>
     request<Comment>("post", `/tasks/${idPath(id)}/comments`, { content, mentioned_user_ids, ...(file_ids === undefined ? {} : {file_ids}), ...(idempotency_key ? { idempotency_key } : {}) }),
-  editComment: (id: string, content: RichText, mentioned_user_ids: number[] = [], file_ids?: string[]) =>
-    request<Comment>("patch", `/comments/${idPath(id)}`, { content, mentioned_user_ids, ...(file_ids === undefined ? {} : {file_ids}) }),
+  editComment: (id: string, content: RichText, expected_revision: number, mentioned_user_ids: number[] = [], file_ids?: string[]) =>
+    request<Comment>("patch", `/comments/${idPath(id)}`, { content, expected_revision, mentioned_user_ids, ...(file_ids === undefined ? {} : {file_ids}) }),
   /** Marks one task marker of a comment by its UTF-16 offset in the body the reader saw;
    * another current body is 409 comment_changed. The comment is not marked edited. */
   commentChecklist: (id: string, data: { expected_body: string; offset: number; checked: boolean }) =>

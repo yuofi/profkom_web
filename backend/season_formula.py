@@ -59,7 +59,7 @@ def _view(session, season, uid):
                 can_edit=season.state != "closed" and access.allowed(uid, "kkr.formula.edit"))
 
 
-def _changes(session, season, rules):
+def _changes(session, season, rules, *, task_ids=None, merit_ids=None):
     """Score existing ledger entries without creating or deleting work records."""
     sid = season.season_id
     changes = []
@@ -68,6 +68,8 @@ def _changes(session, season, rules):
         AssignmentORM, AssignmentORM.assignment_id == ContributionORM.assignment_id).join(
         TaskORM, TaskORM.task_id == AssignmentORM.task_id).outerjoin(
         TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id).filter(ContributionORM.season_id == sid)
+    if task_ids is not None:
+        tasks = tasks.filter(TaskORM.task_id.in_(task_ids))
     for entry, created_at, planned_start, deadline_at, criteria, hours, evaluation, completed_at in tasks:
         score = calculate_kkr_score(
             kkr_issue_date(created_at, planned_start), deadline_at,
@@ -79,6 +81,8 @@ def _changes(session, season, rules):
     merits = session.query(ContributionORM, MeritORM.merit_id, MeritORM.assigned_at, MeritORM.deadline_at,
                            MeritORM.criteria_json, MeritORM.recipients_json).select_from(ContributionORM).join(
         MeritORM, MeritORM.merit_id == ContributionORM.merit_id).filter(ContributionORM.season_id == sid)
+    if merit_ids is not None:
+        merits = merits.filter(MeritORM.merit_id.in_(merit_ids))
     inputs = {}
     for entry, merit_id, assigned_at, deadline_at, raw_criteria, raw_recipients in merits:
         if merit_id not in inputs:
@@ -114,6 +118,24 @@ def _impact(session, season, changes, rules):
                                   {"creative": True}, 4, 1.5, "2026-01-05T12:00:00+00:00", rules=rules)
     return dict(evaluated=len(changes), changed=sum(score != entry.score for entry, score in changes),
                 before=before, after=after, example=example, summary_version=summary.version if summary else 0)
+
+
+def _apply_scores(changes, version):
+    stamp = now()
+    for entry, score in changes:
+        entry.score = score
+        entry.calculation_version = version
+        entry.updated_at = stamp
+
+
+def reprice_moved_work(session, season, task_ids, merit_ids):
+    """Keep ledger identities and original inputs, including manual completion dates."""
+    rules, version = season_rules(session, season.season_id)
+    changes = _changes(session, season, rules, task_ids=task_ids, merit_ids=merit_ids)
+    if changes:
+        # Reject overflow under the destination's coefficients before either summary advances.
+        _impact(session, season, changes, rules)
+        _apply_scores(changes, version)
 
 
 def _prepare(session, season_id, uid, payload):
@@ -157,11 +179,7 @@ def register_routes(router):
             revision = payload.expected_revision + 1
             session.merge(SeasonFormulaORM(season_id=season_id, revision=revision, rules_json=json.dumps(rules, sort_keys=True)))
             session.info.get("season_formula_rules", {}).pop(season_id, None)
-            stamp = now()
-            for entry, score in changes:
-                entry.score = score
-                entry.calculation_version = f"kkr_v1_season_{revision}"
-                entry.updated_at = stamp
+            _apply_scores(changes, f"kkr_v1_season_{revision}")
             audit(session, "season_formula", season_id, cur.user_id, payload.reason.strip(),
                   dict(revision=view["revision"], rules=view["rules"]), dict(revision=revision, rules=rules))
             refresh(session, season_id, cur.user_id, payload.reason.strip())

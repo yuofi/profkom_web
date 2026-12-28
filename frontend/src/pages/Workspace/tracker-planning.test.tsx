@@ -140,6 +140,8 @@ it("keeps an empty Gantt period at its start so the empty-state message stays re
 });
 it("labels a calendar day's task counter so it does not read as a second date", async () => {
   page = await mountWorkspace(<TrackerCalendar tasks={[task(), task({ task_id: "second", task_key: "ITWEB-19" })]} month="2026-10" range={planningRange("2026-10", "calendar")} onMonth={() => {}} />);await waitForPage(page);
+  expect(page.container.textContent).toContain("Если начало не задано, берётся дата создания.");
+  expect(page.container.querySelector('section[aria-label^="6 октября"]')?.textContent).toContain("Плановая задача");
   const day = page.container.querySelector('section[aria-label^="9 октября"]')!;
   expect(day.querySelector('[title="Задач в этот день: 2"]')?.textContent).toBe("2");
 });

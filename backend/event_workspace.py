@@ -39,8 +39,36 @@ def event_closed(session, event_id):
     return bool(row and row.is_closed)
 
 
+def _record_status(session, event, row, actor, closed, at, reason):
+    previous = bool(row.is_closed)
+    if previous == closed:
+        return
+    row.is_closed = closed
+    row.closed_at = at if closed else None
+    row.closed_by_user_id = actor if closed else None
+    event.revision += 1
+    audit(session, "event", event.event_id, actor, reason,
+          {"is_closed": previous}, {"is_closed": closed})
+
+
+def close_season_events(session, season_id, actor, at):
+    """Freeze remaining events and retire outstanding deliveries in the season transaction."""
+    from task_chat import cancel_event_announcements
+    meta = EventWorkspaceMetaORM
+    events = session.query(EventORM, meta).outerjoin(
+        meta, (meta.owner_kind == "event") & (meta.owner_id == EventORM.event_id)
+    ).filter(EventORM.season_id == season_id).all()
+    for event, row in events:
+        if row is None:
+            row = meta(owner_kind="event", owner_id=event.event_id)
+            session.add(row)
+        _record_status(session, event, row, actor, True, at, "Закрытие мероприятия вместе с сезоном")
+    cancel_event_announcements(session, [event.event_id for event, _ in events])
+
+
 def change_event_state(event_id, actor, expected_revision, closed):
     from registration import now, version
+    from task_chat import cancel_event_announcements
     from errors import Forbidden
     action = "event.close" if closed else "event.reopen"
     if not access.allowed(actor, action, "event", event_id):
@@ -50,17 +78,15 @@ def change_event_state(event_id, actor, expected_revision, closed):
             event = session.get(EventORM, event_id)
             if not event:
                 raise NotFound("Event not found")
+            if session.get(SeasonORM, event.season_id).state == "closed":
+                raise season_closed("Closed season event status is immutable")
             version(event, expected_revision)
             row = metadata(session, "event", event_id, create=True)
-            previous = bool(row.is_closed)
-            if previous != closed:
-                row.is_closed = closed
-                row.closed_at = now() if closed else None
-                row.closed_by_user_id = actor if closed else None
-                event.revision += 1
-                audit(session, "event", event_id, actor,
-                      "Закрытие мероприятия" if closed else "Возобновление мероприятия",
-                      {"is_closed": previous}, {"is_closed": closed})
+            if bool(row.is_closed) != closed:
+                # Reopening also retires pending announcements left by older versions.
+                cancel_event_announcements(session, event_id)
+                _record_status(session, event, row, actor, closed, now(),
+                               "Закрытие мероприятия" if closed else "Возобновление мероприятия")
                 session.flush()
     from main import _to_event_out
     return _to_event_out(db.get_event(event_id))
@@ -75,7 +101,7 @@ def schedule(session, kind, owner):
 
 def validate_schedule(season, start, end, all_day=False):
     from event_rules import dates
-    start, end = dates(season, start, end)
+    start, end = dates(season, start, end, all_day=all_day)
     if all_day:
         from zoneinfo import ZoneInfo
         zone = ZoneInfo("Europe/Moscow")
@@ -125,6 +151,7 @@ def extension(kind, owner):
             # Approved readers already see the parent's title; pages no longer reread it for crumbs.
             result["event_title"] = event.title if event else ""
             parent_meta = metadata(session, "event", owner.event_id)
+            result["event_closed"] = bool(parent_meta and parent_meta.is_closed)
             child_end = datetime.fromisoformat(timestamp(result["ends_at"])) + timedelta(days=int(result["all_day"])) if result["ends_at"] else None
             parent_end = datetime.fromisoformat(timestamp(event.ends_at)) + timedelta(days=int(bool(parent_meta and parent_meta.all_day))) if event and event.ends_at else None
             child_start = datetime.fromisoformat(timestamp(result["starts_at"])) if result["starts_at"] else None
@@ -144,7 +171,7 @@ class HrAssignment(Revision):
 
 def assign_hr(identifier, actor, payload):
     if not access.allowed(actor, "subevent.hr.assign", "subevent", identifier):
-        raise HTTPException(403, "Only the chair, deputies and HR master can assign subevent HR")
+        raise HTTPException(403, "Cannot assign HR for this subevent")
     from registration import version
     with db._session() as session:
         sub = session.get(SubeventORM, identifier)

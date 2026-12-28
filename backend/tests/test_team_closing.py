@@ -64,10 +64,11 @@ def test_task_grant_is_not_private_queue_access(client, work, superuser):
     from tracker_collaboration_models import TaskAccessGrantORM
     from tracker import now
 
+    set_deputies(work["master"], [work["member"]])
     queue = make_queue(client, work, owner=superuser, private=True)
     task = create_in(client, {**work, "master": superuser}, queue, assignees=[])
     with db._session() as session:
-        session.add(TaskAccessGrantORM(task_id=task["task_id"], user_id=work["master"].user_id,
+        session.add(TaskAccessGrantORM(task_id=task["task_id"], user_id=work["member"].user_id,
                                        granted_at=now(), source="mention", active=True))
         session.commit()
-    transition(client, task, work["master"], "closed", 403)
+    transition(client, task, work["member"], "closed", 403)

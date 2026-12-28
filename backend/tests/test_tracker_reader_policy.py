@@ -63,15 +63,17 @@ def test_self_joined_assignee_and_watcher_with_queue_access_manage_roster(client
     other = f"{path}/assignees/{author.user_id}/remove"
     reader = client.get(path,headers=member.headers).json()
     assert 'remove_self_task_assignee' not in reader['capabilities']
-    assert client.post(mine,headers=member.headers,json={'expected_revision':reader['revision']}).status_code == 403
+    assert 'remove_task_assignee' in reader['capabilities']
+    assert client.post(mine,headers=member.headers,json={'expected_revision':reader['revision']}).status_code == 404
     joined = client.post(path+'/join',headers=member.headers,json={'expected_revision':reader['revision']})
     assert joined.status_code == 200, joined.text
     joined = joined.json()
     assert 'remove_self_task_assignee' in joined['capabilities']
     assert 'remove_task_assignee' in joined['capabilities']
-    command = {'expected_revision':joined['revision']}
     before = accounting(task['task_id'])
-    assert client.patch(path,headers=member.headers,json={**command,'title':'Недоступная правка'}).status_code == 403
+    edited = client.patch(path,headers=member.headers,json={'expected_revision':joined['revision'],'title':'Общая правка'})
+    assert edited.status_code == 200 and edited.json()['title'] == 'Общая правка'
+    command = {'expected_revision':edited.json()['revision']}
     assert client.post(mine,headers=member.headers,json={'expected_revision':reader['revision']}).status_code == 409
 
     response = client.post(mine,headers=member.headers,json=command)
@@ -80,7 +82,7 @@ def test_self_joined_assignee_and_watcher_with_queue_access_manage_roster(client
     assert [person['user_id'] for person in watched['assignees']] == [author.user_id]
     assert [person['user_id'] for person in watched['watchers']] == [member.user_id]
     assert 'unwatch_task' in watched['capabilities'] and 'remove_self_task_assignee' not in watched['capabilities']
-    assert watched['status'] == joined['status'] and watched['revision'] == joined['revision'] + 1
+    assert watched['status'] == joined['status'] and watched['revision'] == edited.json()['revision'] + 1
     assert accounting(task['task_id']) == before
     removed = client.post(other,headers=member.headers,json={'expected_revision':watched['revision']})
     assert removed.status_code == 200, removed.text
@@ -92,7 +94,7 @@ def test_self_joined_assignee_and_watcher_with_queue_access_manage_roster(client
     assert [event['actor']['user_id'] for event in roster_changes] == [member.user_id] * 3
 
 
-def test_assignment_only_reader_can_change_only_own_role(client,work):
+def test_assignment_only_reader_manages_roles_without_sharing_access(client,work,make_user):
     task = work['task']
     author, member, outsider = work['master'], work['member'], work['outside']
     path = f"/api/tasks/{task['task_id']}"
@@ -102,19 +104,37 @@ def test_assignment_only_reader_can_change_only_own_role(client,work):
     assert added.status_code == 200, added.text
     own = client.get(path,headers=outsider.headers).json()
     assert 'remove_self_task_assignee' in own['capabilities']
-    assert not {'assign_task_participants','add_task_watcher','remove_task_watcher','remove_task_assignee'} & set(own['capabilities'])
-    revision = {'expected_revision':own['revision']}
-    assert client.post(f'{path}/assignees/{member.user_id}/remove',headers=outsider.headers,json=revision).status_code == 403
-    assert client.post(f'{path}/watchers/{author.user_id}/add',headers=outsider.headers,json=revision).status_code == 403
-    watched = client.post(f'{path}/assignees/{outsider.user_id}/remove',headers=outsider.headers,json=revision)
-    assert watched.status_code == 200, watched.text
-    assert 'unwatch_task' in watched.json()['capabilities']
-    assert 'assign_task_participants' not in watched.json()['capabilities']
-    removed = client.post(path+'/unwatch',headers=outsider.headers,json={'expected_revision':watched.json()['revision']})
-    assert removed.status_code == 200, removed.text
-    assert removed.json()['watchers'] == []
+    assert {'assign_task_participants','add_task_watcher','remove_task_watcher','remove_task_assignee'} <= set(own['capabilities'])
+    assert 'edit_task' in own['capabilities']
+    assert not {'manage_task_access','view_assessment_inputs'} & set(own['capabilities'])
+    stranger = make_user()
+    before = accounting(task['task_id'])
+    for role in ('assignees', 'watchers'):
+        refused = client.post(f'{path}/{role}/{stranger.user_id}/add', headers=outsider.headers,
+                              json={'expected_revision': own['revision']})
+        assert refused.status_code == 403
+        assert refused.json()['detail']['code'] == 'task_access_approval_required'
+    assert client.get(path, headers=stranger.headers).status_code == 404
+
+    def change(previous, command):
+        response = client.post(f'{path}/{command}', headers=outsider.headers,
+                               json={'expected_revision': previous['revision']})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    removed = change(own, f'assignees/{member.user_id}/remove')
+    assert [row['user_id'] for row in removed['watchers']] == [member.user_id]
+    restored = change(removed, f'assignees/{member.user_id}/add')
+    assert restored['watchers'] == []
+    watched = change(restored, f'assignees/{outsider.user_id}/remove')
+    assert {'unwatch_task','assign_task_participants'} <= set(watched['capabilities'])
+    left = change(watched, 'unwatch')
+    assert left['watchers'] == []
     # Leaving the watcher list must not revoke the earlier assignment grant.
-    assert client.get(path, headers=outsider.headers).status_code == 200
+    invited = change(left, f'watchers/{author.user_id}/add')
+    assert [row['user_id'] for row in invited['watchers']] == [author.user_id]
+    assert change(invited, f'watchers/{author.user_id}/remove')['watchers'] == []
+    assert accounting(task['task_id']) == before
 
 
 def test_watchers_are_persisted_get_comments_and_migration_twice_is_nondestructive(client,work,superuser):
@@ -161,7 +181,7 @@ def test_real_result_keeps_accounting_separate_until_authorized_review(client,wo
     r=client.post('/api/assignments/'+aid+'/accept',headers=w['master'].headers,json={'expected_revision':private['workflow_revision'],'evaluation':1});assert r.status_code==200,r.text
     assert read(client,w)==public
     private=client.get('/api/assignments/'+aid+'/assessment-inputs',headers=superuser.headers).json()
-    assert private['effective_completed_at']==public['deadline_at'] and private['workflow_status']=='accepted'
+    assert private['effective_completed_at']==public['submissions'][-1]['submitted_at'] and private['workflow_status']=='accepted'
     assert accounting(tid)!=before
 
 
@@ -226,7 +246,7 @@ def test_authorized_evaluation_uses_observed_date_and_private_note_stays_private
     private=client.get(url,headers=w['master'].headers).json()
     r=client.patch(url,headers=w['master'].headers,json={'expected_revision':private['revision'],'evaluation':1.5,'reason':'Private evaluator note'})
     assert r.status_code==200,r.text
-    assert r.json()['effective_completed_at']==public['deadline_at'] and r.json()['workflow_status']=='accepted'
+    assert r.json()['effective_completed_at']==public['submissions'][-1]['submitted_at'] and r.json()['workflow_status']=='accepted'
     assert read(client,w)==public and client.get('/api/tasks/'+tid+'/history',headers=w['member'].headers).json()==history
     revision=r.json()['workflow_revision']
     r=client.post('/api/assignments/'+aid+'/accept',headers=w['master'].headers,json={'expected_revision':revision,'evaluation':1.5,'review_note':'Private formal acceptance note'})
@@ -303,7 +323,7 @@ def test_private_review_audit_records_real_completion_before_and_after(client,wo
         audit=s.query(AuditLogORM).filter_by(target_kind='assignment',target_id=aid).order_by(AuditLogORM.id.desc()).first()
         old,new=json.loads(audit.old_values_json),json.loads(audit.new_values_json)
         assert old==dict(status='assigned',hours=2.0,evaluation=None,effective_completed_at=None)
-        assert new==dict(status='accepted',hours=2.0,evaluation=1.5,effective_completed_at=public['deadline_at'])
+        assert new==dict(status='accepted',hours=2.0,evaluation=1.5,effective_completed_at=public['submissions'][-1]['submitted_at'])
         assert audit.changed_by_user_id==w['master'].user_id
     assert read(client,w)==public
 

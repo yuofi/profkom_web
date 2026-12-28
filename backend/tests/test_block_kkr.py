@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from conftest import admit_to_block
 from database import AssignmentORM, ContributionORM, MasterBonusORM, SeasonORM, TaskORM, TaskTrackerORM, UserORM, db
 from domain_models import MembershipORM, SeasonCoefficientORM, SeasonFormulaORM, SummaryVersionORM
 from membership import set_membership
@@ -139,7 +140,7 @@ def test_legacy_task_split_needs_a_frozen_date_and_never_uses_live_dates(client,
     assert undated["total_score"] == dated["total_score"]
 
 
-def test_deputy_without_membership_keeps_task_points_after_leaving_role(client, work):
+def test_deputy_keeps_task_points_after_leaving_role(client, work):
     master, deputy = work["master"], work["outside"]
     block_id = work["block"]["block_id"]
 
@@ -148,6 +149,7 @@ def test_deputy_without_membership_keeps_task_points_after_leaving_role(client, 
         ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=master.headers,
                       json={"user_ids": ids, "expected_revision": lead["revision"]}))
 
+    admit_to_block(block_id, deputy.user_id)
     deputies([deputy.user_id])
     score = assess_guest(client, work, deputy)
     deputies([])
@@ -177,6 +179,7 @@ def test_block_kkr_reads_filled_rows_only_and_keeps_scope_and_queue_privacy(clie
     actor, task, member = work["master"], work["task"], work["member"]
     block_id = work["block"]["block_id"]
     deputy = make_user()
+    admit_to_block(block_id, deputy.user_id)
     card = ok(client.get(f"/api/blocks/{block_id}", headers=actor.headers))
     lead = card["master"]
     ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=superuser.headers,
@@ -195,9 +198,10 @@ def test_block_kkr_reads_filled_rows_only_and_keeps_scope_and_queue_privacy(clie
     hidden = ok(client.post("/api/tasks", headers=actor.headers, json={**work["payload"], "title": "Скрытая работа"}))
     hidden_score = assess(client, hidden, actor)["assignments"][0]["score"]
     assert hidden_score > 0
-    private_queue = ok(client.post("/api/task-queues", headers=superuser.headers, json={
-        "name": "Приватная очередь", "key": "BLOCKKKRPRIVATE", "scope": work["payload"]["scope"], "is_private": True,
-    }))
+    # The current master always owns team queues. Legacy independent queues
+    # can still hide a task from both the block master and their deputy.
+    from test_tracker_queues import legacy_queue
+    private_queue = legacy_queue(client, superuser, key="BLOCKKKRPRIVATE", private=True)
     with db._session() as session:
         placement = session.query(TaskTrackerORM).filter_by(task_id=hidden["task_id"]).one()
         placement.queue_id = private_queue["queue_id"]
@@ -464,6 +468,7 @@ def test_block_kkr_policy_resolves_block_ids_before_authorizing_names(client, wo
 def test_each_deputy_keeps_personal_work_and_half_the_same_average(client, work, superuser):
     master, member, outside = work["master"], work["member"], work["outside"]
     block_id, sid = work["block"]["block_id"], work["season"]["season_id"]
+    admit_to_block(block_id, outside.user_id)
     lead = ok(client.get(f"/api/blocks/{block_id}", headers=master.headers))["master"]
     ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=superuser.headers,
                   json={"user_ids": [member.user_id, outside.user_id], "expected_revision": lead["revision"]}))
@@ -501,8 +506,14 @@ def test_deputy_outside_membership_retains_personal_points_but_does_not_raise_av
     master, outside = work["master"], work["outside"]
     block_id, sid = work["block"]["block_id"], work["season"]["season_id"]
     lead = ok(client.get(f"/api/blocks/{block_id}", headers=master.headers))["master"]
-    ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=master.headers,
-                  json={"user_ids": [outside.user_id], "expected_revision": lead["revision"]}))
+    # Old installations permitted a deputy without membership. Model that
+    # historical relationship directly as new appointments require membership.
+    from database import RoleAssignmentORM
+    with db._session() as session:
+        session.add(RoleAssignmentORM(role_assignment_id="legacy-deputy", user_id=outside.user_id,
+                    scope_kind="block", scope_id=work["block"]["name"], role="deputy_master",
+                    principal_assignment_id=lead["role_assignment_id"], revision=1))
+        session.commit()
     score = assess(client, work["task"], master)["assignments"][0]["score"]
     with db._session() as session:
         session.add(ContributionORM(contribution_id="deputy-own", season_id=sid, user_id=outside.user_id,
@@ -530,6 +541,7 @@ def test_old_closed_season_correction_does_not_add_todays_deputy(client, work, s
         saved["analytics_facts"].pop("bonus_organizers")
         snapshot.summary_json = json.dumps(saved)
         session.commit()
+    admit_to_block(block_id, outside.user_id)
     lead = ok(client.get(f"/api/blocks/{block_id}", headers=master.headers))["master"]
     ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=master.headers,
                   json={"user_ids": [outside.user_id], "expected_revision": lead["revision"]}))

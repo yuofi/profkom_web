@@ -135,7 +135,7 @@ class RegistrationApplication(BaseModel):
 
 
 class BlockRequestApproval(BaseModel):
-    stage: Literal["hr", "block", "manual"]
+    stage: Literal["hr", "block", "manual", "master_assignment"]
     actor: UserReference | None
     at: str | None
     substitute: bool
@@ -157,6 +157,12 @@ class BlockRequest(BaseModel):
     capabilities: list[str]
 
 
+class MaterialMetadata(BaseModel):
+    title: str
+    description: str
+    original_link: str | None
+
+
 class Material(BaseModel):
     material_id: str
     kind: Literal["guide", "general", "kmb"]
@@ -167,6 +173,7 @@ class Material(BaseModel):
     original_link: str | None
     published_content: MaterialContent | None
     draft_content: MaterialContent | None = None
+    draft_metadata: MaterialMetadata | None = None
     # Only for editors: the stored text to edit, with file:<id> and unsigned links.
     source_content: MaterialContent | None = None
     editor_user_ids: list[int] | None = None

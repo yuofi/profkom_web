@@ -38,6 +38,8 @@ import { criteriaFromValues, criteriaKeys, criteriaLabels } from "../../utils/kk
 import { UserChip } from "../../components/Workspace/UserChip";
 import { can, useSession } from "../../utils/session";
 import { toUtc, displayDate, moscowInput } from "../../utils/dates";
+import { meritDateError, meritTimestamp } from "../../utils/meritDates";
+import { ERROR_TEXTS } from "../../utils/api/messages";
 import { usePeopleOptions, useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { useDebouncedValue } from "../../utils/hooks/useDebouncedValue";
 import s from "../../components/Workspace/Workspace.module.css";
@@ -735,9 +737,8 @@ function MeritEditor({
               )?.season_id;
               if (!existing && fixedSeason && fixedSeason !== seasonId)
                 throw Error("Откройте форму из сезона выбранного мероприятия");
-              const assigned = toUtc(text(v, "assigned")),
-                deadline = toUtc(text(v, "deadline"));
-              if (assigned > deadline) throw Error("Дата выдачи позже дедлайна");
+              const assigned = meritTimestamp(text(v, "assigned"), existing?.assigned_at),
+                deadline = meritTimestamp(text(v, "deadline"), existing?.deadline_at);
               const recipients = ids(v, "users").map((user_id) => {
                 const { evaluation, hours, completed } = recipientValues(v, user_id);
                 if (!hours || !evaluation || (Number(evaluation) > 0 && !completed))
@@ -748,7 +749,9 @@ function MeritEditor({
                   user_id,
                   hours: Number(hours),
                   evaluation: Number(evaluation) as -1 | 0 | 1 | 1.5,
-                  completed_at: completed ? toUtc(completed) : null,
+                  completed_at: completed
+                    ? meritTimestamp(completed, existing?.recipients.find((r) => r.user_id === user_id)?.completed_at)
+                    : null,
                 };
               });
               const data: MeritCreate & { template_selection?: TemplateSelection } = {
@@ -773,6 +776,8 @@ function MeritEditor({
                 recipients,
                 ...(existing ? { reason: text(v, "reason") } : {}),
               };
+              const issue = meritDateError(data, season);
+              if (issue) throw Error(ERROR_TEXTS[issue]);
               if (save) {
                 return save(
                   { ...data, reason: text(v, "reason") },
@@ -1514,13 +1519,15 @@ export function SeasonCorrectionForm() {
         seasonsApi.merits(),
       ]);
       return [
-        ...events.items.filter((e) => !can(e, "event_read_only")).map((e) => ({
-          kind: "event" as const,
-          id: e.event_id,
-          title: e.title,
-          season_id: e.season_id,
-          revision: e.revision,
-        })),
+        ...events.items
+          .filter((e) => !can(e, "event_read_only"))
+          .map((e) => ({
+            kind: "event" as const,
+            id: e.event_id,
+            title: e.title,
+            season_id: e.season_id,
+            revision: e.revision,
+          })),
         ...tasks.items
           .filter((t) => t.scope.kind === "block")
           .map((t) => ({
@@ -1570,8 +1577,8 @@ export function SeasonCorrectionForm() {
   return (
     <Card title="Исправить ошибочную принадлежность к сезону">
       <p>
-        Для мероприятия изменятся также сезоны связанных задач, отчётов и начислений. Оба сезона
-        должны быть незакрыты; операция выполняется целиком.
+        Мероприятие переносится вместе с задачами, отчётами и начислениями.
+        Оба сезона должны быть незакрыты. Закрытое мероприятие сначала откройте снова.
       </p>
       <QueryState
         keepDataOnError={!!objects.data && !!seasons.data}

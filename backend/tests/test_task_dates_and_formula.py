@@ -30,7 +30,7 @@ def test_late_zero_depends_on_the_season_and_moscow_days():
 
 
 @pytest.mark.parametrize("late", [False, True])
-def test_closure_uses_later_of_deadline_and_last_completed(client, hierarchy, monkeypatch, late):
+def test_closure_uses_last_completed_even_before_deadline(client, hierarchy, monkeypatch, late):
     h = hierarchy
     actor, organizer = h["responsible_a"], h["organizer_a"]
     task = require(client.post("/api/tasks", headers=actor.headers,
@@ -49,7 +49,7 @@ def test_closure_uses_later_of_deadline_and_last_completed(client, hierarchy, mo
             "status": status, "expected_revision": task["revision"],
         }))
     inputs = batch(client, task, actor)
-    assert datetime.fromisoformat(inputs["completion_at"]) == max(deadline, completed)
+    assert datetime.fromisoformat(inputs["completion_at"]) == completed
     saved = require(client.put(path.replace("/status", "/accounting-batch"), headers=actor.headers,
                                json=batch_payload(inputs)))
     assert saved["assignments"][0]["effective_completed_at"] == inputs["completion_at"]
@@ -245,6 +245,8 @@ def test_past_task_uses_explicit_issue_and_completion_dates(client, hierarchy, m
     assert client.post("/api/tasks", headers=actor.headers, json=command).status_code == 403
     monkeypatch.setattr(settings, "TASK_BACKDATING_UNTIL", now + timedelta(days=2))
     organizer = w["organizer_a"]
+    missing = client.post("/api/tasks", headers=actor.headers, json={**command, "starts_at": None})
+    assert missing.status_code == 422 and missing.json()["detail"]["code"] == "invalid_historical_dates"
     assert client.post("/api/tasks", headers=organizer.headers, json={**command, "assignees": []}).status_code == 403
     task = require(client.post("/api/tasks", headers=actor.headers, json=command))
     assert datetime.fromisoformat(task["created_at"]) > datetime.fromisoformat(deadline)

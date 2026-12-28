@@ -31,8 +31,8 @@ async function click(text: string, root: ParentNode = page!.container) {
 it("asks for confirmation before moving a task to a different queue", async () => {
   const task = makeTask({ capabilities: ["move_task"] });
   vi.spyOn(tasksApi, "moveTargets").mockResolvedValue([
-    { queue_id: "destination", name: "Новая очередь", key: "NEW", scope_title: "Команда", season_title: null },
-    { queue_id: "alternate", name: "Другая очередь", key: "ALT", scope_title: "Команда", season_title: null },
+    { queue_id: "destination", name: "Новая очередь", key: "NEW", scope_title: "Команда", season_title: "Новый сезон", requires_reason: true },
+    { queue_id: "alternate", name: "Другая очередь", key: "ALT", scope_title: "Команда", season_title: null, requires_reason: false },
   ]);
   const move = vi.spyOn(tasksApi, "move").mockResolvedValue({ ...task, revision: task.revision + 1 });
   await mountTask(task);
@@ -43,18 +43,71 @@ it("asks for confirmation before moving a task to a different queue", async () =
   expect(select()!.matches(":disabled")).toBe(false);
   expect(nextButton()?.matches(":disabled")).toBe(true);
   await change(select()!, "destination");
+  const reason = document.querySelector<HTMLTextAreaElement>('dialog [name="reason"]')!;
+  await change(reason, "Перенос работы");
   expect(nextButton()?.matches(":disabled")).toBe(false);
   await click("Продолжить", document);
   expect(document.body.textContent).toContain("Вы уверены, что хотите изменить очередь задачи?");
+  expect(document.body.textContent).toContain("Участники новой очереди увидят задачу и прежние комментарии");
   expect(move).not.toHaveBeenCalled();
   await change(select()!, "alternate");
   expect(document.body.textContent).not.toContain("Да, перенести");
+  expect(document.querySelector('dialog [name="reason"]')).toBeNull();
   expect(move).not.toHaveBeenCalled();
   await click("Продолжить", document);
+  expect(document.querySelector("dialog [role=alert]")?.textContent).toContain("ККР задачи сбросится");
   await click("Да, перенести", document);
   await waitForPage(page!);
   expect(move).toHaveBeenCalledExactlyOnceWith(task.task_id, {
     expected_revision: task.revision, queue_id: "alternate",
+  });
+});
+it("requires a reason and shows both seasons and the KKR reset before moving a closed task", async () => {
+  const task = makeTask({ status: "closed", capabilities: ["move_task", "view_assessment_inputs"] });
+  const moved = { ...task, revision: task.revision + 1, task_key: "FEST-1", season_id: "new" };
+  vi.spyOn(tasksApi, "inputs").mockResolvedValue(createFixtures("chair").inputs);
+  const capabilities = ["edit_assessment_inputs"];
+  const batch = vi.spyOn(kkrApi, "batch").mockResolvedValueOnce({
+    ...accountingBatch(task, [{ hours: 2, evaluation: 1 }, { excluded: true }]), capabilities,
+  });
+  let release!: (data: AccountingBatch) => void;
+  batch.mockReturnValue(new Promise(resolve => { release = resolve; }));
+  vi.spyOn(tasksApi, "moveTargets").mockResolvedValue([
+    { queue_id: "destination", name: "Фестиваль", key: "FEST", scope_title: "Команда", season_title: "Новый сезон", requires_reason: true },
+  ]);
+  const move = vi.spyOn(tasksApi, "move").mockResolvedValue(moved);
+  await mountTask(task);
+  expect(page!.container.textContent).toContain("ККР заполнен");
+  const cachedRow = ["assessments", task.assignments[0].assignment_id];
+  const otherRow = ["assessments", "another-task-assignment"];
+  page!.client.setQueryData(cachedRow, { hours: 2 });
+  page!.client.setQueryData(otherRow, { hours: 3 });
+  await click("Перенести задачу");
+  const select = () => document.querySelector<HTMLSelectElement>('[name="destination_queue"]');
+  await waitForPage(page!, () => !!select());
+  await change(select()!, "destination");
+  const reason = document.querySelector<HTMLTextAreaElement>('dialog [name="reason"]')!;
+  expect(reason.required).toBe(true);
+  await change(reason, "   ");
+  await click("Продолжить", document);
+  expect(document.body.textContent).toContain("Обязательное поле");
+  expect(document.body.textContent).not.toContain("Да, перенести");
+  await change(reason, "  Работу продолжили в новом сезоне  ");
+  await click("Продолжить", document);
+  const confirmation = document.querySelector("dialog [role=alert]")?.textContent;
+  expect(confirmation).toContain("Сезон изменится с «Осень и зима 2026» на «Новый сезон»");
+  expect(confirmation).toContain("Начисленные баллы снимутся");
+  expect(move).not.toHaveBeenCalled();
+  await click("Да, перенести", document);
+  expect(page!.client.getQueryData(cachedRow)).toBeUndefined();
+  expect(page!.client.getQueryData(otherRow)).toEqual({ hours: 3 });
+  expect(page!.container.textContent).not.toContain("ККР заполнен");
+  expect(batch).toHaveBeenCalledTimes(2);
+  await act(async () => release({ ...accountingBatch(moved), capabilities }));
+  await waitForPage(page!);
+  expect(page!.container.textContent).toContain("Заполнить ККР");
+  expect(move).toHaveBeenCalledExactlyOnceWith(task.task_id, {
+    expected_revision: task.revision, queue_id: "destination", reason: "Работу продолжили в новом сезоне",
   });
 });
 const accountingBatch = (task: Task, rows: Partial<AccountingBatch["assignments"][number]>[] = []): AccountingBatch => ({
@@ -190,7 +243,7 @@ it("offers only the server's allowed transitions and shows a locked status witho
   page = await mountWorkspace(<><TaskStatusMenu task={{ ...reader, status: "closed", allowed_statuses: [] }} /><TaskStatusMenu task={{ ...reader, queue: { queue_id: "kkr", name: "Контроль ККР", key: "KKR" }, allowed_statuses: [], capabilities: [] }} /></>);
   expect(page.container.querySelector('[aria-haspopup="menu"]')).toBeNull();
   const chips = [...page.container.querySelectorAll<HTMLElement>('[aria-label^="Статус задачи:"]')];
-  expect(chips.map(chip => chip.title)).toEqual(["Переоткрыть задачу может только её автор.", "Статус контрольного эпика меняется автоматически."]);
+  expect(chips.map(chip => chip.title)).toEqual(["Переоткрыть задачу может её автор. Если автор недоступен, это может сделать владелец очереди.", "Статус контрольного эпика меняется автоматически."]);
 });
 it("a refused closure explains that only the author closes the task", async () => {
   const task = makeTask({ status: "completed", allowed_statuses: ["open", "in_progress", "completed", "closed"], capabilities: ["change_task_status"] });
@@ -267,8 +320,8 @@ it("«Результаты работы» shows only results already sent; a tas
 });
 it("comments switch newest/oldest order and retain the unposted Markdown draft across tabs", async () => {
   const task = makeTask();const comments: Comment[] = [
-    { comment_id: "old", attachments: [], task_id: task.task_id, author: people[0], content: richText("Первый комментарий"), created_at: "2026-10-25T10:00:00Z", updated_at: null, capabilities: [] },
-    { comment_id: "new", attachments: [], task_id: task.task_id, author: people[1], content: richText("Второй комментарий"), created_at: "2026-10-26T10:00:00Z", updated_at: null, capabilities: [] },
+    { comment_id: "old", revision: 1, attachments: [], task_id: task.task_id, author: people[0], content: richText("Первый комментарий"), created_at: "2026-10-25T10:00:00Z", updated_at: null, capabilities: [] },
+    { comment_id: "new", revision: 1, attachments: [], task_id: task.task_id, author: people[1], content: richText("Второй комментарий"), created_at: "2026-10-26T10:00:00Z", updated_at: null, capabilities: [] },
   ];
   await mountTask(task, comments);
   const displayed = () => [...page!.container.querySelectorAll("article")].map(item => item.textContent);
@@ -759,11 +812,14 @@ it("selects and clears a cross-queue parent in one combobox with revision protec
   expect(update).toHaveBeenLastCalledWith(task.task_id, { expected_revision: task.revision - 1, parent_task_id: null });
 });
 
-it("keeps an unreadable parent masked and does not grant assignees parent editing", async () => {
-  await mountTask(makeTask({ capabilities: ["read_task", "edit_task_description"], parent_task: null, parent_task_unavailable: true }));
+it("keeps an unreadable parent masked and protected even for an editor of the child", async () => {
+  await mountTask(makeTask({ capabilities: ["edit_task", "manage_task_links"], parent_task: null, parent_task_unavailable: true }));
   const related = page!.container.querySelector('[aria-label="Связанные задачи"]')!;
   expect(related.textContent).toContain("Недоступна");expect(related.textContent).not.toContain("Изменить родительскую задачу");
   expect(page!.container.querySelector('[aria-label="Путь задачи"]')?.querySelectorAll("a")).toHaveLength(1);
+  await click("+ Добавить связь");
+  expect(page!.container.querySelector('dialog [value="related"]')).not.toBeNull();
+  expect(page!.container.querySelector('dialog [value="parent"]')).toBeNull();
 });
 
 it("shows the real history actor and public field diff with status names", async () => {
@@ -784,11 +840,11 @@ it("never renders private accounting values in the public history difference com
 
 it("uses edit_comment capability for shared comments without requiring the original author", async () => {
   const task = makeTask({ capabilities: ["read_task", "edit_task_description"] });
-  const comment: Comment = { comment_id: "shared-comment", attachments: [], task_id: task.task_id, author: people[1], content: richText("Общий комментарий"), created_at: "2026-10-27T10:00:00Z", updated_at: null, capabilities: ["edit_comment"] };
+  const comment: Comment = { comment_id: "shared-comment", revision: 1, attachments: [], task_id: task.task_id, author: people[1], content: richText("Общий комментарий"), created_at: "2026-10-27T10:00:00Z", updated_at: null, capabilities: ["edit_comment"] };
   const edit = vi.spyOn(tasksApi, "editComment").mockResolvedValue({ ...comment, content: richText("Правка исполнителя") });
   await mountTask(task, [comment]);const article = page!.container.querySelector("article")!;await commentAction(article, "Редактировать");
   await change(article.querySelector<HTMLTextAreaElement>("textarea")!, "Правка исполнителя");await submit(article.querySelector("form")!);await waitForPage(page!);
-  expect(edit).toHaveBeenCalledWith(comment.comment_id, richText("Правка исполнителя"), [], []);
+  expect(edit).toHaveBeenCalledWith(comment.comment_id, richText("Правка исполнителя"), comment.revision, [], []);
 });
 
 
@@ -914,7 +970,7 @@ it("planning and file dialogs close after a successful save and the card confirm
   expect(update).toHaveBeenLastCalledWith(task.task_id, { expected_revision: task.revision - 1, file_ids: [] });expect(page!.container.querySelector("dialog")).toBeNull();
 });
 it("moves the deadline only through reasoned assessment inputs and tells other managers who moves it", async () => {
-  let task = makeTask({ capabilities: ["read_task", "view_assessment_inputs", "edit_task"], deadline_at: "2026-11-10T15:00:00Z" });
+  let task = makeTask({ capabilities: ["read_task", "view_assessment_inputs", "edit_task", "edit_assessment_dates"], deadline_at: "2026-11-10T15:00:00Z" });
   const inputs = { task_id: task.task_id, assigned_at: "2026-10-20T09:00:00Z", starts_at: null, starts_all_day: false, deadline_at: task.deadline_at, deadline_all_day: false, public_revision: task.revision, criteria: emptyCriteria(), revision: 3, capabilities: ["edit_assessment_inputs", "edit_assessment_dates"] };
   const read = vi.spyOn(tasksApi, "inputs").mockResolvedValue(inputs);
   const update = vi.spyOn(tasksApi, "updateInputs").mockImplementation(async (_id, data) => { task = { ...task, deadline_at: data.deadline_at!, revision: task.revision + 1 };return { ...inputs, deadline_at: data.deadline_at!, revision: 4 }; });
@@ -929,16 +985,27 @@ it("moves the deadline only through reasoned assessment inputs and tells other m
   expect(dialog.isConnected).toBe(false);expect(page!.container.textContent).toContain("Изменения сохранены");
   expect(page!.container.querySelector('[aria-label="Параметры задачи"] time')?.getAttribute("datetime")).toBe("2026-11-20T15:00:00.000Z");
   await page!.cleanup();read.mockResolvedValue({ ...inputs, capabilities: ["edit_assessment_inputs"] });
-  await mountTask(makeTask({ capabilities: ["read_task", "view_assessment_inputs"], deadline_at: null }));
+  await mountTask(makeTask({ capabilities: ["read_task", "view_assessment_inputs", "edit_assessment_dates"], deadline_at: null }));
   expect(page!.container.textContent).toContain("Дедлайн ещё не задан.");expect(page!.container.textContent).not.toContain("Перенести срок");
   await page!.cleanup();read.mockClear();
   await mountTask(makeTask({ capabilities: ["read_task", "comment_task"] }));
+  expect(read).not.toHaveBeenCalled();expect(page!.container.textContent).not.toContain("Дедлайн ещё не задан.");
+  await page!.cleanup();
+  await mountTask(makeTask({ scope: { kind: "queue", id: "independent" }, deadline_at: null, capabilities: ["read_task", "edit_task"] }));
   expect(read).not.toHaveBeenCalled();expect(page!.container.textContent).not.toContain("Дедлайн ещё не задан.");
   // Reading accounting inputs alone does not grant deadline extension.
   await page!.cleanup();const lead = createFixtures("organizer").session;expect(lead.capabilities).not.toContain("view_summary");
   page = await mountWorkspace(<TaskDeadlineParameter task={makeTask({ capabilities: ["read_task", "view_assessment_inputs"], deadline_at: null })} now={Date.now()} />, { session: lead });await waitForPage(page);
   expect(read).not.toHaveBeenCalled();expect(page.container.textContent).toContain("Дедлайн ещё не задан.");
   await page!.cleanup();
+  // A scoped HR curator has no global summary access, but can move the task deadline.
+  read.mockResolvedValue(inputs);
+  page = await mountWorkspace(<TaskDeadlineParameter task={task} now={Date.now()} />, { session: lead });
+  await waitForPage(page);
+  expect(read).toHaveBeenCalledWith(task.task_id);
+  await click("Перенести срок");
+  expect(page.container.querySelector("dialog")).not.toBeNull();
+  await page.cleanup();read.mockClear();
   const scopedTask = makeTask({ capabilities: ["read_task", "view_assessment_inputs", "extend_task_deadline"], deadline_at: inputs.deadline_at });
   read.mockResolvedValue({ ...inputs, task_id: scopedTask.task_id, capabilities: ["edit_assessment_inputs"] });
   update.mockClear();
@@ -1041,6 +1108,13 @@ it("people actions stand in one row under the people group and follow the reader
   await page!.cleanup();vi.restoreAllMocks();
   await mountTask(makeTask({ assignees: [], watchers: [self], capabilities: ["read_task", "unwatch_task", "watch_task"] }));
   expect([...parameterGroups()[2].querySelectorAll('[aria-label="Действия с людьми задачи"] button')].map(button => button.textContent)).toEqual(["Перестать наблюдать"]);
+});
+it("keeps the original deadline without overdue highlighting once work is completed", async () => {
+  const deadline = "2020-01-10T09:00:00Z";
+  await mountTask(makeTask({ status: "completed", deadline_at: deadline }));
+  const value = page!.container.querySelector(`[aria-label="Параметры задачи"] time[datetime="${deadline}"]`);
+  expect(value).not.toBeNull();
+  expect(value!.className).not.toMatch(/overdue/);
 });
 it("on a phone the folded parameters keep the status, the deadline and three assignees in sight (D-03)", async () => {
   phone();

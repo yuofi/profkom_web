@@ -112,6 +112,14 @@ it("subevent tasks link their actual event hierarchy and independent tasks do no
   expect(link!.title).toBe(hint.textContent);expect(season.title).toBe(hint.textContent);expect(season.getAttribute("aria-describedby")).toBe(hint.id);
   await page!.cleanup();page = undefined;vi.restoreAllMocks();await mountSeason({ ...task, scope: { kind: "queue", id: "independent" } });expect(page!.container.textContent).toContain("пока не поддерживается");expect(page!.container.querySelector("button")).toBeNull();
 });
+it("links to a closed parent from the subevent task without offering a transfer", async () => {
+  const sub = { ...fixture().subevents[0], event_closed: true, capabilities: ["event_read_only"] };
+  vi.spyOn(eventsApi, "subevent").mockResolvedValue(sub);
+  const view = await mountSeason(fixture().tasks[0]);
+  expect(view.container.textContent).not.toContain("Изменить сезон мероприятия");
+  expect(view.container.textContent).toContain("сначала откройте мероприятие снова");
+  expect(view.container.querySelector(`a[href="/events/${sub.event_id}"]`)?.textContent).toBe("К мероприятию");
+});
 it("season correction is absent without the current global capability and safe season history remains readable", async () => {
   await mountSeason({ ...fixture().tasks[0], scope: { kind: "block", id: "block-1" } }, false);expect(page!.container.querySelector("button")).toBeNull();await page!.cleanup();page = undefined;
   page = await mountWorkspace(<TrackerTaskHistoryDiff changes={[{ field: "season_id", before: "Весна", after: "Осень" }, { field: "hours", before: "2", after: "10" }]} />);expect(page.container.textContent).toContain("Сезон");expect(page.container.textContent).toContain("Осень");expect(page.container.textContent).not.toContain("hours");

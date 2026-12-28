@@ -10,10 +10,48 @@ def signup(client):
     return h, client.get("/api/registrations/me", headers=h).json()
 
 
+@pytest.mark.parametrize("reject_first", [False, True])
+def test_email_taken_after_edit_blocks_resubmission_or_approval(client, superuser, reject_first):
+    headers, current = signup(client)
+    path = "/api/registrations/" + str(current["user_id"])
+    if reject_first:
+        current = client.post(path + "/reject", headers=superuser.headers,
+                              json={"expected_revision": current["revision"], "reason": "Synthetic"}).json()
+    email = "synthetic-changed@example.com"
+    edited = client.patch("/api/registrations/me", headers=headers,
+                          json={"expected_revision": current["revision"],
+                                "fields": {**current["fields"], "email": email}}).json()
+    other = client.post("/api/auth/register", json={**REGISTER, "email": email.upper(), "tg": "synthetic_changed"})
+    assert other.status_code == 201
+    revision = {"expected_revision": edited["revision"]}
+    if reject_first:
+        decision = client.post("/api/registrations/me/resubmit", headers=headers, json=revision)
+    else:
+        waiting = client.get("/api/registrations", headers=superuser.headers).json()["items"]
+        listed = next(r for r in waiting if r["user_id"] == current["user_id"])
+        assert "approve_registration" not in listed["capabilities"]
+        assert "reject_registration" in listed["capabilities"]
+        decision = client.post(path + "/approve", headers=superuser.headers, json=revision)
+    assert decision.status_code == 409 and decision.json()["detail"]["code"] == "email_taken"
+    assert client.get("/api/registrations/me", headers=headers).json() == edited
+    fixed = client.patch("/api/registrations/me", headers=headers,
+                         json={**revision, "fields": current["fields"]}).json()
+    if reject_first:
+        fixed = client.post("/api/registrations/me/resubmit", headers=headers,
+                            json={"expected_revision": fixed["revision"]}).json()
+        assert fixed["attempts_used"] == current["attempts_used"] + 1
+    assert client.post(path + "/approve", headers=superuser.headers,
+                       json={"expected_revision": fixed["revision"]}).status_code == 200
+
+
 def test_registration_approval_and_contact_preservation(client, superuser):
     h, r = signup(client)
     assert r["attempts_used"] == 1 and r["status"] == "pending"
     assert client.get("/api/registrations", headers=h).status_code == 403
+    queue = client.get("/api/registrations", headers=superuser.headers).json()["items"]
+    ready = next(item for item in queue if item["user_id"] == r["user_id"])
+    assert ready["fields"]["gender"] == r["fields"]["gender"] == REGISTER["gender"]
+    assert "approve_registration" in ready["capabilities"]
     tour = "/api/session/site-tour/acknowledge"
     assert client.get("/api/session", headers=h).json()["site_tour_pending"] is False
     assert client.post(tour, headers=h).status_code == 403
@@ -112,6 +150,10 @@ def test_incomplete_application_cannot_be_approved(client, superuser, mock_vk):
     h = {"Authorization": "Bearer " + r.json()["access_token"]}
     a = client.get("/api/registrations/me", headers=h).json()
     assert a["fields"]["group_number"] == "" and a["fields"]["funding"] is None
+    queue = client.get("/api/registrations", headers=superuser.headers).json()["items"]
+    draft = next(item for item in queue if item["user_id"] == a["user_id"])
+    assert "approve_registration" not in draft["capabilities"]
+    assert "reject_registration" in draft["capabilities"]
     assert (
         client.post(
             f"/api/registrations/{a['user_id']}/approve",

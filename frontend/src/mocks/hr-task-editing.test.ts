@@ -24,8 +24,14 @@ it.each([false, true])("lets the HR master edit another author's task and Markdo
   expect({ inputs: mock!.state.inputs, assessments: mock!.state.assessments, summary: mock!.state.summary }).toEqual(beforePrivate);
   expect((await tasksApi.history(task.task_id)).items.flatMap(event => event.changes ?? []).map(change => change.field)).toEqual(expect.arrayContaining(["title", "description"]));
 });
-it.each([false, true])("keeps closed-season task edits unavailable to a non-owner HR master (independent: %s)", async independent => {
+it.each([false, true])("keeps closed-season task edits available to the HR master (independent: %s)", async independent => {
   const task = setup("hr", independent, true), current = await tasksApi.get(task.task_id);
+  expect(current.capabilities).toEqual(expect.arrayContaining(["edit_task", "edit_task_description"]));
+  const updated = await tasksApi.update(task.task_id, { expected_revision: current.revision, description: richText("Правка мастера") });
+  expect(updated.description.body).toBe("Правка мастера");
+});
+it.each([false, true])("keeps closed-season task edits unavailable to a non-owner HR deputy (independent: %s)", async independent => {
+  const task = setup("hr-deputy", independent, true), current = await tasksApi.get(task.task_id);
   expect(current.capabilities).not.toContain("edit_task");expect(current.capabilities).not.toContain("edit_task_description");
   await expect(tasksApi.update(task.task_id, { expected_revision: current.revision, description: richText("Подмена") })).rejects.toMatchObject({ status: 403 });
 });

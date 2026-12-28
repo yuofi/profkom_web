@@ -2,12 +2,37 @@
 import { expect, it } from "vitest";
 import { liveLogin, liveParticipant } from "../../test/liveApi";
 import { blockLifecycleApi } from "../../utils/api/blockLifecycle.api";
+import { eventsApi } from "../../utils/api/events.api";
 import { membershipApi } from "../../utils/api/membership.api";
 import { sessionApi } from "../../utils/api/session.api";
 import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import { tasksApi } from "../../utils/api/tasks.api";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { richText } from "../../utils/api/contract";
+
+it("resolves an open application when its applicant becomes the block master", async () => {
+  const member = await liveParticipant("new-master");
+  const chair = await liveLogin();
+  const block = await blockLifecycleApi.create({ name: `Назначение ${crypto.randomUUID()}` });
+  await liveLogin(member.email);
+  const pending = await membershipApi.join(block.block_id);
+  expect(pending.state).toBe("pending_hr");
+  await liveLogin();
+  const current = await membershipApi.block(block.block_id);
+  const updated = await eventsApi.blockLeader(block.block_id, member.user_id, {
+    expected_revision: current.revision,
+  });
+  expect(updated.master?.user.user_id).toBe(member.user_id);
+  expect(updated.members).toHaveLength(0);
+  const { items } = await membershipApi.requests({ block_id: block.block_id });
+  expect(items).toMatchObject([{
+    request_id: pending.request_id,
+    state: "approved",
+    revision: pending.revision + 1,
+    capabilities: [],
+    approvals: [{ stage: "master_assignment", actor: { user_id: chair.user_id }, substitute: false }],
+  }]);
+});
 
 it("uses real block DTOs for create, rename, distinct approvals, 72-hour schedule and cancellation", async () => {
   const deputy = await liveParticipant("block-approval");

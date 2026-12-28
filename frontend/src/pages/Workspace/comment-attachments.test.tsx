@@ -18,8 +18,8 @@ async function setup(available=[file]){
  const fixture=createFixtures('chair'),task={...fixture.tasks[0],capabilities:['comment_task'],status:'open' as const};let comments:Comment[]=[];
  const attachmentRefs=(ids:string[])=>ids.map(id=>available.find(item=>item.file_id===id)!);
  vi.spyOn(tasksApi,'get').mockResolvedValue(task);const read=vi.spyOn(tasksApi,'comments').mockImplementation(async()=>({items:structuredClone(comments),next_cursor:null}));vi.spyOn(seasonsApi,'list').mockResolvedValue({items:fixture.seasons,next_cursor:null});vi.spyOn(historyApi,'list').mockResolvedValue({items:[],next_cursor:null});
- const save=vi.spyOn(tasksApi,'comment').mockImplementation(async(id,content,_mentions,ids)=>{const comment:Comment={comment_id:'persisted-comment',task_id:id,author:people[1],content,attachments:attachmentRefs(ids??[]),created_at:'2026-10-30T12:00:00Z',updated_at:null,capabilities:['edit_comment']};comments=[comment];return structuredClone(comment);});
- const edit=vi.spyOn(tasksApi,'editComment').mockImplementation(async(_id,content,_mentions,ids)=>{comments=[{...comments[0],content,attachments:ids===undefined?comments[0].attachments:attachmentRefs(ids)}];return structuredClone(comments[0]);});
+ const save=vi.spyOn(tasksApi,'comment').mockImplementation(async(id,content,_mentions,ids)=>{const comment:Comment={comment_id:'persisted-comment',revision:1,task_id:id,author:people[1],content,attachments:attachmentRefs(ids??[]),created_at:'2026-10-30T12:00:00Z',updated_at:null,capabilities:['edit_comment']};comments=[comment];return structuredClone(comment);});
+ const edit=vi.spyOn(tasksApi,'editComment').mockImplementation(async(_id,content,revision,_mentions,ids)=>{comments=[{...comments[0],revision:revision+1,content,attachments:ids===undefined?comments[0].attachments:attachmentRefs(ids)}];return structuredClone(comments[0]);});
  const taskEdit=vi.spyOn(tasksApi,'update');
  const mount=async()=>{page=await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage/>}/></Routes>,{path:`/tasks/${task.task_id}`});await waitForPage(page);};await mount();return{task,save,edit,taskEdit,mount,read};
 }
@@ -49,9 +49,9 @@ it('upload stays in the comment draft, POST binds it, reread renders it and shar
 
  const openEdit=async()=>{await commentAction(article,'Редактировать');return article.querySelector('[data-markdown-editor="comment"]')!;};
  let editor=await openEdit();await change(editor.querySelector('textarea')!,'Правка другим читателем');await submit(editor.closest('form')!);await waitForPage(page!,()=>!article.querySelector('form'));
- expect(edit).toHaveBeenLastCalledWith('persisted-comment',richText('Правка другим читателем'),[],[file.file_id]);
+ expect(edit).toHaveBeenLastCalledWith('persisted-comment',richText('Правка другим читателем'),1,[],[file.file_id]);
  article=page!.container.querySelector('article')!;editor=await openEdit();await act(async()=>article.querySelector<HTMLButtonElement>(`[aria-label="Убрать файл из комментария: ${file.name}"]`)!.click());await submit(editor.closest('form')!);await waitForPage(page!,()=>!article.querySelector('form'));
- expect(edit).toHaveBeenLastCalledWith('persisted-comment',richText('Правка другим читателем'),[],[]);expect(article.querySelector('[aria-label="Вложения комментария"]')).toBeNull();
+ expect(edit).toHaveBeenLastCalledWith('persisted-comment',richText('Правка другим читателем'),2,[],[]);expect(article.querySelector('[aria-label="Вложения комментария"]')).toBeNull();
 });
 it('a file-only comment is allowed and cannot be sent before the upload finishes',async()=>{
  const {task,save}=await setup();let complete!:(value:FileRef)=>void;vi.spyOn(filesApi,'upload').mockImplementation(()=>new Promise(resolve=>{complete=resolve;}));
@@ -105,7 +105,7 @@ it('drops a document onto the comment frame, waits for upload and preserves it w
   expect([input.selectionStart, input.selectionEnd]).toEqual([3, 10]);
   await submit(input.closest('form')!);
   await waitForPage(page!, () => !article.querySelector('form'));
-  expect(edit).toHaveBeenCalledWith('persisted-comment', richText('Не менять выделенный текст'), [], [pdf.file_id, html.file_id]);
+  expect(edit).toHaveBeenCalledWith('persisted-comment', richText('Не менять выделенный текст'), 1, [], [pdf.file_id, html.file_id]);
 });
 
 it.each([

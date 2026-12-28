@@ -72,7 +72,10 @@ it("keeps public submission/status separate from explicit private acceptance and
   await submit(accounting as HTMLFormElement);await waitForPage(page);
   const inputs = await Promise.all(saved.assignments.map(item => tasksApi.assessment(item.assignment_id)));
   expect(inputs.map(item => item.hours)).toEqual([2, 3]);expect(inputs.map(item => item.evaluation)).toEqual([1, 1]);
-  const completed = Date.parse(saved.deadline_at!) > Date.parse(saved.submissions![0].submitted_at) ? saved.deadline_at : saved.submissions![0].submitted_at;
+  // Only the first submission changes the status. Resubmitting while completed
+  // and closing from in_progress do not move that transition to the deadline.
+  const completed = saved.submissions![0].submitted_at;
+  expect(Date.parse(completed)).toBeLessThan(Date.parse(saved.deadline_at!));
   expect(inputs.map(item => item.effective_completed_at)).toEqual([completed, completed]);expect((await tasksApi.get(task.task_id)).status).toBe("closed");
 });
 

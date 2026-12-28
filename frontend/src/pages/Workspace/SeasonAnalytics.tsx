@@ -18,17 +18,21 @@ const metrics = {
     unit: "ч",
     hint: "Часы исполнителей с положительным расчётным решением",
   },
-  kkr: { title: "ККР", unit: "баллов", hint: "Сумма начислений, включая отрицательные" },
+  kkr: { title: "ККР", unit: "баллов", hint: "Сумма начислений с учётом отрицательных оценок" },
 };
 type Metric = keyof SeasonAnalyticsTotals;
-export function AnalyticsMetrics({ totals }: { totals: SeasonAnalyticsTotals }) {
+export function AnalyticsMetrics({ totals, basis }: Pick<Analytics, "totals" | "basis">) {
   return (
     <div className={u.metrics}>
       {(Object.keys(metrics) as Metric[]).map((key) => (
         <div key={key} className={u.metric}>
           <span>{metrics[key].title}</span>
           <strong>{metricValue(totals[key])}</strong>
-          <small>{metrics[key].hint}</small>
+          <small>
+            {key === "kkr" && basis.kind === "current_ledger"
+              ? "С учётом предварительных бонусов и отрицательных оценок"
+              : metrics[key].hint}
+          </small>
         </div>
       ))}
     </div>
@@ -144,7 +148,7 @@ function AnalyticsContent({
         }));
   return (
     <div className={u.stack}>
-      <AnalyticsMetrics totals={data.totals} />
+      <AnalyticsMetrics totals={data.totals} basis={data.basis} />
       <section className={u.panel}>
         <div className={u.chartHeader}>
           <h2>Динамика учтённой работы</h2>
@@ -184,6 +188,8 @@ function AnalyticsContent({
           {mode === "weeks"
             ? "Недели сгруппированы по расчётной дате выполнения работы, с понедельника по московскому времени. Это распределение текущего учёта по периодам, а не история баланса ККР на каждый день."
             : "Закрытые сезоны показаны по утверждённым снимкам. Пропуск означает, что показателя нет в сохранённых данных; нулём он не заменяется."}
+          {mode === "weeks" && metric === "kkr" && data.unallocated.kkr != null && data.unallocated.kkr !== 0 &&
+            ` В итог входят начисления без даты выполнения (${metricValue(data.unallocated.kkr)} ККР). На графике они не показаны.`}
         </p>
       </section>
     </div>

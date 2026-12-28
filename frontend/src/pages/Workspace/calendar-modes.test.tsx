@@ -3,7 +3,7 @@ import { act, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { installMockTransport } from "../../mocks/transport";
-import { mountWorkspace, waitForPage } from "../../test/workspace";
+import { change, mountWorkspace, waitForPage } from "../../test/workspace";
 import { workspaceApi } from "../../utils/api/workspace.api";
 import { CalendarPage, DashboardPage } from "./WorkspacePages";
 import { CalendarTimeGrid } from "./CalendarViews";
@@ -106,4 +106,21 @@ it("shows each event once in the chronological feed and labels undated entries",
   const undated = feed.querySelector('ul[aria-label="Даты уточняются"] a[href="/events/undated-widget"]')!;
   expect(undated).not.toBeNull();
   expect(undated.textContent?.match(/Даты уточняются/g)).toHaveLength(1);
+});
+
+
+it("includes watched deadlines from the home link and clears watching for other calendar modes", async () => {
+  seed();
+  const get = vi.spyOn(workspaceApi, "calendar").mockResolvedValue({ items: [], next_cursor: null });
+  page = await mountWorkspace(<><CalendarPage /><Location /></>, { path: "/calendar?view=day&watching=true" });
+  await waitForPage(page);
+  const scope = page.container.querySelector<HTMLOptionElement>('option[value="watching"]')!.closest("select")!;
+  expect(scope.value).toBe("watching");
+  expect(get.mock.lastCall?.[2]).toMatchObject({ mine: true, watching: true });
+  for (const mode of ["all", "mine"]) {
+    await change(scope, mode);
+    await waitForPage(page);
+    expect(page.container.querySelector("[data-location]")!.textContent).not.toContain("watching");
+    expect(get.mock.lastCall?.[2]).toMatchObject({ mine: mode === "mine", watching: false });
+  }
 });

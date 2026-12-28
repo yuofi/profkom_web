@@ -183,7 +183,26 @@ def decision_actors(s, registrations):
     } if ids else {}
 
 
-def dto(s, r, uid, link=None, actors=None):
+def _email_conflicts(s, registrations):
+    """Check all pending applications in one query, using Database.email_taken semantics."""
+    from sqlalchemy import func
+
+    addresses = {}
+    for r in registrations:
+        if r.status == "pending":
+            email = json.loads(r.fields_json).get("email")
+            if isinstance(email, str) and email.strip():
+                addresses.setdefault(email.strip().lower(), set()).add(r.user_id)
+    if not addresses:
+        return set()
+    normalized = func.lower(ContactInfoORM.email)
+    conflicts = set()
+    for email, owner in s.query(normalized, ContactInfoORM.user_id).filter(normalized.in_(list(addresses))):
+        conflicts.update(addresses[email] - {owner})
+    return conflicts
+
+
+def dto(s, r, uid, link=None, actors=None, conflicts=None):
     """`link` is the applicant's bot_links row (link_of/links_of): it fills `bot_link` and,
     with the integration on, approval is offered only for a ready application."""
     on, state = bot_link.enabled(), bot_link.state_of(link)
@@ -192,7 +211,11 @@ def dto(s, r, uid, link=None, actors=None):
         caps.append("resubmit_registration")
     if access.allowed(uid, "registration.review"):
         if r.status == "pending":
-            caps += (["approve_registration"] if ready(r, state) else []) + ["reject_registration"]
+            if conflicts is None:
+                conflicts = _email_conflicts(s, [r])
+            if r.user_id not in conflicts and ready(r, state):
+                caps.append("approve_registration")
+            caps.append("reject_registration")
         if r.status != "approved":
             caps += ["reset_registration_limit"]
     decision = saved_decision(r)
@@ -293,6 +316,9 @@ def register_routes(router):
                 fail(422, "Complete all required registration fields")
             if not ready(r, link_state(s, cur.user_id)):
                 fail(409, LINK_REQUIRED, "bot_link_required")
+            # Editing the application does not reserve a new login address.
+            if db.email_taken(json.loads(r.fields_json)["email"], cur.user_id):
+                fail(409, "Email already registered", "email_taken")
             r.attempts_used += 1
             r.total_submissions += 1
             r.status = "pending"
@@ -342,7 +368,8 @@ def register_routes(router):
             rows = rows.all()
             links = links_of(s, [r.user_id for r in rows])
             actors = decision_actors(s, rows)
-            items = [dto(s, r, cur.user_id, links.get(r.user_id), actors) for r in rows]
+            conflicts = _email_conflicts(s, rows)
+            items = [dto(s, r, cur.user_id, links.get(r.user_id), actors, conflicts) for r in rows]
             return Page(items=sorted(items, key=sort_key))
 
     @router.post("/registrations/{user_id}/{command}", response_model=ApplicationOut)

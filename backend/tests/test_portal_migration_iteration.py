@@ -42,17 +42,22 @@ with db._session() as s:
     initialized = subprocess.run([sys.executable, "-c", seed], cwd=old / "backend", env=env, capture_output=True, text=True)
     assert initialized.returncode == 0, initialized.stderr[-3000:]
     with sqlite3.connect(database) as connection:
-        before_assignment = connection.execute("SELECT * FROM assignments WHERE assignment_id='legacy-assignment'").fetchone()
+        connection.row_factory = sqlite3.Row
+        before_assignment = dict(connection.execute("SELECT * FROM assignments WHERE assignment_id='legacy-assignment'").fetchone())
+        connection.row_factory = None
         before_credit = connection.execute("SELECT * FROM contributions WHERE contribution_id='legacy-credit'").fetchone()
         before_task = connection.execute("SELECT * FROM tasks WHERE task_id='legacy-task'").fetchone()
-    program = f"import {first}; import main; import database; import access; import auth"
+    program = f"import {first}; import main; import database; import access; import auth; main.migrate_calendar_accounting()"
     observed = []
     for _ in range(2):
         imported = subprocess.run([sys.executable, "-c", program], cwd=root / "backend", env=env, capture_output=True, text=True)
         assert imported.returncode == 0, imported.stderr[-4000:]
         with sqlite3.connect(database) as connection:
             assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-            assert before_assignment == connection.execute("SELECT * FROM assignments WHERE assignment_id='legacy-assignment'").fetchone()
+            connection.row_factory = sqlite3.Row
+            assignment = dict(connection.execute("SELECT * FROM assignments WHERE assignment_id='legacy-assignment'").fetchone())
+            connection.row_factory = None
+            assert assignment == {**before_assignment, "completion_overridden": None}
             assert before_credit == connection.execute("SELECT * FROM contributions WHERE contribution_id='legacy-credit'").fetchone()
             assert before_task == connection.execute("SELECT * FROM tasks WHERE task_id='legacy-task'").fetchone()
             assert connection.execute("SELECT closed_at FROM task_tracker WHERE task_id='legacy-task'").fetchone()[0] is None

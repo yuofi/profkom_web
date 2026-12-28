@@ -257,3 +257,11 @@ def test_each_lead_and_deputy_gets_their_own_bonus_per_subevent(client, setup_ev
     totals = {r["user"]["user_id"]: r["total_score"] for r in draft["rows"]}
     assert totals[lead.user_id] == pytest.approx(mean)
     assert totals[deputy.user_id] == pytest.approx(personal + mean / 2)
+    analytics = f"/api/seasons/{sid}/analytics"
+    result = ok(client.get(analytics, headers=superuser.headers))
+    assert result["totals"]["kkr"] == pytest.approx(sum(totals.values()))
+    for actor in (lead, lead2, deputy, deputy2):
+        filtered = ok(client.get(analytics, headers=superuser.headers,
+                                 params={"participant_id": f"participant-{actor.user_id}"}))
+        assert filtered["totals"]["kkr"] == pytest.approx(totals[actor.user_id])
+        assert filtered["unallocated"]["kkr"] == pytest.approx(mean if actor in (lead, lead2) else mean / 2)

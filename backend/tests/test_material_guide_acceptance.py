@@ -6,6 +6,22 @@ from models import Block
 from material_updates import migrate_kmb, PUBLIC_COMMUNITY_URL
 
 
+def test_block_page_skips_first_inaccessible_guide(client, superuser, make_user, make_block):
+    member = make_user()
+    block = make_block(name="Guide team", arr_of_human=[member.user_id])
+    url = "/api/blocks/" + block.name
+    bid = client.get(url, headers=member.headers).json()["block_id"]
+    with db._session() as session:
+        for i, audience in enumerate(("leadership", "everyone")):
+            session.add(MaterialORM(material_id=f"guide-{i}", kind="guide", title=f"Guide {i}",
+                                    published_body="Published", owner_block_id=bid, audience=audience,
+                                    created_at=f"2026-03-0{i+1}"))
+        session.commit()
+    card = client.get(url, headers=member.headers).json()
+    assert "read_guide" in card["capabilities"] and card["guide_material_id"] == "guide-1"
+    assert client.get(url, headers=superuser.headers).json()["guide_material_id"] == "guide-0"
+
+
 def test_published_placeholder_is_not_replaced_by_an_unpublished_guide(client, superuser):
     db.create_block(Block(name='Guide fixture', master=''))
     db.set_block_leader('Guide fixture', superuser.user_id)

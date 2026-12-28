@@ -89,6 +89,9 @@ class SocialHeader(Input):
 
 class Action(Input):
     revision: int
+    documents: dict[str, Annotated[int, Field(strict=True, ge=1)]] | None = Field(
+        default=None, max_length=100
+    )
     action: Literal[
         "role",
         "add",
@@ -697,7 +700,7 @@ def register_routes(router):
                 can_edit_social=reviewer and social_review(d),
                 directory=(
                     list(directory(s).values())
-                    if active(d) and d["kind"] != "reps"
+                    if d["kind"] != "reps" and active(d) and (manager(cur) or d["status"] == "review")
                     else []
                 ),
             )
@@ -713,6 +716,11 @@ def register_routes(router):
             check(body.revision == doc.revision, "Документ изменился. Обновите страницу.", 409)
             if body.action == "discard":
                 batch = s.query(PilotDocument).filter_by(batch=doc.batch).all()
+                check(
+                    body.documents == {entry.id: entry.revision for entry in batch},
+                    "Сбор изменился. Проверьте документы и подтвердите удаление заново.",
+                    409,
+                )
                 check(all(json.loads(entry.data)["status"] != "published" for entry in batch),
                       "Сначала снимите документы с публикации", 409)
                 for entry in batch:

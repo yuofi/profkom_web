@@ -76,7 +76,7 @@ def test_curator_exact_typed_scope_caps_do_not_grant_guide_membership_or_global_
 def test_curator_evaluates_existing_member_and_creates_assigned_work_without_public_status_side_effects(client, work, curator):
     w = work;actor = curator['actor'];task = w['task'];path = inputs_path(w)
     own = require(client.get('/api/tasks/'+task['task_id'], headers=actor.headers))
-    assert 'edit_task' not in own['capabilities'] and 'edit_task_description' not in own['capabilities']
+    assert {'edit_task', 'edit_task_description'} <= set(own['capabilities'])
     old = private_snapshot()
     submitted = require(client.post('/api/tasks/'+task['task_id']+'/status', headers=w['member'].headers,
         json={'expected_revision': task['revision'], 'status': 'submitted', 'text': 'Общий результат работы'}))
@@ -155,6 +155,25 @@ def test_curator_loses_scope_on_reassignment_without_rewriting_membership_or_pri
     assert private_snapshot() == before
 
 
+def test_task_card_exposes_date_editing_to_curator_but_only_extension_to_master(client, work, curator):
+    task_path = '/api/tasks/' + work['task']['task_id']
+    path = task_path + '/assessment-inputs'
+    actor = curator['actor']
+    task = require(client.get(task_path, headers=actor.headers))
+    inputs = require(client.get(path, headers=actor.headers))
+    assert 'edit_assessment_dates' in task['capabilities']
+    assert 'edit_assessment_dates' in inputs['capabilities']
+    master_task = require(client.get(task_path, headers=work['master'].headers))
+    assert 'extend_task_deadline' in master_task['capabilities']
+    assert 'edit_assessment_dates' not in master_task['capabilities']
+    earlier = datetime.now(timezone.utc) + timedelta(days=1)
+    change = {'expected_revision': inputs['revision'], 'deadline_at': earlier.isoformat(),
+              'reason': 'Уточнение срока'}
+    assert client.patch(path, headers=work['master'].headers, json=change).status_code == 403
+    moved = require(client.patch(path, headers=actor.headers, json=change))
+    assert datetime.fromisoformat(moved['deadline_at']) == earlier
+
+
 def test_curator_cannot_bypass_explicit_private_queue_or_closed_season(client, work, curator):
     actor = curator['actor'];w = work
     queue = require(client.post('/api/task-queues', headers=w['master'].headers,
@@ -166,6 +185,8 @@ def test_curator_cannot_bypass_explicit_private_queue_or_closed_season(client, w
     with db._session() as session:
         session.get(SeasonORM, w['season']['season_id']).state = 'closed';session.commit()
     closed = require(client.get(path, headers=actor.headers));assert 'edit_assessment_inputs' not in closed['capabilities']
+    task = require(client.get('/api/tasks/' + w['task']['task_id'], headers=actor.headers))
+    assert 'edit_assessment_dates' not in task['capabilities']
     assert client.patch(path, headers=actor.headers, json={'expected_revision': current['revision'], 'hours': 5, 'reason': 'Закрыто'}).status_code == 403
     assert client.post('/api/tasks', headers=actor.headers, json=w['payload']).status_code == 409
     assert client.post('/api/merits', headers=actor.headers, json=volunteer(w, w['outside'])).status_code == 403
@@ -186,25 +207,25 @@ def test_curator_assignment_never_grants_requests_or_leader_assignment(client, w
     assert private_snapshot() == before
 
 
-def test_revoking_curator_recovers_their_scoped_queue_owner_in_the_same_transaction(client, work, curator, superuser):
+def test_curator_cannot_take_ownership_of_team_queues(client, work, curator, superuser):
     actor = curator['actor'];bid = work['block']['block_id']
     assert client.post('/api/task-queues', headers=actor.headers,
         json={'name': 'Нет', 'key': 'NOCURATORQUEUE', 'scope': work['payload']['scope']}).status_code == 403
     queue = require(client.post('/api/task-queues', headers=work['master'].headers,
         json={'name': 'Очередь HR блока', 'key': 'HRROLEQUEUE', 'scope': work['payload']['scope'], 'is_private': True}))
-    require(client.patch('/api/task-queues/'+queue['queue_id'], headers=work['master'].headers,
-        json={'expected_revision': queue['revision'], 'owner_user_id': actor.user_id}))
-    queue = require(client.get('/api/task-queues/'+queue['queue_id'], headers=actor.headers))
-    assert queue['owner']['user_id'] == actor.user_id
+    rejected = client.patch('/api/task-queues/'+queue['queue_id'], headers=work['master'].headers,
+        json={'expected_revision': queue['revision'], 'owner_user_id': actor.user_id})
+    assert rejected.status_code == 422 and rejected.json()['detail']['code'] == 'queue_owner_managed'
+    assert client.get('/api/task-queues/'+queue['queue_id'], headers=actor.headers).status_code == 403
     qid = queue['queue_id'];before = private_snapshot()
     with db._session() as session:
         audit_count = session.query(AuditLogORM).filter_by(target_kind='task_queue', target_id=qid).count()
     assign(client, bid, None, superuser)
     restored = require(client.get('/api/task-queues/'+qid, headers=work['master'].headers))
-    assert restored['owner']['user_id'] == work['master'].user_id and restored['revision'] == queue['revision']+1
+    assert restored['owner']['user_id'] == work['master'].user_id and restored['revision'] == queue['revision']
     assert client.get('/api/task-queues/'+qid, headers=actor.headers).status_code == 403
     with db._session() as session:
-        assert session.query(AuditLogORM).filter_by(target_kind='task_queue', target_id=qid).count() == audit_count+1
+        assert session.query(AuditLogORM).filter_by(target_kind='task_queue', target_id=qid).count() == audit_count
     assert private_snapshot() == before
     # Giving the role back never silently returns transferred ownership.
     assign(client, bid, actor, superuser)

@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from conftest import admit_to_block
 from database import db, NotificationORM, UserORM
 from domain_models import MembershipORM
 from membership import set_membership
@@ -17,6 +18,7 @@ def member(team, actor):
 
 
 def deputy(client, block_id, actor, superuser):
+    admit_to_block(block_id, actor.user_id)
     leader = client.get(f"/api/blocks/{block_id}", headers=superuser.headers).json()["master"]
     response = client.put(f"/api/role-assignments/{leader['role_assignment_id']}/deputies",
                           headers=superuser.headers,

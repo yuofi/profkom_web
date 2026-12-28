@@ -29,13 +29,6 @@
 }
 
 @media screen and (prefers-reduced-motion: no-preference) {
-  /* Both textures advance together, 96 steps per tile at 8 fps. */
-  [data-winter="snow"] {
-    --snow-cycle: 12s;
-  }
-  [data-snow-idle] {
-    --snow-play-state: paused;
-  }
   .snow[data-running]::before {
     animation: pageSnow var(--snow-cycle) steps(48) infinite;
     animation-play-state: var(--snow-play-state, running);

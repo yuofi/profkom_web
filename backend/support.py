@@ -29,6 +29,8 @@ WEB_CONFIG = 1
 IDEAS_CONFIG = 2
 IDEA_KIND = "achievement"
 IDEAS_KEY = "ACHIEVEMENTS"
+IDEA_TITLE_LIMIT = 100
+IDEA_BODY_LIMIT = 2000
 
 
 def now():
@@ -88,13 +90,24 @@ def _system_editor(uid):
     return db.is_chair(uid) or db.is_deputy_chair(uid) or service_account.is_service_id(uid)
 
 
+def staff_leaders(session):
+    """The inbox owner needs ticket access but does not choose the support team."""
+    from queue_ownership import support_owner
+    leaders = _leaders(session)
+    if support_queue_ids(session):
+        owner = support_owner(session)
+        if owner:
+            leaders.add(owner[0])
+    return leaders
+
+
 def is_staff(session, uid):
     if not _active(session, uid):
         return False
     if session.get(UserORM, uid).is_service:
         return True
     assignment = session.get(SupportStaffORM, uid)
-    return uid in _leaders(session) or bool(assignment and assignment.active)
+    return uid in staff_leaders(session) or bool(assignment and assignment.active)
 
 
 def support_queue_ids(session):
@@ -305,14 +318,12 @@ def configure(uid, payload):
             session.add(config)
         version(config, payload.expected_revision)
         if config.block_id != meta.block_id or not config.queue_id:
-            block = session.get(BlockORM, meta.legacy_name)
             queue = session.get(TaskQueueORM, config.queue_id) if config.queue_id else None
             if not queue:
                 if session.query(TaskQueueORM).filter_by(key="WEBSUPPORT").first():
                     raise Conflict("WEBSUPPORT key is already in use", "support_queue_key_conflict")
-                owner = block.master_user_id if block and _active(session, block.master_user_id) else uid
                 queue = TaskQueueORM(queue_id="queue-" + str(uuid.uuid4()), name="WEBSUPPORT", key="WEBSUPPORT",
-                                     scope_kind="block", scope_id=meta.legacy_name, owner_user_id=owner,
+                                     scope_kind="block", scope_id=meta.legacy_name, owner_user_id=None,
                                      is_private=True, is_default=False, next_task_number=1, revision=1, created_at=now().isoformat())
                 session.add(queue)
             else:
@@ -323,6 +334,10 @@ def configure(uid, payload):
             config.block_id, config.queue_id = meta.block_id, queue.queue_id
             config.revision += 1
             audit(session, "support", "configuration", uid, "Настройка поддержки сайта", {"block_id": before}, {"block_id": meta.block_id})
+        session.flush()
+        from queue_ownership import support_owner
+        if not support_owner(session):
+            raise InvalidInput("Нужен действующий мастер IT или председатель", "support_owner_required")
         session.commit()
     retry_pending()
     return context(uid)
@@ -371,14 +386,18 @@ def provision_ideas_queue(uid):
             return existing.queue_id
         block = session.get(BlockORM, access.IT_BLOCK)
         meta = session.query(BlockMetaORM).filter_by(legacy_name=access.IT_BLOCK).one_or_none()
-        if not block or not meta or meta.archived_at or not _active(session, block.master_user_id):
-            raise InvalidInput("An active IT block and master are required")
+        if not block or not meta or meta.archived_at:
+            raise InvalidInput("An active IT block is required")
         if (session.query(TaskQueueORM).filter_by(key=IDEAS_KEY).first()
                 or session.get(TaskQueueKeyAliasORM, IDEAS_KEY)):
             raise Conflict("The achievement queue key is already in use", "queue_key_conflict")
+        from queue_ownership import support_owner
+        candidate = support_owner(session)
+        if not candidate:
+            raise InvalidInput("Нужен действующий мастер IT или председатель", "support_owner_required")
         queue = TaskQueueORM(queue_id="queue-" + str(uuid.uuid4()), name="Предложения ачивок",
                              key=IDEAS_KEY, scope_kind="block", scope_id=block.name,
-                             owner_user_id=block.master_user_id, is_private=True, is_default=False,
+                             owner_user_id=candidate[0], is_private=True, is_default=False,
                              next_task_number=1, revision=1, created_at=now().isoformat())
         session.add(queue)
         session.flush()
@@ -390,11 +409,12 @@ def provision_ideas_queue(uid):
 
 
 def _accepts_reports(session, config):
+    from queue_ownership import support_owner
     if not config or not config.queue_id or not config.block_id:
         return False
     meta = session.get(BlockMetaORM,config.block_id)
     queue = session.get(TaskQueueORM,config.queue_id)
-    return bool(meta and not meta.archived_at and queue and not queue.deleted_at
+    return bool(meta and not meta.archived_at and queue and not queue.deleted_at and support_owner(session)
                 and (config.config_id != IDEAS_CONFIG or
                      (queue.key == IDEAS_KEY and queue.is_private and queue.scope_kind == "block"
                       and queue.scope_id == meta.legacy_name)))
@@ -664,6 +684,11 @@ def register_routes(router):
             version(report, payload.expected_revision)
             if report.state != "pending" or report.task_id:
                 raise Conflict("Continue the discussion or withdraw through the linked ticket")
+            if report.kind == IDEA_KIND:
+                if payload.title is not None and len(payload.title.strip()) > IDEA_TITLE_LIMIT:
+                    raise InvalidInput(f"Название идеи не длиннее {IDEA_TITLE_LIMIT} символов")
+                if payload.body is not None and len(payload.body.strip()) > IDEA_BODY_LIMIT:
+                    raise InvalidInput(f"Описание идеи не длиннее {IDEA_BODY_LIMIT} символов")
             before = {"title": report.title, "body": report.body, "state": report.state}
             if payload.title is not None:
                 if not payload.title.strip(): raise InvalidInput("Feedback title is required")

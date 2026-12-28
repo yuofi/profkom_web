@@ -121,7 +121,9 @@ export function TaskChatSettings({
             <section className={s.card} aria-label="Подключение чата">
               <h3>{settings.binding?.title ?? "Чат не подключён"}</h3>
               <p>
-                {settings.binding
+                {scope.kind === "event" && !can(settings, "manage_chat")
+                  ? "Сезон закрыт. Подключить новый чат и отправить объявление нельзя."
+                  : settings.binding
                   ? settings.binding.state === "linked"
                     ? "Чат подключён. При создании задачи можно включить сообщение от бота."
                     : "Боту недоступен чат. Верните его в беседу и проверьте права, затем подключите чат заново."

@@ -1,9 +1,4 @@
-"""Removing a meeting announcement checks the confirmed revision (audit EV-05).
-
-The UI asks before removing an announcement; the command then carries the
-revision the user saw. A newer announcement is refused with 409 and stays,
-while older clients without a body keep the previous behaviour.
-"""
+"""A revision protects edits only within the confirmed meeting ID."""
 
 
 def _subevent_with_leader(client, superuser, user):
@@ -19,28 +14,44 @@ def _subevent_with_leader(client, superuser, user):
 MEETING = {"title": "Синхрон", "starts_at": "2026-03-02T19:00:00Z", "join_url": "https://telemost.yandex.ru/1"}
 
 
-def test_meeting_delete_refuses_a_changed_announcement_and_accepts_the_seen_one(client, superuser, user):
+def _seen(meeting):
+    return {"expected_meeting_id": meeting["meeting_id"], "expected_revision": meeting["revision"]}
+
+
+def test_meeting_edit_and_removal_require_the_same_announcement_and_version(client, superuser, user):
     event_id, sub_id = _subevent_with_leader(client, superuser, user)
+    h = superuser.headers
     for path in (f"/api/subevents/{sub_id}/meeting", f"/api/events/{event_id}/meeting"):
-        first = client.put(path, json=MEETING, headers=superuser.headers).json()
-        changed = client.put(path, json={**MEETING, "title": "Перенесли", "expected_revision": first["revision"]}, headers=superuser.headers).json()
+        def remove(seen):
+            return client.request("DELETE", path, json=seen, headers=h)
+
+        first = client.put(path, json=MEETING, headers=h).json()
+        changed = client.put(path, json={**MEETING, **_seen(first), "title": "Перенесли"}, headers=h).json()
         assert changed["revision"] == first["revision"] + 1
-        stale = client.request("DELETE", path, json={"expected_revision": first["revision"]}, headers=superuser.headers)
-        assert stale.status_code == 409
-        assert client.get(path, headers=superuser.headers).json()["title"] == "Перенесли"
-        removed = client.request("DELETE", path, json={"expected_revision": changed["revision"]}, headers=superuser.headers)
-        assert removed.status_code == 200
-        assert client.get(path, headers=superuser.headers).json() is None
-        # Already removed: repeating the confirmed command is harmless.
-        assert client.request("DELETE", path, json={"expected_revision": changed["revision"]}, headers=superuser.headers).status_code == 200
+        assert remove(_seen(first)).status_code == 409
+        assert client.get(path, headers=h).json()["title"] == "Перенесли"
+        assert remove(_seen(changed)).status_code == 200
+        assert client.get(path, headers=h).json() is None
+        assert remove(_seen(changed)).status_code == 200
+        assert client.put(path, json={**MEETING, **_seen(first)}, headers=h).status_code == 409
+
+        new = client.put(path, json={**MEETING, "title": "Следующая встреча"}, headers=h).json()
+        assert first["revision"] == new["revision"] and first["meeting_id"] != new["meeting_id"]
+        for response in (
+            client.put(path, json={**MEETING, **_seen(first)}, headers=h),
+            remove(_seen(first)),
+            client.put(path, json={**MEETING, "expected_revision": 1}, headers=h),
+        ):
+            assert response.status_code == 409 and response.json()["detail"]["code"] == "revision_conflict"
+        assert client.get(path, headers=h).json() == new
 
 
-def test_meeting_delete_without_revision_keeps_compatibility_and_access(client, superuser, user, make_user):
-    outsider = make_user(email="outsider-meeting@test.local")
+def test_meeting_delete_needs_id_revision_and_access(client, superuser, user, make_user):
+    outsider = make_user()
     _, sub_id = _subevent_with_leader(client, superuser, user)
     path = f"/api/subevents/{sub_id}/meeting"
-    assert client.put(path, json=MEETING, headers=user.headers).status_code == 200
-    assert client.request("DELETE", path, json={"expected_revision": 1}, headers=outsider.headers).status_code == 403
-    assert client.request("DELETE", path, json={"expected_revision": 1, "extra": 1}, headers=user.headers).status_code == 422
-    assert client.delete(path, headers=user.headers).status_code == 200
-    assert client.get(path, headers=user.headers).json() is None
+    seen = _seen(client.put(path, json=MEETING, headers=user.headers).json())
+    assert client.request("DELETE", path, json=seen, headers=outsider.headers).status_code == 403
+    for invalid in ({"expected_revision": 1}, {**seen, "extra": 1}, None):
+        assert client.request("DELETE", path, json=invalid, headers=user.headers).status_code == 422
+    assert client.get(path, headers=user.headers).json()["meeting_id"] == seen["expected_meeting_id"]

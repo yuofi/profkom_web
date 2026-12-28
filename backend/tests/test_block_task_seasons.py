@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from conftest import admit_to_block
 from database import (db, SeasonORM, TaskORM, TaskTrackerORM, TaskActivityORM,
                       TaskLinkORM, AssignmentORM, ContributionORM)
 from models import Block
@@ -131,12 +132,13 @@ def test_concurrent_first_placement_and_close_have_one_winner(client, work):
 def test_initial_season_patch_permissions_history_and_no_moves(client,work):
     w=work;t=create(client,w)
     member=ok(client.get('/api/tasks/'+t['task_id'],headers=w['member'].headers))
-    assert 'assign_season' not in member['capabilities']
-    error(client.patch('/api/tasks/'+t['task_id'],headers=w['member'].headers,
-        json={'expected_revision':1,'season_id':w['season']['season_id']}),403,'task_season_forbidden')
+    assert 'assign_season' in member['capabilities']
     error(client.patch('/api/tasks/'+t['task_id'],headers=w['outside'].headers,
         json={'expected_revision':1,'season_id':w['season']['season_id']}),404,'not_found')
-    result=ok(assign(client,w,t));assert result['revision']==2 and result['season_id']==w['season']['season_id']
+    result=ok(client.patch('/api/tasks/'+t['task_id'],headers=w['member'].headers,
+        json={'expected_revision':1,'season_id':w['season']['season_id']}))
+    assert result['revision']==2 and result['season_id']==w['season']['season_id']
+    assert 'assign_season' not in result['capabilities']
     history=ok(client.get('/api/tasks/'+t['task_id']+'/history',headers=w['master'].headers))['items']
     assert any(c['field']=='season_id' and c['before'] is None and c['after']==w['season']['title'] for r in history for c in r['changes'])
     for target in (None,w['season']['season_id'],'missing'):
@@ -267,6 +269,7 @@ def read_task(client, actor, task):
 
 
 def set_deputies(client, chair, work, deputies):
+    admit_to_block(work['block']['block_id'], *(u.user_id for u in deputies))
     block = ok(client.get("/api/blocks/" + work["block"]["block_id"], headers=chair.headers))
     lead = block["master"]
     ok(client.put(f"/api/role-assignments/{lead['role_assignment_id']}/deputies", headers=chair.headers,
@@ -372,5 +375,7 @@ def test_carry_forward_cannot_reveal_unreadable_private_ticket(client, work, sup
     queue = make_queue(client, work, private=True, owner=superuser)
     private = ok(client.post("/api/tasks", headers=superuser.headers,
                              json={**work["payload"], "queue_id": queue["queue_id"], "assignees": []}))
-    assert client.get("/api/tasks/" + private["task_id"], headers=work["master"].headers).status_code == 404
-    error(transfer(client, work["master"], private, target, expected_revision=999), 404, "not_found")
+    from test_task_guest_assignment import set_deputies
+    set_deputies(work["master"], [work["member"]])
+    assert client.get("/api/tasks/" + private["task_id"], headers=work["member"].headers).status_code == 404
+    error(transfer(client, work["member"], private, target, expected_revision=999), 404, "not_found")

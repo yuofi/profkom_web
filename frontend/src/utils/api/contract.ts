@@ -387,7 +387,12 @@ export interface BlockRequest extends Versioned {
   /** A closed request: when it was decided and, for a rejection, why (decision 16). */
   decided_at?: string | null;
   decision_reason?: string | null;
-  approvals: { stage: "hr" | "block" | "manual"; actor: UserRef | null; at: string | null; substitute: boolean }[];
+  approvals: {
+    stage: "hr" | "block" | "manual" | "master_assignment";
+    actor: UserRef | null;
+    at: string | null;
+    substitute: boolean;
+  }[];
 }
 export interface BlockRef {
   block_id: string;
@@ -434,6 +439,8 @@ export interface Event extends Versioned {
   ends_at: string | null;
 }
 export interface Subevent extends Versioned {
+  /** Explicit status of the parent event. Subevents have no separate close command. */
+  event_closed?: boolean;
   /** The parent event's title for breadcrumbs, without rereading the event. */
   event_title?: string;
   starts_at?: string | null;
@@ -516,7 +523,9 @@ export interface TaskQueue extends TaskQueueRef {
   scope?: ScopeRef | null;
   /** Detail/create/update only. The catalogue does not calculate candidates. */
   assignable_users?: TaskCreationCandidate[];
+  /** First owner for compatibility. All principals in owners have equal rights. */
   owner?: UserRef | null;
+  owners?: UserRef[];
   is_private?: boolean;
   revision?: number;
   created_at?: string | null;
@@ -534,11 +543,10 @@ export interface TaskQueueSeason {
   title: string;
   state: SeasonState;
 }
-/** The rule of POST /tasks: an event's season planned or open; for block and chair queues an
- *  open season; for an independent queue a planned or open one. */
+/** Server decision for POST /tasks, including the state of the team and its season. */
 export interface TaskQueueCreation {
   available: boolean;
-  reason: "season_summarizing" | "season_closed" | "no_open_season" | "no_season" | "team_missing" | "block_archived" | null;
+  reason: "season_summarizing" | "season_closed" | "event_closed" | "no_open_season" | "no_season" | "team_missing" | "block_archived" | null;
 }
 export interface TaskQueueCatalog extends Page<TaskQueue> {
   can_create_queue?: boolean;
@@ -964,6 +972,7 @@ export interface Material extends Versioned {
   original_link: string | null;
   published_content: MaterialText | null;
   draft_content?: MaterialText;
+  draft_metadata?: { title: string; description: string; original_link: string | null };
   /** Editors only: the stored text with file:<id> links, never signed URLs. */
   source_content?: MaterialText;
   /** Block guides only: "block" reads to the block and the chair's team, "everyone" to all. */
@@ -973,6 +982,7 @@ export interface Material extends Versioned {
 }
 export interface Comment {
   comment_id: string;
+  revision: number;
   attachments: FileRef[];
   task_id: string;
   author: UserRef;

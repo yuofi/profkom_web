@@ -68,3 +68,124 @@ def test_event_move_changes_projection_without_creating_epics(client,merit_conte
     current=request(client,chair,'GET',f"/seasons/{target['season_id']}/kkr-control")['items']
     assert all(work['task_id']!=task['task_id'] for item in previous for work in item['missing_tasks'])
     assert any(work['task_id']==task['task_id'] for item in current for work in item['missing_tasks'])
+
+
+def season_without_urgency(client, context):
+    chair, src = context["chair"], context["season"]
+    request(client, chair, "POST", f"/seasons/{src['season_id']}/begin-summary",
+            dict(expected_revision=src["revision"]))
+    target = request(client, chair, "POST", "/seasons", dict(
+        title="New season", type=src["type"], starts_at=src["starts_at"], ends_at=src["ends_at"]))
+    sid = target["season_id"]
+    request(client, chair, "POST", f"/seasons/{sid}/open", dict(expected_revision=target["revision"]))
+    path = f"/seasons/{sid}/kkr-formula"
+    rules = request(client, chair, "GET", path)["rules"]
+    rules["urgency_bonus"] = 0
+    draft = dict(rules=rules, expected_revision=1)
+    impact = request(client, chair, "POST", path + "/preview", draft)
+    request(client, chair, "PUT", path, dict(
+        **draft, expected_summary_version=impact["summary_version"], reason="No urgency"))
+    return sid
+
+
+def move(client, chair, kind, object_id, revision, sid):
+    return request(client, chair, "POST", "/season-corrections", dict(
+        object_kind=kind, object_id=object_id, expected_revision=revision, target_season_id=sid,
+        reason="Move credited work"))
+
+
+def credit_for(**where):
+    with db._session() as session:
+        row = session.query(ContributionORM).filter_by(**where).one()
+        return row.contribution_id, row.score, row.calculation_version
+
+
+def test_reprice_only_moved_merit_before_next_edit(client, merit_context):
+    chair = merit_context["chair"]
+    body = payload_for(merit_context, "chair_merit")
+    merit = request(client, chair, "POST", "/merits", body)
+    mid = merit["merit_id"]
+    keep = request(client, chair, "POST", "/merits", body)
+    cid, old, version = credit_for(merit_id=mid)
+    assert old == 3 and version == "kkr_v1"
+    sid = season_without_urgency(client, merit_context)
+    move(client, chair, "merit", mid, merit["revision"], sid)
+    expected = (cid, 2, "kkr_v1_season_2")
+    assert credit_for(merit_id=mid, season_id=sid) == expected
+    assert credit_for(merit_id=keep["merit_id"], season_id=body["season_id"])[1:] == (old, version)
+    request(client, chair, "PATCH", "/merits/" + mid,
+            dict(expected_revision=merit["revision"] + 1, title="Rename", reason="Title only"))
+    assert credit_for(merit_id=mid) == expected
+
+
+def test_reprice_event_hierarchy_and_block_work_preserving_inputs(client, merit_context):
+    from test_kkr_iteration import batch, payload
+    from test_v13_tracker import close_by_author
+
+    w = merit_context
+    chair = w["chair"]
+    tasks = {}
+    for kind in ("block", "event", "subevent"):
+        task = request(client, chair, "POST", "/tasks", dict(
+            season_id=w["season"]["season_id"], scope=dict(kind=kind, id=w[kind][kind + "_id"]),
+            title="Work", starts_at=w["assigned_at"], deadline_at=w["season"]["ends_at"],
+            assignees=[dict(user_id=w["recipient"].user_id)]))
+        tid = task["task_id"]
+        close_by_author(client, tid, chair)
+        data = payload(batch(client, task, chair))
+        data["assignments"][0]["effective_completed_at"] = w["deadline_at"]
+        data["reason"] = "Known completion"
+        path = f"/tasks/{tid}/accounting-batch"
+        request(client, chair, "PUT", path, data)
+        values = batch(client, task, chair)
+        aid = data["assignments"][0]["assignment_id"]
+        cid, old, _ = credit_for(assignment_id=aid)
+        assert old > 2
+        tasks[kind] = (task, cid, aid, values)
+
+    head_merit = request(client, chair, "POST", "/merits", payload_for(w, "head_merit"))
+    sid = season_without_urgency(client, w)
+    tid = tasks["block"][0]["task_id"]
+    obj = request(client, chair, "GET", f"/tasks/{tid}")
+    move(client, chair, "block_task", tid, obj["revision"], sid)
+    eid = w["event"]["event_id"]
+    event = request(client, chair, "GET", f"/events/{eid}")
+    move(client, chair, "event", eid, event["revision"], sid)
+    assert credit_for(merit_id=head_merit["merit_id"], season_id=sid)[1:] == (2, "kkr_v1_season_2")
+    for task, cid, aid, before in tasks.values():
+        assert credit_for(season_id=sid, assignment_id=aid) == (cid, 2, "kkr_v1_season_2")
+        current = batch(client, task, chair)
+        assert current["criteria"] == before["criteria"]
+        for field in ("effective_completed_at", "hours", "evaluation", "revision"):
+            assert current["assignments"][0][field] == before["assignments"][0][field]
+        path = f"/tasks/{task['task_id']}/accounting-batch/preview"
+        preview = request(client, chair, "POST", path, payload(current))
+        assert current["assignments"][0]["score"] == preview["assignments"][0]["score"] == 2
+
+
+def test_repricing_overflow_rolls_back_both_seasons(client, merit_context):
+    from database import MeritORM, SeasonSummaryORM
+
+    chair = merit_context["chair"]
+    merit = request(client, chair, "POST", "/merits", payload_for(merit_context, "chair_merit"))
+    mid = merit["merit_id"]
+    target = season_without_urgency(client, merit_context)
+    request(client, chair, "PUT", f"/seasons/{target}/coefficients", dict(
+        source_kind="chair_merit", source_id=target, value=1e308, expected_revision=1))
+
+    def snapshot():
+        with db._session() as session:
+            item = session.get(MeritORM, mid)
+            credit = session.query(ContributionORM).filter_by(merit_id=mid).one()
+            return (
+                item.season_id, item.revision, credit.season_id, credit.score, credit.source_id,
+                credit.calculation_version, session.query(SeasonCorrectionORM).count(),
+                {s.season_id: s.version for s in session.query(SeasonSummaryORM)},
+            )
+
+    before = snapshot()
+    result = client.post("/api/season-corrections", headers=chair.headers, json=dict(
+        object_kind="merit", object_id=mid, expected_revision=merit["revision"],
+        target_season_id=target, reason="Invalid target weight"))
+    assert result.status_code == 422 and result.json()["detail"]["code"] == "coefficient_overflow"
+    assert snapshot() == before

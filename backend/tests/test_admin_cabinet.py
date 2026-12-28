@@ -113,15 +113,31 @@ def test_nobody_takes_over_the_chair_or_a_deputy(client, superuser, deputy, user
     assert client.post("/api/accounts/999999/temporary-password", headers=deputy.headers, json={}).status_code == 404
 
 
-def test_new_chair_keeps_their_sessions_after_the_transfer(client, superuser, make_user):
-    """Decision 25 (REVOCATION-08): the transfer ends the former leadership's sessions only."""
+def test_new_chair_must_sign_in_again_after_the_transfer(client, superuser, make_user):
     successor = make_user(in_profcom=True)
     lead = client.get("/api/leadership", headers=superuser.headers).json()
     r = client.post("/api/leadership/transfer", headers=superuser.headers,
                     json={"new_chair_user_id": successor.user_id, "expected_revision": lead["revision"]})
     assert r.status_code == 200, r.text
     client.cookies.clear()
-    kept = client.post("/api/auth/refresh", headers={"Cookie": "refresh_token=" + successor.refresh_token})
-    assert kept.status_code == 200, kept.text
+    assert client.get("/api/session", headers=successor.headers).status_code == 401
+    revoked = client.post("/api/auth/refresh", headers={"Cookie": "refresh_token=" + successor.refresh_token})
+    assert revoked.status_code == 401
     ended = client.post("/api/auth/refresh", headers={"Cookie": "refresh_token=" + superuser.refresh_token})
     assert ended.status_code == 401
+
+
+def test_leadership_requires_profkom_membership_before_any_write(client, superuser, make_user):
+    outside = make_user(in_profcom=False)
+    initial = db.get_leadership().revision
+    for action, command in (
+        ("deputies", {"user_ids": [outside.user_id]}),
+        ("transfer", {"new_chair_user_id": outside.user_id}),
+    ):
+        request = client.put if action == "deputies" else client.post
+        result = request("/api/leadership/" + action, headers=superuser.headers,
+                         json={**command, "expected_revision": initial})
+        assert result.status_code == 409
+        assert result.json()["detail"]["code"] == "profcom_membership_required"
+        assert db.get_leadership().revision == initial
+        assert client.get("/api/session", headers=outside.headers).status_code == 200

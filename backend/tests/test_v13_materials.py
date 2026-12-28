@@ -50,14 +50,20 @@ def test_material_draft_publish_and_per_object_editors(client, superuser, make_u
         headers=editor.headers,
         json=dict(
             expected_revision=r.json()["revision"],
+            title="New title", description="New description", original_link="https://example.test/guide",
             content=dict(format="markdown", body="New text"),
         ),
     )
     assert update.status_code == 200, update.text
+    for current in (update.json(), client.get("/api/materials/" + mid, headers=editor.headers).json()):
+        assert current["title"] == "Guide" and current["description"] == "Description"
+        assert current["original_link"] is None and current["published_content"]["body"] == "Old text"
+        assert current["draft_metadata"] == dict(title="New title", description="New description",
+                                                 original_link="https://example.test/guide")
     viewed = client.get("/api/materials/" + mid, headers=reader.headers).json()
     assert (
         viewed["published_content"]["body"] == "Old text"
-        and "draft_content" not in viewed
+        and "draft_content" not in viewed and "draft_metadata" not in viewed
     )
     assert (
         client.post(

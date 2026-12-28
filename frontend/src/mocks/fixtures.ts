@@ -121,6 +121,8 @@ export function createFixtures(role: MockRole = "organizer") {
   const caps = active
     ? [
         "read",
+        ...(manager || role === "hr-deputy" ? ["practice_kkr_block", "practice_kkr_subevent"] : []),
+        ...(role === "it" ? ["practice_kkr_block"] : []),
         ...(manager || role === "hr-deputy" ? ["view_block_requests"] : []),
         ...(global ? ["assign_block_hr"] : []),
         ...(eventManager
@@ -143,6 +145,8 @@ export function createFixtures(role: MockRole = "organizer") {
               "restore_material",
               "correct_season",
               "review_registrations",
+              "archive_account",
+              "restore_account",
               "view_leadership",
               "manage_pgas",
               "grant_pgas_admin",
@@ -159,8 +163,6 @@ export function createFixtures(role: MockRole = "organizer") {
               "open_season",
               "begin_summary",
               "close_season",
-              "archive_account",
-              "restore_account",
             ]
           : []),
         ...(chair || role === "editor" || manager ? materialCaps : []),
@@ -289,6 +291,7 @@ export function createFixtures(role: MockRole = "organizer") {
                 !["manage_leaders", "manage_deputies"].includes(c),
             ),
             "create_subevent",
+            ...(chair || role === "chair-deputy" ? ["close_event"] : []),
             "copy_event",
             "create_head_merit",
             "view_meeting",
@@ -685,7 +688,7 @@ export function createFixtures(role: MockRole = "organizer") {
       user_id: 110,
       display_name: "Елена Волкова",
       archived_at: "2026-09-01T12:00:00Z",
-      master_conflicts: [{ block_id: "block-info", current_master: people[1] }],
+      master_conflicts: [],
       capabilities: ["restore_account"],
     },
   ];
@@ -693,6 +696,7 @@ export function createFixtures(role: MockRole = "organizer") {
   const comments: Comment[] = [
     {
       comment_id: "comment-1",
+      revision: 1,
       attachments: [],
       task_id: "task-1",
       author: people[1],

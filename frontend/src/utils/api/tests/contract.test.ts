@@ -150,21 +150,16 @@ describe("API commands through mock transport", () => {
     await expect(
       contactsApi.update(105, { name: "Чужой профиль" }),
     ).rejects.toMatchObject({ response: { status: 403 } });
-    await expect(directoryApi.restore(110, [])).rejects.toMatchObject({
+    await expect(directoryApi.restore(110)).rejects.toMatchObject({
       status: 403,
     });
   });
-  it("protects the current chair and requires an explicit master conflict resolution", async () => {
+  it("protects the current chair and restores without reassigning a master", async () => {
     useMock("chair");
     await expect(directoryApi.archive(104, "Тест")).rejects.toMatchObject({
       code: "chair_transfer_required",
     });
-    await expect(directoryApi.restore(110, [])).rejects.toMatchObject({
-      code: "master_conflicts",
-    });
-    await directoryApi.restore(110, [
-      { block_id: "block-info", keep_user_id: 102 },
-    ]);
+    await directoryApi.restore(110);
     expect((await directoryApi.archived()).items).toEqual([]);
   });
   it("round trips custom Markdown unchanged while keeping the old material publication", async () => {
@@ -503,14 +498,41 @@ describe("API commands through mock transport", () => {
   it("refuses a merit correction with fields fixed at creation, as the server does (A-KKR-1)", async () => {
     useMock("chair");
     const recipients = [{ user_id: 1, hours: 2, evaluation: 1 as const, completed_at: "2026-10-01T10:00:00Z" }];
-    const created = await seasonsApi.createMerit({ season_id: "season-current", source_kind: "chair_merit", title: "Заслуга",
+    const created = await seasonsApi.createMerit({ season_id: "season-1", source_kind: "chair_merit", title: "Заслуга",
       description: richText("Сделано"), assigned_at: "2026-10-01T09:00:00Z", deadline_at: "2026-10-01T09:00:00Z",
       criteria: emptyCriteria(), recipients, reason: "Постфактум" });
-    const body = { expected_revision: created.revision, reason: "Исправление", season_id: "season-current" } as never;
+    const body = { expected_revision: created.revision, reason: "Исправление", season_id: created.season_id } as never;
     await expect(seasonsApi.updateMerit(created.merit_id, body)).rejects.toMatchObject({ status: 422 });
     const fixed = await seasonsApi.updateMerit(created.merit_id, { expected_revision: created.revision, reason: "Исправление",
       recipients: [{ ...recipients[0], hours: 3 }] });
     expect(fixed).toMatchObject({ revision: 2, recipients: [{ hours: 3 }] });
+  });
+  it("validates all saved merit dates before a season edit, transfer or closed correction", async () => {
+    const { state } = useMock("chair");
+    const season = state.seasons.find(s => s.season_id === "season-1")!;
+    const late = "2026-11-02T00:00:00Z";
+    const merit = await seasonsApi.createMerit({
+      season_id: season.season_id, source_kind: "chair_merit", title: "Заслуга",
+      description: richText("Сделано"), assigned_at: season.starts_at, deadline_at: "2026-10-10T00:00:00Z",
+      criteria: emptyCriteria(), recipients: [{ user_id: 101, hours: 2, evaluation: 1, completed_at: late }],
+    });
+    const reason = "Уточнение дат";
+    await expect(seasonsApi.update(season.season_id, {
+      expected_revision: season.revision, reason, starts_at: merit.deadline_at,
+    })).rejects.toMatchObject({ status: 422, code: "merit_season_dates" });
+    await expect(seasonsApi.correctSeason({
+      object_kind: "merit", object_id: merit.merit_id, expected_revision: merit.revision, reason,
+      target_season_id: "season-previous",
+    })).rejects.toMatchObject({ status: 422, code: "merit_season_dates" });
+    season.state = "closed";
+    const before = await seasonsApi.summary(season.season_id);
+    await expect(seasonsApi.correctSummary(season.season_id, {
+      expected_version: before.version, reason,
+      changes: [{ kind: "merit", id: merit.merit_id, expected_revision: merit.revision,
+        values: { recipients: [{ ...merit.recipients[0], completed_at: "2026-09-30T23:59:59Z" }] } }],
+    })).rejects.toMatchObject({ status: 422, code: "merit_completion_out_of_range" });
+    expect(await seasonsApi.merit(merit.merit_id)).toEqual(merit);
+    expect((await seasonsApi.summary(season.season_id)).version).toBe(before.version);
   });
   it("copies annual structure with empty assignments and no historical work", async () => {
     useMock("chair");

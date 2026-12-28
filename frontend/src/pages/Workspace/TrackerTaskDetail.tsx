@@ -70,7 +70,7 @@ import {
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import { readTaskAddress } from "../../utils/routePrefetch";
 import { requestKey, type RequestKey } from "../../utils/clientId";
-import { markDescription, useDialogHold, useTaskCommand, useTaskFormCommand } from "./taskCommands";
+import { canEditParent, markDescription, useDialogHold, useTaskCommand, useTaskFormCommand } from "./taskCommands";
 import { TaskStatusMenu } from "./TaskStatusMenu";
 import { TrackerCommentMenu, type CommentMenuAction } from "./TrackerCommentMenu";
 import { taskStatus } from "./trackerStatus";
@@ -440,7 +440,7 @@ function TaskContent({
               )}
               {(can(task, "add_task_links") ||
                 can(task, "manage_task_links") ||
-                can(task, "edit_task")) && (
+                canEditParent(task)) && (
                 <button type="button" className={s.subtleButton} onClick={() => setLinking(true)}>
                   <Glyph name="add" />
                   Связь с задачей
@@ -594,7 +594,7 @@ function TaskContent({
           (editor === "description"
             ? descriptionEditable
             : editor === "parent"
-              ? can(task, "edit_task")
+              ? canEditParent(task)
               : editor === "planning"
                 ? can(task, "edit_task_metadata")
                 : can(task, "attach_task_file"))) && (
@@ -1136,7 +1136,7 @@ function TaskFilesEditor({
   return (
     <TrackerTaskDialog title="Файлы к постановке задачи" onClose={onClose} busy={busy || uploading}>
       <p className={w.muted}>
-        Эти файлы доступны читателям задачи после сохранения. Результат работы прикладывайте к
+        После сохранения файлы увидят все, кому доступна задача. Результат работы прикладывайте к
         комментарию.
       </p>
       <ActionForm
@@ -1361,7 +1361,7 @@ function CommentComposer({
     item.user.user_id === null ? [] : [item.user.user_id],
   );
   const mentionedUsers = commentMentionUsers(draft, comment?.mentioned_users);
-  const { perform } = useWorkspaceActions();
+  const { perform, refresh } = useWorkspaceActions();
   const [files, setFiles] = useState<FileRef[]>(comment?.attachments ?? []),
     [uploading, setUploading] = useState(false),
     [saving, setSaving] = useState(false),
@@ -1422,6 +1422,25 @@ function CommentComposer({
   return (
     <ActionForm
       fields={[]}
+      revision={comment?.revision}
+      onConflict={refresh}
+      savedDetails={
+        comment && (
+          <>
+            <TaskMarkdownWithImages
+              body={comment.content.body}
+              mentionUsers={comment.mentioned_users}
+              files={comment.attachments}
+            />
+            {comment.attachments.length > 0 && <Attachments files={comment.attachments} />}
+          </>
+        )
+      }
+      onReplaceWithSaved={() => {
+        uploads.reset();
+        setDraft(newCommentMentionDraft(comment?.content.body));
+        setFiles(comment?.attachments ?? []);
+      }}
       externalState={{ body, mentions, files: allFiles }}
       savedExternalState={{
         body: comment?.content.body ?? "",
@@ -1434,7 +1453,7 @@ function CommentComposer({
       resetOnSuccess={!comment}
       submitLabel={comment ? "Сохранить комментарий" : "Добавить комментарий"}
       successMessage={comment ? "Комментарий сохранён" : "Комментарий добавлен"}
-      onSubmit={async () => {
+      onSubmit={async (_, expectedRevision) => {
         if (filesUploading) throw Error("Дождитесь загрузки файлов");
         if (filesFailed) throw Error("Повторите загрузку или уберите незагруженный файл");
         if (availableSlots < 0) throw Error("Можно прикрепить до 100 файлов.");
@@ -1447,7 +1466,13 @@ function CommentComposer({
         try {
           await perform(() =>
             comment
-              ? tasksApi.editComment(comment.comment_id, richText(body), mentions, fileIds)
+              ? tasksApi.editComment(
+                  comment.comment_id,
+                  richText(body),
+                  expectedRevision!,
+                  mentions,
+                  fileIds,
+                )
               : tasksApi.comment(
                   task.task_id,
                   richText(body),

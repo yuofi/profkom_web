@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
+import { getByRole, queryByRole } from "@testing-library/dom";
 import { act } from "react";
 import { Route, Routes } from "react-router-dom";
 import { liveLogin, liveParticipant } from "../../test/liveApi";
@@ -44,6 +45,49 @@ it("real HTTP: public child announcements and cross-month calendar do not open p
   expect(page.container.querySelector(`[aria-label="${month}-02"]`)?.textContent).toContain(child.title);
   expect(page.container.querySelector(`[aria-label="${month}-04"]`)?.textContent).not.toContain(child.title);
   expect(page.container.querySelector(`a[href="/events/${event.event_id}"]`)).toBeNull();
+});
+
+it("real HTTP: closing an event preserves team reads and freezes both levels even for the chair", async () => {
+  const head = await liveParticipant("closing-event");
+  const lead = await liveParticipant("closing-child");
+  await liveLogin();
+  const season = await openSeason();
+  const event = await eventsApi.create({ season_id: season.season_id, title: "Фестиваль", description: richText() });
+  const child = await eventsApi.createSubevent(event.event_id, { title: "Лекции", description: richText() });
+  await eventsApi.leaders("events", event.event_id, [head.user_id], { expected_revision: event.revision });
+  await eventsApi.leaders("subevents", child.subevent_id, [lead.user_id], { expected_revision: child.revision });
+  const current = await eventsApi.get(event.event_id);
+  const closed = await eventsApi.setClosed(event.event_id, true, { expected_revision: current.revision });
+  expect(closed.capabilities).toContain("event_read_only");
+  expect(closed.capabilities).not.toContain("edit_event");
+  expect(closed.capabilities).not.toContain("create_subevent");
+  const routes = <Routes>
+    <Route path="/events/:id" element={<EventPage />} />
+    <Route path="/subevents/:id" element={<SubeventPage />} />
+  </Routes>;
+  for (const [email, path, status, meeting] of [
+    [head.email, `/events/${event.event_id}`, "Мероприятие закрыто", "Созвон руководителей"],
+    [lead.email, `/subevents/${child.subevent_id}`, "Главное мероприятие закрыто", "Созвон"],
+  ] as const) {
+    const session = await liveLogin(email);
+    page = await mountWorkspace(routes, { path, session });
+    await waitForPage(page);
+    expect(page.container.textContent).toContain(status);
+    expect(page.container.querySelector(`a[href="${path}/kkr"]`)).not.toBeNull();
+    expect(queryByRole(page.container, "link", { name: "Настройки" })).toBeNull();
+    expect(queryByRole(page.container, "button", { name: /^Изменить/ })).toBeNull();
+    for (const name of ["Задачи", "Отчёты", meeting]) {
+      expect(getByRole(page.container, "link", { name })).toBeTruthy();
+    }
+    await page.cleanup();
+    page = undefined;
+  }
+  await liveLogin();
+  await eventsApi.setClosed(event.event_id, false, { expected_revision: closed.revision });
+  await liveLogin(head.email);
+  expect((await eventsApi.get(event.event_id)).capabilities).toContain("edit_event");
+  await liveLogin(lead.email);
+  expect((await eventsApi.subevent(child.subevent_id)).capabilities).toContain("edit_subevent");
 });
 
 it("real HTTP: KKR header actions follow chair, event lead and assigned HR permissions and revocation", async () => {

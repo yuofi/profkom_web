@@ -40,6 +40,15 @@ def next_season_for_task(session, task, uid, facts=None):
                                     SeasonORM.state.in_(("open", "summarizing"))).scalar())
 
 
+def can_carry_forward(session, task, uid, target_id):
+    """The limited block-lead permission also checks credits on former assignments."""
+    if not target_id or next_season_for_task(session, task, uid) != target_id:
+        return False
+    return session.query(ContributionORM).join(
+        AssignmentORM, ContributionORM.assignment_id == AssignmentORM.assignment_id
+    ).filter(AssignmentORM.task_id == task.task_id).first() is None
+
+
 def require_season(task):
     if task.scope_kind == "block" and not task.season_id:
         raise Conflict("Select a season before closing or assessing this task", "task_season_required")

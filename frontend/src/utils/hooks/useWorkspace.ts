@@ -59,9 +59,13 @@ export function useNotificationCommands() {
   };
 }
 export function usePeopleOptions({ includeNonMembers = false, enabled = true }: { includeNonMembers?: boolean; enabled?: boolean } = {}) {
-  const query = useQuery({ queryKey: ['contacts'], queryFn: directoryApi.contacts, enabled });
+  const query = useQuery({
+    queryKey: includeNonMembers ? ["contacts", "candidates"] : ["contacts"],
+    queryFn: includeNonMembers ? directoryApi.candidates : directoryApi.contacts,
+    enabled,
+  });
   const current = !query.error || canRetainData(query.error) ? query.data : undefined;
-  const options: EntityOption[] = current?.filter(p => includeNonMembers || p.in_profcom).map(p => {
+  const options: EntityOption[] = current?.map(p => {
     const label = `${p.surname} ${p.name}`;
     return { value: String(p.user_id), label, user: { user_id: p.user_id, display_name: label, avatar_url: p.photo_url ?? null } };
   }) ?? [];

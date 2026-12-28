@@ -216,16 +216,20 @@ def statistics_facts(session, season_id, uid):
             assignments[assignment.task_id].append(assignment)
     for task in tasks:
         public = meta.get(task.task_id)
-        if (task.task_id in controls or not public or public.task_type != "task"
-                or public.status not in {"closed", "accepted", "not_completed", "cancelled"}
+        if (task.task_id in controls or not public or public.task_type not in {"task", "epic"}
+                or public.status not in {"closed", "accepted", "not_completed"}
                 or not db.can_read_task(uid, task, session)):
+            continue
+        # A grouping epic owns no work. Its children count on their own rows.
+        included = [a for a in assignments[task.task_id] if a.status != "cancelled"]
+        if public.task_type == "epic" and not included:
             continue
         key = coefficient_key(session, season_id, task.scope_kind, task.scope_id)
         target = by_source.get(key)
         if target is None:
             continue
         target["task_ids"].add(task.task_id)
-        for assignment in assignments[task.task_id]:
+        for assignment in included:
             target["assignees"].add(assignment.assignee_user_id)
             if assignment.status in {"accepted", "not_completed"} and assignment.evaluation is not None and assignment.hours is not None:
                 target["accounted"].add(task.task_id)

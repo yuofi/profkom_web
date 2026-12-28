@@ -18,7 +18,7 @@ afterEach(async () => { await page?.cleanup();page = undefined;vi.restoreAllMock
 const BODY = "😀 План\n- [ ] Купить бумагу\n- [x] Позвонить";
 const file = { file_id: "file-comment", name: "смета.pdf", mime_type: "application/pdf", size_bytes: 10 };
 const task: Task = { ...createFixtures("chair").tasks[0], status: "in_progress", capabilities: ["read_task", "comment_task"], attachments: [], submissions: [] };
-const makeComment = (extra: Partial<Comment> = {}): Comment => ({ comment_id: "comment-marks", attachments: [], task_id: task.task_id, author: people[1], content: richText(BODY), created_at: "2026-11-08T10:00:00Z", updated_at: null, capabilities: ["edit_comment", "toggle_comment_checklist", "delete_comment"], ...extra });
+const makeComment = (extra: Partial<Comment> = {}): Comment => ({ comment_id: "comment-marks", revision: 1, attachments: [], task_id: task.task_id, author: people[1], content: richText(BODY), created_at: "2026-11-08T10:00:00Z", updated_at: null, capabilities: ["edit_comment", "toggle_comment_checklist", "delete_comment"], ...extra });
 async function mount(comments: Comment[], currentTask = task) {
   vi.spyOn(seasonsApi, "list").mockResolvedValue({ items: createFixtures("chair").seasons, next_cursor: null });
   vi.spyOn(tasksApi, "get").mockResolvedValue(currentTask);
@@ -61,6 +61,39 @@ it("a refused mark explains itself in Russian and rereads the comments", async (
   await act(async () => boxes()[0].click());await waitForPage(page!);
   expect(article().querySelector('[role="alert"]')?.textContent).toBe("Комментарий изменился, пока вы ставили отметку. Проверьте пункт и отметьте его снова.");
   expect(read.mock.calls.length).toBeGreaterThan(reads);
+});
+
+it.each([true, false])("editing a stale comment preserves the draft and offers both versions (keep draft %s)", async keep => {
+  const original = makeComment({ revision: 3, attachments: [file] });
+  const saved = makeComment({ revision: 4, content: richText("Чужая правка") });
+  const read = await mount([original]);
+  const edit = vi.spyOn(tasksApi, "editComment")
+    .mockRejectedValueOnce(new ApiError("Conflict", 409, "revision_conflict"))
+    .mockResolvedValue({ ...original, revision: 5, content: richText("Мой черновик") });
+  await commentAction(article(), "Редактировать");
+  const input = article().querySelector("textarea")!;
+  await change(input, "Мой черновик");
+  await submit(input.closest("form")!);
+  await waitForPage(page!, () => !!button(article(), "Обновить данные"));
+  expect(edit).toHaveBeenCalledWith(original.comment_id, richText("Мой черновик"), 3, [], [file.file_id]);
+  read.mockResolvedValue({ items: [saved], next_cursor: null });
+  await act(async () => button(article(), "Обновить данные")!.click());
+  await waitForPage(page!, () => !!article().querySelector("details"));
+  expect(article().querySelector("details")!.textContent).toContain("Чужая правка");
+  expect(input.value).toBe("Мой черновик");
+  expect(article().querySelector('[aria-label="Файлы в черновике комментария"]')?.textContent).toContain(file.name);
+  expect(button(article(), "Сохранить комментарий")!.disabled).toBe(true);
+  if (keep) {
+    await act(async () => button(article(), "Сохранить мой ввод с обновлённой версией")!.click());
+    await submit(input.closest("form")!);
+    await waitForPage(page!, () => edit.mock.calls.length === 2);
+    expect(edit).toHaveBeenLastCalledWith(original.comment_id, richText("Мой черновик"), 4, [], [file.file_id]);
+  } else {
+    await act(async () => button(article(), "Заменить мой ввод сохранёнными значениями")!.click());
+    expect(input.value).toBe("Чужая правка");
+    expect(article().querySelector('[aria-label="Файлы в черновике комментария"]')).toBeNull();
+    expect(edit).toHaveBeenCalledTimes(1);
+  }
 });
 
 it("marks stay read-only without the capability and in the editor preview", async () => {

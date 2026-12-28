@@ -37,7 +37,9 @@ it("posts a real mention chip through the comment footer without bypassing outsi
   await page.cleanup();page=undefined;
   await liveLogin(target.email);await expect(tasksApi.get(task.task_id)).rejects.toMatchObject({status:404});
   await liveLogin(author.email);await taskCollaborationApi.decide(task.task_id,pending.request_id,true,{expected_revision:pending.revision});
-  const targetSession=await liveLogin(target.email);const readable=await tasksApi.get(task.task_id);expect(readable.capabilities).not.toContain('edit_task_description');
+  const targetSession=await liveLogin(target.email);const readable=await tasksApi.get(task.task_id);
+  expect(readable.capabilities).toEqual(expect.arrayContaining(['edit_task_description','edit_task','manage_task_links']));
+  expect(readable.capabilities).not.toContain('view_assessment_inputs');
   page=await mountWorkspace(<Routes><Route path="/tasks/:id" element={<TrackerTaskPage/>}/></Routes>,{path:`/tasks/${task.task_id}`,session:targetSession});await waitForPage(page);
   expect(page.container.querySelector('[data-editor-footer] [aria-label="Прикрепить файлы к комментарию"]')).not.toBeNull();
   await commentAction(page.container.querySelector('article')!,'Редактировать');const editor=page.container.querySelector('article [data-markdown-editor="comment"]')!;await change(editor.querySelector('textarea')!,'Правка читателя без потери доступа');await submit(editor.closest('form')!);await waitForPage(page,()=>page!.container.textContent!.includes('Правка читателя без потери доступа'));

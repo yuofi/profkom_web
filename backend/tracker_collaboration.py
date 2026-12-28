@@ -21,7 +21,7 @@ from read_context import cached
 from service_account import visible
 
 
-def _comment_profile_ids(body):
+def _comment_profile_links(body):
     """Recognize only explicit local profile links in a conservative prose subset.
 
     This is display enrichment, not a mention command or an access grant. Code,
@@ -42,9 +42,13 @@ def _comment_profile_ids(body):
             continue
         prose.append(line)
     source=re.sub(r"(`+)[\s\S]*?\1(?!`)","",''.join(prose))
-    return list(dict.fromkeys(int(match[1]) for match in re.finditer(
+    return (match for match in re.finditer(
         r"(?<![!\\])\[(?:\\.|[^\]\\\n])*\]\(/contacts/([1-9][0-9]*)\)",source)
-        if len(match[1])<=18))[:100]
+        if len(match[1])<=18)
+
+
+def _comment_profile_ids(body):
+    return list(dict.fromkeys(int(match[1]) for match in _comment_profile_links(body)))[:100]
 
 
 def comment_mention_refs(comments):
@@ -127,16 +131,17 @@ def _managers(session,task,facts=None):
     """The people who manage the task's access: its author and its queue owner. The service
     account is none of them (it is told nothing); is_manager still lets it act."""
     from task_queues import task_queue,active
-    from tracker import _facts_for
+    from tracker import _facts_for, current_author
     from support import is_support_queue,is_staff
     from service_account import is_service_id
     facts=_facts_for(facts,task)
     queue=task_queue(session,task)
-    author=task.created_by_user_id
+    author=current_author(session, task)
     # A support ticket's access is shared by support staff, not by its author (GL-22).
     if author and queue and is_support_queue(session,queue) and not cached(
             session,"support.is_staff",author,lambda:is_staff(session,author),copy_result=False):author=None
-    return {uid for uid in (author,queue.owner_user_id if queue else None)
+    from task_queues import owner_ids
+    return {uid for uid in (author, *owner_ids(session, queue))
             if uid and not is_service_id(uid) and active(session,uid)
             and (facts.readable(uid) if facts else db.can_read_task(uid,task,session))}
 
@@ -240,6 +245,9 @@ def _sync(session,task,actor,user_ids,comment_id):
             session.add(row)
             emit(session,sorted(_managers(session,task)),"task_mention_access_request",
                 dict(task_id=task.task_id,title=task.title,request_id=row.request_id),"task-mention-request:"+row.request_id,actor)
+        sources = row.source_ids()
+        if comment_id not in sources:
+            row.source_comment_ids_json = json.dumps([*sources, comment_id])
         result.append(_projection(session,row,actor))
     return result
 

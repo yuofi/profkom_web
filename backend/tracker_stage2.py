@@ -223,9 +223,11 @@ def patch(task_id, uid, expected_revision, values):
 def can_edit_own_task_start(session, task, meta, uid, facts=None):
     from support import is_staff, is_support_queue
     from task_queues import active, task_queue
-    from tracker import is_control_task
+    from tracker import current_author, is_control_task
 
     if uid != task.created_by_user_id or meta.task_type == BACKLOG or not active(session, uid):
+        return False
+    if current_author(session, task) != uid:
         return False
     if facts.control() if facts is not None else is_control_task(session, task.task_id):
         return False
@@ -272,8 +274,9 @@ def correct_own_task_start(task_id, uid, expected_revision, starts_at, starts_al
         return db.get_task(task_id, uid)
 
 
-def task_ref(session, task_id, uid):
-    from tracker import metadata
+def task_ref(session, task_id, uid, *, link_source=None):
+    from support import is_support_queue
+    from tracker import metadata, can_edit_public
     from tracker_status import public_status
     from task_queues import task_read, task_queue
     task = session.get(TaskORM, task_id)
@@ -282,8 +285,11 @@ def task_ref(session, task_id, uid):
     meta = metadata(session, task)
     queue = task_queue(session, task)
     key = queue.key + "-" + str(meta.queue_number) if queue else "TASK-" + str(meta.task_number)
-    return dict(task_id=task.task_id, task_key=key, title=task.title, status=public_status(meta.status),
+    ref = dict(task_id=task.task_id, task_key=key, title=task.title, status=public_status(meta.status),
         deadline_at=task.deadline_at, starts_at=meta.starts_at, task_type=meta.task_type or "task")
+    if link_source is not None and is_support_queue(session, queue):
+        ref["can_manage_relation"] = can_edit_public(session, link_source, uid, relation_target=task)
+    return ref
 
 
 def enrich(session, task, result, uid, facts=None):
@@ -314,7 +320,7 @@ def enrich(session, task, result, uid, facts=None):
     ):
         outgoing = link.source_task_id == task.task_id
         other = link.target_task_id if outgoing else link.source_task_id
-        ref = task_ref(session, other, uid)
+        ref = task_ref(session, other, uid, link_source=task)
         if ref:
             kind = link.kind if outgoing or link.kind == "related" else {"blocks":"blocked_by", "epic":"epic_member"}[link.kind]
             from access import event_locked
@@ -355,7 +361,7 @@ def enrich(session, task, result, uid, facts=None):
             result.capabilities += ["edit_task_metadata", "add_task_links", "manage_task_links", "change_task_priority"]
             if result.task_type != BACKLOG:
                 result.capabilities.append("change_task_type")
-        elif _reader_can_add_link(session, task, uid, facts):
+        elif _support_assignee_can_add_link(session, task, uid, facts):
             result.capabilities.append("add_task_links")
         if can_edit_description(session, task, uid, facts):
             result.capabilities.append("edit_task_checklist")
@@ -461,24 +467,22 @@ def _check_dependency_cycle(session, source, target):
             stack.extend(graph.get(current, ()))
 
 
-def _reader_can_add_link(session, task, uid, facts=None):
+def _support_assignee_can_add_link(session, task, uid, facts=None):
     from support import is_support_queue
-    from task_queues import can_read, task_queue, task_read
+    from task_queues import can_read, task_queue
     from tracker import is_assignee_with_roster_access, is_control_task, task_state
 
     if task_state(session, task) == "closed" or (facts.control() if facts else is_control_task(session, task.task_id)):
         return False
     queue = task_queue(session, task)
-    if is_support_queue(session, queue):
-        return can_read(session, queue, uid) and is_assignee_with_roster_access(session, task, uid, facts)
-    return facts.readable(uid) if facts else task_read(session, task, uid)
+    return is_support_queue(session, queue) and can_read(session, queue, uid) and is_assignee_with_roster_access(session, task, uid, facts)
 
 
 def _editable(session, task_id, uid, expected_revision, *, adding=False):
     from tracker import visible_task, can_edit_public, is_control_task
     task = visible_task(session, task_id, uid, write=True)
     if is_control_task(session,task_id):raise Conflict("Control epic relations are managed automatically","control_epic_managed")
-    if not can_edit_public(session, task, uid) and not (adding and _reader_can_add_link(session, task, uid)):
+    if not can_edit_public(session, task, uid) and not (adding and _support_assignee_can_add_link(session, task, uid)):
         raise Forbidden("Cannot edit task relations")
     if task.revision != expected_revision:
         raise revision_conflict()
@@ -519,7 +523,7 @@ def _insert_link(session, task, target, uid, kind, *, replacing_hierarchy=False)
     support_reference = ((different_seasons or target_support)
                          and is_support_reference(session, task, target, kind)
                          and is_staff(session, uid))
-    if not replacing_hierarchy and target_support and not support_reference and not can_edit_public(session, task, uid):
+    if not replacing_hierarchy and target_support and not support_reference and not can_edit_public(session, task, uid, relation_target=target):
         raise Forbidden("Cannot link support tickets")
     if different_seasons:
         if not support_reference:
@@ -551,7 +555,8 @@ def _can_manage_hierarchy(session, task, other, uid, facts=None):
     if event_locked(uid, task.scope_kind, task.scope_id) or event_locked(uid, other.scope_kind, other.scope_id):
         return False
     return bool(uid and not is_control_task(session, task.task_id) and not is_control_task(session, other.task_id)
-                and (can_edit_public(session, task, uid, facts) or can_edit_public(session, other, uid)))
+                and (can_edit_public(session, task, uid, facts, relation_target=other)
+                     or can_edit_public(session, other, uid, relation_target=task)))
 
 
 def _write_parent(session, child, parent, uid, *, removing=False):
@@ -579,7 +584,7 @@ def change_relation(task_id, uid, expected_revision, target_id, relation, link_i
         if task.revision != expected_revision:
             raise revision_conflict()
         if relation == "link":
-            if not can_edit_public(session, task, uid):
+            if not can_edit_public(session, task, uid, relation_target=target):
                 raise Forbidden("Cannot edit task relations")
             link = session.get(TaskLinkORM, link_id)
             if not link or {link.source_task_id, link.target_task_id} != {task_id, target_id}:
@@ -599,7 +604,7 @@ def change_relation(task_id, uid, expected_revision, target_id, relation, link_i
             _write_parent(session, child, parent, uid, removing=True)
         session.flush()
         if kind == "parent":
-            if not can_edit_public(session, task, uid):
+            if not can_edit_public(session, task, uid, relation_target=target):
                 raise Forbidden("Cannot edit the task's parent")
             if metadata(session, task).parent_task_id:
                 raise Conflict("The task already has a parent", "task_parent_conflict")
@@ -612,15 +617,17 @@ def change_relation(task_id, uid, expected_revision, target_id, relation, link_i
 
 
 def remove_link(task_id, uid, expected_revision, link_id):
-    from tracker import visible_task
+    from tracker import can_edit_public, visible_task
     with db.atomic():
         with db._session() as session:
-            _editable(session, task_id, uid, expected_revision)
+            task = _editable(session, task_id, uid, expected_revision)
             link = session.get(TaskLinkORM, link_id)
             if not link or task_id not in (link.source_task_id, link.target_task_id):
                 raise NotFound("Task relation not found")
             other = link.target_task_id if link.source_task_id == task_id else link.source_task_id
-            visible_task(session, other, uid, write=True)
+            target = visible_task(session, other, uid, write=True)
+            if not can_edit_public(session, task, uid, relation_target=target):
+                raise Forbidden("Cannot edit task relations")
             from tracker import is_control_task
             if is_control_task(session,task_id) or is_control_task(session,other):raise Conflict("Control epic relations are managed automatically","control_epic_managed")
             _relation_activity(session, link, uid, removed=True)

@@ -91,6 +91,30 @@ it("retains missing history as gaps and sends participant/source filters", async
 it("shows negative values and identifies retrospective work distribution", async () => {
   vi.spyOn(seasonsApi, "analytics").mockResolvedValue(analytics());await mount(<SeasonAnalytics seasonId="season-1" />);await click("ККР");expect(page!.container.querySelector('svg[role="img"] [role="button"]')?.getAttribute("aria-label")).toContain("-2");expect(page!.container.textContent).toContain("не история баланса ККР на каждый день");expect(page!.container.querySelector('svg[role="img"] path')?.getAttribute("d")).not.toMatch(/NaN|Infinity/);
 });
+it("includes provisional bonuses in the total and explains undated KKR only on the weekly KKR chart", async () => {
+  const data = analytics();
+  data.unallocated.kkr = 3.5;
+  data.unallocated.contribution_count = 1;
+  data.totals.kkr = 1.5;
+  vi.spyOn(seasonsApi, "analytics").mockResolvedValue(data);
+  await mount(<SeasonAnalytics seasonId="season-1" />);
+  expect(page!.container.textContent).toContain("предварительных бонусов");
+  expect(page!.container.textContent).not.toContain("начисления без даты выполнения");
+  await click("ККР");
+  expect(page!.container.textContent).toContain("начисления без даты выполнения (3,5 ККР)");
+  await click("По сезонам");
+  expect(page!.container.textContent).not.toContain("начисления без даты выполнения");
+});
+it("filters mock analytics by source across seasons even when an organizer belongs to that block", async () => {
+  transport = installMockTransport("chair", { delay: 0 });
+  const filters = { participant_id: "participant-101", block_id: "block-info" };
+  const all = await seasonsApi.analytics("season-1", { participant_id: filters.participant_id });
+  expect(all.totals.kkr).toBe(12.5);
+  const filtered = await seasonsApi.analytics("season-1", filters);
+  expect(filtered.totals.kkr).toBe(0);
+  expect(filtered.source_breakdown).toEqual([]);
+  expect(filtered.season_comparison.every(item => item.totals.kkr === 0)).toBe(true);
+});
 it("places weekly observations at their real date distances instead of equal category spacing", async () => {
   const data = analytics();data.weekly = ["2026-10-05", "2026-10-12", "2026-11-09"].map((starts_on, index) => ({ starts_on, completed_tasks: index + 1, credited_hours: index + 1, kkr: index + 1 }));
   vi.spyOn(seasonsApi, "analytics").mockResolvedValue(data);await mount(<SeasonAnalytics seasonId="season-1" />);

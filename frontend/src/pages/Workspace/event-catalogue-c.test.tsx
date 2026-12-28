@@ -30,7 +30,7 @@ async function mount(path='/events',ordinary=false,clock=false,extraOwn=0){
  const participation:Participation={blocks:[],events:[{event_id:'current',title:'Идёт сейчас',season_id:'active',roles:['organizer']},{event_id:'undated',title:'Даты ещё неизвестны',season_id:'active',roles:['subevent_hr']}]};
  for(let index=0;index<extraOwn;index++){events.push({...base,event_id:'extra-'+index,title:'Личное мероприятие '+index,starts_at:'2026-11-10T12:00:00Z',ends_at:null});participation.events.push({event_id:'extra-'+index,title:'Личное мероприятие '+index,season_id:'active',roles:['organizer']});}
  const eventRequest=vi.spyOn(eventsApi,'list').mockResolvedValue({items:events,next_cursor:null});const seasonRequest=vi.spyOn(seasonsApi,'list').mockResolvedValue({items:[active,archive],next_cursor:null});vi.spyOn(workspaceApi,'participation').mockResolvedValue(participation);
- page=await mountWorkspace(<Routes><Route path="/events" element={<><EventsListPage/><Location/></>}/><Route path="/events/:id" element={<h1>Открыто мероприятие</h1>}/></Routes>,{path,session:ordinary?{...fixture.session,capabilities:[]}:fixture.session});await waitForPage(page);return{eventRequest,seasonRequest};
+ page=await mountWorkspace(<Routes><Route path="/events" element={<><EventsListPage/><Location/></>}/><Route path="/events/:id" element={<h1>Открыто мероприятие</h1>}/></Routes>,{path,session:ordinary?{...fixture.session,capabilities:[]}:fixture.session});await waitForPage(page);return{eventRequest,seasonRequest,events};
 }
 it('uses one compact dated stream, Moscow month groups and instant ordering without repeating current events',async()=>{
  await mount();const groups=[...stream().querySelectorAll('section > h2')].map(node=>node.getAttribute('aria-label'));
@@ -40,6 +40,24 @@ it('uses one compact dated stream, Moscow month groups and instant ordering with
  expect(november.textContent).toContain('01');expect(stream().textContent).not.toContain('Историческое событие');
  const own=page!.container.querySelector('[aria-label="Моё участие в мероприятиях"]')!;expect(own.querySelectorAll('a')).toHaveLength(2);expect(own.textContent).toContain('Организатор');expect(own.textContent).toContain('HR подмероприятия');expect(own.textContent).not.toContain('Поздняя встреча');
  expect(page!.container.querySelector('[aria-label="Ближайшее мероприятие"]')?.textContent).toContain('Ранняя встреча');
+});
+it('keeps explicitly closed events in the general feed while excluding them from live and upcoming lists', async () => {
+ const {events}=await mount();
+ const items=events.map(row=>({...row,is_closed:['current','early-offset','undated'].includes(row.event_id)}));
+ await act(async()=>{page!.client.setQueryData(['events'],{items,next_cursor:null});});
+ await waitForPage(page!);
+ expect(stream().querySelector('[aria-label="Сейчас идут"]')).toBeNull();
+ expect(stream().querySelector('a[href="/events/current"]')?.textContent).toContain('Закрыто');
+ expect(stream().querySelector('a[href="/events/early-offset"]')?.textContent).toContain('Закрыто');
+ expect(stream().querySelector('a[href="/events/undated"]')?.textContent).toContain('Закрыто');
+ expect(page!.container.querySelector('[aria-label="Ближайшее мероприятие"]')?.textContent).toContain('Поздняя встреча');
+ const tab=(label:string)=>page!.container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+ expect(tab('Сейчас идут').textContent).toContain('0');
+ expect(tab('Ближайшие').textContent).toContain('1');
+ await act(async()=>tab('Ближайшие').click());
+ expect([...stream().querySelectorAll('a')].map(a=>a.getAttribute('href'))).toEqual(['/events/late-offset']);
+ await act(async()=>tab('Сейчас идут').click());
+ expect(stream().querySelectorAll('a')).toHaveLength(0);
 });
 it('a period without own events shows one compact line instead of an empty participation card',async()=>{
  await mount('/events');

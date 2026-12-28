@@ -208,7 +208,7 @@ class TaskIndex:
         remain authoritative; a command/repair permanently discards these hints.
         No linked task is made visible by preloading its metadata.
         """
-        from read_context import _context
+        from read_context import _context, prime_get
         context = _context(self.session)
         values = list(entries)
         if not values or context is None or not context.usable():
@@ -226,6 +226,20 @@ class TaskIndex:
         # The index deliberately deferred descriptions during selection. Fetch
         # all selected fields once rather than one deferred SELECT per row.
         by_ids(TaskORM, TaskORM.task_id, ids)
+        # A subtask is created in the parent's queue. Resolve event closure
+        # for the whole page, including events with no metadata row yet.
+        event_ids = {item.row.scope_id for item in values if item.row.scope_kind == "event"}
+        child_ids = {item.row.scope_id for item in values if item.row.scope_kind == "subevent"}
+        if child_ids:
+            children = by_ids(SubeventORM, SubeventORM.subevent_id, list(child_ids))
+            event_ids.update(row.event_id for row in children)
+        if event_ids:
+            from event_workspace_models import EventWorkspaceMetaORM as Meta
+            statuses = {row.owner_id: row for row in session.query(Meta).filter(
+                Meta.owner_kind == "event", Meta.owner_id.in_(event_ids)
+            )}
+            for event_id in event_ids:
+                prime_get(session, Meta, ("event", event_id), statuses.get(event_id))
         for task_id, meta in self.metas.items():
             prime_tracker(TaskTrackerORM, task_id, [meta])
         assignments = defaultdict(list)

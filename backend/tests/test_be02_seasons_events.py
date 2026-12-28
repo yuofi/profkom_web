@@ -218,6 +218,7 @@ def test_seasons_patch_валидация_дедлайнов(client, superuser):
     r_patch_ok = client.patch(f"{SEASONS_URL}/{s1['season_id']}", json={
         "expected_revision": s1["revision"],
         "title": "Обновлённое название",
+        "reason": "Уточнение названия",
     }, headers=superuser.headers)
     assert r_patch_ok.status_code == 200
     assert r_patch_ok.json()["title"] == "Обновлённое название"
@@ -553,7 +554,9 @@ def test_meeting_созвон_подмероприятия_доступен_ор
     assert client.get(f"/api/subevents/{sub_id}/meeting", headers=user3.headers).status_code == 404
 
     # Удаление созвона
-    r_del = client.delete(f"/api/subevents/{sub_id}/meeting", headers=user.headers)
+    r_del = client.request("DELETE", f"/api/subevents/{sub_id}/meeting", headers=user.headers, json={
+        "expected_meeting_id": r_m.json()["meeting_id"], "expected_revision": r_m.json()["revision"],
+    })
     assert r_del.status_code == 200
     r_gone = client.get(f"/api/subevents/{sub_id}/meeting", headers=user2.headers)
     assert (r_gone.status_code, r_gone.json()) == (200, None)
@@ -579,8 +582,11 @@ def test_meeting_без_объявления_200_null(client, superuser, user, m
 
     meeting = {"title": "Синхрон", "starts_at": "2026-03-02T19:00:00Z", "join_url": "https://telemost.yandex.ru/1"}
     assert client.put(sub_meeting, json=meeting, headers=user.headers).status_code == 200
-    assert client.get(sub_meeting, headers=user.headers).json()["title"] == "Синхрон"
-    assert client.delete(sub_meeting, headers=user.headers).status_code == 200
+    shown = client.get(sub_meeting, headers=user.headers).json()
+    assert shown["title"] == "Синхрон"
+    assert client.request("DELETE", sub_meeting, headers=user.headers, json={
+        "expected_meeting_id": shown["meeting_id"], "expected_revision": shown["revision"],
+    }).status_code == 200
     r = client.get(sub_meeting, headers=user.headers)
     assert (r.status_code, r.json()) == (200, None)
     # The form announces it again after removal.

@@ -1,7 +1,9 @@
+import json
+
 from errors import InvalidInput, NotFound
 from database import db, SeasonORM, EventORM, SubeventORM, BlockORM, UserORM
-from validation import period, hours, assessment
-from participation import in_scope_at
+from validation import period, hours, assessment, season_limit
+from participation import dt, in_scope_at
 import access
 
 
@@ -34,6 +36,38 @@ def can_manage(m, uid, write=False):
     kind, sid = merit_scope(m.source_kind, m.event_id, m.scope_id)
     action = "merit.manage" if write else "merit.view"
     return access.allowed(uid, f"{action}.{m.source_kind}", kind, sid, state=state)
+
+
+def _validate_dates(assigned, deadline, recipients, starts_at, ends_at):
+    if not assigned or not deadline:
+        raise InvalidInput("A merit requires both assignment and deadline dates")
+    start, issued, limit = dt(starts_at), dt(assigned), season_limit(ends_at)
+    if issued < start:
+        raise InvalidInput(
+            "Merit issued before season start", "merit_before_season",
+            assigned_at="out_of_range", earliest=start.isoformat(),
+        )
+    period(assigned, deadline, ends_at)
+    for recipient in recipients:
+        # A late result counts, provided it still belongs to this season.
+        completed = recipient.get("completed_at")
+        if completed is not None and not issued <= dt(completed) <= limit:
+            raise InvalidInput(
+                "Merit completion outside the allowed period", "merit_completion_out_of_range",
+                completed_at="out_of_range", earliest=issued.isoformat(), latest=limit.isoformat(),
+            )
+
+
+def validate_saved_dates(merit, starts_at, ends_at):
+    """A transfer or a narrower season must accommodate the whole record."""
+    try:
+        _validate_dates(
+            merit.assigned_at, merit.deadline_at, json.loads(merit.recipients_json), starts_at, ends_at,
+        )
+    except InvalidInput as exc:
+        raise InvalidInput(
+            "Merit dates do not fit the season", "merit_season_dates", subject=merit.title,
+        ) from exc
 
 
 def validate(s, data):
@@ -71,10 +105,10 @@ def validate(s, data):
             raise InvalidInput("chair_merit has no scope or event")
     else:
         raise InvalidInput("Unknown merit source")
-    period(data["assigned_at"], data["deadline_at"], season.ends_at)
     recipients = data["recipients"]
     if not recipients or len({r["user_id"] for r in recipients}) != len(recipients):
         raise InvalidInput("Recipients must be nonempty and unique", "duplicate_users")
+    _validate_dates(data["assigned_at"], data["deadline_at"], recipients, season.starts_at, season.ends_at)
     from service_account import refuse
     for r in recipients:
         refuse(s, r["user_id"])  # never a recipient (owner, 2026-11-08)

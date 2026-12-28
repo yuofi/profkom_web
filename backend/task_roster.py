@@ -107,7 +107,7 @@ def _check_target_permission(session, task, actor, command, uid, invites_watcher
         and is_assignee_with_roster_access(session, task, actor)
     ):
         return
-    raise Forbidden("Changing other participants requires independent task access")
+    raise Forbidden("Changing other participants is unavailable for this task")
 
 
 def _approve_guest_assignment(session, task, actor, uid):
@@ -318,10 +318,13 @@ def _record_changes(session, task, meta, actor, member, before, *, started):
             after="in_progress",
         )
     from notifications import emit
+    from tracker import current_author
 
     recipients = {
         m.user_id for m in roster(session, task_id) if m.role in {"assignee", "watcher"}
-    } | {task.created_by_user_id}
+    }
+    if author := current_author(session, task):
+        recipients.add(author)
     readers = [u for u in recipients if db.can_read_task(u, task, session)]
     if changes:
         emit(
@@ -360,6 +363,33 @@ def _record_changes(session, task, meta, actor, member, before, *, started):
             "task-status:" + task_id + ":" + str(task.revision),
             actor,
         )
+
+
+def leave_all_tasks(session, uid, actor, stamp):
+    """Retire public roles without deleting work or turning an assignee into a watcher."""
+    from database import TaskORM, TaskTrackerORM
+
+    # Legacy tasks may have an assignment ledger but no public roster yet.
+    legacy = (session.query(TaskORM)
+              .join(AssignmentORM, AssignmentORM.task_id == TaskORM.task_id)
+              .outerjoin(TaskTrackerORM, TaskTrackerORM.task_id == TaskORM.task_id)
+              .filter(AssignmentORM.assignee_user_id == uid,
+                      TaskTrackerORM.roster_initialized.is_not(True)))
+    for task in legacy:
+        ensure_roster(session, task, metadata(session, task))
+    session.flush()
+    for member in session.query(TaskRosterORM).filter(
+        TaskRosterORM.user_id == uid, TaskRosterORM.role.in_(("assignee", "watcher"))
+    ):
+        task = session.get(TaskORM, member.task_id)
+        meta = metadata(session, task)
+        if member.role == "assignee" and member.assignment_id:
+            _update_public_assignment(meta, member.assignment_id, "closed", initial_revision=1)
+        member.role = "left"
+        member.updated_at = stamp
+        task.revision += 1
+        activity(session, task, "roster_changed", actor, "Участник выбыл при архивации аккаунта",
+                 at=stamp)
 
 
 def change(task_id, actor, expected_revision, command, target_uid=None):
@@ -406,7 +436,7 @@ def change(task_id, actor, expected_revision, command, target_uid=None):
             _record_changes(session, task, meta, actor, member, before, started=started)
             if departing_grant is not None:
                 # The departing watcher can still read this response, then loses access.
-                if command == "unwatch":
+                if uid == actor:
                     session.flush()
                     response = db.get_task(task_id, actor)
                 departing_grant.active = False

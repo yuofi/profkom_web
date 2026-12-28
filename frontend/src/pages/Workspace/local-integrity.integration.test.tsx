@@ -81,8 +81,9 @@ it.each(["keep", "replace"])("LOC-02: two real material editors refetch, compare
   const saved = (await other.get(`/materials/${m.material_id}`)).data;
   expect(saved.revision).toBe(foreign.revision + 1);
   expect(saved.draft_content.body).toBe(choice === "keep" ? "ORIGINAL BODY" : "FOREIGN BODY");
-  expect(saved.title).toBe(choice === "keep" ? "MY LOCAL TITLE" : "FOREIGN TITLE");
+  expect(saved.title).toBe("Initial material");
   expect(saved.published_content.body).toBe("ORIGINAL BODY");
+  expect(saved.draft_metadata.title).toBe(choice === "keep" ? "MY LOCAL TITLE" : "FOREIGN TITLE");
   await save(editor);
   expect((await other.get(`/materials/${m.material_id}`)).data.revision).toBe(saved.revision + 1);
 });

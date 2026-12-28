@@ -80,6 +80,7 @@ function correctionFixture() {
   adapter = new MockAdapter(api);const fixture = createFixtures("chair");
   fixture.seasons.find(season => season.season_id === "season-previous")!.state = "closed";
   fixture.events.push({ ...fixture.events[0], event_id: "closed-event", season_id: "season-previous", title: "Закрытый объект" });
+  fixture.events.push({ ...fixture.events[0], event_id: "closed-early", is_closed: true, capabilities: ["event_read_only"], title: "Закрыто до конца сезона" });
   fixture.tasks.push({ ...fixture.tasks[0], task_id: "closed-task", season_id: "season-previous", scope: { kind: "block", id: "block-info" } });
   const merit = { merit_id: "correction-merit", season_id: "season-1", source_kind: "chair_merit", title: "Заслуга для переноса", description: richText(""), assigned_at: "2026-10-01T00:00:00Z", deadline_at: "2026-10-02T00:00:00Z", criteria: emptyCriteria(), recipients: [], reason: "Создание", revision: 3, capabilities: [], created_by: fixture.people[0], created_at: "2026-10-02T00:00:00Z" };
   adapter.onGet("/seasons").reply(200, response(fixture.seasons));adapter.onGet("/events").reply(200, response(fixture.events));adapter.onGet("/tasks").reply(200, response(fixture.tasks));adapter.onGet("/merits").reply(200, response([merit]));
@@ -91,6 +92,7 @@ it("lists only nonclosed sources with season labels, removes the source target, 
   page = await mountWorkspace(<SeasonCorrectionForm />);await waitForPage(page);
   const options = () => Array.from((field(page!.container, "object") as HTMLSelectElement).options);
   expect(options().map(option => option.value)).not.toContain("event/closed-event");expect(options().map(option => option.value)).not.toContain("block_task/closed-task");
+  expect(options().map(option => option.value)).not.toContain("event/closed-early");
   expect(options().find(option => option.value === `event/${fixture.events[0].event_id}`)?.label).toContain("Осень и зима 2026");
   await change(field(page.container, "object"), `event/${fixture.events[0].event_id}`);await waitForPage(page);
   const targets = () => Array.from((field(page!.container, "target") as HTMLSelectElement).options).map(option => option.value);

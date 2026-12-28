@@ -107,6 +107,31 @@ async function chairMeritForm() {
 const shown = (name: string) => !!page!.container.querySelector(`[name="${name}"]`);
 const sentMerits = () => mock!.adapter.history.post.filter(request => request.url === "/merits").map(request => JSON.parse(request.data));
 
+it("keeps an invalid merit draft and accepts a late result in the final Moscow minute", async () => {
+  const { first, form } = await chairMeritForm();
+  await pick(form, "users", first);
+  await change(field(form, `hours_${first}`), "2");
+  await change(field(form, `evaluation_${first}`), "1");
+  const completed = field(form, `completed_${first}`);
+  for (const [name, value, message] of [
+    ["assigned", "2026-10-01T02:59", "раньше начала сезона"],
+    ["assigned", "2026-10-01T13:00", "не раньше выдачи"],
+    [`completed_${first}`, "2027-02-01T00:00", "не позже конца сезона"],
+  ]) {
+    if (name === "assigned") await change(completed, "2026-10-01T12:59");
+    await change(field(form, name), value);
+    await submit(form);
+    await waitForPage(page!);
+    expect(form.textContent).toContain(message);
+    expect(sentMerits()).toHaveLength(0);
+  }
+  await change(completed, "2027-01-31T23:59");
+  await submit(form);
+  await waitForPage(page!);
+  expect(sentMerits()[0].recipients[0].completed_at).toBe("2027-01-31T20:59:00.000Z");
+  expect(mock!.state.merits).toHaveLength(1);
+});
+
 it("gives two or more recipients one common block with «Одинаково для всех»; one person may keep own values", async () => {
   const { first, second, form } = await chairMeritForm();
   await pick(page!.container, "users", first);

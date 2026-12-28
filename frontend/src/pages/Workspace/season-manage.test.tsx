@@ -4,7 +4,7 @@ import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
 import { createFixtures, type MockRole } from "../../mocks/fixtures";
-import { mountWorkspace, waitForPage } from "../../test/workspace";
+import { change, field, mountWorkspace, submit, waitForPage } from "../../test/workspace";
 import { ApiError } from "../../utils/api/request";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import type { SeasonBlocker } from "../../utils/api/contract";
@@ -36,6 +36,33 @@ it("opens season management as an anchored menu that closes on Escape and outsid
   await press(trigger());expect(menu()).not.toBeNull();
   await act(async () => { page!.container.querySelector("h1")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });await waitForPage(page!);
   expect(menu()).toBeNull();
+});
+
+it("keeps the editor during summary and requires a reason even for a rename", async () => {
+  const view = await mount(hub, "/seasons/season-1");
+  await press(trigger());
+  await press(item("Начать подведение итогов"));
+  await press(item("Да, начать подведение итогов"));
+  const season = transport!.state.seasons.find(s => s.season_id === "season-1")!;
+  expect(season.state).toBe("summarizing");
+  await press(trigger());
+  expect(item("Закрыть сезон")).toBeTruthy();
+  await press(item("Название и период"));
+  const title = field(document.body, "title");
+  const form = title.closest("form")!;
+  const update = vi.spyOn(seasonsApi, "update");
+  const revision = season.revision;
+  await change(title, "Весна");
+  await change(field(form, "reason"), "   ");
+  await submit(form);
+  expect(update).not.toHaveBeenCalled();
+  await change(field(form, "reason"), "  Уточнение названия  ");
+  await submit(form);
+  await waitForPage(view, () => season.title === "Весна");
+  expect(update).toHaveBeenCalledWith("season-1", {
+    title: "Весна", expected_revision: revision, reason: "Уточнение названия",
+  });
+  expect(season.state).toBe("summarizing");
 });
 
 it("closes the menu on a refused close and groups the blockers above the tabs without loading tasks", async () => {
@@ -124,6 +151,7 @@ it("EV-05: a season command is sent only from its question, and «Отмена»
   expect(command).not.toHaveBeenCalled();
   const question = menu()!.querySelector('[role="group"][aria-label="Закрыть сезон"]')!;
   expect(question.textContent).toContain("Итоги станут неизменяемыми");
+  expect(question.textContent).toContain("Все его мероприятия закроются автоматически");
   expect(document.activeElement?.textContent).toBe("Да, закрыть сезон");
   await press(item("Отмена"));
   expect(menu()!.querySelector('[role="group"][aria-label="Закрыть сезон"]')).toBeNull();expect(command).not.toHaveBeenCalled();

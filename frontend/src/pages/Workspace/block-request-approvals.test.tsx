@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { installMockTransport } from "../../mocks/transport";
 import { membershipApi } from "../../utils/api/membership.api";
+import { eventsApi } from "../../utils/api/events.api";
 import { mountWorkspace, waitForPage } from "../../test/workspace";
 import type { BlockRequest } from "../../utils/api/contract";
 import { BlockRequestsPage } from "./MembershipPages";
@@ -28,6 +29,29 @@ it("shows actual HR and block approvers separately using their profile links", a
 it("shows a one-stage HR approval without inventing a block approver", async () => {
   const group = await show([{ stage: "hr", actor: { user_id: 211, display_name: "Согласовавший HR", avatar_url: null }, at: null, substitute: false }]);
   expect(group.textContent).toContain("Этап HR");expect(group.textContent).not.toContain("Этап блока");expect(group.textContent).toContain("Дата не записана");
+});
+it("closes the pending request on appointment and shows who appointed the master", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const request = mock.state.requests[0];
+  const block = mock.state.blocks.find((b) => b.block_id === request.block_id)!;
+  const uid = request.user.user_id!;
+  block.members = block.members.filter((member) => member.user.user_id !== uid);
+  const updated = await eventsApi.blockLeader(block.block_id, uid, { expected_revision: block.revision });
+  expect(updated.master?.user.user_id).toBe(uid);
+  expect(updated.members.some((member) => member.user.user_id === uid)).toBe(false);
+  expect(request.state).toBe("approved");
+  expect(request.approvals.at(-1)).toMatchObject({
+    stage: "master_assignment",
+    actor: { user_id: mock.state.session.user_id },
+    substitute: false,
+  });
+  vi.spyOn(membershipApi, "requests").mockResolvedValue({ items: [request], next_cursor: null });
+  page = await mountWorkspace(<BlockRequestsPage />);
+  await waitForPage(page);
+  const group = page.container.querySelector('[aria-label="Одобрения заявки"]')!;
+  expect(group.textContent).toContain("Автоматически при назначении мастером");
+  expect(group.textContent).not.toContain("Этап блока");
+  expect(group.textContent).not.toContain("Подмена руководства");
 });
 it("preserves anonymous and unknown history without guessed people or broken profile links", async () => {
   const group = await show([

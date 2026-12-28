@@ -4,7 +4,6 @@
 import { useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Contribution, Merit } from "../../utils/api/contract";
-import type { ContactSummary } from "../../utils/api/types";
 import { ChipAvatar, ChipInitials } from "../../components/Workspace/ChipFace";
 import { HoverCard } from "../../components/Workspace/HoverCard";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
@@ -14,6 +13,7 @@ import { useSession } from "../../utils/session";
 import { shortDate } from "../../utils/dates";
 import type { TeamNames } from "./meritJournalView";
 import {
+  type MeritContact,
   activeFilters,
   applyFilters,
   buildRows,
@@ -418,7 +418,7 @@ export function MeritRecordList({
   /** The season's merit contributions: each recipient's KKR. Only a reader of KKR has them. */
   contributions?: Contribution[];
   showKkr: boolean;
-  contacts?: ContactSummary[];
+  contacts?: MeritContact[];
   names?: TeamNames;
   /** The record's description, history and correction under its recipients in the window. */
   details: (merit: Merit) => ReactNode;
