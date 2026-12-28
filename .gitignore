@@ -55,3 +55,6 @@ playwright-report
 
 # Server-local nginx blocks (routes of other services, may hold private paths)
 /nginx-extra/
+
+# Local chat avatar drafts
+/design/chat-avatar/
