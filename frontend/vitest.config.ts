@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 export default defineConfig({
+  envDir: process.env.PROFKOM_CHECK_DIR,
   test: {
     setupFiles: ['./src/utils/api/tests/setupTests.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/*.integration.test.{ts,tsx}', 'e2e/**'],

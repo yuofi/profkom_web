@@ -13,7 +13,7 @@ const config = mergeConfig(base, defineConfig({
     exclude: ["**/node_modules/**", "**/dist/**"],
     globalSetup: ["./src/test/integrationGlobalSetup.ts"],
     env: { VITE_TEST_BEARER: "true", VITE_BACKEND_URL: origin, VITE_ENVIRONMENT: "development" },
-    environmentOptions: { jsdom: { url: "http://localhost:15173" } },
+    environmentOptions: { jsdom: { url: process.env.PROFKOM_CHECK_DIR ? process.env.VITE_REDIRECT_URL : "http://localhost:15173" } },
     fileParallelism: false,
     testTimeout: 30000,
   },
