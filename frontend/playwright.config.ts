@@ -7,6 +7,7 @@ const port = Number(process.env.PROFKOM_E2E_PORT ?? 49180);
 if (port === 15173) throw Error("Port 15173 belongs to the developer stand; pick another free port");
 export default defineConfig({
   testDir: "e2e",
+  ...(process.env.PROFKOM_CHECK_DIR ? { outputDir: `${process.env.PROFKOM_CHECK_DIR}/browser` } : {}),
   workers: 1,
   use: {
     baseURL: `http://127.0.0.1:${port}`,

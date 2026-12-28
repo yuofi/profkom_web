@@ -1,59 +1,79 @@
-# Сайт профкома ВМК (profkom_web)
+# Сайт Профкома ВМК (profkom_web)
 
 **[Документация и навигация](docs/README.md)** ·
-[Архитектура и требования](docs/architecture/README.md) · [Руководства по сайту](docs/user-guides/README.md) ·
-[Правила работы](AGENTS.md)
+[Предметная область](docs/architecture/domain.md) · [Архитектура](docs/architecture/README.md) ·
+[Руководства по сайту](docs/user-guides/README.md) · [Правила работы](AGENTS.md)
 
-Текущие тематические контракты собраны в [backend/docs](backend/docs/README.md).
-Датированные планы, решения и отчёты доступны через [указатель](docs/README.md).
+Рабочее пространство Профкома ВМК объединяет регистрации и заявки, блоки,
+мероприятия, сезоны, трекер, отчёты, ККР, материалы, гайды и ПГАС.
+Основной API находится под `/api`. У HereBot свой [контракт](backend/docs/BOT_API.md)
+под `/api/bot/v1`.
 
-Рабочее пространство профкома: аккаунты и заявки, блоки и составы, сезоны, мероприятия и подмероприятия, задачи и проверка результатов, отчёты, сводная и баллы, материалы и гайды, ПГАС. Версия API — 1.3.
-
-| Папка | Что внутри |
+| Часть проекта | Где начать |
 | --- | --- |
-| `backend/` | FastAPI, SQLAlchemy 2, SQLite. Описание — [backend/README.md](backend/README.md), проверки — [backend/TESTING.md](backend/TESTING.md) |
-| `frontend/` | React 19, TypeScript, Vite. Описание — [frontend/README.md](frontend/README.md) |
-| `docker-compose.yml` | Два контейнера: `backend` (uvicorn, база в `./data`) и `frontend` (nginx со сборкой, TLS и прокси `/api/`) |
-| [DEPLOY.md](DEPLOY.md) | Поставка, сохранность данных, проверки и откат |
-| [docs/architecture/](docs/architecture/README.md) | Действующие требования и архитектура. [Исходное задание v1.3](docs/archive/specifications/ARCHITECTURE_V13.md) |
-| [AGENTS.md](AGENTS.md) | Правила работы с проектом |
+| FastAPI, SQLAlchemy 2 и SQLite | [Backend](backend/README.md) · [Контракты](backend/docs/README.md) |
+| React 19, TypeScript и Vite | [Frontend](frontend/README.md) · [Документация клиента](frontend/docs/README.md) |
+| Права и операции с объектами | [Роли и доступ](docs/architecture/access.md) · [Браузерные сессии](docs/architecture/system.md#браузерные-сессии) |
+| Проверки и поставка | [Тестирование](backend/TESTING.md) · [Выкладка и откат](DEPLOY.md) |
+| Прежние задания и отчёты | [Архив](docs/archive/README.md) · [Исходное задание v1.3](docs/archive/specifications/ARCHITECTURE_V13.md) |
 
 ## Локальный запуск
 
-Если в рабочем дереве настроена локальная среда, см. `.local/README.md` и
-`.local/bin/profkom`. В свежем клоне используйте Python 3.12 и Node 24
-и установите зависимости в окружение проекта.
+Для чистого клона нужны Python 3.12 и Node 24. Команды ниже выполняются
+из корня проекта. Сначала установите зависимости.
 
 ```sh
-cd backend
-python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env        # DATABASE_PATH — отдельный файл для разработки
-.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000
+(cd backend && python3.12 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt)
+(cd frontend && npm ci)
+```
+
+**Посмотреть интерфейс на демонстрационных данных** можно без сервера API.
+
+```sh
+(cd frontend && VITE_ENVIRONMENT=development VITE_APP_ID=0 VITE_REDIRECT_URL=http://127.0.0.1:5173 VITE_DEMO_MODE=true npm run dev -- --host 127.0.0.1 --port 5173 --strictPort)
+```
+
+**Проверить клиент с обработчиками API** можно на одноразовой SQLite.
+Запустите две команды в разных терминалах из корня проекта. Выберите
+свободные порты и используйте один и тот же адрес браузера в обеих командах.
+Для входа по паролю используйте данные синтетической учётной записи из
+[тестового сервера](backend/tests/live_api.py). Внешние провайдеры не нужны.
+
+```sh
+(cd backend && BROWSER_AUTH_ORIGIN=http://127.0.0.1:5173 .venv/bin/python tests/live_api.py --port 18080 --frontend-origin http://127.0.0.1:5173)
 ```
 
 ```sh
-cd frontend
-npm ci
-cp .env.example .env        # VITE_DEMO_MODE=false — работать с локальным API, а не с демо-данными
-npm run dev
+(cd frontend && VITE_ENVIRONMENT=development VITE_APP_ID=0 VITE_REDIRECT_URL=http://127.0.0.1:5173 VITE_BACKEND_URL=http://127.0.0.1:18080 VITE_DEMO_MODE=false npm run dev -- --host 127.0.0.1 --port 5173 --strictPort)
 ```
 
-Пустая база создаёт первого председателя из `ADMIN_NAME` и `ADMIN_PASSWORD` (пароль не короче 12 символов). В базе с аккаунтами председатель назначается только картой миграции по ID — см. [backend/docs/MIGRATION_V13.md](backend/docs/MIGRATION_V13.md).
+После проверки остановите оба процесса. Для отдельной установки с постоянной
+базой см. [подготовку backend](backend/README.md).
+В контейнере начального председателя создаёт скрипт перед запуском API.
+В базе с существующими аккаунтами предусмотрена [миграция по ID](backend/docs/MIGRATION_V13.md).
 
 ## Проверки
 
+Для воспроизводимого запуска из корня используйте [общий CLI](tools/README.md).
+Команда `python3 tools/profkom.py doctor` проверяет доступность инструментов.
+Для ссылок и инструкций достаточно `python3 tools/profkom.py check docs`.
+
 ```sh
-cd backend && .venv/bin/python -m pytest          # весь backend
-cd frontend && npm run lint && npm run build && npm test -- --run
+(cd backend && .venv/bin/python -m pytest tests -q)
+(cd frontend && npm run lint && npm run build && npm test -- --run)
 ```
 
-Integration и браузерные проверки frontend идут только против одноразового API из `backend/tests/live_api.py` — порядок в [backend/TESTING.md](backend/TESTING.md). Настоящие VK и S3 в тестах не вызываются.
+[HTTP-интеграция](backend/TESTING.md#http-integration) и
+[браузерные проверки](backend/TESTING.md#browser-verification) запускаются отдельно.
+Для каждого набора нужен свой временный сервер с синтетическими данными.
+Локальные помощники из `.local/` не требуются для запуска из чистого клона.
 
 ## Production
 
-- В production используется серверная браузерная сессия с защищённой cookie.
-  Для входа через VK нужны согласованные `VK_CLIENT_ID` и `VITE_APP_ID`,
-  зарегистрированный адрес возврата и фактический origin сайта. См.
-  [настройку браузерного входа](docs/operations/BROWSER_SESSION_RELEASE.md).
-- Файлы отдаются через `GET /api/files/{id}/content`: backend проверяет права, nginx забирает байты из хранилища по внутреннему `/_storage`. Ссылки на хранилище до браузера не доходят.
-- Порт backend открыт только на 127.0.0.1, снаружи сайт доступен через nginx.
+[Compose](docker-compose.yml) определяет backend с томом `./data` и frontend
+с nginx, TLS и прокси `/api/`. Порт backend привязан к loopback.
+Для браузерного входа используются серверные сессии. Перед изменением входа
+сверьте [протокол, origin и настройки VK ID](docs/operations/BROWSER_SESSION_RELEASE.md).
+Для выдачи файлов backend проверяет права, а nginx
+получает байты через внутренний `/_storage`. Действующая конфигурация
+конкретного стенда проверяется по [регламенту поставки](DEPLOY.md).

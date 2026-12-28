@@ -4,15 +4,19 @@ import svgr from "vite-plugin-svgr";
 import { visualizer } from "rollup-plugin-visualizer";
 import { precompress, preloadFonts, smallTeamLogos } from "./scripts/buildAssets";
 
+// tools/profkom.py gives the build and its preview the same private directory.
+const checkDir = process.env.PROFKOM_CHECK_DIR;
+
 // https://vite.dev/config/
 export default defineConfig({
+  envDir: checkDir,
   // Only public browser settings. Vite's local proxy reads its URL on the server.
   envPrefix: [
     "VITE_ENVIRONMENT", "VITE_APP_ID", "VITE_REDIRECT_URL", "VITE_RELEASE_SHA",
     "VITE_DEMO_MODE", "VITE_DEMO_ROLE", "VITE_ACHIEVEMENT_PILOT", "VITE_WINTER_THEME",
   ],
   plugins: [
-    react(), svgr(), smallTeamLogos(), preloadFonts(), visualizer({ open: false }), precompress(),
+    react(), svgr(), smallTeamLogos(), preloadFonts(), !checkDir && visualizer({ open: false }), precompress(),
     {
       name: "profkom:local-api",
       apply: "serve",
@@ -31,6 +35,7 @@ export default defineConfig({
     },
   },
   build: {
+    ...(checkDir ? { outDir: `${checkDir}/dist` } : {}),
     cssMinify: "lightningcss",
     rollupOptions: {
       input: ["index.html", "training.html"],
