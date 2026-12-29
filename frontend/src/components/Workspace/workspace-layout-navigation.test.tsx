@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import { installMockTransport } from "../../mocks/transport";
 import { mountWorkspace, settle } from "../../test/workspace";
+import * as prefetch from "../../utils/routePrefetch";
 import { WorkspaceLayout } from "./WorkspaceLayout";
 import { SectionHomeLink } from "./SectionHomeLink";
 import { supportApi } from "../../utils/api/support.api";
@@ -56,4 +57,39 @@ it("the menu names the user surname first, like the rest of the site (PE-26)", a
   page = await mountWorkspace(<UserContext.Provider value={mock.state.profile}><Routes><Route element={<WorkspaceLayout />}><Route path="/" element={<p>Главная страница</p>} /></Route></Routes></UserContext.Provider>);
   await settle(); await settle();
   expect(page.container.querySelector('aside > div[class*="profile"] a')?.textContent).toBe(`${surname} ${name}`);
+});
+
+it("waits for a visible tab and cancels queued imports on hide and unmount", async () => {
+  mock = installMockTransport("chair", { delay: 0 });
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const load = vi.spyOn(prefetch, "preloadRouteCode").mockImplementation(() => {});
+  const idle = vi.fn(() => 42);
+  const cancel = vi.fn();
+  vi.stubGlobal("requestIdleCallback", idle);
+  vi.stubGlobal("cancelIdleCallback", cancel);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const visibility = (value: boolean) => {
+    hidden.mockReturnValue(!value);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  try {
+    page = await mountWorkspace(<WorkspaceLayout><p>Раздел</p></WorkspaceLayout>);
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(idle).not.toHaveBeenCalled();
+    visibility(true);
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(idle).toHaveBeenCalledTimes(1);
+    visibility(false);
+    expect(cancel).toHaveBeenCalledWith(42);
+    visibility(true);
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(idle).toHaveBeenCalledTimes(2);
+    await page.cleanup();
+    page = undefined;
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(load).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });

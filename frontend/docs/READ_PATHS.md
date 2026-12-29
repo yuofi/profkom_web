@@ -13,6 +13,10 @@ Suspense boundaries. Keep public/auth-only modules out of the protected entry
 graph when a protected page does not use them.
 
 [Startup](../src/main.tsx) can preload route **code** alongside `GET /session`.
+[Menu code preloading](../src/components/Workspace/WorkspaceLayout.tsx)
+starts after 2.5 seconds in a visible tab. Hiding the tab cancels the pending
+timer and idle callback. Returning starts the delay again if the imports
+have not started. Explicit navigation continues to preload the selected route.
 Workspace **data** waits for [isWorkingSession](../src/utils/session.ts).
 This requires an active account, approved registration, no forced password
 change and no blocking bot link step. The own profile and independent page

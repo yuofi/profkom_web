@@ -60,10 +60,32 @@ function useIdleSectionCode(paths: string[]) {
   useEffect(() => {
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string; type?: string } }).connection;
     if (connection?.saveData || /[23]g/.test(connection?.effectiveType ?? "") || connection?.type === "cellular") return;
-    const load = () => key.split(" ").forEach(preloadRouteCode);
-    const idle = window.requestIdleCallback;
-    const timer = setTimeout(() => idle ? idle(load, { timeout: 5000 }) : load(), 2500);
-    return () => clearTimeout(timer);
+    let timer: number | undefined;
+    let idle: number | undefined;
+    const cancel = () => {
+      window.clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback?.(idle);
+      idle = undefined;
+    };
+    const load = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", schedule);
+      key.split(" ").forEach(preloadRouteCode);
+    };
+    function schedule() {
+      cancel();
+      if (document.hidden) return;
+      timer = window.setTimeout(() => {
+        if (window.requestIdleCallback) idle = window.requestIdleCallback(load, { timeout: 5000 });
+        else load();
+      }, 2500);
+    }
+    document.addEventListener("visibilitychange", schedule);
+    schedule();
+    return () => {
+      cancel();
+      document.removeEventListener("visibilitychange", schedule);
+    };
   }, [key]);
 }
 /** The mobile menu closes on Escape and on a tap outside it, the bell included (GL-19). */
