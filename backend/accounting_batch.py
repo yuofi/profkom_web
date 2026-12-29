@@ -3,6 +3,7 @@ from dataclasses import asdict, dataclass
 import json
 import math
 from typing import Literal
+from sqlalchemy.orm import joinedload
 from fastapi import Depends
 from pydantic import BaseModel, Field, StrictFloat, StrictInt
 from validation import Command, assessment, hours as validate_hours, planned_start, task_time
@@ -12,7 +13,7 @@ from models import User
 from database import (
     AssignmentORM, ContributionORM, KKR_CRITERIA, SeasonORM, TaskORM,
     TaskTrackerORM, UserORM, _recalculate_assignment_contribution,
-    _user_to_ref_dc, calculate_kkr_score, criteria_flags, db, kkr_day, kkr_lateness,
+    _user_ref_with_avatar, calculate_kkr_score, criteria_flags, db, kkr_day, kkr_lateness,
 )
 from registration import audit, now
 import access
@@ -80,18 +81,30 @@ def projection(task_id, uid):
         if editable and _can_correct(uid, task, meta, season):
             capabilities.append('edit_assessment_completion')
         current={row.assignment_id for row in participants(session,task_id)}
-        assignments = session.query(AssignmentORM).filter_by(task_id=task_id).order_by(
-            AssignmentORM.created_at, AssignmentORM.assignment_id).all()
+        from directory import avatar_urls
+
+        pairs = (
+            session.query(AssignmentORM, UserORM)
+            .outerjoin(UserORM, UserORM.user_id == AssignmentORM.assignee_user_id)
+            .options(joinedload(UserORM.contact))
+            .filter(AssignmentORM.task_id == task_id)
+            .order_by(AssignmentORM.created_at, AssignmentORM.assignment_id)
+            .all()
+        )
+        avatars = avatar_urls(session, (
+            user for _, user in pairs
+            if user and user.account_state != "purged" and not user.is_service
+        ))
         contributions = session.query(ContributionORM).filter(
-            ContributionORM.assignment_id.in_([row.assignment_id for row in assignments]),
+            ContributionORM.assignment_id.in_([row.assignment_id for row, _ in pairs]),
             ContributionORM.season_id == season.season_id,
             ContributionORM.score.is_not(None),
         )
         scores = {entry.assignment_id: weighted_score(session, entry.season_id, entry.source_kind,
                                                       entry.source_id, entry.score) for entry in contributions}
         rows=[]
-        for row in assignments:
-            ref=_user_to_ref_dc(session.get(UserORM,row.assignee_user_id))
+        for row, user in pairs:
+            ref = _user_ref_with_avatar(user, avatars.get(row.assignee_user_id))
             score = scores.get(row.assignment_id) if row.status != 'cancelled' else None
             rows.append(dict(assignment_id=row.assignment_id,assignee=asdict(ref),hours=row.hours,evaluation=row.evaluation,
                 excluded=row.status=='cancelled',effective_completed_at=row.effective_completed_at,revision=row.inputs_revision,

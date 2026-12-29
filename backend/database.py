@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+# Keep existing imports from database working for migration and reporting scripts.
+from kkr_scoring import (
+    KKR_CRITERIA, KKR_CRITERIA_TABLE, KKR_FACTORS, NO_CRITERIA_JSON,
+    calculate_kkr_score, criteria_flags, kkr_day, kkr_lateness,
+)
+from xlsx_writer import generate_xlsx
 from errors import Conflict, Forbidden, InvalidInput, NotFound, revision_conflict, season_closed
 import atexit
 import os
@@ -106,36 +112,6 @@ def _sqlite_journal(dbapi_connection, _record):
 # copies -wal into the file and removes -wal/-shm. Without it the interpreter exits with pooled
 # connections open and SQLite keeps -wal for the next start. The server: main.py, on shutdown.
 atexit.register(engine.dispose)
-
-
-# The five KKR criteria documented in docs/architecture/kkr.md:
-# key, label and multiplier, in the table's order and wording. The formula, the stored defaults, the
-# readers, the export and history read this table; the frontend names them the same
-# (frontend/src/utils/kkrCriteria.ts). A key the table does not name is ignored, so a stored record
-# with one scores as if it were absent.
-KKR_CRITERIA_TABLE = (
-    ("unique", "Задача уникальная", 1.2),
-    ("in_person", "Требует очного присутствия", 1.2),
-    ("creative", "Задача требует творческого подхода", 1.3),
-    ("external_communication", "Требует общения с администрацией или людьми вне вуза", 1.1),
-    ("fixed_time", "Выполняется в определённое время", 1.1),
-)
-KKR_CRITERIA = {key: label for key, label, _ in KKR_CRITERIA_TABLE}
-KKR_FACTORS = {key: factor for key, _, factor in KKR_CRITERIA_TABLE}
-NO_CRITERIA_JSON = json.dumps(dict.fromkeys(KKR_CRITERIA, False), separators=(",", ":"))
-
-
-def criteria_flags(stored) -> dict:
-    """Every criterion as a boolean, in table order, from stored criteria JSON or a dict.
-    A key the record lacks is False; an unknown key or unreadable JSON is ignored."""
-    if stored is None or isinstance(stored, str):
-        try:
-            stored = json.loads(stored or "{}")
-        except ValueError:
-            stored = {}
-    if not isinstance(stored, dict):
-        stored = {}
-    return {key: bool(stored.get(key, False)) for key in KKR_CRITERIA}
 
 
 Base = declarative_base()
@@ -1074,73 +1050,6 @@ def moscow_year(timestamp: str) -> int:
     return moment.astimezone(timezone(timedelta(hours=3))).year
 
 
-def kkr_day(value: str):
-    moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone(timedelta(hours=3))).date()
-
-
-def kkr_lateness(deadline_day, completed, rules):
-    """Calendar days overdue and the same factor used by the accounting editor."""
-    days = 0
-    if deadline_day and completed:
-        try:
-            days = max(0, (kkr_day(completed) - deadline_day).days)
-        except (ValueError, OverflowError, AttributeError):
-            pass  # Preserve the legacy fallback for unreadable completion dates.
-    return days, max(0.0, 1.0 - days / (rules or {}).get("late_days", 3.0))
-
-
-def calculate_kkr_score(
-    assigned_at_str: str,
-    deadline_at_str: str,
-    criteria_dict: dict,
-    hours: Optional[float],
-    evaluation: Optional[float],
-    effective_completed_at_str: Optional[str] = None,
-    *,
-    rules: Optional[dict] = None,
-) -> Optional[float]:
-    if evaluation is None or hours is None:
-        return None
-    if evaluation == 0 or evaluation == 0.0:
-        return 0.0
-
-    rules = rules or {}
-    deadline_at = None
-    if deadline_at_str:
-        try:
-            assigned_at = kkr_day(assigned_at_str)
-            deadline_at = kkr_day(deadline_at_str)
-        except Exception:
-            return 0.0
-        available_days = max(1, (deadline_at - assigned_at).days + 1)
-        # The automatic urgency premium of a short deadline. It is the only urgency in the score
-        # (owner, 2026-11-08): no criterion adds to it.
-        weight = float(hours) * (1.0 + rules.get("urgency_bonus", 1.0) / math.sqrt(available_days))
-    else:
-        # An absent deadline has neither urgency premium nor lateness penalty.
-        weight = float(hours)
-
-    # Only the criteria of KKR_CRITERIA_TABLE multiply; a key the record lacks or the table does not
-    # name multiplies by nothing.
-    criteria_factor = 1.0
-    factors = rules.get("criteria_factors", KKR_FACTORS)
-    for k in KKR_FACTORS:
-        if criteria_dict.get(k):
-            criteria_factor *= factors[k]
-
-    if evaluation == -1 or evaluation == -1.0:
-        return -criteria_factor * weight
-
-    # Positive evaluation (1 or 1.5)
-    _, deadline_factor = kkr_lateness(deadline_at, effective_completed_at_str, rules)
-    multiplier = rules.get("high_evaluation_factor", 1.5) if evaluation == 1.5 else float(evaluation)
-    score = deadline_factor * criteria_factor * multiplier * weight
-    return score
-
-
 # Values of the export in Russian, as the screens name them (2.13); an unknown value stays as is.
 XLSX_CATEGORIES = {"junior": "Джуниор", "activist": "Активист"}
 XLSX_DECISIONS = {"golden_red_bull": "Золотой Red Bull", "kick_warning": "Предупреждение о кике", "kick": "Кик", "nice": "Найс"}
@@ -1258,83 +1167,6 @@ def generate_summary_xlsx(summary: SeasonSummaryDC, contributions: list[Calculat
         ])
 
     return generate_xlsx({"Сводная": summary_rows, "Начисления": contrib_rows})
-
-
-def generate_xlsx(sheets: dict[str, list], *, widths=None) -> bytes:
-    """Trusted sheet titles. All strings are inline text, never formulas."""
-    import zipfile, io, xml.sax.saxutils
-
-    def _col_letter(idx: int) -> str:
-        res = ""
-        while idx > 0:
-            idx, rem = divmod(idx - 1, 26)
-            res = chr(ord("A") + rem) + res
-        return res
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        content_types = [
-            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
-            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
-            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
-            '<Default Extension="xml" ContentType="application/xml"/>',
-            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
-        ]
-        for i in range(1, len(sheets) + 1):
-            content_types.append(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
-        content_types.append("</Types>")
-        z.writestr("[Content_Types].xml", "".join(content_types))
-
-        z.writestr(
-            "_rels/.rels",
-            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
-            'Target="xl/workbook.xml"/></Relationships>',
-        )
-
-        wb_rels = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">']
-        for i in range(1, len(sheets) + 1):
-            wb_rels.append(f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>')
-        wb_rels.append("</Relationships>")
-        z.writestr("xl/_rels/workbook.xml.rels", "".join(wb_rels))
-
-        wb = [
-            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
-            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
-        ]
-        for i, name in enumerate(sheets.keys(), start=1):
-            wb.append(f'<sheet name="{xml.sax.saxutils.escape(name)}" sheetId="{i}" r:id="rId{i}"/>')
-        wb.append("</sheets></workbook>")
-        z.writestr("xl/workbook.xml", "".join(wb))
-
-        for i, rows in enumerate(sheets.values(), start=1):
-            s = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">']
-            if widths:
-                s.append("<cols>")
-                for index, width in enumerate(widths, start=1):
-                    s.append(f'<col min="{index}" max="{index}" width="{width}" customWidth="1"/>')
-                s.append("</cols>")
-            s.append("<sheetData>")
-            for r_idx, row in enumerate(rows, start=1):
-                s.append(f'<row r="{r_idx}">')
-                for c_idx, val in enumerate(row, start=1):
-                    ref = f"{_col_letter(c_idx)}{r_idx}"
-                    if isinstance(val, (int, float)):
-                        s.append(f'<c r="{ref}"><v>{val}</v></c>')
-                    else:
-                        safe = "".join(character for character in str(val)
-                            if ord(character) in (9, 10, 13) or 0x20 <= ord(character) <= 0xD7FF
-                            or 0xE000 <= ord(character) <= 0xFFFD or 0x10000 <= ord(character) <= 0x10FFFF)
-                        esc = xml.sax.saxutils.escape(safe)
-                        s.append(f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{esc}</t></is></c>')
-                s.append("</row>")
-            s.append("</sheetData></worksheet>")
-            z.writestr(f"xl/worksheets/sheet{i}.xml", "".join(s))
-
-    return buf.getvalue()
-
-
 
 
 def _ensure_nullable_bonus_recipient():
@@ -5876,7 +5708,6 @@ class Database:
         historical_entry: bool = False,
     ) -> TaskPublicDC:
         with self._session() as session:
-            from tracker_status import BACKLOG
             planning = planning or {}
             from task_queues import default_queue,can_read,validate_parent
             queue=session.get(TaskQueueORM,queue_id) if queue_id else None
@@ -5934,36 +5765,17 @@ class Database:
             if queue.scope_kind!=scope_kind or queue.scope_id!=scope_id:raise InvalidInput("Queue scope mismatch")
             validate_parent(session,None,season_id,parent_task_id,created_by_user_id)
 
-            from validation import task_time, hours as check_hours
-            from task_seasons import period
-            from participation import dt
+            from validation import hours as check_hours
+            from task_seasons import creation_dates
             import access
 
             current = datetime.now(timezone.utc)
             now_str = current.isoformat()
-            deadline_at = task_time(deadline_at, all_day=deadline_all_day, end=True)
-            if planning.get("task_type") == BACKLOG and (
-                assignees or deadline_at is not None or deadline_all_day or
-                historical_entry or any((criteria_dict or {}).values())
-            ):
-                raise InvalidInput("Backlogs do not have assignees, deadlines or accounting inputs", "backlog_work_fields")
-            assigned_at = now_str
-            validation_start = assigned_at
-            if historical_entry:
-                from task_queues import can_record_historical_task
-                if not can_record_historical_task(created_by_user_id, scope_kind, scope_id, season, current):
-                    raise Forbidden("Recording past tasks is unavailable", "task_backdating_disabled")
-                dates = planning or {}
-                start = task_time(dates.get("starts_at"), all_day=bool(dates.get("starts_all_day")))
-                if not start or not deadline_at or dt(deadline_at) >= current or dt(start) > dt(deadline_at):
-                    raise InvalidInput("Past work requires a start and a past deadline on or after it", "invalid_historical_dates")
-                if season is not None and dt(deadline_at) < dt(season.starts_at):
-                    raise InvalidInput("Past deadline must fall within the selected season", "invalid_historical_dates")
-                if season is not None and dt(start) < dt(season.starts_at):
-                    raise InvalidInput("Past assignment must fall within the selected season", "invalid_historical_dates")
-                assigned_at = validation_start = start
-            if deadline_at is not None:
-                period(validation_start, deadline_at, season, start="assigned_at" if historical_entry else None)
+            assigned_at, deadline_at = creation_dates(
+                current, season, deadline_at, deadline_all_day, planning,
+                historical_entry=historical_entry, created_by_user_id=created_by_user_id,
+                scope_kind=scope_kind, scope_id=scope_id, assignees=assignees, criteria_dict=criteria_dict,
+            )
             if len({a.get("user_id") for a in assignees})!=len(assignees):raise InvalidInput("Duplicate assignees", "duplicate_users")
             for item in assignees:check_hours(item.get("hours",0))
             can_set_inputs=scope_kind!="queue" and access.allowed(created_by_user_id,"task.inputs.edit",scope_kind,scope_id,state=season.state if season else None)

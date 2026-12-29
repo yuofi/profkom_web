@@ -318,7 +318,7 @@
 | Область | Реализация и проверки |
 | --- | --- |
 | Оценка и даты | [Пакет оценки](../../backend/accounting_batch.py), [повторное закрытие](../../backend/tests/test_task_completion.py), [права, исключения и контроль](../../backend/tests/test_kkr_iteration.py) |
-| Формула и коэффициенты | [Расчёт](../../backend/database.py), [критерии](../../backend/tests/test_kkr_criteria.py), [сроки и формула сезона](../../backend/tests/test_task_dates_and_formula.py) |
+| Формула и коэффициенты | [Расчёт](../../backend/kkr_scoring.py), [критерии](../../backend/tests/test_kkr_criteria.py), [сроки и формула сезона](../../backend/tests/test_task_dates_and_formula.py) |
 | Разовая помощь | [Правила заслуг](../../backend/merit_rules.py), [проверки дат и переносов](../../backend/tests/test_merit_dates.py), [журнал](../../backend/tests/test_merit_journal.py), [шаблоны](../../backend/tests/test_kkr_template_owner_edits.py) |
 | Команды и руководство | [Блок](../../backend/tests/test_block_kkr.py), [мероприятие](../../backend/tests/test_event_kkr.py), [бонусы](../../backend/leadership_bonuses.py) |
 | Сводная и аналитика | [Отметки](../../backend/tests/test_season_marks.py), [выгрузка](../../backend/tests/test_v13_workspace_export.py), [динамика](../../backend/tests/test_season_analytics.py), [определения метрик](../../backend/docs/SEASON_ANALYTICS.md) |

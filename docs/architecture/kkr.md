@@ -38,7 +38,7 @@
 ## Формула и коэффициенты
 
 [Правила сезона](../../backend/season_formula.py) передаются в
-`calculate_kkr_score` из [database.py](../../backend/database.py).
+`calculate_kkr_score` из [kkr_scoring.py](../../backend/kkr_scoring.py).
 При их изменении пересчитываются исходные начисления. При переносе работы
 без смены очереди `reprice_moved_work` применяет тот же расчёт только к
 перенесённым записям. Баллы и версия формулы меняются до обновления обеих

@@ -993,3 +993,35 @@ def test_archived_block_summons_chair_and_deputies_without_active_hr_master(
         session.commit()
     notices = client.get("/api/notifications", headers=group["chair"].headers).json()["items"]
     assert all(n["target"] is None for n in notices if n["kind"] == "task_kkr_summon")
+
+
+def test_accounting_batch_query_count_is_independent_of_team_size(client, work, make_user):
+    from sqlalchemy import event
+    from database import engine
+
+    def read(task):
+        close_task(task)
+        statements = []
+
+        def capture(conn, cursor, statement, params, context, many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            result = batch(client, task, work["master"])
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        assert {r["assignee"]["user_id"] for r in result["assignments"]} == {
+            r["assignee"]["user_id"] for r in task["assignments"]
+        }
+        return len(statements)
+
+    single = read(work["task"])
+    users = [make_user().user_id for _ in range(6)]
+    admit_to_block(work["block"]["block_id"], *users)
+    command = dict(work["payload"], assignees=[dict(user_id=uid, hours=2) for uid in users])
+    response = client.post("/api/tasks", headers=work["master"].headers, json=command)
+    assert response.status_code == 200, response.text
+    team = read(response.json())
+    assert team <= single + 1, (single, team)

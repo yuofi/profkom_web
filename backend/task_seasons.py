@@ -69,6 +69,37 @@ def period(assigned, deadline, season, *, start="assigned_at", start_moved=False
                        deadline_at="out_of_range", earliest=dt(assigned).isoformat())
 
 
+def creation_dates(current, season, deadline_at, deadline_all_day, planning, *,
+                   historical_entry, created_by_user_id, scope_kind, scope_id, assignees, criteria_dict):
+    """Normalize a new task's time window before writing any assignments."""
+    from participation import dt
+    from tracker_status import BACKLOG
+    from validation import task_time
+
+    deadline_at = task_time(deadline_at, all_day=deadline_all_day, end=True)
+    if planning.get("task_type") == BACKLOG and (
+        assignees or deadline_at is not None or deadline_all_day or
+        historical_entry or any((criteria_dict or {}).values())
+    ):
+        raise InvalidInput("Backlogs do not have assignees, deadlines or accounting inputs", "backlog_work_fields")
+    assigned_at = current.isoformat()
+    if historical_entry:
+        from task_queues import can_record_historical_task
+        if not can_record_historical_task(created_by_user_id, scope_kind, scope_id, season, current):
+            raise Forbidden("Recording past tasks is unavailable", "task_backdating_disabled")
+        start = task_time(planning.get("starts_at"), all_day=bool(planning.get("starts_all_day")))
+        if not start or not deadline_at or dt(deadline_at) >= current or dt(start) > dt(deadline_at):
+            raise InvalidInput("Past work requires a start and a past deadline on or after it", "invalid_historical_dates")
+        if season is not None and dt(deadline_at) < dt(season.starts_at):
+            raise InvalidInput("Past deadline must fall within the selected season", "invalid_historical_dates")
+        if season is not None and dt(start) < dt(season.starts_at):
+            raise InvalidInput("Past assignment must fall within the selected season", "invalid_historical_dates")
+        assigned_at = start
+    if deadline_at is not None:
+        period(assigned_at, deadline_at, season, start="assigned_at" if historical_entry else None)
+    return assigned_at, deadline_at
+
+
 def validate_season_dates(task, meta, season):
     if task.deadline_at:
         from participation import dt

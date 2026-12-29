@@ -41,6 +41,9 @@ python3.12 -m venv .venv
 | Изменить сезон, отчёты или итоговую оценку | [Мероприятия](docs/EVENTS.md), [запись ККР](docs/KKR_ACCOUNTING.md), [аналитика](docs/SEASON_ANALYTICS.md) |
 | Проверить выдачу файла или публикацию материала | [Файлы](docs/FILES.md), [материалы](docs/MATERIALS.md), [компилятор вставок](docs/GUIDE_EMBEDS.md) |
 | Разобрать личную доставку или отправку в беседу | [HereBot](docs/BOT_API.md), [объявления](docs/TASK_CHAT_ANNOUNCEMENTS.md) |
+| Проверить даты создания задачи и начисление ККР | [Периоды задач](task_seasons.py), [формула без доступа к БД](kkr_scoring.py), [пакет исполнителей](accounting_batch.py) |
+| Проверить получение и прочтение уведомлений | [Маршруты уведомлений](notification_routes.py), [выдача списка](workspace.py) |
+| Изменить запись ячеек отчётов и контактов | [Общая запись XLSX](xlsx_writer.py) |
 | Поменять формат данных | [database.py](database.py), [domain_models.py](domain_models.py), [models.py](models.py), [миграция](docs/MIGRATION_V13.md) |
 
 На FastAPI доступны `/openapi.json` и `/docs`. Для проверки реальных полей
