@@ -14,6 +14,7 @@ test("snow stays visible past the header and respects reduced motion", async ({ 
     headers: { "X-Session-Context": "synthetic" },
   }));
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.clock.install({ time: new Date("2026-12-01T10:00:00Z") });
   await page.goto("/blocks");
   const menu = page.locator("aside summary");
   const choice = page.getByRole("group", { name: "Зимнее оформление" });
@@ -54,6 +55,7 @@ test("snow stays visible past the header and respects reduced motion", async ({ 
   await page.locator("main").evaluate(el => { el.style.minHeight = "300vh"; });
   await page.evaluate(() => window.scrollTo(0, 1.6 * innerHeight));
   await expect.poll(snow).toEqual([true]);
+  await page.clock.pauseAt(new Date("2026-12-01T10:01:00Z"));
   // Compare a blank patch of the actual page. A running but obscured layer
   // or a missing texture must fail this check, even if the CSS animates.
   const viewport = page.viewportSize()!;
@@ -69,15 +71,33 @@ test("snow stays visible past the header and respects reduced motion", async ({ 
   const first = await frame(0);
   expect((await frame(2000)).equals(first)).toBe(false);
   expect((await frame(0)).equals(first)).toBe(true);
-  await layer.evaluate(el => el.getAnimations({ subtree: true })[0].play());
+  await page.evaluate(() => document.dispatchEvent(new Event("pointermove")));
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect.poll(snow).toEqual([true, true]);
-  // The returning header must share the page's clock instead of drawing in between steps.
+  // The shared clock advances the paused CSS timelines together, including after scrolling.
+  const times = () => page.evaluate(() => document.getAnimations()
+    .filter(a => a instanceof CSSAnimation && /snow/i.test(a.animationName))
+    .map(a => Number(a.currentTime)));
   await expect.poll(() => page.evaluate(() => {
     const layers = document.getAnimations().filter(a => a instanceof CSSAnimation && /snow/i.test(a.animationName));
-    return layers.length === 2 && layers[0].startTime != null && layers[0].startTime === layers[1].startTime &&
-      layers.every(a => a.effect?.getTiming().duration === 12_000);
+    return layers.length === 2 && layers[0].currentTime === layers[1].currentTime &&
+      layers.every(a => a.playState === "paused" && a.effect?.getTiming().duration === 12_000);
   })).toBe(true);
+  const [start] = await times();
+  await page.clock.runFor(1000);
+  expect(await times()).toEqual([start + 1000, start + 1000]);
+  await page.clock.runFor(3000);
+  const [reading] = await times();
+  await page.clock.runFor(1000);
+  expect(await times()).toEqual([reading + 500, reading + 500]);
+  await page.clock.fastForward(20_000);
+  const stopped = await times();
+  await page.clock.runFor(500);
+  expect(await times()).toEqual(stopped);
+  await page.evaluate(() => document.dispatchEvent(new Event("keydown")));
+  await page.clock.runFor(250);
+  expect(await times()).toEqual(stopped.map(t => t + 250));
+  await page.clock.resume();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect.poll(snow).toEqual([]);
   await expect(layer).toBeVisible();

@@ -10,17 +10,14 @@ export function HeaderSnow() {
   useEffect(() => {
     const layer = ref.current;
     if (!enabled || !layer?.parentElement) return;
-    // A header can mount later on route changes or reappear after scrolling.
-    // Align its steps once, without a JS animation loop.
-    const align = () => {
-      const page = layer.closest("[data-winter]")?.querySelector("[data-page-snow]");
-      const start = page?.getAnimations?.({ subtree: true })[0]?.startTime;
-      const animation = layer.getAnimations?.()[0];
-      if (animation && start != null && animation.startTime !== start) animation.startTime = start;
+    const shell = layer.closest("[data-winter]");
+    const update = (running: boolean) => {
+      if (running === layer.hasAttribute("data-running")) return;
+      layer.toggleAttribute("data-running", running);
+      shell?.dispatchEvent(new Event("snowlayerschange"));
     };
-    layer.addEventListener("animationstart", align);
     let visible = true;
-    const sync = () => layer.toggleAttribute("data-running", visible && !document.hidden);
+    const sync = () => update(visible && !document.hidden);
     sync();
     const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
       visible = entries[entries.length - 1].isIntersecting;
@@ -30,10 +27,10 @@ export function HeaderSnow() {
     document.addEventListener("visibilitychange", sync);
     return () => {
       observer?.disconnect();
-      layer.removeEventListener("animationstart", align);
+      update(false);
       document.removeEventListener("visibilitychange", sync);
     };
   }, [enabled]);
 
-  return enabled ? <span ref={ref} className={s.headerSnow} aria-hidden="true" /> : null;
+  return enabled ? <span ref={ref} data-header-snow="" className={s.headerSnow} aria-hidden="true" /> : null;
 }

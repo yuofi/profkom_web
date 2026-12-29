@@ -79,10 +79,12 @@ export function useWinterMode(): "static" | "snow" | undefined {
   return choice === "off" ? undefined : choice === "reduced" ? "static" : choice;
 }
 
+const frameMs = 125;
+const readingMs = 3_000;
 const idleMs = 20_000;
 const activityEvents = ["pointermove", "pointerdown", "keydown", "scroll"] as const;
 
-/** One idle timer for the page and any visible header, independent of React renders. */
+/** One shared clock for the page and visible headers, independent of React renders. */
 export function PageSnow() {
   const choice = useChoice();
   const layer = useRef<HTMLSpanElement>(null);
@@ -92,28 +94,54 @@ export function PageSnow() {
     if (choice !== "snow" || !node || !shell) return;
     let timer: number | undefined;
     let lastActivity = 0;
-    const checkIdle = () => {
-      const remaining = lastActivity + idleMs - performance.now();
-      if (remaining > 0) {
-        timer = window.setTimeout(checkIdle, Math.ceil(remaining));
+    let time = 0;
+    let layers: Animation[] = [];
+
+    // CSS steps alone keep the compositor awake between visible frames.
+    // Rebind only when layers appear or disappear, never on a frame tick.
+    const bindLayers = () => {
+      layers = [];
+      if (document.hidden) return;
+      for (const layer of shell.querySelectorAll("[data-page-snow], [data-header-snow][data-running]")) {
+        for (const animation of layer.getAnimations?.({ subtree: true }) ?? []) {
+          animation.pause();
+          animation.currentTime = time;
+          layers.push(animation);
+        }
+      }
+    };
+    const tick = () => {
+      const elapsed = performance.now() - lastActivity;
+      if (elapsed >= idleMs || document.hidden) {
+        timer = undefined;
+        shell.setAttribute("data-snow-idle", "");
         return;
       }
-      timer = undefined;
-      shell.setAttribute("data-snow-idle", "");
+      // Keep displacement small while reading and never catch up missed frames.
+      time += frameMs;
+      for (const layer of layers) layer.currentTime = time;
+      const delay = elapsed < readingMs ? frameMs : frameMs * 2;
+      timer = window.setTimeout(tick, Math.min(delay, Math.ceil(idleMs - elapsed)));
     };
     const wake = () => {
       if (document.hidden) return;
       lastActivity = performance.now();
       if (timer !== undefined) return;
       shell.removeAttribute("data-snow-idle");
-      timer = window.setTimeout(checkIdle, idleMs);
+      timer = window.setTimeout(tick, frameMs);
     };
     const sync = () => {
       node.toggleAttribute("data-running", !document.hidden);
-      if (!document.hidden) return wake();
+      if (!document.hidden) {
+        bindLayers();
+        wake();
+        return;
+      }
       window.clearTimeout(timer);
       timer = undefined;
+      layers = [];
     };
+    shell.addEventListener("snowlayerschange", bindLayers);
     sync();
     document.addEventListener("visibilitychange", sync);
     for (const event of activityEvents) {
@@ -123,6 +151,7 @@ export function PageSnow() {
       window.clearTimeout(timer);
       for (const event of activityEvents) document.removeEventListener(event, wake, true);
       document.removeEventListener("visibilitychange", sync);
+      shell.removeEventListener("snowlayerschange", bindLayers);
       shell.removeAttribute("data-snow-idle");
       node.removeAttribute("data-running");
     };
