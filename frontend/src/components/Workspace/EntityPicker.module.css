@@ -216,28 +216,6 @@
   opacity: 0.45;
   cursor: default;
 }
-
-.entityChip,
-.plainChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  border-radius: 20px;
-  background: var(--surface-container-high);
-  font-size: 12px;
-  line-height: 1.4;
-  padding: 5px 9px;
-  box-sizing: border-box;
-  overflow-wrap: anywhere;
-}
-.entityChip > span[data-icon] {
-  font-size: 19px;
-  color: var(--primary);
-  flex-shrink: 0;
-}
-.entityChip > span:last-child {
-  min-width: 0;
-}
 .missing {
   padding: 6px 9px;
   font-size: 12px;

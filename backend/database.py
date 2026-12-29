@@ -6315,6 +6315,25 @@ class Database:
             session.commit()
             return _assignment_orm_to_dc(session, a, user_id)
 
+    def _assignment_for_review(
+        self, session, assignment_id, expected_revision, reviewer_user_id,
+        scope_message, closed_message,
+    ):
+        a = session.get(AssignmentORM, assignment_id)
+        if not a:
+            raise NotFound("Assignment not found")
+        task = session.get(TaskORM, a.task_id)
+        if not task:
+            raise NotFound("Task not found")
+        season = session.get(SeasonORM, task.season_id) if task.season_id is not None else None
+        self.require_task_right(
+            reviewer_user_id, "task.review", task, season and season.state,
+            scope_message, closed_message,
+        )
+        if a.revision != expected_revision:
+            raise revision_conflict()
+        return a, task
+
     def accept_assignment(
         self,
         assignment_id: str,
@@ -6324,20 +6343,11 @@ class Database:
         reviewer_user_id: int,
     ) -> AssignmentPublicDC:
         with self._session() as session:
-            a = session.get(AssignmentORM, assignment_id)
-            if not a:
-                raise NotFound("Assignment not found")
-            t = session.get(TaskORM, a.task_id)
-            if not t:
-                raise NotFound("Task not found")
-
-            season = session.get(SeasonORM, t.season_id) if t.season_id is not None else None
-            self.require_task_right(reviewer_user_id, "task.review", t, season and season.state,
-                                    "Forbidden: cannot accept assignment for this scope",
-                                    "Forbidden: only the chair, deputies and HR master can accept/evaluate in a closed season")
-
-            if a.revision != expected_revision:
-                raise revision_conflict()
+            a, t = self._assignment_for_review(
+                session, assignment_id, expected_revision, reviewer_user_id,
+                "Forbidden: cannot accept assignment for this scope",
+                "Forbidden: only the chair, deputies and HR master can accept/evaluate in a closed season",
+            )
 
             if a.status != "submitted":raise Conflict("Conflict: only submitted assignments can be accepted")
             if evaluation not in (1.0, 1.5):
@@ -6389,20 +6399,11 @@ class Database:
         reviewer_user_id: int,
     ) -> AssignmentPublicDC:
         with self._session() as session:
-            a = session.get(AssignmentORM, assignment_id)
-            if not a:
-                raise NotFound("Assignment not found")
-            t = session.get(TaskORM, a.task_id)
-            if not t:
-                raise NotFound("Task not found")
-
-            season = session.get(SeasonORM, t.season_id) if t.season_id is not None else None
-            self.require_task_right(reviewer_user_id, "task.review", t, season and season.state,
-                                    "Forbidden: cannot review assignment for this scope",
-                                    "Forbidden: only the chair, deputies and HR master can request revision in a closed season")
-
-            if a.revision != expected_revision:
-                raise revision_conflict()
+            a, t = self._assignment_for_review(
+                session, assignment_id, expected_revision, reviewer_user_id,
+                "Forbidden: cannot review assignment for this scope",
+                "Forbidden: only the chair, deputies and HR master can request revision in a closed season",
+            )
 
             if a.status not in ("submitted","accepted"):raise Conflict("Conflict: assignment has no reviewable result")
             if not review_note or not review_note.strip():
@@ -6444,20 +6445,11 @@ class Database:
         reviewer_user_id: int,
     ) -> AssignmentPublicDC:
         with self._session() as session:
-            a = session.get(AssignmentORM, assignment_id)
-            if not a:
-                raise NotFound("Assignment not found")
-            t = session.get(TaskORM, a.task_id)
-            if not t:
-                raise NotFound("Task not found")
-
-            season = session.get(SeasonORM, t.season_id) if t.season_id is not None else None
-            self.require_task_right(reviewer_user_id, "task.review", t, season and season.state,
-                                    "Forbidden: cannot manage assignment for this scope",
-                                    "Forbidden: only the chair, deputies and HR master can mark not completed in a closed season")
-
-            if a.revision != expected_revision:
-                raise revision_conflict()
+            a, t = self._assignment_for_review(
+                session, assignment_id, expected_revision, reviewer_user_id,
+                "Forbidden: cannot manage assignment for this scope",
+                "Forbidden: only the chair, deputies and HR master can mark not completed in a closed season",
+            )
             # A final outcome changes only through assessment inputs (A-TSK-2).
             if a.status not in UNRESOLVED_STATUSES:
                 raise Conflict("Conflict: only unresolved assignments can be marked not completed")

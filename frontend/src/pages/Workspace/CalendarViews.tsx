@@ -14,7 +14,7 @@ import {
   dayStart,
   type TimedCalendarItem,
 } from "./calendarLayout";
-import { useNarrowScreen } from "./useNarrowScreen";
+import { useNarrowScreen } from "../../utils/hooks/useNarrowScreen";
 import { TaskStatusBadge } from "./TaskStatusBadge";
 import c from "./calendar.module.css";
 

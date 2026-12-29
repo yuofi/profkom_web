@@ -7,7 +7,6 @@
 .planningFields > label {
   min-width: 0;
 }
-.planningFields > .startField,
 .planningFields > .hint {
   grid-column: 1/-1;
 }
@@ -273,10 +272,6 @@
 .taskLink .taskStatus {
   margin-left: auto;
   flex: none;
-}
-.relationLabel {
-  color: var(--on-surface-variant);
-  font-size: 12px;
 }
 .notice {
   border-left: 3px solid var(--accent-peach);

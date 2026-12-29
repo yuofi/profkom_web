@@ -1,6 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useContacts } from "../../utils/hooks/workspaceQueries";
 import type { UserRef } from "../../utils/api/contract";
-import { directoryApi } from "../../utils/api/directory.api";
 import { canRetainData } from "../../utils/api/request";
 import { getContactRoute, getProfilePage } from "../../utils/routes";
 import { useSession } from "../../utils/session";
@@ -85,11 +84,7 @@ export function UserChip({
 }
 /** Mounted only while open; it uses the existing authorized contact projection. */
 function UserPreview({ user }: { user: UserRef }) {
-  const contacts = useQuery({
-    queryKey: ["contacts"],
-    queryFn: directoryApi.contacts,
-    enabled: user.user_id !== null,
-  });
+  const contacts = useContacts({ enabled: user.user_id !== null });
   const person =
     contacts.error && !canRetainData(contacts.error)
       ? undefined

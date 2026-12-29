@@ -47,11 +47,11 @@ export const ProfilePage = () => {
         <div className={s.columns}>
           {pilot && !service ? (
             <div className={s.stack}>
-              <ProfileBadge user={user} readOnly />
+              <ProfileBadge user={user} />
               <CollectionCard id={user.user_id} />
             </div>
           ) : (
-            <ProfileBadge user={user} readOnly />
+            <ProfileBadge user={user} />
           )}
           <div className={s.stack}>
             <Card title="Управление профилем">

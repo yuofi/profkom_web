@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { isFeedbackQueue, isReservedQueue } from "../../utils/feedbackQueues";
 import { practiceMode } from "../../utils/demoData";
 import { TaskClassificationMenu } from "./TaskClassificationMenu";
@@ -45,7 +46,6 @@ import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { useGuardedAction } from "../../components/Workspace/unsavedChangesHooks";
 import { text } from "../../components/Workspace/formValues";
 import { tasksApi } from "../../utils/api/tasks.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { TaskSeasonParameter } from "./TaskSeasonParameter";
 import { TaskDeadlineParameter, TaskDeadlineValue } from "./TaskDeadlineParameter";
 import { TaskStartParameter } from "./TaskStartParameter";
@@ -151,7 +151,7 @@ export function TrackerTaskPage() {
     queryFn: () => tasksApi.comments(taskId),
     enabled: !!taskId,
   });
-  useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  useSeasons();
   const error = address.error ?? query.error;
   return (
     <section className={s.page}>

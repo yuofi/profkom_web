@@ -1,6 +1,8 @@
+import { useContacts, useWorkspaceBlocks, useLeadership } from "../../utils/hooks/workspaceQueries";
+import { useFilterDisclosure } from "../../utils/hooks/useFilterDisclosure";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
 import { Link } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { flushSync } from "react-dom";
 import { ContactExport } from "./ContactExport";
 import { genderOptions } from "../../utils/contactFields";
@@ -21,7 +23,6 @@ import { text } from "../../components/Workspace/formValues";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { directoryApi } from "../../utils/api/directory.api";
 import { membershipApi } from "../../utils/api/membership.api";
-import { sessionApi } from "../../utils/api/session.api";
 import { canRetainData } from "../../utils/api/request";
 import type { ArchivedAccount, FormerContact, ParticipantCategory } from "../../utils/api/contract";
 import { can, useSession } from "../../utils/session";
@@ -30,7 +31,7 @@ import { displayDate } from "../../utils/dates";
 import { ContactLinks } from "./ContactLinks";
 import { getBlockRoute, getContactRoute } from "../../utils/routes";
 import { ParticipantCategoryPanel } from "./ParticipantCategoryPanel";
-import { useNarrowScreen } from "./useNarrowScreen";
+import { useNarrowScreen } from "../../utils/hooks/useNarrowScreen";
 import { useDirectorySearch } from "./useDirectorySearch";
 import s from "../../components/Workspace/Workspace.module.css";
 const contactNameOrder = new Intl.Collator("ru", { sensitivity: "base" });
@@ -86,16 +87,13 @@ function Category({
 export function DirectoryPage() {
   const { session } = useSession();
   const { refresh } = useWorkspaceActions();
-  const query = useQuery({
-    queryKey: ["contacts"],
-    queryFn: directoryApi.contacts,
-  });
-  const blockDirectory = useQuery({ queryKey: ["workspaceBlocks"], queryFn: membershipApi.blocks });
+  const query = useContacts();
+  const blockDirectory = useWorkspaceBlocks();
   const blockCards =
     (!blockDirectory.error || canRetainData(blockDirectory.error)
       ? blockDirectory.data
       : undefined) ?? [];
-  const leadership = useQuery({ queryKey: ["leadership"], queryFn: sessionApi.leadership });
+  const leadership = useLeadership();
   const leaders =
     !leadership.error || canRetainData(leadership.error) ? leadership.data : undefined;
   const {
@@ -114,20 +112,8 @@ export function DirectoryPage() {
   const [selected, setSelected] = useState<{ id: number; mode: "manage" } | null>(null);
   // A phone shows each contact as a list row with a smaller avatar (D-08).
   const narrow = useNarrowScreen();
-  const [filtersOpen, setFiltersOpen] = useState(
-    () =>
-      typeof window.matchMedia !== "function" || window.matchMedia("(min-width: 769px)").matches,
-  );
-  // The desktop hides the summary that toggles the filters: widening the window opens them (PE-09).
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(min-width: 769px)");
-    const sync = (event: MediaQueryListEvent) => {
-      if (event.matches) setFiltersOpen(true);
-    };
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
+  const { filtersOpen, setFiltersOpen } = useFilterDisclosure();
+  const activeFilters = [block, category, funding, course, gender].filter(Boolean).length;
   const active = query.data?.filter((p) => p.in_profcom) ?? [];
   const participantIds = [...new Set(active.map((p) => p.user_id))].sort((a, b) => a - b);
   const categories = useQuery({
@@ -218,9 +204,7 @@ export function DirectoryPage() {
           onToggle={(e) => setFiltersOpen(e.currentTarget.open)}
         >
           <summary>
-            Фильтры
-            {[block, category, funding, course, gender].filter(Boolean).length > 0 &&
-              ` · ${[block, category, funding, course, gender].filter(Boolean).length}`}
+            Фильтры{activeFilters > 0 && ` · ${activeFilters}`}
           </summary>
           <div className={s.filters}>
             <EntityPicker

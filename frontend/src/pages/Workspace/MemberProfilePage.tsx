@@ -49,9 +49,9 @@ export function MemberProfilePage() {
       <div className={w.stack}>
       {person ? <div className={w.columns}>
         {pilot ? <div className={w.stack}>
-          <ProfileBadge key={person.user_id} user={person} readOnly />
+          <ProfileBadge key={person.user_id} user={person} />
           <CollectionCard id={person.user_id}/>
-        </div> : <ProfileBadge key={person.user_id} user={person} readOnly />}
+        </div> : <ProfileBadge key={person.user_id} user={person} />}
         <div className={w.stack}>
           {session?.user_id === person.user_id && <Card title="Мой профиль"><RouteLink to="/profile">Управление своим профилем</RouteLink></Card>}
           <ProfileTeams userId={person.user_id} />

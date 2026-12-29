@@ -1,3 +1,4 @@
+import { useContacts, useLeadership } from "../../utils/hooks/workspaceQueries";
 import { useState, type ReactNode } from "react";
 import { canRetainData } from "../../utils/api/request";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +18,6 @@ import { authApi } from "../../utils/api/auth.api";
 import { text } from "../../components/Workspace/formValues";
 import { membershipApi } from "../../utils/api/membership.api";
 import { sessionApi } from "../../utils/api/session.api";
-import { directoryApi } from "../../utils/api/directory.api";
 import { clearPrivateCache } from "../../utils/api/invalidation";
 import { leaveAuthNotice } from "../../utils/authSession";
 import s from "../../components/Workspace/Workspace.module.css";
@@ -288,14 +288,8 @@ export function ComingPage({ title }: { title: string }) {
 export function LeadershipPage() {
   const { session } = useSession();
   const client = useQueryClient();
-  const leadership = useQuery({
-    queryKey: ["leadership"],
-    queryFn: sessionApi.leadership,
-  });
-  const contacts = useQuery({
-    queryKey: ["contacts"],
-    queryFn: directoryApi.contacts,
-  });
+  const leadership = useLeadership();
+  const contacts = useContacts();
   if (leadership.isLoading) return <Loading />;
   if (leadership.error && (!leadership.data || !canRetainData(leadership.error)))
     return <ErrorState error={leadership.error} />;

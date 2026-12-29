@@ -4,10 +4,6 @@
   composes: card from "./Card.module.css";
 }
 
-.editMode {
-  composes: editMode from "./Card.module.css";
-}
-
 .chipInfo {
   composes: cardInfo from "./Card.module.css";
 }
@@ -60,38 +56,6 @@
   }
 }
 
-.modalHeader {
-  padding: 20px 24px;
-  background-color: var(--surface-variant);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--outline-variant);
-}
-
-.modalHeader h3 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: white;
-}
-
-.closeBtn {
-  background: transparent;
-  border: none;
-  color: var(--on-surface-variant);
-  cursor: pointer;
-  padding: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: color 0.2s;
-}
-
-.closeBtn:hover {
-  color: white;
-}
-
 .modalBody {
   padding: 24px;
   max-height: 70vh;
@@ -125,10 +89,6 @@
   .row > * {
     width: 100%;
   }
-}
-
-.field {
-  margin-bottom: 24px;
 }
 
 .fieldView {
@@ -170,12 +130,4 @@
   color: white;
   word-break: break-word;
   line-height: 1.4;
-}
-
-.modalFooter {
-  padding: 16px 24px;
-  background-color: var(--surface-variant);
-  border-top: 1px solid var(--surface-variant);
-  display: flex;
-  justify-content: center;
 }

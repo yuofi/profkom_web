@@ -32,7 +32,7 @@ import {
 } from "./meritRecordListView";
 import { plural } from "./seasonAnalyticsView";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
-import { useNarrowScreen } from "./useNarrowScreen";
+import { useNarrowScreen } from "../../utils/hooks/useNarrowScreen";
 import s from "../../components/Workspace/Workspace.module.css";
 import uc from "../../components/Workspace/UserChip.module.css";
 import v from "./MeritRecordList.module.css";

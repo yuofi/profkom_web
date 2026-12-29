@@ -162,12 +162,7 @@ class CommandIn(BaseModel):
         kind = info.data.get("kind")
         return value if kind is None else ARGS[kind].model_validate(value).model_dump()
 
-    @field_validator("idempotency_key")
-    @classmethod
-    def request_key(cls, value):
-        if value is not None and request_keys.canonical_key(value) is None:
-            raise ValueError("A UUID idempotency key is required")
-        return None if value is None else request_keys.canonical_key(value)
+    request_key = request_keys.validate_key
 
 
 class CommandOut(BaseModel):

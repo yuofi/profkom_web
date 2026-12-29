@@ -47,11 +47,14 @@ def live(tmp_path_factory):
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     log = root / "requests.log"
-    server = subprocess.Popen(
-        [sys.executable, "tests/live_api.py", "--port", str(port),
-         "--database", str(root / "db" / "site.db"), "--request-log", str(log)],
-        cwd=BACKEND, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
+    # A pipe read only on startup failure can fill and block the server mid-suite.
+    output = root / "server.log"
+    with output.open("w") as stream:
+        server = subprocess.Popen(
+            [sys.executable, "tests/live_api.py", "--port", str(port),
+             "--database", str(root / "db" / "site.db"), "--request-log", str(log)],
+            cwd=BACKEND, stdout=stream, stderr=subprocess.STDOUT,
+        )
     base = f"http://127.0.0.1:{port}"
     try:
         deadline = time.monotonic() + 60
@@ -61,7 +64,7 @@ def live(tmp_path_factory):
                 break
             except OSError:
                 if server.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError(f"live_api did not start: {server.stdout.read()}")
+                    raise RuntimeError(f"live_api did not start: {output.read_text()}")
                 time.sleep(0.2)
         _, tokens = _call(base, "POST", "/api/auth/login", {"email": CHAIR[0], "password": CHAIR[1]})
         yield SimpleNamespace(url=base, log=log, chair=tokens["access_token"])

@@ -106,18 +106,6 @@
   max-height: 260px;
   overflow: auto;
 }
-.personChoice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.personChoice input {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-  accent-color: var(--primary);
-}
 
 .files {
   display: grid;

@@ -1,8 +1,9 @@
+import { useFilterDisclosure } from "../../utils/hooks/useFilterDisclosure";
 import { Link, useLocation } from "react-router-dom";
 import { pilotPath } from "../../utils/routes";
 import { Pilot } from "./Pilot";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { FormikProvider } from "formik";
 import { useGuardedAction } from "../../components/Workspace/unsavedChangesHooks";
@@ -169,20 +170,7 @@ const PgasArchive = ({ pilot }: { pilot: boolean }) => {
   const [sortType, setSortType] = useState<SortType>("default");
   const [yearFilter, setYearFilter] = useState("all");
   const [periodFilter, setPeriodFilter] = useState("all");
-  // On a phone the filters fold under one summary, as on the contacts page (PE-28).
-  const [filtersOpen, setFiltersOpen] = useState(
-    () =>
-      typeof window.matchMedia !== "function" || window.matchMedia("(min-width: 769px)").matches,
-  );
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(min-width: 769px)");
-    const sync = (event: MediaQueryListEvent) => {
-      if (event.matches) setFiltersOpen(true);
-    };
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
+  const { filtersOpen, setFiltersOpen } = useFilterDisclosure();
   const activeFilters = [
     yearFilter !== "all",
     periodFilter !== "all",

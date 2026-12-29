@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -6,7 +7,6 @@ import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
 import { Glyph, QueryState } from "../../components/Workspace/WorkspaceUI";
 import type { Task } from "../../utils/api/contract";
 import { eventsApi } from "../../utils/api/events.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { getEventRoute, getSeasonRoute } from "../../utils/routes";
 import { can, useSession } from "../../utils/session";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
@@ -26,11 +26,7 @@ export function TaskSeasonParameter({ task }: { task: Task }) {
       hold.release();
     };
   // The task page reads the seasons with the task (PF-14); the parameter joins that entry.
-  const seasons = useQuery({
-    queryKey: ["seasons"],
-    queryFn: seasonsApi.list,
-    refetchOnMount: false,
-  });
+  const seasons = useSeasons({ refetchOnMount: false });
   const correctionAllowed = can(session, "correct_season") && !can(task, "event_read_only");
   const carryForward =
     !correctionAllowed && task.scope.kind === "block" && can(task, "carry_task_forward");

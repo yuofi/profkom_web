@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import {
@@ -93,7 +94,7 @@ function PlannedSeason({ season }: { season: Season }) {
 }
 export function SeasonsPage() {
   const { session } = useSession();
-  const query = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const query = useSeasons();
   const planned = query.data?.items.find((season) => season.state === "planned");
   const ordered = [...(query.data?.items ?? [])].sort(
     (a, b) => b.sequence_number - a.sequence_number,
@@ -205,11 +206,7 @@ export function KkrTemplatesPage() {
 }
 export function SeasonCreatePage() {
   const { session } = useSession();
-  const query = useQuery({
-    queryKey: ["seasons"],
-    queryFn: seasonsApi.list,
-    enabled: can(session, "open_season"),
-  });
+  const query = useSeasons({ enabled: can(session, "open_season") });
   const planned = query.data?.items.find((season) => season.state === "planned");
   if (!can(session, "open_season"))
     return (
@@ -587,7 +584,7 @@ function SeasonHub({ initialTab = "participants" }: { initialTab?: Tab }) {
   const allowed = can(session, "view_summary");
   const selected = params.get("tab") ?? initialTab;
   const tab = tabs.some((tab) => tab.id === selected) ? (selected as Tab) : "participants";
-  const query = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const query = useSeasons();
   const season = query.data?.items.find((season) => season.season_id === id);
   // A summary exists for a found season that has opened; a planned one has nothing to sum up yet.
   const summary = useQuery({

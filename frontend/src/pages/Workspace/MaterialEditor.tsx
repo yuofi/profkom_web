@@ -1,6 +1,7 @@
+import { useWorkspaceBlocks } from "../../utils/hooks/workspaceQueries";
 import { lazy, Suspense, useState } from "react";
 import { displayDate } from "../../utils/dates";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
 import { SectionHomeLink } from "../../components/Workspace/SectionHomeLink";
@@ -18,7 +19,6 @@ import { useGuardedAction } from "../../components/Workspace/unsavedChangesHooks
 import { canRetainData } from "../../utils/api/request";
 import { isStale } from "../../utils/api/messages";
 import { materialsApi } from "../../utils/api/materials.api";
-import { membershipApi } from "../../utils/api/membership.api";
 import type { Material, MaterialText } from "../../utils/api/contract";
 import { can, useSession } from "../../utils/session";
 import { usePeopleOptions, useWorkspaceActions } from "../../utils/hooks/useWorkspace";
@@ -61,11 +61,7 @@ export function MaterialEditor({
     leave = useGuardedAction(),
     { session } = useSession(),
     { perform, refresh } = useWorkspaceActions();
-  const blocks = useQuery({
-    queryKey: ["workspaceBlocks"],
-    queryFn: membershipApi.blocks,
-    enabled: !m,
-  });
+  const blocks = useWorkspaceBlocks({ enabled: !m });
   const guideBlocks = (
     !blocks.error || canRetainData(blocks.error) ? (blocks.data ?? []) : []
   ).filter((block) => can(block, "edit_block"));

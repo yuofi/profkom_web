@@ -924,10 +924,6 @@
 .chartOverlay {
   fill: transparent;
 }
-.chartValue {
-  fill: var(--on-surface) !important;
-  font-weight: 500;
-}
 .chartEmpty {
   min-height: 240px;
   display: grid;
@@ -1120,30 +1116,9 @@
   opacity: 0.65;
   margin-top: 0.25rem;
 }
-.immediateMarks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin-top: 0.5rem;
-}
-.immediateMarks button {
-  padding: 0.3rem 0.5rem;
-  border-radius: 0.6rem;
-  font-size: 0.8rem;
-}
-.immediateMarks button[aria-pressed="true"] {
-  background: var(--accent-color, #f2f69e);
-  color: #17180c;
-}
 .summaryTable td small,
 .summaryTable th small {
   display: block;
-}
-.compactReadiness {
-  display: flex;
-  gap: 0.6rem;
-  align-items: center;
-  flex-wrap: wrap;
 }
 .srOnly {
   position: absolute;
@@ -1173,33 +1148,6 @@
 .decisionIcon svg {
   width: 24px;
   height: 24px;
-}
-.markTrigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.3rem !important;
-  min-width: 1.9rem;
-  width: 1.9rem;
-  height: 1.9rem;
-  margin-top: 0.35rem;
-  border-radius: 0.6rem;
-}
-.markMenu {
-  display: grid;
-  gap: 0.35rem;
-}
-.markMenu button {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  text-align: left;
-  padding: 0.65rem 0.8rem;
-  border-radius: 0.6rem;
-}
-.markMenu button[aria-pressed="true"] {
-  background: var(--accent-color, #f2f69e);
-  color: #17180c;
 }
 
 /* Absolute screen-reader labels in offscreen cells must share the scroll

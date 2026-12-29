@@ -46,6 +46,8 @@ test("registration C validates each step, keeps the draft and saves only once", 
   await expect(page.locator('[name="gender"]')).toHaveValue("female");
   await expect(page.getByRole("checkbox",{name:"У меня нет отчества",exact:true})).toBeChecked();
   await forward.click();
+  // The step heading takes focus on the next animation frame, before keyboard input.
+  await expect(page.getByRole("heading", { name: "Учёба", exact: true })).toBeFocused();
   await expect(page.locator('[name="residence"]')).toHaveValue("Москва, общежитие");
   // Enter advances without sending the unfinished application.
   await page.locator('[name="residence"]').press("Enter");

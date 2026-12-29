@@ -1,5 +1,6 @@
+import { useFilterDisclosure } from "../../utils/hooks/useFilterDisclosure";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
-import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { seasonsApi } from "../../utils/api/seasons.api";
@@ -19,7 +20,6 @@ import { metricValue, plural } from "./seasonAnalyticsView";
 import u from "./SeasonWorkspace.module.css";
 import w from "../../components/Workspace/Workspace.module.css";
 
-const WIDE = "(min-width: 769px)";
 export function SeasonParticipants({
   summary,
   renderDecisions,
@@ -51,25 +51,7 @@ export function SeasonParticipants({
     [archived, setArchived] = useState(""),
     [mark, setMark] = useState<Decision | "" | "any" | "none">("");
   const guardFilter = useGuardedAction();
-  // Open on a wide screen (the summary is hidden there); folded on a phone until asked for.
-  const [filtersOpen, setFiltersOpen] = useState(
-    () => typeof window.matchMedia !== "function" || window.matchMedia(WIDE).matches,
-  );
-  // «Порядок» is one element: in the first row of a wide screen, among the folded filters on a phone (D-07).
-  const [wide, setWide] = useState(
-    () => typeof window.matchMedia !== "function" || window.matchMedia(WIDE).matches,
-  );
-  // The wide layout has no summary to unfold them, so widening the window (rotation, split screen) opens them.
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia(WIDE);
-    const sync = () => {
-      setWide(query.matches);
-      if (query.matches) setFiltersOpen(true);
-    };
-    query.addEventListener("change", sync);
-    return () => query.removeEventListener("change", sync);
-  }, []);
+  const { wide, filtersOpen, setFiltersOpen } = useFilterDisclosure();
   const activeFilters =
     [block, category, master, archived, mark].filter(Boolean).length + (sort === "rank" ? 0 : 1);
   const updateFilter = <T extends string>(

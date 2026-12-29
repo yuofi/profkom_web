@@ -334,7 +334,7 @@ const components: Components = {
         <Gallery initialContent={gallery} mode="view" />
       </Suspense>
     ) : className === "language-chip" && !sectionAnchors ? (
-      <ContactChip initialContent={String(children).replace(/\n$/, "")} mode="view" />
+      <ContactChip initialContent={String(children).replace(/\n$/, "")} />
     ) : className === "language-chip" && sectionAnchors ? (
       <code>{String(children)}</code>
     ) : className?.startsWith("language-") ? (

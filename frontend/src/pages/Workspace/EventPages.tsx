@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
@@ -25,7 +26,6 @@ import { KkrPeopleTable } from "./KkrPeopleTable";
 import { kkrApi } from "../../utils/api/kkr.api";
 import { keys } from "../../utils/api/queryKeys";
 import { eventsApi } from "../../utils/api/events.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { reportsApi } from "../../utils/api/reports.api";
 import { workspaceApi } from "../../utils/api/workspace.api";
 import type { Event, Subevent, ParticipationRole } from "../../utils/api/contract";
@@ -181,7 +181,7 @@ export function EventsListPage() {
     return () => window.clearInterval(timer);
   }, []);
   const events = useQuery({ queryKey: ["events"], queryFn: () => eventsApi.list() });
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const seasons = useSeasons();
   const participation = useQuery({
     queryKey: ["participation"],
     queryFn: workspaceApi.participation,
@@ -829,7 +829,7 @@ export function EventPage() {
     queryKey: ["events", id, "subevents"],
     queryFn: () => eventsApi.subevents(id),
   });
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const seasons = useSeasons();
   const [editor, setEditor] = useState<"leaders" | "season" | null>(null);
   const event = query.data,
     season = seasons.data?.items.find((item) => item.season_id === event?.season_id),

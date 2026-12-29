@@ -1,5 +1,5 @@
-import { useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import { directoryApi } from '../api/directory.api';
+import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { usePersonList } from './workspaceQueries';
 import { invalidateWorkspace } from '../api/invalidation';
 import { canRetainData } from '../api/request';
 import { workspaceApi } from '../api/workspace.api';
@@ -59,11 +59,7 @@ export function useNotificationCommands() {
   };
 }
 export function usePeopleOptions({ includeNonMembers = false, enabled = true }: { includeNonMembers?: boolean; enabled?: boolean } = {}) {
-  const query = useQuery({
-    queryKey: includeNonMembers ? ["contacts", "candidates"] : ["contacts"],
-    queryFn: includeNonMembers ? directoryApi.candidates : directoryApi.contacts,
-    enabled,
-  });
+  const query = usePersonList(includeNonMembers, { enabled });
   const current = !query.error || canRetainData(query.error) ? query.data : undefined;
   const options: EntityOption[] = current?.map(p => {
     const label = `${p.surname} ${p.name}`;

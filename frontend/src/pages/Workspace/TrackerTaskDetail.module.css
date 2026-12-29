@@ -238,16 +238,6 @@
   display: grid;
   gap: 10px;
 }
-.relatedRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 9px 0;
-  font-size: 13px;
-  color: var(--on-surface);
-  opacity: 0.66;
-}
 
 .sidebar {
   min-width: 0;
@@ -376,30 +366,6 @@
   display: grid;
   justify-items: start;
   gap: 6px;
-}
-.personChip {
-  display: inline-flex;
-  max-width: 100%;
-  align-items: center;
-  gap: 6px;
-  min-height: 29px;
-  padding: 5px 9px;
-  border: 1px solid var(--surface-variant);
-  border-radius: 18px;
-  background: var(--surface-container);
-  color: var(--on-surface);
-  font-size: 12px;
-  text-decoration: none;
-  box-sizing: border-box;
-  overflow-wrap: anywhere;
-}
-.personChip span {
-  flex: 0 0 auto;
-  font-size: 16px;
-}
-.personChip:hover {
-  color: var(--primary);
-  border-color: var(--primary);
 }
 .unavailable {
   display: block;
@@ -720,20 +686,6 @@
   bottom: 0;
   background: var(--surface-variant);
 }
-.historyMarker {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--surface-variant);
-  border-radius: 50%;
-  background: var(--surface-container-low);
-  color: var(--primary);
-}
-.historyMarker span {
-  font-size: 15px;
-}
 .history li p {
   margin: 3px 0 8px;
   display: flex;
@@ -746,27 +698,6 @@
 .history time {
   font-size: 12px;
   opacity: 0.5;
-}
-
-.accountingHint {
-  font-size: 12px;
-  line-height: 1.6;
-  opacity: 0.65;
-  margin: 9px 0 0;
-}
-.accountingBody {
-  display: grid;
-  gap: 16px;
-  padding-top: 20px;
-}
-.accountingPerson {
-  padding: 16px;
-  border: 1px solid var(--surface-variant);
-  border-radius: 12px;
-}
-.accountingPerson h3 {
-  margin-top: 0;
-  font-size: 15px;
 }
 
 .dialog {
@@ -936,9 +867,6 @@ dialog.dialog {
   .metadata {
     font-size: 11px;
   }
-  .sidebar .personChip {
-    font-size: 11px;
-  }
   .tabs {
     gap: 17px;
   }
@@ -967,9 +895,6 @@ dialog.dialog {
   }
   .submission {
     padding: 12px;
-  }
-  .personChip {
-    max-width: 100%;
   }
 }
 
@@ -1070,33 +995,6 @@ dialog.dialog {
 }
 .diffContext {
   opacity: 0.55;
-}
-
-.parentValue {
-  display: grid;
-  gap: 6px;
-  justify-items: end;
-  min-width: 0;
-  text-align: right;
-}
-.parentValue > a {
-  color: var(--primary);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-.parentValue > a:hover {
-  text-decoration: underline;
-}
-.parentField {
-  display: grid;
-  gap: 8px;
-  font-size: 14px;
-}
-.parentField input,
-.parentField select {
-  width: 100%;
-  box-sizing: border-box;
-  min-width: 0;
 }
 
 .rosterPerson {

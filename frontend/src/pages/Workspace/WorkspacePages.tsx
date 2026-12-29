@@ -1,3 +1,4 @@
+import { useSeasons, useWorkspaceBlocks, useQueueCatalog } from "../../utils/hooks/workspaceQueries";
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
@@ -12,7 +13,6 @@ import {
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { UrlSearchInput } from "../../components/Workspace/UrlSearchInput";
 import { workspaceApi } from "../../utils/api/workspace.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import {
   eventSubeventsAnchor,
   targetRoute,
@@ -28,14 +28,12 @@ import { useNotificationCommands } from "../../utils/hooks/useWorkspace";
 import type { CalendarItem, ParticipationRole, TeamShortcut } from "../../utils/api/contract";
 import s from "../../components/Workspace/Workspace.module.css";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
-import { membershipApi } from "../../utils/api/membership.api";
 import { eventsApi } from "../../utils/api/events.api";
-import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import { WorkdayTasks } from "./WorkdayTasks";
 import { publicStatusNames } from "./trackerStatus";
 import c from "./calendar.module.css";
 import { CalendarMonth, CalendarTimeGrid } from "./CalendarViews";
-import { useNarrowScreen } from "./useNarrowScreen";
+import { useNarrowScreen } from "../../utils/hooks/useNarrowScreen";
 import {
   calendarTitle,
   calendarView,
@@ -55,9 +53,6 @@ import { useDebouncedValue } from "../../utils/hooks/useDebouncedValue";
 import { useConfirmedNavigation } from "../../components/Workspace/unsavedChangesHooks";
 import { ServiceSignInFacts, ServiceSignInTitle } from "../../components/Workspace/ServiceSignIn";
 import { signInDetails } from "../../utils/serviceSignIn";
-function useSeasons() {
-  return useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
-}
 const ROLE_LABELS: Record<ParticipationRole, string> = {
   member: "Участник блока",
   master: "Мастер",
@@ -528,21 +523,13 @@ export function CalendarPage() {
     searchPending = settledSearch !== filters.q;
   const requestFilters = { ...filters, q: settledSearch };
   const seasons = useSeasons();
-  const blocks = useQuery({
-    queryKey: ["workspaceBlocks"],
-    queryFn: membershipApi.blocks,
-    enabled: filtersOpen || !!filters.block_id,
-  });
+  const blocks = useWorkspaceBlocks({ enabled: filtersOpen || !!filters.block_id });
   const events = useQuery({
     queryKey: ["events"],
     queryFn: () => eventsApi.list(),
     enabled: filtersOpen || !!filters.event_id,
   });
-  const queues = useQuery({
-    queryKey: ["tasks", "queues", "catalog"],
-    queryFn: taskQueuesApi.catalog,
-    enabled: filtersOpen || !!filters.queue_id,
-  });
+  const queues = useQueueCatalog({ enabled: filtersOpen || !!filters.queue_id });
   // Closed filters expose no cached directory metadata; opening waits for current reads.
   const blockOptions =
     filtersOpen && !blocks.isFetching && (!blocks.error || canRetainData(blocks.error))

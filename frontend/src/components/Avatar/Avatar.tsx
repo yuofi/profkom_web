@@ -1,6 +1,4 @@
-import React, { useRef, useState } from "react";
-import { Icon } from "../Icon";
-import { uploadImage } from "../../utils/s3-utils";
+import type { FC } from "react";
 import styles from "./Avatar.module.css";
 import clsx from "clsx";
 import { Image } from "../Image/Image";
@@ -10,8 +8,7 @@ const DEFAULT_AVATAR = "/avatars/default.svg";
 interface AvatarProps {
   src?: string;
   size?: number;
-  mode?: "view" | "edit" | "disable";
-  onUpload?: (url: string) => void;
+  mode?: "view" | "disable";
   className?: string;
   loading?: "lazy" | "eager";
   /** The person shown: the photo is named «Фото: <имя>», without it «Фото профиля». */
@@ -21,73 +18,18 @@ interface AvatarProps {
   alt?: string;
 }
 
-export const Avatar: React.FC<AvatarProps> = ({
+export const Avatar: FC<AvatarProps> = ({
   src,
   size = 64,
   mode = "view",
-  onUpload,
   className,
   loading,
   name,
   alt,
 }) => {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isUploading, setIsUploading] = useState(false);
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && onUpload) {
-      setIsUploading(true);
-      try {
-        const url = await uploadImage("avatars", file);
-        onUpload(url);
-      } catch (error) {
-        console.error("Failed to upload image", error);
-      } finally {
-        setIsUploading(false);
-      }
-    }
-  };
-
-  const triggerUpload = () => {
-    if (mode === "edit" && !isUploading) {
-      fileInputRef.current?.click();
-    }
-  };
-
-  const renderContent = () => {
-    if (isUploading) {
-      return <div className={styles.loader} />;
-    }
-
-    const imageSrc = src?.trim() || DEFAULT_AVATAR;
-
-    if (imageSrc) {
-      return (
-        <Image
-          src={imageSrc}
-          alt={alt ?? (name ? `Фото: ${name}` : "Фото профиля")}
-          className={styles.image}
-          disableModal={mode === "edit" || mode === "disable"}
-          loading={loading}
-          // A file the reader may no longer open, or a session that just ended.
-          onError={(e) => {
-            if (!e.currentTarget.src.endsWith(DEFAULT_AVATAR)) e.currentTarget.src = DEFAULT_AVATAR;
-          }}
-        />
-      );
-    }
-
-    return <Icon name="account_circle" size={size} filled={true} aria-hidden="true" />;
-  };
-
   return (
     <div
-      className={clsx(
-        styles.avatar,
-        mode === "edit" && styles.editable,
-        className,
-      )}
+      className={clsx(styles.avatar, className)}
       style={{
         width: `${size}px`,
         height: `${size}px`,
@@ -104,22 +46,16 @@ export const Avatar: React.FC<AvatarProps> = ({
         justifyContent: "center",
         position: "relative",
       }}
-      onClick={triggerUpload}
     >
-      {renderContent()}
-
-      {mode === "edit" && !isUploading && (
-        <div className={styles.overlay}>
-          <Icon name="add_a_photo" size={size * 0.4} aria-hidden="true" />
-        </div>
-      )}
-
-      <input
-        type="file"
-        ref={fileInputRef}
-        style={{ display: "none" }}
-        accept="image/*"
-        onChange={handleFileChange}
+      <Image
+        src={src?.trim() || DEFAULT_AVATAR}
+        alt={alt ?? (name ? `Фото: ${name}` : "Фото профиля")}
+        className={styles.image}
+        disableModal={mode === "disable"}
+        loading={loading}
+        onError={(event) => {
+          if (!event.currentTarget.src.endsWith(DEFAULT_AVATAR)) event.currentTarget.src = DEFAULT_AVATAR;
+        }}
       />
     </div>
   );

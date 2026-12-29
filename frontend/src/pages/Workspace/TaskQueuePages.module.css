@@ -69,14 +69,6 @@
   color: var(--on-surface-variant);
   font-size: 13px;
 }
-
-.cardTop {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
 .key {
   color: var(--accent-lilac);
   font-size: 12px;

@@ -1,3 +1,4 @@
+import { useQueueCatalog, useContacts } from "../../utils/hooks/workspaceQueries";
 import { isReservedQueue } from "../../utils/feedbackQueues";
 import { TrackerHomeLink } from "../../components/Workspace/TrackerHomeLink";
 import { BrandedHeader } from "../../components/Workspace/BrandedHeader";
@@ -8,7 +9,6 @@ import type { EntityOption } from "../../components/Workspace/EntityPicker";
 import { UserChip } from "../../components/Workspace/UserChip";
 import { TeamChip } from "../../components/Workspace/TeamChip";
 import { UnsavedChangesScope } from "../../components/Workspace/UnsavedChanges";
-import { directoryApi } from "../../utils/api/directory.api";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { text, number } from "../../components/Workspace/formValues";
@@ -37,10 +37,7 @@ import w from "../../components/Workspace/Workspace.module.css";
 import s from "./TaskQueuePages.module.css";
 
 export function TaskQueuesPage() {
-  const catalog = useQuery({
-    queryKey: ["tasks", "queues", "catalog"],
-    queryFn: taskQueuesApi.catalog,
-  });
+  const catalog = useQueueCatalog();
   const [search, setSearch] = useState(""),
     [params, setParams] = useSearchParams();
   // Own queues come first: locked ones are one explicit choice away and the choice lives in the URL.
@@ -541,7 +538,7 @@ function QueueEditor({ queue }: { queue: TaskQueue }) {
   );
 }
 function IndependentQueueEditor({ queue }: { queue: TaskQueue }) {
-  const people = useQuery({ queryKey: ["contacts"], queryFn: directoryApi.contacts });
+  const people = useContacts();
   return (
     <QueryState loading={people.isLoading} error={people.error}>
       <QueueEditForm

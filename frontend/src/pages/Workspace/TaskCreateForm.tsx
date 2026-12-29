@@ -1,3 +1,4 @@
+import { useQueueCatalog, useSeasons } from "../../utils/hooks/workspaceQueries";
 import { practiceMode } from "../../utils/demoData";
 import { TaskPlanningFields } from "./TrackerTaskPlanning";
 import {
@@ -23,7 +24,6 @@ import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import { taskChatApi } from "../../utils/api/taskChat.api";
 import { TaskChatToggle } from "./TaskChatAnnouncement";
 import { audienceProblem, type ChatAudienceChoice } from "./chatAudience";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { eventsApi } from "../../utils/api/events.api";
 import {
   richText,
@@ -98,11 +98,8 @@ export function TaskCreateForm({
   parentTaskId?: string;
   relatedTaskId?: string;
 }) {
-  const catalog = useQuery({
-    queryKey: ["tasks", "queues", "catalog"],
-    queryFn: taskQueuesApi.catalog,
-  });
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const catalog = useQueueCatalog();
+  const seasons = useSeasons();
   const parent = useQuery({
     queryKey: ["tasks", parentTaskId],
     queryFn: () => tasksApi.get(parentTaskId!),

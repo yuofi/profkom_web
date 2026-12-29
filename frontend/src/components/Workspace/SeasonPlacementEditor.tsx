@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { seasonsApi } from "../../utils/api/seasons.api";
 import { can, useSession } from "../../utils/session";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
@@ -24,7 +24,7 @@ export function SeasonPlacementEditor({
   const { session } = useSession();
   const { perform, refresh } = useWorkspaceActions();
   const allowed = can(session, "correct_season") || (objectKind === "block_task" && carryForward);
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: allowed });
+  const seasons = useSeasons({ enabled: allowed });
   if (!allowed) return <Empty>Нет прав на перенос в другой сезон.</Empty>;
   const current = seasons.data?.items.find((item) => item.season_id === currentSeasonId);
   const choices =

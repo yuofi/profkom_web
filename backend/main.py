@@ -8,10 +8,11 @@ import browser_sessions as browser
 import membership
 import vk_auth  # noqa: F401  (fails at startup without VK_CLIENT_ID in production)
 import contact_rules
+import request_keys
 from registration_fields import PatronymicChoice
 from api_contract import Page, cursor_page, install_errors, legacy
 from errors import InvalidInput, NotFound
-from validation import Command
+from validation import Command, password_validator
 from datetime import datetime, timezone
 from typing import List, Optional, Union, Literal
 
@@ -118,14 +119,7 @@ class RegisterIn(PatronymicChoice):
     def normalize_contact(cls, value, info):
         return contact_rules.telegram(value) if info.field_name == "tg" else contact_rules.vk(value)
 
-    @field_validator("password")
-    @classmethod
-    def validate_password(cls, v: str) -> str:
-        if not v or not v.strip():
-            raise ValueError("Password cannot be empty")
-        if len(v) > 4096:
-            raise ValueError("Password too long")
-        return v
+    validate_password = password_validator
 
 
 class UserOut(BaseModel):
@@ -264,14 +258,7 @@ class ChangePasswordIn(BaseModel):
     old_password: Optional[str] = None
     new_password: str
 
-    @field_validator("new_password")
-    @classmethod
-    def validate_new_password(cls, v: str) -> str:
-        if not v or not v.strip():
-            raise ValueError("Password cannot be empty")
-        if len(v) > 4096:
-            raise ValueError("Password too long")
-        return v
+    validate_new_password = password_validator
 
 
 class VKLoginIn(BaseModel):
@@ -708,13 +695,7 @@ class TaskCreateIn(Command):
     # GL-07: a UUID; a repeat with the same key returns the first task, other data is 409.
     idempotency_key: Optional[str] = None
 
-    @field_validator("idempotency_key")
-    @classmethod
-    def request_key(cls, value):
-        from request_keys import canonical_key
-        if value is not None and canonical_key(value) is None:
-            raise ValueError("A UUID idempotency key is required")
-        return None if value is None else canonical_key(value)
+    request_key = request_keys.validate_key
 
 
 class TaskRosterIn(Command):
@@ -1250,13 +1231,7 @@ class CommentCreateIn(CommentIn):
     # GL-07: a UUID; a repeat with the same key returns the first comment, other data is 409.
     idempotency_key: Optional[str] = None
 
-    @field_validator("idempotency_key")
-    @classmethod
-    def request_key(cls, value):
-        from request_keys import canonical_key
-        if value is not None and canonical_key(value) is None:
-            raise ValueError("A UUID idempotency key is required")
-        return None if value is None else canonical_key(value)
+    request_key = request_keys.validate_key
 
 
 class CommentEditIn(CommentIn):
@@ -2144,14 +2119,7 @@ def acknowledge_site_tour(cur: User = Depends(get_current_user)) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/leadership", response_model=LeadershipOut)
-def get_leadership(cur: User = Depends(get_current_user)):
-    acc_state = getattr(cur, "account_state", "active") or "active"
-    if acc_state != "active":
-        raise HTTPException(403, "Approved active account required")
-
-    lead = db.get_leadership()
-
+def _leadership_out(lead, user_id):
     chair_out = (
         UserRefOut(
             user_id=lead.chair.user_id,
@@ -2174,8 +2142,19 @@ def get_leadership(cur: User = Depends(get_current_user)):
         chair=chair_out,
         deputies=deputies_out,
         revision=lead.revision,
-        capabilities=["read", *access.leadership_caps(cur.user_id)],
+        capabilities=["read", *access.leadership_caps(user_id)],
     )
+
+
+@router.get("/leadership", response_model=LeadershipOut)
+def get_leadership(cur: User = Depends(get_current_user)):
+    acc_state = getattr(cur, "account_state", "active") or "active"
+    if acc_state != "active":
+        raise HTTPException(403, "Approved active account required")
+
+    lead = db.get_leadership()
+
+    return _leadership_out(lead, cur.user_id)
 
 
 @router.post("/leadership/transfer", response_model=LeadershipOut)
@@ -2188,30 +2167,7 @@ def transfer_leadership(payload: LeadershipTransferIn, cur: User = Depends(get_c
 
     lead = db.transfer_chair(payload.new_chair_user_id, payload.expected_revision)
 
-    chair_out = (
-        UserRefOut(
-            user_id=lead.chair.user_id,
-            display_name=lead.chair.display_name,
-            avatar_url=lead.chair.avatar_url,
-        )
-        if lead.chair
-        else None
-    )
-    deputies_out = [
-        UserRefOut(
-            user_id=d.user_id,
-            display_name=d.display_name,
-            avatar_url=d.avatar_url,
-        )
-        for d in lead.deputies
-    ]
-
-    return LeadershipOut(
-        chair=chair_out,
-        deputies=deputies_out,
-        revision=lead.revision,
-        capabilities=["read", *access.leadership_caps(cur.user_id)],
-    )
+    return _leadership_out(lead, cur.user_id)
 
 
 @router.put("/leadership/deputies", response_model=LeadershipOut, name="set_deputies")
@@ -2228,30 +2184,7 @@ def set_leadership_deputies(payload: LeadershipDeputiesIn, cur: User = Depends(g
 
     lead = db.set_chair_deputies(uids, payload.expected_revision)
 
-    chair_out = (
-        UserRefOut(
-            user_id=lead.chair.user_id,
-            display_name=lead.chair.display_name,
-            avatar_url=lead.chair.avatar_url,
-        )
-        if lead.chair
-        else None
-    )
-    deputies_out = [
-        UserRefOut(
-            user_id=d.user_id,
-            display_name=d.display_name,
-            avatar_url=d.avatar_url,
-        )
-        for d in lead.deputies
-    ]
-
-    return LeadershipOut(
-        chair=chair_out,
-        deputies=deputies_out,
-        revision=lead.revision,
-        capabilities=["read", *access.leadership_caps(cur.user_id)],
-    )
+    return _leadership_out(lead, cur.user_id)
 
 
 @router.post("/contacts/filter", response_model=list[ContactSummary])
@@ -3198,7 +3131,6 @@ def create_task(payload: TaskCreateIn, cur: User = Depends(get_current_user)):
         scope_id=legacy_name(scope_id)
     crit_dict = payload.criteria.model_dump()
     assignees = [a.model_dump() for a in payload.assignees]
-    import request_keys
     request_hash = request_keys.digest(payload)
     with db.atomic(), db._session() as session:
         first = request_keys.previous(session, database_module.TaskORM, "created_by_user_id", cur.user_id, payload.idempotency_key, request_hash)
@@ -3834,7 +3766,6 @@ def list_task_comments(task_id: str, cur: User = Depends(get_current_user)):
 
 @router.post("/tasks/{task_id}/comments", response_model=CommentOut)
 def create_task_comment(task_id: str, payload: CommentCreateIn, cur: User = Depends(get_current_user)):
-    import request_keys
     request_hash = request_keys.digest(payload, task_id)
     with db.atomic():
         with db._session() as session:

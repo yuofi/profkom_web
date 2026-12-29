@@ -1,3 +1,4 @@
+import { useCandidates } from "../../utils/hooks/workspaceQueries";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
@@ -8,7 +9,6 @@ import { useUnsavedChanges } from "../../components/Workspace/unsavedChangesHook
 import { number } from "../../components/Workspace/formValues";
 import { broadcastKeys, broadcastsApi } from "../../utils/api/broadcasts.api";
 import type { Broadcast, BroadcastCounts, Page as ListPage } from "../../utils/api/contract";
-import { directoryApi } from "../../utils/api/directory.api";
 import { ERROR_TEXTS, fieldMessage, userMessage } from "../../utils/api/messages";
 import { canRetainData, normalizeApiError } from "../../utils/api/request";
 import { createClientId } from "../../utils/clientId";
@@ -226,7 +226,7 @@ const fullName = (p: { surname: string; name: string }) => `${p.surname} ${p.nam
 function BroadcastSenders() {
   const client = useQueryClient();
   const senders = useQuery({ queryKey: broadcastKeys.senders, queryFn: broadcastsApi.senders });
-  const people = useQuery({ queryKey: ["contacts", "candidates"], queryFn: directoryApi.candidates });
+  const people = useCandidates();
   const current = new Set(senders.data?.items.map((person) => person.user_id));
   const choices = people.data
     ?.filter((person) => !current.has(person.user_id))

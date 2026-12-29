@@ -1,3 +1,4 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { canRetainData } from "../../utils/api/request";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +21,6 @@ import {
 } from "../../components/Workspace/Attachments";
 import { reportsApi } from "../../utils/api/reports.api";
 import { eventsApi } from "../../utils/api/events.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { richText, type FileRef, type Report, type Subevent } from "../../utils/api/contract";
 import { can } from "../../utils/session";
 import { displayDate, moscowInput, toUtc } from "../../utils/dates";
@@ -368,7 +368,7 @@ export function ReportHistoryPage() {
       reportsApi.history(seriesId, year ? Number(year) : undefined),
     enabled: !!seriesId,
   });
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const seasons = useSeasons();
   const seasonTitles = new Map(seasons.data?.items.map((x) => [x.season_id, x.title]));
   return (
     <Page
@@ -454,7 +454,7 @@ export function MeetingPage() {
   // Without view_meeting the page names the reason and never tells whether a meeting exists:
   // a closed season empties everybody's capabilities, a team keeps its working access then.
   // An open season's HR curator also has working access, but keeps other capabilities.
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list, enabled: kind === "event" && ownerReadable && !mayViewMeeting });
+  const seasons = useSeasons({ enabled: kind === "event" && ownerReadable && !mayViewMeeting });
   const seasonClosed = kind === "event"
     ? seasons.data?.items.find((season) => season.season_id === (owner.data as { season_id?: string } | undefined)?.season_id)?.state === "closed"
     : !!(owner.data as Subevent | undefined)?.working_access && (owner.data as Subevent).capabilities.length === 0;

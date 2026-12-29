@@ -1,10 +1,9 @@
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import type { Event, Subevent, Season } from "../../utils/api/contract";
 import { richText } from "../../utils/api/contract";
 import { eventsApi } from "../../utils/api/events.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
 import { isEventTabAddress, getEventRoute, getSubeventRoute } from "../../utils/routes";
 import { moscowInput } from "../../utils/dates";
 import { usePeopleOptions, useWorkspaceActions } from "../../utils/hooks/useWorkspace";
@@ -21,7 +20,7 @@ import { EventBreadcrumbs, EventTabs } from "./EventNavigation";
 import { EntityPicker } from "../../components/Workspace/EntityPicker";
 
 export function EventEditor({ event }: { event?: Event }) {
-  const seasons = useQuery({ queryKey: ["seasons"], queryFn: seasonsApi.list });
+  const seasons = useSeasons();
   const series = useSeriesField(!event);
   return (
     <QueryState

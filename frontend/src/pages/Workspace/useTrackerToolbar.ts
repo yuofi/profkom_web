@@ -1,3 +1,4 @@
+import { useQueueCatalog, useSeasons, useContacts } from "../../utils/hooks/workspaceQueries";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { EntityOption } from "../../components/Workspace/EntityPicker";
@@ -5,8 +6,6 @@ import type { ScopeRef, TaskFacets, TaskQueue } from "../../utils/api/contract";
 import type { ContactSummary } from "../../utils/api/types";
 import { taskQueuesApi } from "../../utils/api/taskQueues.api";
 import { tasksApi } from "../../utils/api/tasks.api";
-import { seasonsApi } from "../../utils/api/seasons.api";
-import { directoryApi } from "../../utils/api/directory.api";
 import { canRetainData } from "../../utils/api/request";
 import { isWorkingSession, useSession } from "../../utils/session";
 import { scopeKindNames, trackerFilterChips } from "./trackerFilterChips";
@@ -82,26 +81,16 @@ function useToolbarQueries(address: TrackerLocation, filtersOpen: boolean) {
     queryFn: ({ signal }) => tasksApi.facets(selection, signal),
     enabled: !needsDefaults && (filtersOpen || scopeFiltered),
   });
-  const queues = useQuery({
-    queryKey: ["tasks", "queues", "catalog"],
-    queryFn: taskQueuesApi.catalog,
-    enabled: !inQueue && (filtersOpen || !!filters.queue_id),
-  });
+  const queues = useQueueCatalog({ enabled: !inQueue && (filtersOpen || !!filters.queue_id) });
   const createAccess = useQuery({
     queryKey: ["tasks", "queues", "create-access"],
     queryFn: taskQueuesApi.createAccess,
     enabled: !inQueue,
   });
-  const seasons = useQuery({
-    queryKey: ["seasons"],
-    queryFn: seasonsApi.list,
+  const seasons = useSeasons({
     enabled: filtersOpen || (!!filters.season_id && !oldDefaultSeason),
   });
-  const people = useQuery({
-    queryKey: ["contacts"],
-    queryFn: directoryApi.contacts,
-    enabled: filtersOpen || !!filters.assignee_user_id,
-  });
+  const people = useContacts({ enabled: filtersOpen || !!filters.assignee_user_id });
   return { facets, queues, seasons, people, createAccess };
 }
 

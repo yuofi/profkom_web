@@ -1,20 +1,7 @@
-// export const getDocRoute = (name: string) => {
-//     return `/docs/${name}`;
-// }
-
-export const getDocRoute = (id: string | number = ":id") => {
-  return `/docs/${id}`;
-};
-
 export const getAdminTabRoute = (tab: string | number = ":tab") => {
   return `/admin/${tab}`;
 };
 
-export const getDocEditRoute = (id: string | number = ":id") => {
-  return `/docs/${id}/edit`;
-};
-
-export const getHomeRoute = () => "/";
 export const getProfilePage = () => "/profile";
 export const getProfileSettingsRoute = () => "/profile/settings";
 export const getContactRoute = (id: number | string) => `/contacts/${encodeURIComponent(id)}`;
@@ -118,7 +105,6 @@ export const getTaskCreateRoute = ({
 };
 export const getBroadcastsRoute = () => "/broadcasts";
 export const getBroadcastRoute = (id: string) => `/broadcasts/${encodeURIComponent(id)}`;
-export const getBotConsoleRoute = () => "/bot";
 export const getTaskQueuesRoute = () => "/tasks/queues";
 export function getTaskQueueRoute(queue: string | { queue_id: string; key?: string | null }) {
   const key = typeof queue === "string" ? queue : queue.key;
