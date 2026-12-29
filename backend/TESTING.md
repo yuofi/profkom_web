@@ -32,8 +32,10 @@ temporary directory. Without a binary on PATH or in
 `NGINX_BIN` the local delivery tests are skipped. The [nginx fixture](tests/test_nginx_delivery.py)
 adapts the repository configuration for loopback and local storage. It does not
 verify the live site's certificates or mounted includes. The [workflow](../.github/workflows/main-ckeck.yml)
-targets pull requests to `main`. Its presence says nothing about a particular
-local `dev` revision. Record actual runs and report skips and missing dependencies.
+targets pull requests to both `dev` and `main`. A separate job runs the docs
+and tooling checks, HTTP integration tests and browser suite against disposable
+local APIs. The browser job uses Chrome on the Ubuntu runner. Record actual runs
+and report skips and missing dependencies.
 
 | Change | Addressed by |
 | --- | --- |
