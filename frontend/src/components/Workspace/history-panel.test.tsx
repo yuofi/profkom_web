@@ -68,3 +68,18 @@ it("reads codes, moments, checklists and criteria in words and keeps JSON for ne
   expect(page.container.querySelector(`a[href="/contacts/${people[1].user_id}"]`)).not.toBeNull();
   expect([...page.container.querySelectorAll("pre")].map(node => node.textContent)).toEqual([JSON.stringify({ nested: { deep: 1 } }, null, 2)]);
 });
+
+it("renders multiline edits and season changes on the current task history screen", async () => {
+  const row = entry();
+  row.changes = [
+    { field: "description", label: "Описание", before: "Общая строка\nСтарое условие\nКонец",
+      after: "Общая строка\nНовое условие\nДобавлен пункт\nКонец" },
+    { field: "season_id", label: "Сезон", before: "Весна", after: "Осень" },
+  ];
+  vi.spyOn(historyApi, "list").mockResolvedValue({ items: [row], next_cursor: null });
+  page = await mountWorkspace(<HistoryPanel kind="task" id="task-1" />);
+  await waitForPage(page);
+  expect(page.container.querySelector("del")?.textContent).toBe("Старое условие");
+  expect(page.container.querySelector("ins")?.textContent).toBe("Новое условие\nДобавлен пункт");
+  expect(page.container.textContent).toMatch(/Сезон.*Весна.*Осень/s);
+});

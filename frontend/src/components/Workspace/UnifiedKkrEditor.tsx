@@ -1,8 +1,8 @@
 import { practiceMode } from "../../utils/demoData";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Task } from "../../utils/api/contract";
-import { kkrApi, type AccountingBatch, type AccountingSave } from "../../utils/api/kkr.api";
+import { kkrApi, type AccountingBatch, type AccountingRow, type AccountingSave } from "../../utils/api/kkr.api";
 import { userMessage } from "../../utils/api/messages";
 import { can } from "../../utils/session";
 import { useDebouncedValue } from "../../utils/hooks/useDebouncedValue";
@@ -29,6 +29,7 @@ import s from "./AssessmentPanel.module.css";
 import w from "./Workspace.module.css";
 import u from "./UnifiedKkrEditor.module.css";
 
+const savedNotice = "ККР сохранён";
 const startKkrHint =
   "Для надбавки за срочность используется плановое начало. Если оно не указано, берётся дата создания задачи.";
 
@@ -59,10 +60,11 @@ export function UnifiedKkrEditor({ task, onClose }: { task: Task; onClose?: () =
     </QueryState>
   );
 }
-function accountingCommand(batch: AccountingBatch, baseline: AccountingBatch): AccountingSave {
-  const original = new Map(
-    baseline.assignments.map((row) => [row.assignment_id, row.effective_completed_at]),
-  );
+function accountingCommand(
+  batch: AccountingBatch,
+  baseline: AccountingBatch,
+  original: ReadonlyMap<string, AccountingRow>,
+): AccountingSave {
   const corrections = can(baseline, "edit_assessment_completion");
   return {
     expected_public_revision: baseline.public_revision,
@@ -79,7 +81,7 @@ function accountingCommand(batch: AccountingBatch, baseline: AccountingBatch): A
         (corrections &&
           !row.excluded &&
           (row.evaluation === 1 || row.evaluation === 1.5) &&
-          row.effective_completed_at !== original.get(row.assignment_id)))
+          row.effective_completed_at !== original.get(row.assignment_id)?.effective_completed_at))
         ? { effective_completed_at: row.effective_completed_at }
         : {}),
     })),
@@ -190,22 +192,31 @@ function BatchEditor({
       : datesChanged && issueAt && dueAt && Date.parse(issueAt) > Date.parse(dueAt)
         ? "Дедлайн не может быть раньше даты начала."
         : "";
-  const dirty =
-    datesChanged || JSON.stringify(draft) !== JSON.stringify(baseline) || !!reason || !!template;
+  const original = useMemo(
+    () => new Map(baseline.assignments.map((row) => [row.assignment_id, row])),
+    [baseline.assignments],
+  );
+  const baselineJson = useMemo(() => JSON.stringify(baseline), [baseline]);
+  const draftChanged = useMemo(
+    () => draft !== baseline && JSON.stringify(draft) !== baselineJson,
+    [draft, baseline, baselineJson],
+  );
+  const baselineScore = useMemo(
+    () => JSON.stringify(accountingCommand(baseline, baseline, original)),
+    [baseline, original],
+  );
+  const dirty = datesChanged || draftChanged || !!reason || !!template;
   const stale =
     saved.revision !== baseline.revision ||
     saved.public_revision !== baseline.public_revision ||
-    saved.assignments.some(
-      (row) =>
-        baseline.assignments.find((old) => old.assignment_id === row.assignment_id)?.revision !==
-        row.revision,
-    );
+    saved.assignments.length !== original.size ||
+    saved.assignments.some((row) => original.get(row.assignment_id)?.revision !== row.revision);
   if (stale && !dirty && !busy) {
     setDraft(saved);
     setBaseline(saved);
     setDates({});
   }
-  const command = accountingCommand(draft, baseline);
+  const command = accountingCommand(draft, baseline, original);
   if (datesChanged)
     command.dates = {
       ...(startChanged
@@ -217,7 +228,7 @@ function BatchEditor({
       ...(deadlineChanged ? { deadline_at: dueAt, deadline_all_day: deadline.allDay } : {}),
     };
   const scoreSignature = JSON.stringify(command);
-  const scoresChanged = scoreSignature !== JSON.stringify(accountingCommand(baseline, baseline));
+  const scoresChanged = scoreSignature !== baselineScore;
   const previewSignature = editable && !stale && !dateError && scoresChanged ? scoreSignature : "";
   const settledSignature = useDebouncedValue(previewSignature);
   const showPreview = !!previewSignature && settledSignature === previewSignature;
@@ -256,9 +267,6 @@ function BatchEditor({
     setRefusal("");
     setBusy(true);
     try {
-      const originalComments = new Map(
-        baseline.assignments.map((row) => [row.assignment_id, row.comment]),
-      );
       const comments = new Map(draft.assignments.map((row) => [row.assignment_id, row.comment]));
       const value = await kkrApi.saveBatch(taskId, {
         ...command,
@@ -266,7 +274,7 @@ function BatchEditor({
         ...(applied ? { template_selection: applied } : {}),
         assignments: command.assignments.map((row) => {
           const comment = comments.get(row.assignment_id);
-          return comment === originalComments.get(row.assignment_id)
+          return comment === original.get(row.assignment_id)?.comment
             ? row
             : { ...row, comment: comment || null };
         }),
@@ -293,7 +301,7 @@ function BatchEditor({
         client.invalidateQueries({ queryKey: ["history", "assignment"] }),
         client.invalidateQueries({ queryKey: ["summaryVersions"] }),
       ]);
-      setNotice("ККР сохранён");
+      setNotice(savedNotice);
       return true;
     } catch (e) {
       setError(userMessage(e));
@@ -368,7 +376,7 @@ function BatchEditor({
     if (notice || error) message.current?.scrollIntoView?.({ block: "nearest" });
   }, [notice, error]);
   return (
-    <section className={u.batch}>
+    <section className={u.batch} data-kkr-editor="">
       <form
         id={formId}
         className={s.unified}
@@ -538,7 +546,7 @@ function BatchEditor({
         )}
         {(notice || error) && (
           <div ref={message} className={u.messages}>
-            {notice && <p role="status">{notice}</p>}
+            {notice && <p role="status" data-kkr-saved={notice === savedNotice || undefined}>{notice}</p>}
             {error && (
               <div className={w.error} role="alert">
                 {error}

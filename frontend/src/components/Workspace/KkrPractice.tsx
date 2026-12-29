@@ -45,10 +45,7 @@ const formButton = 'main form button[type="submit"]';
 const composer = "#task-panel-comments form";
 const sent = 'article[id^="task-comment-"]';
 const ticket = () => /^\/tasks\/[A-Z]+-\d+$/.test(location.pathname);
-const reportSaved = () =>
-  !!Array.from(document.querySelectorAll("dialog[open] [role=status]")).find(
-    (e) => e.textContent === "ККР сохранён",
-  );
+const reportSaved = () => !!visible("dialog[open] [data-kkr-saved]");
 const example = (name: string) =>
   window.dispatchEvent(new CustomEvent("kkr-example", { detail: name }));
 function select(sel: string, value: string) {
@@ -639,7 +636,7 @@ export function KkrPractice() {
       ).find(
         (el) =>
           el.querySelector('ul[aria-label="Исполнители"]') ||
-          el.innerText.includes("Учёт работы и ККР"),
+          el.querySelector("[data-kkr-editor]"),
       );
       mount(dialog ?? document.body);
       if (!previous && step.done?.()) {
@@ -695,10 +692,32 @@ export function KkrPractice() {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(place);
     };
+    // Route changes, async content and edits can all complete a step. React
+    // also updates input properties without changing the corresponding attribute.
+    let pending = 0;
+    const schedule = () => {
+      if (pending) return;
+      pending = requestAnimationFrame(() => {
+        pending = 0;
+        check();
+      });
+    };
+    const observer = new MutationObserver((changes) => {
+      if (changes.some(({ target }) => !(target instanceof Element ? target : target.parentElement)
+        ?.closest("[data-practice-panel]"))) schedule();
+    });
+    observer.observe(document.body, {
+      subtree: true, childList: true, characterData: true,
+      attributeFilter: ["open", "hidden", "class", "aria-expanded", "aria-pressed", "aria-checked",
+        "disabled", "checked", "value", "data-kkr-saved"],
+    });
+    const events = ["input", "change", "click", "toggle", "transitionend", "kkr-example", "resize"];
+    events.forEach((type) => window.addEventListener(type, schedule, true));
     check();
-    const id = setInterval(check, 120);
     return () => {
-      clearInterval(id);
+      observer.disconnect();
+      events.forEach((type) => window.removeEventListener(type, schedule, true));
+      cancelAnimationFrame(pending);
       resize.disconnect();
       window.removeEventListener("scroll", draw, true);
       window.removeEventListener("resize", place);
@@ -712,7 +731,7 @@ export function KkrPractice() {
         container.replaceChildren();
       }
     };
-  }, [index, cursor, host, next, previous, step]);
+  }, [index, cursor, host, next, previous, step, routeKey]);
   const advance = useCallback(() => {
     if (!step) return;
     if (previous) {

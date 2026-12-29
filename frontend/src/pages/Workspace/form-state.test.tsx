@@ -16,7 +16,7 @@ import { eventsApi } from "../../utils/api/events.api";
 import { QueryState } from "../../components/Workspace/WorkspaceUI";
 import { ApiError } from "../../utils/api/request";
 import { MeritForm } from "./MeritPages";
-import { AvatarPicker } from "../../components/Workspace/AvatarPicker";
+import { ProfileAvatarDraft } from "../../components/Workspace/ProfileAvatarDraft";
 import { filesApi } from "../../utils/api/files.api";
 import { MaterialsPage } from "./MaterialPages";
 
@@ -230,14 +230,21 @@ it.each([
 ])("A07: photo size %i / %s reaches upload intent only when allowed", async (size, mime, allowed) => {
   mock = installMockTransport("organizer", { delay: 0 });
   const intent = vi.spyOn(filesApi, "intent");
-  page = await mountWorkspace(<AvatarPicker />, { role: "organizer" }); await settle();
+  const selected = vi.fn(), busy = vi.fn();
+  page = await mountWorkspace(
+    <ProfileAvatarDraft value={null} onBusy={busy} onChange={selected} disabled={false} />,
+    { role: "organizer" },
+  );
+  await waitForPage(page);
   const input = page.container.querySelector<HTMLInputElement>('input[type="file"]')!;
   Object.defineProperty(input, "files", { value: [new File([new Uint8Array(size)], `size-probe.${mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "png"}`, { type: mime })] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true }))); await settle(); await settle();
   if (allowed) {
     expect(intent).toHaveBeenCalledWith(expect.objectContaining({ size_bytes: size, mime_type: mime, owner_kind: "avatar" }));
-    expect(page.container.textContent).toContain("Аватар сохранён");
+    expect(selected).toHaveBeenCalledWith({ file_id: expect.any(String) });
+    expect(busy).toHaveBeenLastCalledWith(false);
   } else {
+    expect(selected).not.toHaveBeenCalled();
     expect(intent).not.toHaveBeenCalled();
     expect(page.container.querySelector('[role="alert"]')?.textContent).toContain(size > 10 * 1024 * 1024 ? "до 10 МиБ" : "тип файла не соответствует расширению");
   }

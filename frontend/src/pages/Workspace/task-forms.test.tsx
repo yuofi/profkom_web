@@ -9,7 +9,7 @@ import { ActionForm, type Field } from "../../components/Workspace/ActionForm";
 import { TaskPage } from "./TaskPages";
 import { tasksApi } from "../../utils/api/tasks.api";
 import { ApiError } from "../../utils/api/request";
-import { AssessmentPanel } from "../../components/Workspace/AssessmentPanel";
+import { AssessmentPanel } from "../../test/legacy/AssessmentPanel";
 import type { AssessmentInputs } from "../../utils/api/contract";
 
 let page: Awaited<ReturnType<typeof mountWorkspace>> | undefined;

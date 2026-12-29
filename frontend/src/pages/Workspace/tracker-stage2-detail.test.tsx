@@ -12,7 +12,7 @@ import { TaskPlanningEditor } from "./TrackerTaskPlanning";
 import { ChecklistDraftFields, TrackerTaskChecklist } from "./TrackerTaskChecklist";
 import type { ChecklistDraft } from "./trackerStage2Drafts";
 import { TrackerTaskRelations } from "./TrackerTaskRelations";
-import { TrackerTaskHistoryDiff } from "./TrackerTaskHistoryDiff";
+import { TrackerTaskHistoryDiff } from "../../test/legacy/TrackerTaskHistoryDiff";
 let page:Awaited<ReturnType<typeof mountWorkspace>>|undefined;
 afterEach(async()=>{await page?.cleanup();page=undefined;vi.restoreAllMocks();});
 const task=():Task=>({...createFixtures("chair").tasks[0],task_type:"task",priority:"normal",starts_at:"2026-10-20T09:00:00Z",deadline_at:"2026-10-30T09:00:00Z",checklist:[{item_id:"first",text:"Первый шаг",checked:false},{item_id:"second",text:"Второй шаг",checked:true}],links:[],children:[],revision:7,capabilities:["edit_task_metadata","edit_task_checklist","toggle_task_checklist","manage_task_links","edit_task"]});

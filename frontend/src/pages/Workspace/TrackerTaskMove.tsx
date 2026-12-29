@@ -5,7 +5,7 @@ import { text, type Values } from "../../components/Workspace/formValues";
 import { QueryState } from "../../components/Workspace/WorkspaceUI";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
 import type { Task } from "../../utils/api/contract";
-import { seasonsApi } from "../../utils/api/seasons.api";
+import { useSeasons } from "../../utils/hooks/workspaceQueries";
 import { tasksApi, type TaskMoveTarget } from "../../utils/api/tasks.api";
 import { TrackerTaskDialog } from "./TrackerTaskDialog";
 import { useTaskFormCommand } from "./taskCommands";
@@ -69,11 +69,7 @@ export function TrackerTaskMove({ task, onClose }: { task: Task; onClose: () => 
     queryFn: ({ signal }) => tasksApi.moveTargets(task.task_id, signal),
   });
   const destinations = targets.data ?? [];
-  const seasons = useQuery({
-    queryKey: ["seasons"],
-    queryFn: seasonsApi.list,
-    refetchOnMount: false,
-  });
+  const seasons = useSeasons({ refetchOnMount: false });
   const currentSeason = seasons.data?.items.find((s) => s.season_id === task.season_id)?.title;
   const selected = (values: Values) =>
     destinations.find((item) => item.queue_id === text(values, "destination_queue"));

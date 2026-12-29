@@ -52,6 +52,13 @@ VITE_DEMO_MODE=false VITE_BACKEND_URL=http://127.0.0.1:18080 npm run dev -- --ho
 
 ## Где менять экран
 
+- Для списков используйте [общие запросы](src/utils/hooks/workspaceQueries.ts).
+  Справочник участников и выбор кандидатов используют разные ключи кэша.
+  Доступ к кандидатам вне состава проверяет сервер.
+- Изменения ККР, истории и аватара проверяйте на [редакторе ККР](src/components/Workspace/UnifiedKkrEditor.tsx),
+  [истории](src/components/Workspace/HistoryPanel.tsx) и [черновике аватара](src/components/Workspace/ProfileAvatarDraft.tsx).
+  Файлы в `src/test/legacy` поддерживают тесты прежних контрактов. Импортировать их из приложения нельзя.
+
 - [Маршруты](src/App.tsx) связывают URL и ленивые модули страниц.
   Сверьте [сборку ссылок](src/utils/routes.ts), [предзагрузку кода](src/utils/routePrefetch.ts)
   и пункт навигации. Сохраните прямой переход, возврат назад и фильтры.

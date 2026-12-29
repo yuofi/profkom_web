@@ -1,3 +1,4 @@
+// Compatibility fixture for earlier API contracts. Never import from application code.
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -11,15 +12,15 @@ import { tasksApi } from "../../utils/api/tasks.api";
 import { can } from "../../utils/session";
 import { displayDate, moscowInput, toUtc } from "../../utils/dates";
 import { useWorkspaceActions } from "../../utils/hooks/useWorkspace";
-import { ActionForm, type Field } from "./ActionForm";
-import { number, text } from "./formValues";
-import { QueryState } from "./WorkspaceUI";
-import { UserChip } from "./UserChip";
-import a from "./AssessmentPanel.module.css";
-import s from "./Workspace.module.css";
-import { KkrTemplateTools } from "./KkrTemplateLibrary";
+import { ActionForm, type Field } from "../../components/Workspace/ActionForm";
+import { number, text } from "../../components/Workspace/formValues";
+import { QueryState } from "../../components/Workspace/WorkspaceUI";
+import { UserChip } from "../../components/Workspace/UserChip";
+import a from "../../components/Workspace/AssessmentPanel.module.css";
+import s from "../../components/Workspace/Workspace.module.css";
+import { KkrTemplateTools } from "../../components/Workspace/KkrTemplateLibrary";
 import type { TemplateSelection } from "../../utils/api/profileFeatures.api";
-import { HistoryDisclosure } from "./HistoryPanel";
+import { HistoryDisclosure } from "../../components/Workspace/HistoryPanel";
 import { criteriaKeys, criteriaLabels } from "../../utils/kkrCriteria";
 import { metricValue } from "../../pages/Workspace/seasonAnalyticsView";
 const accountingStates: Record<AssignmentStatus, { label: string; explanation: string }> = {

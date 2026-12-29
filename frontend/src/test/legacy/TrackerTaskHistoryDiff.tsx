@@ -1,7 +1,8 @@
+// Compatibility fixture for earlier API contracts. Never import from application code.
 import { UserChip } from "../../components/Workspace/UserChip";
 import type { UserRef } from "../../utils/api/contract";
 import { historyText } from "../../components/Workspace/historyValues";
-import s from "./TrackerTaskDetail.module.css";
+import s from "../../pages/Workspace/TrackerTaskDetail.module.css";
 
 type HistoryValue = string | string[] | null;
 export interface ReadableTaskChange {

@@ -362,3 +362,22 @@ it('«Закрыть» asks the unsaved-changes question before a dirty batch is
  await click('Остаться');expect(chosen()).toBe('1');
  await click('Закрыть');await click('Уйти без сохранения');expect(page!.container.textContent).toContain('Окно закрыто');
 });
+
+it("keeps a dirty draft and refuses a stale team even when only an assignee disappears", async () => {
+  const saved = await mount();
+  expect(saved.assignments.length).toBeGreaterThan(1);
+  await rate(groups()[0], "1");
+  const save = vi.spyOn(kkrApi, "saveBatch");
+  await act(async () => {
+    page!.client.setQueryData(["accounting-batch", saved.task_id], {
+      ...saved, assignments: saved.assignments.slice(0, -1),
+    });
+  });
+  await waitForPage(page!, () => !!buttons("Загрузить сохранённые"));
+  expect(chosen()).toBe("1");
+  expect(buttons("Сохранить ККР").disabled).toBe(true);
+  await submit(page!.container.querySelector("form")!);
+  expect(save).not.toHaveBeenCalled();
+  await click("Загрузить сохранённые");
+  expect(groups()).toHaveLength(saved.assignments.length - 1);
+});

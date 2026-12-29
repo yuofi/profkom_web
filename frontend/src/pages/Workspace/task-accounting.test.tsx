@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { AssessmentPanel } from "../../components/Workspace/AssessmentPanel";
+import { AssessmentPanel } from "../../test/legacy/AssessmentPanel";
 import { ActionForm } from "../../components/Workspace/ActionForm";
 import { createFixtures } from "../../mocks/fixtures";
 import { mountWorkspace, change, field, submit, waitForPage } from "../../test/workspace";
@@ -11,7 +11,7 @@ import { eventsApi } from "../../utils/api/events.api";
 import type { Assignment, AssessmentInputs, Task } from "../../utils/api/contract";
 import { ApiError } from "../../utils/api/request";
 import { TaskSeasonParameter } from "./TaskSeasonParameter";
-import { TrackerTaskHistoryDiff } from "./TrackerTaskHistoryDiff";
+import { TrackerTaskHistoryDiff } from "../../test/legacy/TrackerTaskHistoryDiff";
 
 let page: Awaited<ReturnType<typeof mountWorkspace>> | undefined;
 afterEach(async () => { await page?.cleanup();page = undefined;vi.restoreAllMocks(); });

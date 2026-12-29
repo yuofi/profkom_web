@@ -6,7 +6,7 @@ import { installMockTransport } from "../../mocks/transport";
 import { mountWorkspace, settle, change, field, pick, submit, waitForPage } from "../../test/workspace";
 import { MaterialPage } from "./MaterialPages";
 import { ReportPage } from "./ReportPages";
-import { TaskInputsPanel, AssessmentPanel } from "../../components/Workspace/AssessmentPanel";
+import { TaskInputsPanel, AssessmentPanel } from "../../test/legacy/AssessmentPanel";
 import { TaskPage } from "./TaskPages";
 import { materialsApi } from "../../utils/api/materials.api";
 import { reportsApi } from "../../utils/api/reports.api";

@@ -13,7 +13,7 @@ import { displayTaskDate } from "../../utils/dates";
 import { TrackerTaskPage } from "./TrackerTaskDetail";
 import { TaskStatusMenu } from "./TaskStatusMenu";
 import { taskStatus, taskTransitions } from "./trackerStatus";
-import { TrackerTaskHistoryDiff } from "./TrackerTaskHistoryDiff";
+import { TrackerTaskHistoryDiff } from "../../test/legacy/TrackerTaskHistoryDiff";
 import { TaskDeadlineParameter } from "./TaskDeadlineParameter";
 import { ApiError } from "../../utils/api/request";
 import { historyApi } from "../../utils/api/history.api";
