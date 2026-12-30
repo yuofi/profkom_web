@@ -103,13 +103,12 @@ def rerank(rows):
     def value(row, key):
         return row[key] if isinstance(row, dict) else getattr(row, key)
 
-    rows.sort(key=lambda r: (-round(value(r, "total_score"), 9), value(r, "participant_id")))
-    for i, row in enumerate(rows):
-        rank = (
-            i + 1
-            if i == 0 or round(value(row, "total_score"), 9) != round(value(rows[i - 1], "total_score"), 9)
-            else value(rows[i - 1], "rank")
-        )
+    def ranking_key(row):
+        name = value(value(row, "user"), "display_name").strip().casefold()
+        return (-round(value(row, "total_score"), 9), name.replace("ё", "е"), name, value(row, "participant_id"))
+
+    rows.sort(key=ranking_key)
+    for rank, row in enumerate(rows, start=1):
         if isinstance(row, dict):
             row["rank"] = rank
         else:
