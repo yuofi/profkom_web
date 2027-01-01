@@ -34,7 +34,7 @@ it("only starts a live collection for the selected scope from the administrator 
   const find = (text: string) =>
     [...page!.container.querySelectorAll("button")].find((x) => x.textContent?.includes(text))!;
   await act(async () => find("Начать сбор").click());
-  expect(page.container.textContent).toContain("Согласование · 48 часов");
+  expect(page.container.textContent).toContain("Согласование без ограничения по времени");
   await act(async () => page!.container.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
   await act(async () => find("Проверить состав").click());
   expect(start).not.toHaveBeenCalled();
@@ -55,6 +55,8 @@ it("shows only assigned reviews and signed files without loading the admin regis
   await waitForPage(page);
   expect(admin).not.toHaveBeenCalled();
   expect(page.container.querySelector('a[href="/pgas/review/pending"]')?.textContent).toContain("Новый год");
+  expect(page.container.textContent).toContain("Проверить список");
+  expect(page.container.textContent).not.toContain("Проверить до");
   expect(page.container.textContent).toContain("signed.pdf");
   expect(page.container.textContent).not.toContain("Начать сбор");
 });

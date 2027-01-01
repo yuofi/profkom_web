@@ -106,11 +106,6 @@ export function PilotEditor({ id, review }: { id: string; review: boolean }) {
             <h3>
               {forms[d.kind]} · {n} чел.
             </h3>
-            {pending && d.due && (
-              <small>
-                {review ? "Проверка" : "Ожидаем согласования"} до {stamp(d.due)} МСК
-              </small>
-            )}
             {project(d) && (
               <p>
                 Руководители <b>{d.people.filter((p) => !p.role).length}</b> · Организаторы{" "}

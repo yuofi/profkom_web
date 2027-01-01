@@ -216,9 +216,6 @@ a.personalCard:focus-visible {
 .reviewStatus[data-state="review"] {
   color: var(--accent-peach);
 }
-.reviewStatus time {
-  display: inline-block;
-}
 .personalCard button {
   white-space: normal;
   min-width: 0;

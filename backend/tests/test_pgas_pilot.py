@@ -1,3 +1,4 @@
+import json
 from io import BytesIO
 from urllib.parse import quote
 from docx import Document
@@ -12,6 +13,7 @@ from test_block_kkr import assess, assess_guest
 from test_block_hr_access import volunteer
 from pgas_collection import rank, limit
 from pgas_forms import fill
+from pgas_pilot_models import PilotDocument
 
 URL = "/api/pgas-pilot"
 
@@ -37,6 +39,34 @@ def start(client, admin, season):
         for d in ok(client.get(URL, headers=admin.headers))["documents"]
         if d["batch"] == result["batch"]
     }
+
+
+def test_review_without_deadline(client, setup_event, pgas_admin, root):
+    w = setup_event
+    admin, reviewer = pgas_admin.headers, w["lead"].headers
+    path = start(client, pgas_admin, w["season"]["season_id"])["sub"]
+    doc_id = path.rsplit("/", 1)[1]
+
+    def read():
+        return ok(client.get(path, headers=reviewer))
+
+    assert read()["due"] is None
+    with db._session() as s:
+        row = s.get(PilotDocument, doc_id)
+        row.data = json.dumps({**json.loads(row.data), "due": "2020-01-01T00:00:00Z"})
+        s.commit()
+
+    pending = read()
+    assert pending["status"] == "review" and pending["due"] is None
+    for url, headers, key in [(URL, admin, "documents"), (URL + "/personal", reviewer, "reviews")]:
+        docs = ok(client.get(url, headers=headers))[key]
+        item = next(d for d in docs if d["id"] == doc_id)
+        assert item["status"] == "review" and item["due"] is None
+    ok(client.post(path, headers=reviewer, json=dict(action="approve", revision=pending["revision"])))
+    ok(client.post(path, headers=admin, json=dict(action="review", revision=read()["revision"])))
+    assert read()["status"] == "review" and read()["due"] is None
+    with db._session() as s:
+        assert json.loads(s.get(PilotDocument, doc_id).data)["due"] is None
 
 
 @pytest.mark.parametrize("publish", [False, True])
