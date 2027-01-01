@@ -10,8 +10,15 @@ export function HeaderSnow() {
   useEffect(() => {
     const layer = ref.current;
     if (!enabled || !layer?.parentElement) return;
-    // Start on the same frame as the page snow. Waiting for the first
-    // intersection callback can interleave the two 12 fps animations.
+    // A header can mount later on route changes or reappear after scrolling.
+    // Align its steps once, without a JS animation loop.
+    const align = () => {
+      const page = layer.closest("[data-winter]")?.querySelector("[data-page-snow]");
+      const start = page?.getAnimations?.({ subtree: true })[0]?.startTime;
+      const animation = layer.getAnimations?.()[0];
+      if (animation && start != null && animation.startTime !== start) animation.startTime = start;
+    };
+    layer.addEventListener("animationstart", align);
     let visible = true;
     const sync = () => layer.toggleAttribute("data-running", visible && !document.hidden);
     sync();
@@ -23,6 +30,7 @@ export function HeaderSnow() {
     document.addEventListener("visibilitychange", sync);
     return () => {
       observer?.disconnect();
+      layer.removeEventListener("animationstart", align);
       document.removeEventListener("visibilitychange", sync);
     };
   }, [enabled]);

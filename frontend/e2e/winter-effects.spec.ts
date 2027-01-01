@@ -72,6 +72,12 @@ test("snow stays visible past the header and respects reduced motion", async ({ 
   await layer.evaluate(el => el.getAnimations({ subtree: true })[0].play());
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect.poll(snow).toEqual([true, true]);
+  // The returning header must share the page's clock instead of drawing in between steps.
+  await expect.poll(() => page.evaluate(() => {
+    const layers = document.getAnimations().filter(a => a instanceof CSSAnimation && /snow/i.test(a.animationName));
+    return layers.length === 2 && layers[0].startTime != null && layers[0].startTime === layers[1].startTime &&
+      layers.every(a => a.effect?.getTiming().duration === 12_000);
+  })).toBe(true);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect.poll(snow).toEqual([]);
   await expect(layer).toBeVisible();

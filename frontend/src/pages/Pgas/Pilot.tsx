@@ -525,20 +525,22 @@ function Personal() {
     </div>}>
       {result.isLoading && <Loading />}
       {result.error && <p role="alert">{message(result.error)}</p>}
-      {result.data && <div className={s.stack}>
+      {result.data && <div className={`${s.stack} ${s.personal}`}>
         {scope && <Link to={pilotPath(true)}>← Все мои документы</Link>}
         {(!!reviews?.length || scope) && <section className={s.stack}>
           <h2>Согласование</h2>
           {!reviews?.length && <p>Сейчас нет списков для согласования.</p>}
           {reviews?.map(d => (
-            <Link className={s.panel} key={d.id} to={pilotPath(true, d.id)}>
-              <div className={s.between}>
+            <Link className={s.personalCard} key={d.id} to={pilotPath(true, d.id)}>
+              <div>
                 <b>{d.title}{d.section !== d.title && " · " + d.section}</b>
-                <span className={s.status} data-state={d.status}>
-                  {d.status === "review" ? "Проверить до " + stamp(d.due) + " МСК →" : "Согласовано"}
-                </span>
+                <small>{forms[d.kind]} · {d.season} · сбор от {stamp(d.started)}</small>
               </div>
-              <small>{forms[d.kind]} · {d.season} · сбор от {stamp(d.started)}</small>
+              <span className={s.reviewStatus} data-state={d.status}>
+                <Glyph name={d.status === "review" ? "event" : "check"} />
+                <span>{d.status === "review" ? <>Проверить до <time dateTime={d.due}>{stamp(d.due)} МСК</time></> : "Согласовано"}</span>
+              </span>
+              <Glyph className={s.reviewArrow} name="expand_more" />
             </Link>
           ))}
         </section>}
@@ -547,10 +549,10 @@ function Personal() {
           {dl.error && <p role="alert">{message(dl.error)}</p>}
           {!result.data.documents.length && <p>Здесь появятся подписанные документы, в которых вы указаны.</p>}
           {result.data.documents.map(d => (
-            <div key={d.id} className={s.panel}><div className={s.between}>
+            <div key={d.id} className={s.personalCard}>
               <div><b>{d.title}</b><small>{d.section} · {d.season}</small></div>
               <button className={w.button} disabled={dl.isPending} onClick={() => dl.mutate(d)}>Скачать · {d.file}</button>
-            </div></div>
+            </div>
           ))}
         </section>}
       </div>}

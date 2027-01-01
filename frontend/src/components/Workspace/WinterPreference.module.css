@@ -29,9 +29,16 @@
 }
 
 @media screen and (prefers-reduced-motion: no-preference) {
-  /* Travel one tile per cycle. Each half takes 48 steps in four seconds. */
+  /* Both textures advance together, 96 steps per tile at 8 fps. */
+  [data-winter="snow"] {
+    --snow-cycle: 12s;
+  }
+  [data-snow-idle] {
+    --snow-play-state: paused;
+  }
   .snow[data-running]::before {
-    animation: pageSnow 8s steps(48) infinite;
+    animation: pageSnow var(--snow-cycle) steps(48) infinite;
+    animation-play-state: var(--snow-play-state, running);
   }
 }
 

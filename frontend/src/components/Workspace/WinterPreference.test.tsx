@@ -15,6 +15,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await page?.cleanup();
+  vi.useRealTimers();
   page = undefined;
   mock.restore();
   vi.restoreAllMocks();
@@ -94,6 +95,30 @@ it("stops the page layer in hidden tabs and removes it when leaving snow mode", 
   expect(shell.querySelector("[data-page-snow]")).toBeNull();
   document.dispatchEvent(new Event("visibilitychange"));
   expect(layer.hasAttribute("data-running")).toBe(false);
+});
+
+it("pauses both layers after inactivity, wakes on interaction and stops tracking in decor mode", async () => {
+  const { desktop, shell } = await open();
+  await press(desktop, "Декор");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  await press(desktop, "Снег");
+  const idle = () => shell.hasAttribute("data-snow-idle");
+  vi.advanceTimersByTime(15_000);
+  document.dispatchEvent(new Event("pointermove"));
+  vi.advanceTimersByTime(19_999);
+  expect(idle()).toBe(false);
+  vi.advanceTimersByTime(1);
+  expect(idle()).toBe(true);
+  for (const event of ["pointerdown", "keydown", "scroll"]) {
+    shell.dispatchEvent(new Event(event));
+    expect(idle()).toBe(false);
+    vi.advanceTimersByTime(20_000);
+    expect(idle()).toBe(true);
+  }
+  await press(desktop, "Декор");
+  document.dispatchEvent(new Event("pointermove"));
+  vi.advanceTimersByTime(21_000);
+  expect(idle()).toBe(false);
 });
 
 it("respects reduced motion without forgetting the selected option", async () => {
