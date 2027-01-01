@@ -1,7 +1,7 @@
 """PGAS collection, team review and signed documents. Legacy pilot URLs are kept for compatibility."""
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from io import BytesIO
 from typing import Literal, Annotated
 from uuid import uuid4
@@ -462,7 +462,7 @@ def change(s, cur, doc, d, a):
         check(status == "approved" and k != "main", status=409)
         d["status"] = "review"
         text = "Повторная проверка · " + team_role(k)
-        d["due"] = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        d["due"] = None
         notice(s, doc, d)
     elif a.action == "publish":
         check(
@@ -523,6 +523,7 @@ def register_routes(router):
                         id=doc.id,
                         revision=doc.revision,
                         batch=doc.batch,
+                        due=None,
                         count=len(d["people"]),
                         changes=len(d["removed"])
                         + sum(p["initial"] != p["role"] for p in d["people"]),
@@ -537,7 +538,6 @@ def register_routes(router):
                                 "status",
                                 "season",
                                 "started",
-                                "due",
                                 "file",
                             )
                         },
@@ -576,11 +576,7 @@ def register_routes(router):
                 d.update(
                     live=True,
                     started=now.isoformat(),
-                    due=(
-                        (now + timedelta(days=2)).isoformat()
-                        if d["kind"] != "main"
-                        else None
-                    ),
+                    due=None,
                     signers=config(s)["signers"],
                 )
                 doc = PilotDocument(id=uuid4().hex, batch=batch, owner=cur.user_id)
@@ -674,9 +670,9 @@ def register_routes(router):
                 if published_for(d, cur.user_id):
                     docs.append(dict(**summary, file=d["file"]))
                 elif can_review(s, d, cur.user_id):
-                    reviews.append(dict(**summary, scope=d["scope"], due=d["due"], status=d["status"]))
+                    reviews.append(dict(**summary, scope=d["scope"], due=None, status=d["status"]))
             docs.sort(key=lambda d: d["started"], reverse=True)
-            reviews.sort(key=lambda d: (d["status"] != "review", d["due"]))
+            reviews.sort(key=lambda d: (d["status"] != "review", d["started"]))
             return dict(documents=docs, reviews=reviews)
 
     @router.get("/pgas-pilot/{document_id}")
@@ -691,6 +687,8 @@ def register_routes(router):
                 description = wording(spec(d))
             except HTTPException:
                 description = None
+            # Ignore historical deadlines without rewriting the stored snapshot.
+            d["due"] = None
             return dict(
                 **d,
                 id=doc.id,

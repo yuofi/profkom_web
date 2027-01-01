@@ -247,7 +247,6 @@ function Registry() {
                     </div>
                     <div className={s.status} data-state={d.status}>
                       {d.kind === "main" && d.status === "review" ? "У администратора" : stages[d.status]}
-                      {d.status === "review" && d.due && <small>До {stamp(d.due)} МСК</small>}
                     </div>
                     <span aria-hidden>→</span>
                   </Link>
@@ -544,8 +543,8 @@ function Personal() {
                 <small>{forms[d.kind]} · {d.season} · сбор от {stamp(d.started)}</small>
               </div>
               <span className={s.reviewStatus} data-state={d.status}>
-                <Glyph name={d.status === "review" ? "event" : "check"} />
-                <span>{d.status === "review" ? <>Проверить до <time dateTime={d.due}>{stamp(d.due)} МСК</time></> : "Согласовано"}</span>
+                <Glyph name={d.status === "review" ? "pending_actions" : "check"} />
+                <span>{d.status === "review" ? "Проверить список" : "Согласовано"}</span>
               </span>
               <Glyph className={s.reviewArrow} name="expand_more" />
             </Link>

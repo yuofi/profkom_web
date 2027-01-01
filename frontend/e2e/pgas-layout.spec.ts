@@ -1,7 +1,7 @@
 import { createFixtures } from "../src/mocks/fixtures";
 import { expect, test } from "./fixtures";
 
-test("PGAS personal cards keep content inside and move deadlines below on narrow screens", async ({
+test("PGAS personal cards keep content inside and move review actions below on narrow screens", async ({
   page,
   external,
   isMobile,
@@ -28,7 +28,8 @@ test("PGAS personal cards keep content inside and move deadlines below on narrow
   await page.goto("/pgas");
   const card = page.getByRole("link", { name: /Склад/ });
   await expect(card).toHaveAttribute("href", "/pgas/review/warehouse");
-  await expect(card.locator("time")).toHaveAttribute("datetime", review.due);
+  await expect(card.getByText("Проверить список")).toBeVisible();
+  await expect(card).not.toContainText("Проверить до");
   await expect(page.getByRole("link", { name: /Лекции.*Согласовано/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Скачать/ })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -39,8 +40,8 @@ test("PGAS personal cards keep content inside and move deadlines below on narrow
       item.left - box.left, box.right - item.right, item.top - box.top, box.bottom - item.bottom,
     ]));
     const description = node.querySelector("small")!.getBoundingClientRect();
-    const deadline = node.querySelector("time")!.getBoundingClientRect();
-    return { inset, below: deadline.top >= description.bottom, overflow: document.documentElement.scrollWidth > innerWidth };
+    const action = node.querySelector('[data-state="review"]')!.getBoundingClientRect();
+    return { inset, below: action.top >= description.bottom, overflow: document.documentElement.scrollWidth > innerWidth };
   });
   expect(layout.inset).toBeGreaterThanOrEqual(14);
   expect(layout.below).toBe(Boolean(isMobile));

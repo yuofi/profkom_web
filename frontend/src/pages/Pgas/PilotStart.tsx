@@ -135,7 +135,7 @@ export function PilotStart({
                   ))}
                 </select>
               </label>
-              <span className={s.test}>Согласование · 48 часов</span>
+              <span className={s.test}>Согласование без ограничения по времени</span>
             </div>
             {!options.length && <p>В этом сезоне нет команд с подходящими шаблонами.</p>}
             {events.length > 0 && <p>Выберите формат для каждого мероприятия или пропустите его.</p>}

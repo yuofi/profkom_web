@@ -8,7 +8,7 @@ export const pilotApi = {
     type Entry = Pick<PilotRow, "id" | "title" | "kind" | "season" | "section" | "started">;
     return (await api.get<{
       documents: (Entry & { file: string })[];
-      reviews: (Entry & { scope: string; due: string; status: "review" | "approved" })[];
+      reviews: (Entry & { scope: string; due: string | null; status: "review" | "approved" })[];
     }>(base + "/personal")).data;
   },
   discard: async (rows: Pick<PilotRow, "id" | "revision">[]) => {
